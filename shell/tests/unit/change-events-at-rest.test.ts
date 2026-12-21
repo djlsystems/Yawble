@@ -89,6 +89,9 @@ describe('calls in a minute at rest', () => {
         // Old questions change rarely: once a minute without events, not at all at rest with them.
         expect(before.get('bus.oldDecisions')).toBe(1);
         expect(after.get('bus.oldDecisions') ?? 0).toBe(0);
+        // So does the Ready on this computer checklist, read with them.
+        expect(before.get('teams.readyChecklist')).toBe(1);
+        expect(after.get('teams.readyChecklist') ?? 0).toBe(0);
       }
       if (place === 'monitor') {
         expect(before.get('monitor.snapshot')).toBe(50);

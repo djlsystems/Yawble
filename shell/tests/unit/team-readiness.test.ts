@@ -1,0 +1,232 @@
+// @vitest-environment happy-dom
+// What a team needs on this computer after an import or a move: the dependency list (each missing thing with its fix,
+// Check again, Go ahead anyway), the team's "Ready on this computer" checklist (teams.readyChecklist: shown while it has
+// items, each with what fails and its fix; hidden when empty), a program that waits for a dependency ("waiting: ..."),
+// and a program whose approval was carried from another computer and is asked again here with the reasons. Fakes only.
+import { flushPromises, mount } from '@vue/test-utils';
+import { describe, expect, expectTypeOf, it } from 'vitest';
+import DependencyList from '../../src/renderer/src/components/DependencyList.vue';
+import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
+import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
+import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
+import TeamView from '../../src/renderer/src/components/TeamView.vue';
+import { carriedIntro, dependencyKindWords, readyKindWords } from '../../src/renderer/src/readiness';
+import type {
+  Dependencies, HostTaskDef, HostTaskInfo, IntegrationAsk, ReadyChecklistAnswer, ReadyItem, TaskAskDetail,
+} from '../../src/shared/coreTypes';
+import type { YawbleApi } from '../../src/shared/ipc';
+import { CORE_METHODS, type CoreResult } from '../../src/shared/methods';
+
+function fakeApi(answers: Record<string, (params: any) => unknown>, remote = false) {
+  const calls: { method: string; params: any }[] = [];
+  const api: YawbleApi = {
+    getInfo: async () => { throw new Error('no'); },
+    getAvailableBackends: async () => [],
+    call: async (method: string, params?: Record<string, unknown>) => {
+      calls.push({ method, params });
+      const answer = answers[method];
+      if (!answer) throw new Error(`unexpected ${method}`);
+      return answer(params) as any;
+    },
+    onEvent: () => () => {},
+    openTerminal: async () => {},
+    pickFolder: async () => null,
+    ...(remote ? { remote: true } : {}),
+  };
+  return { api, calls };
+}
+
+const missing: Dependencies = {
+  ready: false,
+  missing: [
+    { kind: 'toolchain', name: 'dotnet 9', fix: 'Install the .NET 9 SDK from dot.net, then check again.' },
+    { kind: 'repo', name: 'yawble-cloud', fix: 'Add the repository yawble-cloud to the team, or import it with the team.' },
+    { kind: 'signIn', name: 'claude', fix: 'Sign in to Claude Code on this computer.' },
+  ],
+};
+
+describe('the types', () => {
+  it('teams.readyChecklist is a core method answering the checklist', () => {
+    expect(Object.keys(CORE_METHODS)).toContain('teams.readyChecklist');
+    expectTypeOf<CoreResult<'teams.readyChecklist'>>().toEqualTypeOf<ReadyChecklistAnswer>();
+    expectTypeOf<ReadyItem['kind']>().toEqualTypeOf<'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing'>();
+    expectTypeOf<Dependencies['missing'][number]['kind']>()
+      .toEqualTypeOf<'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding'>();
+    expectTypeOf<HostTaskInfo['waiting']>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<HostTaskInfo['approvalCarriedFrom']>().toEqualTypeOf<string | null | undefined>();
+    expectTypeOf<NonNullable<TaskAskDetail['carried']>>().toEqualTypeOf<{ from?: string | null; reasons: string[] }>();
+  });
+
+  it('kinds in plain words; one this window does not know is shown as sent', () => {
+    expect(dependencyKindWords('repo')).toBe('Repository');
+    expect(dependencyKindWords('binding')).toBe('Secret from a Connection');
+    expect(dependencyKindWords('gpu')).toBe('gpu');
+    expect(readyKindWords('programWaiting')).toBe('Program waiting');
+    expect(readyKindWords('cliMissing')).toBe('Agent CLI missing');
+    expect(readyKindWords('other')).toBe('other');
+  });
+});
+
+describe('the dependency list', () => {
+  it('lists each missing thing with its fix', () => {
+    const w = mount(DependencyList, { props: { dependencies: missing } });
+    const items = w.findAll('[data-test=dependency-item]');
+    expect(items.map((i) => i.get('[data-test=dependency-name]').text())).toEqual(['dotnet 9', 'yawble-cloud', 'claude']);
+    expect(items.map((i) => i.get('[data-test=dependency-fix]').text())).toEqual(missing.missing.map((m) => m.fix));
+    expect(items[1].text()).toContain('Repository:');
+    expect(items[1].attributes('data-kind')).toBe('repo');
+  });
+
+  it('Check again emits recheck; Go ahead anyway emits goAheadAnyway', async () => {
+    const w = mount(DependencyList, { props: { dependencies: missing } });
+    await w.get('[data-test=dependency-recheck]').trigger('click');
+    expect(w.emitted('recheck')).toHaveLength(1);
+    expect(w.emitted('goAheadAnyway')).toBeUndefined();
+    await w.get('[data-test=dependency-go-ahead]').trigger('click');
+    expect(w.emitted('goAheadAnyway')).toHaveLength(1);
+    expect(w.emitted('recheck')).toHaveLength(1);
+  });
+
+  it('holds both buttons while busy or checking (Check again shows it is checking)', async () => {
+    const w = mount(DependencyList, { props: { dependencies: missing, checking: true } });
+    expect(w.get('[data-test=dependency-recheck]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=dependency-go-ahead]').attributes('disabled')).toBeDefined();
+    expect(w.get('[data-test=dependency-recheck]').text()).toContain('Checking');
+    await w.setProps({ checking: false, busy: true });
+    expect(w.get('[data-test=dependency-recheck]').attributes('disabled')).toBeDefined();
+    await w.get('[data-test=dependency-go-ahead]').trigger('click');
+    expect(w.emitted('goAheadAnyway')).toBeUndefined();
+  });
+
+  it('nothing missing: one line, no list and no buttons', () => {
+    const w = mount(DependencyList, { props: { dependencies: { ready: true, missing: [] } } });
+    expect(w.get('[data-test=dependency-ready]').text()).toBe('Everything the team needs is on this computer.');
+    expect(w.find('[data-test=dependency-item]').exists()).toBe(false);
+    expect(w.find('[data-test=dependency-recheck]').exists()).toBe(false);
+    expect(w.find('[data-test=dependency-go-ahead]').exists()).toBe(false);
+  });
+});
+
+const items: ReadyItem[] = [
+  { kind: 'secret', name: 'AZURE_TOKEN', fails: 'The deploy program cannot sign in to Azure.', fix: 'Set AZURE_TOKEN in the team\'s variables.' },
+  { kind: 'programWaiting', name: 'test-ref', fails: 'waiting: dotnet is not installed', fix: 'Install the .NET SDK.' },
+];
+
+describe('the Ready on this computer checklist', () => {
+  it('shows each item with what fails and its fix', () => {
+    const w = mount(ReadyChecklist, { props: { items } });
+    expect(w.get('[data-test=ready-checklist]').text()).toContain('Ready on this computer');
+    const rows = w.findAll('[data-test=ready-item]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].get('[data-test=ready-name]').text()).toBe('AZURE_TOKEN');
+    expect(rows[0].get('[data-test=ready-fails]').text()).toBe('Fails until done: The deploy program cannot sign in to Azure.');
+    expect(rows[0].get('[data-test=ready-fix]').text()).toBe('Fix: Set AZURE_TOKEN in the team\'s variables.');
+    expect(rows[1].text()).toContain('Program waiting:');
+  });
+
+  it('is hidden when empty', () => {
+    const w = mount(ReadyChecklist, { props: { items: [] } });
+    expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+  });
+
+  const team = { id: 'tm3', name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
+  const base = {
+    'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [], 'teams.bottleneck': () => ({ bottleneck: null }),
+    'bus.oldDecisions': () => [], 'teams.syncToBase': () => ({ on: false, note: null, behind: null }),
+  };
+
+  for (const remote of [false, true]) {
+    it(`appears on the team's page, then clears when the core says it is done (${remote ? 'remote view' : 'this window'})`, async () => {
+      let now: ReadyItem[] = items;
+      const { api, calls } = fakeApi({ ...base, 'teams.readyChecklist': () => ({ items: now }) }, remote);
+      const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
+      await flushPromises();
+      expect(calls.find((c) => c.method === 'teams.readyChecklist')?.params).toEqual({ teamId: 'tm3' });
+      expect(w.findAll('[data-test=ready-item]')).toHaveLength(2);
+      // After the person's own action (as after any answer), the page reads it again.
+      now = [];
+      await (w.vm as unknown as { act: (work: () => Promise<unknown>) => Promise<void> }).act(() => Promise.resolve());
+      await flushPromises();
+      expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+      w.unmount();
+    });
+  }
+
+  it('shows nothing for an empty checklist, or a core without the method; the team still loads', async () => {
+    for (const answers of [{ ...base, 'teams.readyChecklist': () => ({ items: [] }) }, base]) {
+      const { api } = fakeApi(answers);
+      const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
+      await flushPromises();
+      expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+      expect(w.text()).not.toContain('Loading the team');
+      w.unmount();
+    }
+  });
+});
+
+const teams = [{ id: 'tm3', name: 'ops', repoPath: null, members: 2, running: 0, queued: 0 }];
+const def: HostTaskDef = { name: 'test-ref', repo: 'main', program: 'dotnet', args: ['test'], workdir: '.', timeoutSeconds: 1800, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false };
+const info = (over: Partial<HostTaskInfo> = {}): HostTaskInfo => ({
+  id: 1, def, commandLine: 'dotnet test', approval: 'always', approvedAt: null, approvedCommit: null, approvedBy: null,
+  programResolved: null, commit: 'abcdef1234567890', pinned: [], warnings: [], problem: null, runningRunId: null, pendingAskId: null, lastRun: null,
+  updatedAt: '2026-12-08T10:00:00Z', updatedBy: 'me', ...over,
+});
+async function panel(tasks: HostTaskInfo[]) {
+  const { api } = fakeApi({ 'tasks.list': () => ({ tasks, repos: ['main'] }), 'tasks.runs': () => [], 'tasks.asks': () => [] });
+  const w = mount(TasksPanel, { props: { api, teams } });
+  await flushPromises();
+  return w;
+}
+
+describe('the host programs list', () => {
+  it('a program that waits for a dependency shows the core\'s "waiting: ..." badge', async () => {
+    const w = await panel([info({ waiting: 'waiting: dotnet is not installed (install the .NET 9 SDK)' })]);
+    expect(w.get('[data-test=task-waiting-badge]').text()).toBe('waiting: dotnet is not installed (install the .NET 9 SDK)');
+    expect(w.get('[data-test=task-waiting-dependency]').text()).toContain('It keeps its approval and runs once this is on the computer.');
+  });
+
+  it('no badge when it does not wait (null, or absent from an older core)', async () => {
+    const w = await panel([info({ waiting: null }), info({ id: 2, def: { ...def, name: 'b' } })]);
+    expect(w.find('[data-test=task-waiting-badge]').exists()).toBe(false);
+  });
+
+  it('an approval carried from another computer says where it was given', async () => {
+    const w = await panel([info({ approvalCarriedFrom: 'LAPTOP-7' }), info({ id: 2, def: { ...def, name: 'b' }, approvalCarriedFrom: '' }), info({ id: 3, def: { ...def, name: 'c' } })]);
+    const shown = w.findAll('[data-test=task-carried]').map((x) => x.text());
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toMatch(/^Approved on LAPTOP-7\. /);
+    expect(shown[1]).toMatch(/^Approved on another computer\. /);
+  });
+});
+
+describe('a re-asked approval', () => {
+  const reasons = ['the repository is at commit 1234abcd, and the approval was for commit 9999eeee', 'the file scripts/test.ps1 differs from the one approved'];
+  const detail = (over: Partial<TaskAskDetail> = {}): TaskAskDetail => ({
+    commit: 'abcdef1234567890', program: 'C:\\dotnet\\dotnet.exe', workdir: 'Z:\\work', args: ['test'], timeout_s: 600, env_names: [], pin_mode: 'files',
+    pinned: [], standingApproval: true, origin: 'person', confirmed: true,
+    warnings: [`Asked again on this computer: the approval carried from LAPTOP-7 does not cover it here: ${reasons.join('; ')}.`, 'scripts/test.ps1 is not tracked'],
+    carried: { from: 'LAPTOP-7', reasons }, ...over,
+  });
+  const ask = (d: TaskAskDetail): IntegrationAsk => ({
+    id: 7, at: '2026-11-29T10:00:00Z', integration: 'task:test-ref', teamId: 'tm3', member: 'ops/Manager', command: 'task test-ref', reason: 'Run the tests.',
+    deliverable: 'ENG-D0', task: true, taskName: 'test-ref', commit: 'abcdef1234567890', team: 'ops', asker: 'manager', detail: d,
+  });
+
+  it('shows where it was approved and each reason, without repeating the sentence as a warning', () => {
+    const w = mount(TaskAskCard, { props: { ask: ask(detail()) } });
+    expect(w.get('[data-test=task-ask-carried-intro]').text()).toBe('Approved on LAPTOP-7, asked again on this computer because:');
+    expect(w.findAll('[data-test=task-ask-carried-reason]').map((x) => x.text())).toEqual(reasons);
+    expect(w.findAll('[data-test=task-ask-warning-line]').map((x) => x.text())).toEqual(['scripts/test.ps1 is not tracked']);
+  });
+
+  it('an unknown computer is "another computer"', () => {
+    expect(carriedIntro({ from: '', reasons })).toBe('Approved on another computer, asked again on this computer because:');
+    expect(carriedIntro({ reasons })).toBe('Approved on another computer, asked again on this computer because:');
+  });
+
+  it('an ask without carried keeps every warning and shows no reasons block', () => {
+    const w = mount(TaskAskCard, { props: { ask: ask(detail({ carried: null })) } });
+    expect(w.find('[data-test=task-ask-carried]').exists()).toBe(false);
+    expect(w.findAll('[data-test=task-ask-warning-line]')).toHaveLength(2);
+  });
+});
