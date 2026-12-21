@@ -639,28 +639,37 @@ public sealed partial class TeamRepos
 
     /// <summary>A member's clone of a host repository (the team's, or one of its writable extras), on its branch, with
     /// no remote and no credential helper.</summary>
-    private async Task CloneIntoAsync(MemberRef member, string sourcePath, string baseBranch, string clone, string branch, CancellationToken ct)
+    private Task CloneIntoAsync(MemberRef member, string sourcePath, string baseBranch, string clone, string branch, CancellationToken ct) =>
+        CloneMemberAsync(Git, member.Name, member.Team, sourcePath, baseBranch, clone, branch, ct);
+
+    /// <summary>
+    /// A member's clone of <paramref name="sourcePath"/> at <paramref name="clone"/>, on <paramref name="branch"/> (made from
+    /// the base branch when the source has no such branch), with no remote and no credential helper. The same clone a
+    /// member's first run makes; an import that carries no clones makes them with it.
+    /// </summary>
+    internal static async Task CloneMemberAsync(HostGit git, string memberName, string teamName, string sourcePath, string baseBranch, string clone, string branch, CancellationToken ct)
     {
         const string origin = "team";
-        await Git.CloneLocalOrThrowAsync(clone, ["clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone], ct);
+        await git.CloneLocalOrThrowAsync(clone, ["clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone], ct);
         // The clone is ours until the first run: these are the only git commands ever run inside it.
-        var hasOwnBranch = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{branch}"], ct)).ExitCode == 0;
-        var hasBase = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{baseBranch}"], ct)).ExitCode == 0;
-        if (hasOwnBranch) await Git.RunAsync(clone, ct, "checkout", "-q", "-B", branch, $"{origin}/{branch}");
-        else if (hasBase) await Git.RunAsync(clone, ct, "checkout", "-q", "-B", branch, $"{origin}/{baseBranch}");
-        else await Git.RunAsync(clone, ct, "symbolic-ref", "HEAD", "refs/heads/" + branch); // empty team repo
-        await Git.RunAsync(clone, ct, "remote", "remove", origin);
-        foreach (var other in (await Git.RunAsync(clone, ct, "for-each-ref", "--format=%(refname)", "refs/heads/")).Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        var hasOwnBranch = (await git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{branch}"], ct)).ExitCode == 0;
+        var hasBase = (await git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{baseBranch}"], ct)).ExitCode == 0;
+        if (hasOwnBranch) await git.RunAsync(clone, ct, "checkout", "-q", "-B", branch, $"{origin}/{branch}");
+        else if (hasBase) await git.RunAsync(clone, ct, "checkout", "-q", "-B", branch, $"{origin}/{baseBranch}");
+        else await git.RunAsync(clone, ct, "symbolic-ref", "HEAD", "refs/heads/" + branch); // empty team repo
+        await git.RunAsync(clone, ct, "remote", "remove", origin);
+        foreach (var other in (await git.RunAsync(clone, ct, "for-each-ref", "--format=%(refname)", "refs/heads/")).Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            if (other != "refs/heads/" + branch) await Git.RunAsync(clone, ct, "update-ref", "-d", other);
+            if (other != "refs/heads/" + branch) await git.RunAsync(clone, ct, "update-ref", "-d", other);
         }
         var config = Path.Combine(clone, ".git", "config");
-        await SetAsync(config, "user.name", $"{member.Name} ({member.Team})", ct);
-        await SetAsync(config, "user.email", $"{SlugOf(member.Name)}@{SlugOf(member.Team)}.yawble.local", ct);
+        Task Set(string key, string value) => git.RunAsync(null, ct, "config", "--file", config, key, value);
+        await Set("user.name", $"{memberName} ({teamName})");
+        await Set("user.email", $"{SlugOf(memberName)}@{SlugOf(teamName)}.yawble.local");
         // An empty helper resets the list, so no system or global helper (Git Credential Manager on Windows) applies.
-        await SetAsync(config, "credential.helper", "", ct);
-        await SetAsync(config, "commit.gpgSign", "false", ct);
-        await SetAsync(config, "push.default", "nothing", ct);
+        await Set("credential.helper", "");
+        await Set("commit.gpgSign", "false");
+        await Set("push.default", "nothing");
     }
 
     private Task SetAsync(string configFile, string key, string value, CancellationToken ct) =>
