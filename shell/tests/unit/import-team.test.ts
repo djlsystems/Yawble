@@ -27,6 +27,10 @@ function mountDialog(preview: (p: any) => ImportPreviewAnswer, hold?: () => Prom
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
       if (method === 'teams.importPreview') return preview(params);
+      if (method === 'teams.importCheckPassphrase') {
+        if (params.passphrase !== 'right passphrase') throw Object.assign(new Error('The passphrase is wrong, or the secrets were changed.'), { code: 'secrets_wrong_key' });
+        return { ok: true };
+      }
       if (method === 'teams.importStart') { await hold?.(); return { opId: 'op1' }; }
       throw new Error(`unexpected ${method}`);
     },
@@ -42,6 +46,62 @@ const wrappers: VueWrapper[] = [];
 afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); document.body.innerHTML = ''; });
 const settle = async (ms = 300) => { await new Promise((r) => setTimeout(r, ms)); await flushPromises(); };
 const applyDisabled = (w: VueWrapper) => (w.get('[data-test=import-apply]').element as HTMLButtonElement).disabled;
+
+describe('Import team: sealed secrets', () => {
+  const sealed = { ...base, secretsSealed: 4 };
+  const open = async (preview: ImportPreviewAnswer) => {
+    const a = mountDialog(() => preview);
+    await a.w.get('[data-test=import-pick]').trigger('click');
+    await flushPromises();
+    return a;
+  };
+  it('shows nothing about secrets when none are sealed, and imports with no passphrase params', async () => {
+    const a = await open(base);
+    expect(a.w.find('[data-test=import-secrets]').exists()).toBe(false);
+    await a.w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(a.of('teams.importCheckPassphrase')).toHaveLength(0);
+    expect(a.of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
+  });
+  it('shows the count, asks for the passphrase (password field), checks it, then imports with it', async () => {
+    const a = await open(sealed);
+    expect(a.w.get('[data-test=import-secrets-sealed]').text()).toBe('Secrets sealed: 4');
+    expect(a.w.get('[data-test=import-passphrase]').attributes('type')).toBe('password');
+    expect(applyDisabled(a.w)).toBe(true);
+    await a.w.get('[data-test=import-passphrase]').setValue('right passphrase');
+    expect(applyDisabled(a.w)).toBe(false);
+    await a.w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(a.of('teams.importCheckPassphrase')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', passphrase: 'right passphrase' });
+    expect(a.of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', passphrase: 'right passphrase' });
+    expect(a.w.emitted('started')).toHaveLength(1);
+  });
+  it('a wrong passphrase says so, starts nothing and offers Go on without secrets, which imports withoutSecrets', async () => {
+    const a = await open(sealed);
+    await a.w.get('[data-test=import-passphrase]').setValue('nope');
+    await a.w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(a.of('teams.importStart')).toHaveLength(0);
+    expect(a.w.get('[data-test=import-wrong-key]').text()).toContain('wrong');
+    expect(a.w.get('[data-test=import-wrong-key]').text()).toContain('set again');
+    expect(a.w.text()).not.toContain('nope');
+    await a.w.get('[data-test=import-without-secrets]').trigger('click');
+    await flushPromises();
+    expect(a.of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', withoutSecrets: true });
+    expect(a.w.emitted('started')).toHaveLength(1);
+  });
+  it('a wrong passphrase can be typed again and then imports', async () => {
+    const a = await open(sealed);
+    await a.w.get('[data-test=import-passphrase]').setValue('nope');
+    await a.w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    await a.w.get('[data-test=import-passphrase]').setValue('right passphrase');
+    expect(a.w.find('[data-test=import-wrong-key]').exists()).toBe(false);
+    await a.w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(a.of('teams.importStart')[0].params.passphrase).toBe('right passphrase');
+  });
+});
 
 describe('Import team', () => {
   it('shows the package profile and parts; a legacy package (everything, no parts) reads Everything', async () => {

@@ -2755,6 +2755,8 @@ export interface ImportPreviewAnswer {
   counts: Record<string, number>;
   repos: { name: string; role: string; remoteUrl: string | null }[];
   secrets: string[];
+  /** How many secrets the file holds sealed with a passphrase (absent on an older core). */
+  secretsSealed?: number;
   notCarried: string[];
   /** What the export left out by rule, one entry per rule (absent on older cores). */
   leftOut?: LeftOutRule[];
