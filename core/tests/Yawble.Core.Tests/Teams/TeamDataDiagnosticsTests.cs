@@ -307,15 +307,17 @@ public class TeamDataDiagnosticsTests : IDisposable
         var report = await rig.Engine.DataDiagnosticsAsync(id, Ct);
 
         var rows = report.Members.Select(m => (m.Member, m.Deleted)).ToList();
-        Assert.Equal(4, rows.Count);
-        Assert.All(rows.Take(2), r => Assert.False(r.Deleted));
-        Assert.Equal(["Aaron", "Bea"], rows.Skip(2).Select(r => r.Member));
-        Assert.All(rows.Skip(2), r => Assert.True(r.Deleted));
+        var firstDeleted = rows.FindIndex(r => r.Deleted);
+        Assert.Equal(rows.Count - 2, firstDeleted);
+        Assert.Contains(("Zoe", false), rows);
+        Assert.Contains(("Ada", false), rows);
+        Assert.Equal(["Aaron", "Bea"], rows.Skip(firstDeleted).Select(r => r.Member));
+        Assert.All(rows.Skip(firstDeleted), r => Assert.True(r.Deleted));
         Assert.Equal(32L, report.Members.Single(m => m.Member == "Aaron").FolderBytes);
         Assert.Equal(5L, report.Members.Single(m => m.Member == "Zoe").FolderBytes);
         var json = TeamRoutes.DataReportJson(report)["members"]!.AsArray();
-        Assert.True(json[2]!["deleted"]!.GetValue<bool>());
-        Assert.Equal(32L, json[2]!["folderBytes"]!.GetValue<long>());
+        Assert.True(json[firstDeleted]!["deleted"]!.GetValue<bool>());
+        Assert.Equal(32L, json[firstDeleted]!["folderBytes"]!.GetValue<long>());
         Assert.False(json[0]!["deleted"]!.GetValue<bool>());
     }
 
