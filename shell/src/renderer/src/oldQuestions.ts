@@ -1,6 +1,7 @@
 import type { BusAnswerParams, OldDecision } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { confirmDialog } from './confirm';
+import { localDay } from './time';
 
 // Answering a question whose deliverable has ended reopens that deliverable and wakes its Manager, so the person is
 // asked first. The core refuses such an answer without reopen (code "reopen_needed", its message the question to ask):
@@ -9,10 +10,12 @@ import { confirmDialog } from './confirm';
 /** The confirm's OK button. */
 export const REOPEN_LABEL = 'Reopen and answer';
 
-/** The day a deliverable ended, as the core writes it (2026-11-20); the text as given when it is not an ISO time. */
+/** The person's local day a deliverable ended (2026-11-20); a bare date as given; the text as given when it is not an ISO time. */
 export function endedOn(endedAt: string | null | undefined): string {
   const t = (endedAt ?? '').trim();
-  return /^\d{4}-\d{2}-\d{2}/.test(t) ? t.slice(0, 10) : t || 'an earlier day';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  if (/^\d{4}-\d{2}-\d{2}T/.test(t)) return localDay(t) || t.slice(0, 10);
+  return t || 'an earlier day';
 }
 
 /** What the person is asked before an old question is answered (the core's own words for its refusal). */

@@ -108,6 +108,24 @@ describe('triggers dialog', () => {
     expect((w.find('[data-test=trigger-name]').element as HTMLInputElement).value).toBe(nightly.name);
   });
 
+  it('a once trigger opened and saved unchanged keeps the same instant (the box is local time)', async () => {
+    const fireAt = '2026-07-15T18:30:00.000Z';
+    const once: Trigger = { ...nightly, id: 11, name: 'one shot', schedule: { kind: 'once', intervalSec: null, cron: null, timezone: null, fireAt } };
+    const { api, calls } = fakeApi({
+      'triggers.list': () => [once],
+      'triggers.preview': () => ({ error: null, next: [] }),
+      'triggers.save': (p) => ({ ...once, name: p.name }),
+    });
+    const w = mount(TriggersDialog, { props: { api, team, agents: [card(2, 'Ada', 'member')] } });
+    await flushPromises();
+    await w.find('[data-test=trigger-edit]').trigger('click');
+    const box = (w.find('[data-test=trigger-at]').element as HTMLInputElement).value;
+    expect(box).toBe(new Date(fireAt).toLocaleString('sv-SE', { hour12: false }).slice(0, 16).replace(' ', 'T')); // the viewer's local clock
+    await w.find('[data-test=trigger-save]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'triggers.save')!.params.fireAt).toBe(fireAt);
+  });
+
   it('saves a new every-N trigger in seconds, for the chosen agent', async () => {
     const { api, calls } = fakeApi({
       'triggers.list': () => [],

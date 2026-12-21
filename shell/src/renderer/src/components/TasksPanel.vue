@@ -7,6 +7,7 @@ import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
+import { dateTime } from '../time';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
 import { coveredWords, MAX_WAITING_ASKS, runLabel, type HostRunId } from '../../../shared/hostTasks';
@@ -313,7 +314,7 @@ onMounted(load);
         </td>
       </tr>
       <tr v-if="openRun === r.id"><td class="detail" colspan="6">
-          <div class="small">Started {{ r.startedAt }}<template v-if="r.endedAt">, ended {{ r.endedAt }}</template></div>
+          <div class="small">Started {{ dateTime(r.startedAt) || r.startedAt }}<template v-if="r.endedAt">, ended {{ dateTime(r.endedAt) || r.endedAt }}</template></div>
           <div class="small mono">{{ r.program }}</div>
           <div v-if="r.commit" class="small">At commit <span class="mono">{{ r.commit.slice(0, 8) }}</span><template v-if="r.askId"> · from request {{ r.askId }}</template></div>
           <div class="small">Output: {{ r.outputBytes ?? 0 }} bytes<template v-if="r.truncated"> (the log is cut at its size limit)</template></div>
