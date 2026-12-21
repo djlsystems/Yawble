@@ -80,8 +80,14 @@ describe('Export team dialog', () => {
     const radio = w.get('[data-test=export-profile-essentials]');
     expect(radio.attributes('type')).toBe('radio');
     expect((radio.element as HTMLInputElement).checked).toBe(true);
-    expect(w.get('[data-test=export-estimate-tm1]').text()).toBe('about 2.5 GB');
     expect(w.get('[data-test=export-total]').text()).toBe('Estimated size: 2.5 GB');
+    // The team line is the name and the counts as separate elements; the size is shown once, in the total.
+    const li = w.get('[data-test=export-diagnostics] li');
+    expect(li.findAll('strong.team-name, label.team-name')).toHaveLength(1);
+    expect(li.get('.team-counts').element.parentElement).toBe(li.element);
+    expect(li.text()).not.toContain('2.5 GB');
+    expect(w.find('[data-test=export-estimate-tm1]').exists()).toBe(false);
+    expect(w.text().match(/2\.5 GB/g)).toHaveLength(1);
     // Secrets are off by default: nothing asked for, no passphrase fields.
     expect((w.get('[data-test=export-include-secrets]').element as HTMLInputElement).checked).toBe(false);
     expect(w.find('[data-test=export-passphrase]').exists()).toBe(false);
@@ -239,6 +245,26 @@ describe('Export team dialog: optional parts', () => {
     expect(files.map((f) => f.attributes('data-test'))).toEqual(['export-home-tm1-members/Ann/home/big.bin', 'export-home-tm1-members/Bob/home/data.db']);
     expect(files.every((f) => !(f.element as HTMLInputElement).checked)).toBe(true);
     expect(w.get('[data-test=export-home-files]').text()).toContain('50 MB');
+  });
+
+  it('an empty days box reads "all days"; a number reads "last N days"; each home file is a path and one meta line', async () => {
+    const { w } = await open();
+    const row = w.get('[data-test=export-part-row-transcripts]');
+    expect(row.get('.days').text()).toBe('days');
+    expect(row.get('[data-test=export-days-transcripts]').attributes('placeholder')).toBe('all');
+    await tick(w, 'export-part-transcripts');
+    await days(w, 'transcripts', '14');
+    expect(row.get('.days').text()).toBe('last days');
+    expect(row.get('[data-test=export-days-last]').text()).toBe('last');
+    await days(w, 'transcripts', '  ');
+    expect(row.find('[data-test=export-days-last]').exists()).toBe(false);
+    const files = w.findAll('.home-file');
+    expect(files).toHaveLength(2);
+    for (const f of files) {
+      expect(f.findAll('.home-path')).toHaveLength(1);
+      expect(f.get('.home-meta').text()).toMatch(/^\S+ · \d/);
+    }
+    for (const r of w.findAll('[data-test^=export-part-row-]')) expect(r.findAll('.part-label')).toHaveLength(1);
   });
 
   it('the default sends essentials and no parts', async () => {
