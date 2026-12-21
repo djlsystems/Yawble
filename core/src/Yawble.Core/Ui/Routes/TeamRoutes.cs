@@ -139,10 +139,19 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // already has one running is refused: cleanup_running ("a clean-up of <member> is already running"); different members run
         // at the same time. Each skipped reason is one of: "locked or in use" (tried a second time after about a second), "access
         // denied", "a link; links are not followed", "<member> started running". removedBytes also counts what a folder lost before it stopped.
-        // dataCleanupStatus: { teamId } -> { running: [{member, kinds: [temp|profiles|worktrees|folder], startedAt (ISO UTC),
+        // dataCleanupStatus: { teamId } -> { running: [{member, kinds: [temp|profiles|worktrees|folder|homeEntry], startedAt (ISO UTC),
         // removedEntries, removedBytes}] }, the clean-ups going now (kept in memory, read without the bus gate, empty when none).
         routes.Read("teams.dataCleanupStatus", async (p, ct) => CleanupStatusJson(bus.DataCleanupStatus(await TeamIdAsync(p, ct))));
         routes.Change("teams.dataRemoveMemberFolder", async (p, ct) => CleanupJson(await bus.DataRemoveMemberFolderAsync(await TeamIdAsync(p, ct), p.Str("member"), ct)));
+        // dataCleanup also takes a member who was deleted while its folder is still here (kinds temp and profiles only; worktrees:
+        // bad_kinds; a name with neither a members row nor a folder: no_such_member). dataRemoveHomeEntry: { teamId, member, path }
+        // -> the dataCleanup answer; path is exactly the path of a files[].largest[] entry, members/<member>/home/<entry>, one entry
+        // directly in the home, of a current or a deleted member. Refused, removing nothing: bad_path (another member, "..", ".",
+        // empty, deeper than one entry, backslash, colon, rooted, trailing dot or space, a link, or a member folder or home that is a
+        // link), protected_entry (a sign-in or a tool's state: the protected names in any letter case, names that begin with one and a
+        // dot, AppData, .config, anything that looks like a credential), no_such_entry, busy, cleanup_running, bad_member, no_cleanup.
+        // Links inside the entry are never followed. The status lists the member with kinds ["homeEntry"] meanwhile.
+        routes.Change("teams.dataRemoveHomeEntry", async (p, ct) => CleanupJson(await bus.DataRemoveHomeEntryAsync(await TeamIdAsync(p, ct), p.Str("member"), p.Str("path"), ct)));
         // Both previews also answer dependencies: { ready, missing: [{kind, name, fix}] }, what this computer lacks for the team
         // (TeamDependencyCheck); "Check again" is the preview asked again. importApply and importStart take goAheadAnyway: true;
         // without it they are refused (dependencies_missing) while missing is not empty.
