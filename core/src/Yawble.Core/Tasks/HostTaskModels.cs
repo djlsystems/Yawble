@@ -250,6 +250,18 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
     /// <summary>The cap on executed runs per deliverable (see <see cref="HostTaskDef.MaxRunsPerDeliverable"/>); null: none.</summary>
     public int? MaxRunsPerDeliverable { get; init; }
 
+    /// <summary>How long a run usually takes, in seconds (see <see cref="HostTaskDef.UsualDurationSec"/>); null: unknown.</summary>
+    public int? UsualDurationSec { get; init; }
+
+    /// <summary>The repository-relative results file or glob (see <see cref="HostTaskDef.ResultsFile"/>); null: none.</summary>
+    public string? ResultsFile { get; init; }
+
+    /// <summary>Whether the program prints progress lines (see <see cref="HostTaskDef.PrintsProgress"/>); null: unknown.</summary>
+    public bool? PrintsProgress { get; init; }
+
+    /// <summary>What the exit codes mean (see <see cref="HostTaskDef.ExitCodes"/>); null: none.</summary>
+    public string? ExitCodes { get; init; }
+
     /// <summary>The values for this run, by parameter name (null: none given).</summary>
     public IReadOnlyDictionary<string, string>? Values { get; init; }
 }
