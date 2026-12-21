@@ -2812,13 +2812,22 @@ export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'p
 /** The kinds teams.dataCleanup can remove. */
 export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
 export interface DataGroup { key: string; label: string; rows: number; bytes: number }
-export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
+/**
+ * One of the largest entries in the members' homes (path: members/<member>/home/<entry>). The rest is absent on an older core.
+ * removable: teams.dataRemoveHomeEntry takes it once its member is idle. kept: why it never does. totalBytes: all that deleting
+ * it removes, which can be more than bytes (profiles and caches in it are counted under their own kinds).
+ */
+export interface DataLargestEntry { path: string; bytes: number; member?: string | null; removable?: boolean; kept?: 'sign-in' | null; totalBytes?: number }
+export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: DataLargestEntry[] }
 /** A member's folders. deleted: the member was deleted but its folder is still on this computer (folderBytes: all of it). */
 export interface DataMemberRow {
   member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number;
   deleted: boolean; folderBytes: number;
 }
-export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** A part of a profile's estimate, with the largest things in it. */
+export interface DataProfilePiece { key: string; label: string; bytes: number; detail: { label: string; bytes: number }[] }
+/** pieces: what estimateBytes is made of; notCounted: the includes it leaves out (database rows). Both absent on an older core. */
+export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number; pieces?: DataProfilePiece[]; notCounted?: string[] }
 /** An optional part of an export (closedDeliverables, transcripts, scriptRuns, hostRuns, logs, homeFiles); hasDays: a last-N-days limit applies. */
 export interface DataExportPart { key: string; label: string; hasDays: boolean; estimateBytes: number }
 /** A large file in a member's home that an export can carry (path: members/<member>/home/...). */
@@ -2832,9 +2841,9 @@ export interface DataDiagnosticsAnswer {
   /** The optional parts and the large home files to pick from (absent on an older core). */
   parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
 }
-/** teams.dataCleanup and teams.dataRemoveMemberFolder: what a clean-up removed and what it left. */
+/** teams.dataCleanup, teams.dataRemoveMemberFolder and teams.dataRemoveHomeEntry: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }
-/** A clean-up that runs now: what it removes ("folder" is a deleted member's whole folder) and what is gone so far. startedAt: ISO, UTC. */
-export interface DataCleanupRunning { member: string; kinds: (DataCleanupKind | 'folder')[]; startedAt: string; removedEntries: number; removedBytes: number }
+/** A clean-up that runs now: what it removes ("folder": a deleted member's whole folder; "homeEntry": one large entry of its home) and what is gone so far. startedAt: ISO, UTC. */
+export interface DataCleanupRunning { member: string; kinds: (DataCleanupKind | 'folder' | 'homeEntry')[]; startedAt: string; removedEntries: number; removedBytes: number }
 /** teams.dataCleanupStatus: the clean-ups of a team that run now, whichever window started them. */
 export interface DataCleanupStatusAnswer { running: DataCleanupRunning[] }

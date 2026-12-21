@@ -273,13 +273,30 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
     /// going. A link is not followed and not removed; a locked entry, and anything left after a launch starts meanwhile, is
     /// skipped and listed. The folder itself goes when nothing is left in it.
     /// </summary>
-    public MemberCleanup? RemoveFolder(string team, string member, string folder, CleanupRun? run = null)
+    public MemberCleanup? RemoveFolder(string team, string member, string folder, CleanupRun? run = null) =>
+        RemoveTreeOf(team, member, new ProfileEntry(System.IO.Path.GetFileName(folder), folder, true, false, default), run, "removed the folder");
+
+    /// <summary>The direct child of <paramref name="home"/> called <paramref name="name"/> (the exact spelling first, else any letter case); null when there is none.</summary>
+    public ProfileEntry? FindHomeEntry(string home, string name)
+    {
+        var children = files.Children(home);
+        return children.FirstOrDefault(e => e.Name.Equals(name, StringComparison.Ordinal)) ?? children.FirstOrDefault(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// Removes one entry of a member's home, file by file. Null, removing nothing, while the member has anything going. A link
+    /// inside it is not followed and not removed; a locked entry, and anything left after a launch starts meanwhile, is skipped
+    /// and listed. The caller has checked the name against <see cref="HomeEntryRules"/>.
+    /// </summary>
+    public MemberCleanup? RemoveEntry(string team, string member, ProfileEntry entry, CleanupRun? run = null) =>
+        RemoveTreeOf(team, member, entry, run, $"removed {entry.Name} from the home");
+
+    private MemberCleanup? RemoveTreeOf(string team, string member, ProfileEntry root, CleanupRun? run, string what)
     {
         if (IsGoing(team, member)) return null;
         long bytes = 0;
         var removed = 0;
         var skipped = new List<CleanupSkip>();
-        var root = new ProfileEntry(System.IO.Path.GetFileName(folder), folder, true, false, default);
 
         bool RemoveTree(ProfileEntry entry, List<CleanupSkip> left)
         {
@@ -318,7 +335,7 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
             merged.AddRange(again.Where(a => !keptPaths.Contains(a.Path) && !merged.Any(m => m.Path.Equals(a.Path, StringComparison.OrdinalIgnoreCase))));
             skipped = merged;
         }
-        log?.Invoke($"{team}/{member}: removed the folder: {removed} entries, "
+        log?.Invoke($"{team}/{member}: {what}: {removed} entries, "
             + $"{(bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB" + (skipped.Count > 0 ? $" ({skipped.Count} skipped)" : ""));
         return new MemberCleanup(bytes, removed, skipped);
     }

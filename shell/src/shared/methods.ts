@@ -677,6 +677,8 @@ export const CORE_METHODS = {
   'teams.dataCleanupStatus': m<{ teamId: TeamUid }, import('./coreTypes').DataCleanupStatusAnswer>(),
   /** Removes a deleted member's whole folder. Refusals: current_member, busy, bad_member, no_such_folder, no_cleanup, cleanup_running. */
   'teams.dataRemoveMemberFolder': m<{ teamId: TeamUid; member: string }, import('./coreTypes').DataCleanupAnswer>(),
+  /** Removes one of the largest entries of a member's home; path as the diagnostics gave it. Refusals: bad_path, protected_entry, no_such_entry, busy, cleanup_running. */
+  'teams.dataRemoveHomeEntry': m<{ teamId: TeamUid; member: string; path: string }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key.
   'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),

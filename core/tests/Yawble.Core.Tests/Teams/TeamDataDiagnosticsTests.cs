@@ -122,6 +122,108 @@ public class TeamDataDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public void TheLargestList_SaysMember_Removable_Kept_AndTheTotalADeletionRemoves()
+    {
+        var root = Path.Combine(_dir, "team");
+        FillMember(root, "Ada");
+        Put(Path.Combine(root, "members", "Ada", "home", ".claude.json"), 6);
+        Put(Path.Combine(root, "members", "Ada", "home", "Notes"), 1);
+
+        var largest = TeamDataDiagnostics.MeasureFolder(root, ["Ada"], _ => false, Ct).Files.Single(f => f.Kind == "otherHome").Largest;
+
+        DataPathSize Of(string path) => largest.Single(l => l.Path == path);
+        // A plain folder: removable, nothing kept, the total is its bytes.
+        Assert.Equal(new DataPathSize("members/Ada/home/big", 40, "Ada", true, null, 40), Of("members/Ada/home/big"));
+        // AppData holds a profile (13) that the profiles kind counts: bytes leave it out, the total does not, and it is kept.
+        Assert.Equal(new DataPathSize("members/Ada/home/AppData", 1, "Ada", false, "sign-in", 14), Of("members/Ada/home/AppData"));
+        // A project with build output (23) under another kind.
+        Assert.Equal(new DataPathSize("members/Ada/home/proj", 1, "Ada", true, null, 24), Of("members/Ada/home/proj"));
+        Assert.Equal(new DataPathSize("members/Ada/home/.claude", 2, "Ada", false, "sign-in", 2), Of("members/Ada/home/.claude"));
+        Assert.Equal(new DataPathSize("members/Ada/home/.claude.json", 6, "Ada", false, "sign-in", 6), Of("members/Ada/home/.claude.json"));
+        // Not an entry of the home: named after its member, never removable and not a sign-in.
+        Assert.Equal(new DataPathSize("members/Ada/tmp", 4, "Ada", false, null, 4), Of("members/Ada/tmp"));
+        Assert.All(largest, l => Assert.True(l.TotalBytes >= l.Bytes));
+    }
+
+    [Fact]
+    public void TheLargestJson_HasTheContractsFieldNames_AndANullMemberAndKept()
+    {
+        var kind = new DataFileKind("otherHome", 3, 1, [new DataPathSize("x", 3), new DataPathSize("members/Ada/home/AppData", 1, "Ada", false, "sign-in", 14)]);
+        var report = new TeamDataReport(1, DateTimeOffset.UnixEpoch, [], [kind], [], [], [], []);
+
+        var largest = TeamRoutes.DataReportJson(report)["files"]![0]!["largest"]!.AsArray();
+
+        Assert.Equal(["path", "bytes", "member", "removable", "kept", "totalBytes"], largest[0]!.AsObject().Select(p => p.Key));
+        Assert.Null(largest[0]!["member"]);
+        Assert.Null(largest[0]!["kept"]);
+        Assert.False(largest[0]!["removable"]!.GetValue<bool>());
+        Assert.Equal(3L, largest[0]!["totalBytes"]!.GetValue<long>());
+        Assert.Equal("sign-in", largest[1]!["kept"]!.GetValue<string>());
+        Assert.Equal(14L, largest[1]!["totalBytes"]!.GetValue<long>());
+        Assert.Equal("Ada", largest[1]!["member"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void TheEssentialsPieces_AreTheDocumentsAndEachRepository_LargestFirst_AndAddUpToTheEstimate()
+    {
+        var root = Path.Combine(_dir, "team");
+        Put(Path.Combine(root, "documents", "report.md"), 10);
+        Put(Path.Combine(root, "documents", "specs", "a.md"), 30);
+        Put(Path.Combine(root, "documents", "specs", "deep", "b.md"), 5);
+        for (var i = 1; i <= 6; i++) Put(Path.Combine(root, "documents", $"d{i}", "f"), i);
+        Put(Path.Combine(root, "documents", "my.token"), 99);
+        var big = Path.Combine(_dir, "repos", "big");
+        var small = Path.Combine(_dir, "repos", "small");
+        Put(Path.Combine(big, ".git", "pack", "p"), 100);
+        Put(Path.Combine(big, "f"), 20);
+        Put(Path.Combine(small, "f"), 7);
+        var source = new ExportSource(root, null, [new PackageRepo("small", "main", small), new PackageRepo("big", "main", big)]);
+
+        var (estimate, pieces) = TeamPackage.EstimateByPiece(source, Ct, ExportOptions.Essentials);
+
+        Assert.Equal(["repo:big", "documents", "repo:small"], pieces.Select(p => p.Key));
+        Assert.Equal(["Repository big", "Documents", "Repository small"], pieces.Select(p => p.Label));
+        Assert.Equal([120L, 10 + 35 + 21, 7L], pieces.Select(p => p.Bytes));
+        Assert.Equal(estimate.Bytes, pieces.Sum(p => p.Bytes));
+        Assert.Equal(estimate.Bytes, TeamPackage.Estimate(source, Ct, ExportOptions.Essentials).Bytes);
+        Assert.Empty(pieces[0].Detail);
+        Assert.Empty(pieces[2].Detail);
+        // The documents' five largest top-level entries, a folder counted whole; the credential-looking file is not carried.
+        Assert.Equal([("specs", 35L), ("report.md", 10L), ("d6", 6L), ("d5", 5L), ("d4", 4L)], pieces[1].Detail.Select(d => (d.Label, d.Bytes)));
+    }
+
+    [Fact]
+    public void ThePieces_AlwaysHoldTheDocuments_EvenWhenEmpty_AndTheNotCountedAreTheRowsOnlyIncludes()
+    {
+        var source = new ExportSource(Path.Combine(_dir, "none"), null, []);
+
+        var (estimate, pieces) = TeamPackage.EstimateByPiece(source, Ct, ExportOptions.Essentials);
+
+        var documents = Assert.Single(pieces);
+        Assert.Equal(("documents", "Documents", 0L), (documents.Key, documents.Label, documents.Bytes));
+        Assert.Empty(documents.Detail);
+        Assert.Equal(0, estimate.Bytes);
+        Assert.Equal(["team and members", "skills and lessons", "settings", "backlog", "open deliverables", "scripts and triggers", "host programs", "team variable names"],
+            TeamExportProfile.EssentialsNotCounted);
+    }
+
+    [Fact]
+    public void TheProfilesJson_HasPiecesAndNotCounted_AfterTheExistingFields()
+    {
+        var profile = new DataExportProfile("essentials", "Essentials", ["documents"], 12,
+            [new EstimatePiece("documents", "Documents", 12, [new EstimateDetail("specs", 9)])], ["settings"]);
+        var report = new TeamDataReport(1, DateTimeOffset.UnixEpoch, [], [], [], [profile], [], []);
+
+        var json = TeamRoutes.DataReportJson(report)["profiles"]![0]!.AsObject();
+
+        Assert.Equal(["key", "label", "includes", "estimateBytes", "pieces", "notCounted"], json.Select(p => p.Key));
+        var piece = json["pieces"]![0]!.AsObject();
+        Assert.Equal(["key", "label", "bytes", "detail"], piece.Select(p => p.Key));
+        Assert.Equal(["label", "bytes"], piece["detail"]![0]!.AsObject().Select(p => p.Key));
+        Assert.Equal("settings", json["notCounted"]![0]!.GetValue<string>());
+    }
+
+    [Fact]
     public void TheLargestList_HoldsAtMostTen()
     {
         var root = Path.Combine(_dir, "team");
@@ -219,7 +321,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.Equal(["key", "label", "rows", "bytes"], json["groups"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["kind", "bytes", "count", "largest"], json["files"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["member", "running", "homeBytes", "cloneBytes", "worktreeBytes", "profileBytes", "tempBytes", "deleted", "folderBytes"], json["members"]![0]!.AsObject().Select(p => p.Key));
-        Assert.Equal(["key", "label", "includes", "estimateBytes"], json["profiles"]![0]!.AsObject().Select(p => p.Key));
+        Assert.Equal(["key", "label", "includes", "estimateBytes", "pieces", "notCounted"], json["profiles"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(["key", "label", "hasDays", "estimateBytes"], json["parts"]![0]!.AsObject().Select(p => p.Key));
         Assert.Equal(System.Text.Json.JsonValueKind.Array, json["homeFiles"]!.GetValueKind());
         Assert.Equal(System.Text.Json.JsonValueKind.Number, json["members"]![0]!["homeBytes"]!.GetValueKind());

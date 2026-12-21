@@ -330,6 +330,8 @@ public class TeamExportProfileTests : IDisposable
         var essentials = Assert.Single(report.Profiles);
         Assert.Equal(("essentials", "Essentials"), (essentials.Key, essentials.Label));
         Assert.Equal((await a.Pc.Engine.ExportEstimateAsync(a.Id, Ct)).Bytes, essentials.EstimateBytes);
+        Assert.Equal(essentials.EstimateBytes, essentials.Pieces!.Sum(p => p.Bytes));
+        Assert.Equal("documents", essentials.Pieces!.Single(p => p.Key == "documents").Key);
         Assert.Equal(["closedDeliverables", "transcripts", "scriptRuns", "hostRuns", "logs", "homeFiles"], report.Parts.Select(p => p.Key));
         Assert.False(report.Parts.Single(p => p.Key == "homeFiles").HasDays);
         Assert.Equal(23 * Mb, report.Parts.Single(p => p.Key == "homeFiles").EstimateBytes);

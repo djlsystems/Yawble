@@ -213,6 +213,7 @@ public class AuditClassificationTests
         // Team Settings > Data's clean-up of an idle member's temp folders, profiles and worktrees.
         "teams.dataCleanup",
         "teams.dataRemoveMemberFolder",
+        "teams.dataRemoveHomeEntry",
         "teams.delete",
         "teams.generateNames",
         "teams.localhost",
