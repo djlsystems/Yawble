@@ -108,12 +108,20 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         return Load(moveId)?.State ?? "none";
     }
 
-    /// <summary>teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables. Changes nothing.</summary>
+    /// <summary>
+    /// teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables, and for the target's
+    /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
+    /// nothing: nothing is paused before the target has checked.
+    /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
-        return new JsonObject { ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables };
+        return new JsonObject
+        {
+            ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
+            ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
+        };
     }
 
     /// <summary>

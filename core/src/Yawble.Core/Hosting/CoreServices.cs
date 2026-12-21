@@ -648,6 +648,8 @@ public sealed class CoreServices : IAsyncDisposable
                 return Yawble.Core.Teams.TeamBindings.HostPath(c, teamId, Yawble.Core.Teams.TeamBindings.TeamFolder, binding);
             });
         Bus.ReadyChecklist.Probe = probe;
+        // The import and move previews and starts check a team arriving here with the same probe.
+        Bus.DependencyProbe = probe;
         if (Bus.Repos is not { } taskRepos)
         {
             BindHostTasksToScripts(null);

@@ -107,8 +107,23 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         return Load(moveId)?.State ?? "none";
     }
 
-    /// <summary>teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed here).</summary>
-    public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default)
+    /// <summary>
+    /// teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed
+    /// here), and dependencies: this computer's check of <paramref name="needs"/> (the source preview's needs, with the
+    /// repositories it will carry, <paramref name="repoNames"/>), or null when the message brought no needs. It runs before
+    /// the source pauses anything; "Check again" is this preview asked again.
+    /// </summary>
+    public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, TeamNeeds? needs = null,
+        IReadOnlyList<string>? repoNames = null)
+    {
+        var answer = await PlacePreviewAsync(teamUid, teamKey, ct).ConfigureAwait(false);
+        answer["dependencies"] = needs is null ? null
+            : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
+                .ConfigureAwait(false)).ToJson();
+        return answer;
+    }
+
+    private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
@@ -127,8 +142,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <summary>
     /// teams.moveImport: accepts at once and downloads, imports and verifies in the background; its end is move.ready (ok, or
     /// not ok with the failed checks). A repeat while it runs, or once it is staged, is accepted again and starts nothing.
+    /// Before the import, the package's needs are checked here: while anything is missing and <paramref name="goAheadAnyway"/>
+    /// is not set, the move fails with <see cref="TeamDependencyCheck.MissingCode"/> and nothing is imported.
     /// </summary>
-    public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null)
+    public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null, bool goAheadAnyway = false)
     {
         CheckId(moveId);
         byte[] key;
@@ -145,7 +162,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
-            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -158,7 +175,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         return t;
     }
 
-    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run)
+    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -204,11 +221,14 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                     throw new MoveRefusal(why.Code, why.Message);
                 }
             }
+            if (!goAheadAnyway && await engine.ImportDependenciesAsync(preview, ct).ConfigureAwait(false) is { Ready: false } dependencies)
+                throw new MoveRefusal(TeamDependencyCheck.MissingCode, TeamDependencyCheck.MissingText(dependencies));
             var teamUid = preview.Team!.Uid;
             // Recorded before the import runs: a stop in the middle still finds the team to remove.
             rec = rec with { Team = name, Uid = teamUid };
             Save(rec);
-            var result = await engine.ImportTeamAsync(package, name, ct).ConfigureAwait(false);
+            // Checked just above: the import does not ask again. It writes the team's "Ready on this computer" checklist.
+            var result = await engine.ImportTeamAsync(package, name, ct, goAheadAnyway: true).ConfigureAwait(false);
             rec = rec with { Team = result.Name };
             Save(rec);
             cloud.Progress(rec.MoveId, "importing", 100, 100, null);

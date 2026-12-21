@@ -108,11 +108,38 @@ public static class TeamDependencyCheck
         }
 
         foreach (var f in needs.Folders.Where(f => !string.IsNullOrWhiteSpace(f.Binding)))
-            if (!probe.FolderMappable(teamId, f.Binding))
+            if (!(folders?.Contains(f.Binding, StringComparer.OrdinalIgnoreCase) ?? false) && !probe.FolderMappable(teamId, f.Binding))
                 Add(Binding, f.Binding, f.SourcePath.Length > 0
                     ? $"map the folder {f.Binding} (it was {f.SourcePath}) to a folder on this computer"
                     : $"map the folder {f.Binding} to a folder on this computer");
 
         return new DependencyResult(missing);
+    }
+
+    /// <summary>The refusal code of an import or move start while something is missing and goAheadAnyway is not set.</summary>
+    public const string MissingCode = "dependencies_missing";
+
+    /// <summary>The refusal text of <see cref="MissingCode"/>: what is missing, by name.</summary>
+    public static string MissingText(DependencyResult result) =>
+        $"This computer is missing what the team needs ({result.Missing.Count}: {string.Join(", ", result.Missing.Select(m => m.Name))}). Fix it and check again, or go ahead anyway.";
+
+    /// <summary>
+    /// The check for a team arriving here from a package (a file import or a move), before it exists here: its
+    /// repositories are the ones the package carries (the team's own as "main", as a program names it), and its folders
+    /// the ones <paramref name="folderFor"/> maps (null: a folder that exists here at the same path, as the import maps it).
+    /// </summary>
+    public static DependencyResult ForArrival(TeamNeeds needs, IDependencyProbe probe, IEnumerable<PackageRepoInfo> repos, Func<string, string?>? folderFor = null) =>
+        Run(needs, probe, 0, RepoNamesAfterImport(repos), FoldersAfterImport(needs, folderFor));
+
+    /// <summary>The repository names a program can give after the import: "main" for the team's own, an added one by its name.</summary>
+    public static IReadOnlyList<string> RepoNamesAfterImport(IEnumerable<PackageRepoInfo> repos) =>
+        [.. repos.Select(r => r.Role == "team" ? "main" : r.Name).Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+
+    private static IReadOnlyList<string> FoldersAfterImport(TeamNeeds needs, Func<string, string?>? folderFor)
+    {
+        folderFor ??= b => Path.IsPathFullyQualified(b) && Directory.Exists(b) ? b : null;
+        return [.. needs.Folders.Select(f => f.Binding).Concat(needs.Programs.Select(p => p.Folder ?? ""))
+            .Where(b => !string.IsNullOrWhiteSpace(b)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(b => !string.IsNullOrWhiteSpace(folderFor(b)))];
     }
 }

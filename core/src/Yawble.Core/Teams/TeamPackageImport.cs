@@ -89,6 +89,12 @@ public sealed class GitMemberCloneMaker(string appRoot) : IMemberCloneMaker
     }
 }
 
+/// <summary>What a package's manifest says about the computer it lands on (<see cref="TeamPackageImport.NeedsOfFile"/>).</summary>
+/// <param name="Needs">The manifest's <c>needs</c> (empty for a package from before needs).</param>
+/// <param name="Repos">The repositories the package carries.</param>
+/// <param name="Secrets">The team variables whose values must be entered again.</param>
+public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo> Repos, IReadOnlyList<string> Secrets);
+
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
 
@@ -257,6 +263,20 @@ public static class TeamPackageImport
             ? new PackagePart(key, o["days"] is JsonValue d && d.TryGetValue<int>(out var days) ? days : null,
                 [.. (o["files"] as JsonArray ?? []).Select(f => f is JsonValue fv && fv.TryGetValue<string>(out var p) ? p : null).OfType<string>()])
             : null).OfType<PackagePart>()];
+
+    /// <summary>
+    /// What the package's manifest says the team needs here, the repositories it carries and the variables whose values
+    /// must be entered again, read without checking the file's hashes (the import checks them). Refuses a file that is not
+    /// a team package (<see cref="PackageRefusal"/>).
+    /// </summary>
+    public static PackageNeeds NeedsOfFile(string file)
+    {
+        using var package = PackageFile.Open(file);
+        var m = package.Manifest;
+        return new PackageNeeds(NeedsOf(m),
+            [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>()))],
+            [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)]);
+    }
 
     private static TeamNeeds NeedsOf(JsonObject m)
     {
