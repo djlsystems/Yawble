@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunReport, HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
 
 /** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
 export interface BackgroundOp {
@@ -614,6 +614,7 @@ export const CORE_METHODS = {
   // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
   'tasks.runNow': m<{ teamId: TeamUid; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: HostRunId }, HostRunView>(),
+  'hostTasks.runReport': m<{ runId: HostRunId }, HostRunReport>(),
   'tasks.runs': m<{ teamId?: TeamUid; limit?: number }, TaskRun[]>(),
   // The records of runs that ended, newest first; same filters as the test_runs tool.
   'tasks.testRuns': m<{ teamId?: TeamUid; program?: string; deliverable?: number; commit?: string; inputHash?: string; since?: string; result?: 'passed' | 'failed' | 'stopped'; limit?: number }, TestRunRow[]>(),
@@ -667,9 +668,9 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: TeamUid; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
-  'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
+  'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, import('./coreTypes').ExportEstimateAnswer>(),
   // path is optional: the core picks a default file when it is absent (the remote view sends none).
-  'teams.exportStart': m<{ teamId: TeamUid; path?: string }, { opId: string; path: string }>(),
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[] }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
   'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
   'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),

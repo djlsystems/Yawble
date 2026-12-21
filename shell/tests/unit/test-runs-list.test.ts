@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 // The Test runs list: one row per ended run, newest first, with the "reused" marker only when the core says it, and Run anyway.
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { flushPromises, mount } from '@vue/test-utils';
+import { openRunId } from '../../src/renderer/src/hostRuns';
 import { afterEach, describe, expect, it } from 'vitest';
 import TestRunsList from '../../src/renderer/src/components/TestRunsList.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
@@ -51,6 +54,28 @@ describe('Test runs list', () => {
     expect(cell(1, 'deliverable')).toBe('ENG-D29702');
     expect(cell(1, 'result')).toBe('passed');
     expect(rows[0]!.find('[data-test=test-run-started]').text()).not.toBe('');
+  });
+
+  it('a click on a row, or on its number, opens that run in the host run dialog; Run anyway does not', async () => {
+    const { api } = fakeApi({ 'tasks.testRuns': () => [row(12), row(11)], 'tasks.runNow': () => ({ kind: 'started', text: 'ok' }) });
+    const w = mountList(api);
+    await flushPromises();
+    openRunId.value = null;
+    await w.find('[data-test="test-run-ENG-T12"]').trigger('click');
+    expect(openRunId.value).toBe('ENG-T12');
+    openRunId.value = null;
+    await w.find('[data-test="test-run-ENG-T11"] [data-test="test-run-open"]').trigger('click');
+    expect(openRunId.value).toBe('ENG-T11');
+    openRunId.value = null;
+    await w.find('[data-test="test-run-ENG-T12"] [data-test="test-run-anyway"]').trigger('click');
+    expect(openRunId.value).toBeNull();
+  });
+
+  it('phone width: Deliverable and Started drop out under 760px by class, theme variables only', () => {
+    const src = readFileSync(resolve(__dirname, '../../src/renderer/src/components/TestRunsList.vue'), 'utf8');
+    expect((src.match(/class="[^"]*hide-sm/g) ?? []).length).toBe(4);
+    expect(src).toMatch(/@media \(max-width: 759\.98px\) \{\s*\.hide-sm \{ display: none; \}/);
+    expect(src.slice(src.indexOf('<style'))).not.toMatch(/#[0-9a-fA-F]{3,8}\b|rgba?\(/);
   });
 
   it('shows "reused" only when the row says reused: true', async () => {

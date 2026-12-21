@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue';
 import type { ImportPreviewAnswer } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { leftOutLine } from '../exportTeams';
+import { leftOutLine, packageLine } from '../exportTeams';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 
@@ -99,6 +99,7 @@ const counts = computed(() => {
           <div v-if="preview.team" class="summary" data-test="import-summary">
             <strong>{{ preview.team.name }}</strong> <span class="muted">({{ preview.team.key }})</span>
             <div class="small muted">{{ counts }}</div>
+            <div class="small muted" data-test="import-profile">Package: {{ packageLine(preview.profile, preview.parts) }}</div>
             <div v-for="r in preview.repos" :key="r.name" class="small muted" data-test="import-repo">Repository {{ r.name }}{{ r.remoteUrl ? ` · ${r.remoteUrl}` : '' }}</div>
           </div>
           <ul v-if="blocking.length" class="blocking" data-test="import-blocking">

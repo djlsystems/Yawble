@@ -41,7 +41,7 @@ describe('Teams tile Export', () => {
     await flushPromises();
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7', path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
+    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7', profile: 'essentials', path: 'C:\\out\\ALP-Alpha.yawble-team' }]]);
     w.unmount();
   });
 
@@ -62,7 +62,7 @@ describe('Teams tile Export', () => {
     expect(w.find('[data-test=export-folder]').exists()).toBe(false);
     await w.get('[data-test=export-start]').trigger('click');
     await flushPromises();
-    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7' }]]);
+    expect(starts(calls)).toEqual([['teams.exportStart', { teamId: 'tm7', profile: 'essentials' }]]);
     expect(w.get('[data-test=export-path]').text()).toBe('/data/exports/Alpha-2026.yawble-team');
     w.unmount();
   });

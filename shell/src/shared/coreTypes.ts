@@ -931,6 +931,31 @@ export interface TaskStopAnswer { stopped: boolean; text: string }
 /** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
 export const TASKS_RUN = 'tasks.run';
 export const TASKS_STOP = 'tasks.stop';
+
+/** hostTasks.runReport: one step of a host run (endedAt/durationMs null while it runs). */
+export interface HostRunReportStep { name: string; startedAt: string; endedAt: string | null; durationMs: number | null }
+/** The program's own result file (junit, trx or playwright), read by the core: counts and each failure's name and message. */
+export interface HostRunResultsFile {
+  format: 'junit' | 'trx' | 'playwright'; passed: number; failed: number; skipped: number;
+  failures: { name: string; message: string }[];
+}
+/**
+ * hostTasks.runReport: the drill-in report of one host run. usualMs: how long it usually takes (null when unknown);
+ * progress: done of total (unit e.g. "tests"); result: the counts the core recognised in the log; resultsFile: the
+ * counts and failures of the result file, which win over result/failures; logTail: the end of its log (untrusted text).
+ */
+export interface HostRunReport {
+  runId: HostRunId; task: string; state: TaskRunState;
+  startedAt: string; endedAt: string | null; elapsedMs: number; usualMs: number | null;
+  steps: HostRunReportStep[];
+  progress: { done: number; total: number; unit: string | null } | null;
+  summary: string | null;
+  result: { outcome: 'passed' | 'failed'; passed: number | null; failed: number | null; skipped: number | null } | null;
+  failures: string[];
+  resultsFile: HostRunResultsFile | null;
+  logTail: string;
+}
+export const HOST_TASKS_RUN_REPORT = 'hostTasks.runReport';
 /**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
@@ -2725,6 +2750,9 @@ export interface ImportPreviewAnswer {
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
+  /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
+  profile?: string;
+  parts?: ExportPartChoice[];
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
@@ -2741,10 +2769,18 @@ export interface DataGroup { key: string; label: string; rows: number; bytes: nu
 export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
 export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
 export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** An optional part of an export (closedDeliverables, transcripts, scriptRuns, hostRuns, logs, homeFiles); hasDays: a last-N-days limit applies. */
+export interface DataExportPart { key: string; label: string; hasDays: boolean; estimateBytes: number }
+/** A large file in a member's home that an export can carry (path: members/<member>/home/...). */
+export interface DataHomeFile { member: string; path: string; bytes: number }
+/** One part chosen for an export: days 1 to 36500 or null (all); files only on homeFiles. */
+export interface ExportPartChoice { key: string; days: number | null; files: string[] }
 /** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
 export interface DataDiagnosticsAnswer {
   teamId: TeamUid; measuredAt: string;
   groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+  /** The optional parts and the large home files to pick from (absent on an older core). */
+  parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
 }
 /** teams.dataCleanup: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }
