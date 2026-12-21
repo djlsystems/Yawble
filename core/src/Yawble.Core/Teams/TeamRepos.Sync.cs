@@ -118,6 +118,132 @@ public sealed partial class TeamRepos
         return BaseNotLandedText(baseBranch, current);
     }
 
+    // ------------------------------------------------------------------ the note's lines about parked work, looked at again
+
+    /// <summary>
+    /// A note line about a branch's tip parked at refs/sandbox/fetch/&lt;branch&gt;, by its opening words:
+    /// "&lt;branch&gt; not landed: ", "&lt;branch&gt; is checked out in ", "&lt;branch&gt; moved while ". Any other line is None.
+    /// </summary>
+    private enum ParkedLineKind { None, NotLanded, CheckedOut, MovedWhile }
+
+    private static (ParkedLineKind Kind, string Branch) ParkedLineOf(string line)
+    {
+        var space = line.IndexOf(' ');
+        if (space <= 0) return (ParkedLineKind.None, "");
+        var rest = line.AsSpan(space);
+        var kind = rest.StartsWith(" not landed: ", StringComparison.Ordinal) ? ParkedLineKind.NotLanded
+            : rest.StartsWith(" is checked out in ", StringComparison.Ordinal) ? ParkedLineKind.CheckedOut
+            : rest.StartsWith(" moved while ", StringComparison.Ordinal) ? ParkedLineKind.MovedWhile
+            : ParkedLineKind.None;
+        return (kind, line[..space]);
+    }
+
+    /// <summary>
+    /// Drops every line about <paramref name="branch"/>'s parked tip: its work has landed, or the clone's is level with it.
+    /// The caller holds the team lock.
+    /// </summary>
+    private void DropParkedLines(long teamId, string branch)
+    {
+        var note = SyncNote(teamId);
+        if (note is null) return;
+        var kept = note.Split('\n', StringSplitOptions.RemoveEmptyEntries)
+            .Where(l => ParkedLineOf(l) is var p && (p.Kind == ParkedLineKind.None || p.Branch != branch)).ToList();
+        var next = kept.Count == 0 ? null : string.Join('\n', kept);
+        if (next != note) SetSyncNote(teamId, next);
+    }
+
+    /// <summary>
+    /// Looks at each line of the team's note about parked work again (a fetch-back, a sync, a Git dialog or banner read):
+    /// a line whose branch now equals or contains its parked tip, or with nothing parked any more, is dropped; a base
+    /// not landed gets the base's sha as it is now. Other lines, and member conflicts (kept apart), are left as they are.
+    /// </summary>
+    public Task ReconcileSyncNoteAsync(long teamId, string repoPath, CancellationToken ct = default) =>
+        WithTeamLock(teamId, async () =>
+        {
+            await ReconcileSyncNoteLockedAsync(teamId, repoPath, ct);
+            return true;
+        }, ct);
+
+    /// <summary>As <see cref="ReconcileSyncNoteAsync"/>, only when the team lock is free: the next read looks again otherwise.</summary>
+    private async Task TryReconcileSyncNoteAsync(long teamId, string repoPath, CancellationToken ct)
+    {
+        var gate = _teamLocks.GetOrAdd(teamId, _ => new SemaphoreSlim(1, 1));
+        if (!await gate.WaitAsync(TimeSpan.Zero, ct)) return;
+        try
+        {
+            await ReconcileSyncNoteLockedAsync(teamId, repoPath, ct);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
+    private async Task ReconcileSyncNoteLockedAsync(long teamId, string repoPath, CancellationToken ct)
+    {
+        var note = SyncNote(teamId);
+        if (note is null) return;
+        var kept = new List<string>();
+        foreach (var line in note.Split('\n', StringSplitOptions.RemoveEmptyEntries))
+            if (await ReconciledLineAsync(teamId, repoPath, line, ct) is { } now && !kept.Contains(now)) kept.Add(now);
+        var next = kept.Count == 0 ? null : string.Join('\n', kept);
+        if (next != note) SetSyncNote(teamId, next);
+    }
+
+    /// <summary>
+    /// <paramref name="line"/> as it should stand now: null once its state is gone (see <see cref="ReconcileSyncNoteAsync"/>).
+    /// A line about something else, or one git cannot read for, is kept as it is.
+    /// </summary>
+    private async Task<string?> ReconciledLineAsync(long teamId, string mainPath, string line, CancellationToken ct)
+    {
+        var (kind, branch) = ParkedLineOf(line);
+        if (kind == ParkedLineKind.None) return line;
+        try
+        {
+            // The diverged base: the same check as the sync's, with the base's sha as it is now.
+            if (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, branch))
+                return await BaseNotLandedLineAsync(mainPath, branch, ct);
+            foreach (var path in ParkedRepoPaths(teamId, mainPath))
+                if (await HoldsParkedTipAsync(path, branch, ct)) return line;
+            return null;
+        }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            _log?.Invoke($"team {teamId}: the note line about {branch} was not looked at again: {e.Message}");
+            return line;
+        }
+    }
+
+    /// <summary>The repositories a note line's parked tip can be in: the team's main one and its writable extras.</summary>
+    private IEnumerable<string> ParkedRepoPaths(long teamId, string mainPath) =>
+        new[] { mainPath }.Concat(ExtrasOf(teamId).Where(e => e.Writable).Select(e => e.Path)).Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>Whether <paramref name="branch"/> still lacks the tip parked for it at refs/sandbox/fetch/&lt;branch&gt;.</summary>
+    private async Task<bool> HoldsParkedTipAsync(string path, string branch, CancellationToken ct)
+    {
+        var parked = await RevAsync(path, FetchStagingPrefix + branch, ct);
+        if (parked is null) return false;
+        var current = await RevAsync(path, "refs/heads/" + branch, ct);
+        if (current is null || current == parked) return false;
+        return !await IsAncestorAsync(path, parked, current, ct);
+    }
+
+    /// <summary>
+    /// The stored note's lines about parked work a sync does not write itself (a branch checked out, one that moved
+    /// meanwhile, a base not landed for another reason), each looked at again: those whose state still holds.
+    /// </summary>
+    private async Task<List<string>> HeldParkedLinesAsync(long teamId, string path, CancellationToken ct)
+    {
+        var held = new List<string>();
+        foreach (var line in (SyncNote(teamId) ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var (kind, branch) = ParkedLineOf(line);
+            if (kind == ParkedLineKind.None || (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, branch))) continue;
+            if (await ReconciledLineAsync(teamId, path, line, ct) is { } now && !held.Contains(now)) held.Add(now);
+        }
+        return held;
+    }
+
     /// <summary>The "Sync now" button: the same sync, on demand, whatever the team's setting says.</summary>
     public Task<BranchSyncResult> SyncNowAsync(long teamId, string team, CancellationToken ct = default) =>
         SyncBranchesAsync(teamId, team, "now", ct, force: true);
@@ -205,19 +331,22 @@ public sealed partial class TeamRepos
         var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
-        // The Manager clone's base that could not be landed stays asked until the base catches up; a sync never clears it.
+        // The Manager clone's base that could not be landed stays asked while the two still diverge.
         var baseLine = NoPullRequests(repo.TeamId, null) ? await BaseNotLandedLineAsync(path, baseName, ct) : null;
         string? Joined(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
+        // The person's other lines about parked work stay while their state holds; the rest of the note is this sync's.
+        var held = await HeldParkedLinesAsync(repo.TeamId, path, ct);
+        string? PersonNote(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(held).Where(n => n is not null)) is { Length: > 0 } p ? p : null;
 
         if (teamConflict)
         {
             var note = $"{teamBranch} is {behindTeam} commit{(behindTeam == 1 ? "" : "s")} behind {baseName} and could not be synced automatically "
                 + $"(conflicts in: {string.Join(", ", conflicts)}). Merge {baseName} into it first and resolve the conflicts before other work.";
-            SetSyncNote(repo.TeamId, baseLine is null ? note : note + "\n" + baseLine);
+            SetSyncNote(repo.TeamId, PersonNote(note));
             _log?.Invoke($"team {team}: {note}");
             return new BranchSyncResult("conflict", baseName, target, behindTeam, moved, conflicts, Joined(note));
         }
-        SetSyncNote(repo.TeamId, baseLine);
+        SetSyncNote(repo.TeamId, PersonNote(null));
         if (moved.Count > 0) _log?.Invoke($"team {team}: brought {string.Join(", ", moved)} up to {baseName} at {Short(target)}");
         var result = new BranchSyncResult(moved.Count > 0 ? "synced" : "in-step", baseName, target, 0, moved, [], Joined(null));
         if (teamBefore is null || !moved.Contains(teamBranch)) return result;

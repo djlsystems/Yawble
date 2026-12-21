@@ -124,12 +124,25 @@ const canMerge = computed(() => status.value?.merge === 'fast-forward' || status
 
 async function load() {
   error.value = null;
+  void loadSyncNote();
   try {
     status.value = await api.call('git.status', which());
   } catch (e) {
     error.value = errorText(e);
   }
 }
+
+// The team's sync note (teams.syncToBase; the main repository only, as Sync now is). Each read lets the core drop the
+// lines whose state is gone; while one still shows, Sync now is offered even when the team branch is level.
+const syncNote = ref<string | null>(null);
+async function loadSyncNote() {
+  const forRepo = repo.value;
+  if (forRepo) { syncNote.value = null; return; }
+  let note: string | null = null;
+  try { note = (await api.call('teams.syncToBase', { teamId: props.team.id }))?.note ?? null; } catch { note = null; }
+  if (repo.value === forRepo) syncNote.value = note;
+}
+const syncNoteLines = computed(() => (syncNote.value ?? '').split('\n').map((l) => l.trim()).filter(Boolean));
 
 // Refresh: the same read as opening, shown busy on its button (the content stays while it reads).
 async function refresh() {
@@ -230,7 +243,7 @@ const behindText = computed(() => {
   return `${s.teamBranch} is ${s.teamBehindBase} commit${s.teamBehindBase === 1 ? '' : 's'} behind ${s.baseBranch}`;
 });
 // Sync now acts on the team's main repository only (the extra repositories are not synced by the app).
-const canSync = computed(() => !!behindText.value && !repo.value);
+const canSync = computed(() => (!!behindText.value || syncNoteLines.value.length > 0) && !repo.value);
 
 async function syncNow() {
   if (busy.value) return;
@@ -340,6 +353,13 @@ onMounted(async () => { await loadChoices(); void load(); });
         <div v-if="behindText" class="small behind" data-test="git-behind">{{ status.teamBranch }} is <button type="button" class="count" data-test="git-count-behind"
           @click="openRange('team-behind', undefined, 'behind-line')">{{ commits(status.teamBehindBase) }} behind</button> {{ status.baseBranch }}
           <button v-if="canSync" data-test="git-sync-now" :disabled="!!busy" title="Merge the base into the team and member branches (never a rebase; a conflict changes nothing)"
+            @click="syncNow"><BusyLabel :busy="busy === 'sync'" text="Syncing…">Sync now</BusyLabel></button>
+        </div>
+        <div v-if="syncNoteLines.length && !repo" class="small sync-note" data-test="git-sync-note" role="alert">
+          <strong>Needs you:</strong>
+          <div v-for="(l, i) in syncNoteLines" :key="i" data-test="git-sync-note-line">{{ l }}</div>
+          <button v-if="!behindText" data-test="git-sync-now" :disabled="!!busy"
+            title="Sync again: each line whose branch now has its work goes (never a rebase; a conflict changes nothing)"
             @click="syncNow"><BusyLabel :busy="busy === 'sync'" text="Syncing…">Sync now</BusyLabel></button>
         </div>
       </section>
@@ -463,6 +483,10 @@ onMounted(async () => { await loadChoices(); void load(); });
 .delete .note { color: var(--warn-ink); }
 .blocking { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border-radius: 6px; border-left: 3px solid var(--warn-rule); background: var(--chip); margin: 8px 0; }
 .small-btn { font-size: 12px; padding: 1px 8px; }
+/* The team's sync note: a warning edge, theme colours only; long paths break anywhere. */
+.sync-note { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: 4px; padding: 6px 8px;
+  border-left: 3px solid var(--warn-rule); background: var(--surface); color: var(--ink); overflow-wrap: anywhere; }
+.sync-note button { margin-top: 4px; }
 .web { margin-left: 8px; font-size: 12px; }
 .sha { font-family: ui-monospace, Consolas, monospace; }
 .result { padding: 6px 8px; border-left: 3px solid var(--warn-rule); }
