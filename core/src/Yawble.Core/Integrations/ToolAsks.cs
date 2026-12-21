@@ -401,7 +401,7 @@ public sealed class ToolAskService
             var (inList, inArgs) = InNames(ToolCatalog.SamePackage(entry));
             if (QuietUntil(c.Scalar($"SELECT decided_at FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state = 'dismissed' ORDER BY decided_at DESC LIMIT 1;",
                     [("$t", member.TeamId), .. inArgs]), now, NotNowQuiet) is { } quietUntil)
-                return $"refused: the person chose Not now for {entry.DisplayName}; your team is not asked about it again before {quietUntil:yyyy-MM-dd HH:mm} UTC. " +
+                return $"refused: the person chose Not now for {entry.DisplayName}; your team is not asked about it again before {quietUntil.UtcDateTime:yyyy-MM-dd HH:mm} UTC. " +
                        "Carry on without it, or hand back blocked on it.";
             // An open ask for the package under any of its names counts up; otherwise a new ask under the name asked for.
             var open = c.Scalar($"SELECT id FROM tool_asks WHERE team_id = $t AND tool IN ({inList}) AND state IN ('pending', 'installing') ORDER BY id LIMIT 1;",
