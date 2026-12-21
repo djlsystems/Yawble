@@ -642,7 +642,7 @@ public sealed partial class TeamRepos
     private async Task CloneIntoAsync(MemberRef member, string sourcePath, string baseBranch, string clone, string branch, CancellationToken ct)
     {
         const string origin = "team";
-        await Git.RunAsync(null, ct, "clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone);
+        await Git.CloneLocalOrThrowAsync(clone, ["clone", "-q", "--local", "--no-hardlinks", "--origin", origin, sourcePath, clone], ct);
         // The clone is ours until the first run: these are the only git commands ever run inside it.
         var hasOwnBranch = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{branch}"], ct)).ExitCode == 0;
         var hasBase = (await Git.TryRunAsync(clone, ["rev-parse", "--verify", "-q", $"refs/remotes/{origin}/{baseBranch}"], ct)).ExitCode == 0;
@@ -778,6 +778,8 @@ public sealed partial class TeamRepos
             var baseError = await FetchBaseAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, ct);
             if (baseError is not null && result.Error is null) result = result with { Error = baseError };
         }
+        // Every note line about parked work is looked at again: one whose branch now has its parked tip goes.
+        await ReconcileSyncNoteAsync(member.TeamId, repo.Path, ct);
         if (result.Error is not null) return result;
         // The team's other writable repositories: their branches come back the same way. A failure is reported with
         // the repository's name; it never hides the primary's result.
@@ -951,7 +953,8 @@ public sealed partial class TeamRepos
             var current = await RevAsync(repoPath, refName, ct);
             if (current == sha)
             {
-                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                // Level with the Manager's: no line about the base's parked tip holds any more.
+                DropParkedLines(member.TeamId, baseBranch);
                 return null;
             }
             var staging = FetchStagingPrefix + baseBranch;
@@ -961,7 +964,7 @@ public sealed partial class TeamRepos
             var (error, parked) = await LandBaseAsync(member, repoPath, baseBranch, sha, ct);
             if (error is null)
             {
-                SetBaseNotLanded(member.TeamId, baseBranch, null);
+                DropParkedLines(member.TeamId, baseBranch);
                 return null;
             }
             if (parked)
@@ -992,11 +995,15 @@ public sealed partial class TeamRepos
         if (current is not null && await IsAncestorAsync(repoPath, sha, current, ct)) return (null, false);
         if (current is not null && !await IsAncestorAsync(repoPath, current, sha, ct))
             return (BaseNotLandedText(baseBranch, current), true);
-        if (current is not null && await CheckedOutAnywhereAsync(repoPath, baseBranch, ct) is { } where)
-            return ($"{baseBranch} is checked out in {where}, so the app did not update it; the Manager's {baseBranch} is at {FetchStagingPrefix}{baseBranch}", true);
         var newCommits = await Git.RunAsync(repoPath, ct, "log", CommitAttribution.LogFormat, sha, "--not", "--branches", "--");
         if (CommitAttribution.ParseLog(newCommits) is { Count: > 0 } attributed)
             return (CommitAttribution.RefusalText(member.Name, baseBranch, attributed), false);
+        if (current is not null && await CheckedOutAnywhereAsync(repoPath, baseBranch, ct) is { } where)
+        {
+            // Here the move is already known to be a fast-forward.
+            var why = await FastForwardCheckedOutAsync(baseBranch, where, sha, $"the Manager's {baseBranch} is at {FetchStagingPrefix}{baseBranch}", ct);
+            return (why, why is not null);
+        }
         var update = await Git.TryRunAsync(repoPath, ["update-ref", "-m", "fetch back " + member.Qualified, refName, sha, current ?? ""], ct);
         return update.ExitCode == 0 ? (null, false)
             : ($"{baseBranch} moved while the Manager's was being brought in; it is at {FetchStagingPrefix}{baseBranch}", true);
@@ -1018,8 +1025,7 @@ public sealed partial class TeamRepos
         var refName = "refs/heads/" + branch;
         var current = await RevAsync(repoPath, refName, ct);
         if (current == sha) return (null, false, null);
-        if (current is not null && await CheckedOutAnywhereAsync(repoPath, branch, ct) is { } where)
-            return ($"{branch} is checked out in {where}, so the app did not update it; the clone's work is at {FetchStagingPrefix}{branch}", false, null);
+        var checkedOutIn = current is null ? null : await CheckedOutAnywhereAsync(repoPath, branch, ct);
         // No AI attribution in the work's new commits (those no branch of the host repository has yet): refused, never
         // stripped. The work stays at the staging ref, which is the host's only, so the commits are still the member's
         // unpushed own and it amends them itself.
@@ -1035,6 +1041,11 @@ public sealed partial class TeamRepos
                 ("team", member.Team), ("member", member.Qualified), ("branch", branch), ("sha", Short(sha)), ("current", Short(current)));
             return (null, true, null);
         }
+        else if (checkedOutIn is not null)
+        {
+            // A merge commit is never made under a checked-out branch: the work waits at the staging ref.
+            return ($"{branch} is checked out in {checkedOutIn} and the move is not a fast-forward, so the app did not update it; the clone's work is at {FetchStagingPrefix}{branch}", false, null);
+        }
         else
         {
             var (tree, files) = await MergeTreeAsync(repoPath, current, sha, ct);
@@ -1046,6 +1057,8 @@ public sealed partial class TeamRepos
             next = await Git.RunAsync(repoPath, ct, "-c", "user.name=" + ManagedIdentityName, "-c", "user.email=" + ManagedIdentityEmail,
                 "commit-tree", tree, "-p", current, "-p", sha, "-m", $"Merge {member.Name}'s {branch} into the synced {branch}");
         }
+        if (checkedOutIn is not null)
+            return (await FastForwardCheckedOutAsync(branch, checkedOutIn, next, $"the clone's work is at {FetchStagingPrefix}{branch}", ct), false, null);
         var update = await Git.TryRunAsync(repoPath, ["update-ref", "-m", "fetch back " + member.Qualified, refName, next, current ?? ""], ct);
         return (update.ExitCode == 0 ? null : $"{branch} moved while its work was being brought in; the clone's work is at {FetchStagingPrefix}{branch}", false, null);
     }
@@ -1086,6 +1099,33 @@ public sealed partial class TeamRepos
             }
         }
         return notes;
+    }
+
+    /// <summary>
+    /// Moves a branch that is checked out in <paramref name="dir"/> to <paramref name="sha"/> with <c>merge --ff-only</c> in
+    /// that worktree, only when it is clean (<c>git status --porcelain</c> shows nothing: staged, unstaged and untracked
+    /// files count, ignored files do not) and the move is a fast-forward. Never resets, stashes or discards. Returns null
+    /// when the branch moved (or already has the commit), else the note: it starts "&lt;branch&gt; is checked out in" and
+    /// names the one action that clears it. Core cannot tell whether a run is going in that worktree.
+    /// </summary>
+    private async Task<string?> FastForwardCheckedOutAsync(string branch, string dir, string sha, string whereTheWorkIs, CancellationToken ct)
+    {
+        var head = await RevAsync(dir, "HEAD", ct);
+        if (head == sha || (head is not null && await IsAncestorAsync(dir, sha, head, ct))) return null;
+        if (head is null || !await IsAncestorAsync(dir, head, sha, ct))
+            return $"{branch} is checked out in {dir} and the move is not a fast-forward, so the app did not update it; {whereTheWorkIs}. Merge it there by hand";
+        var status = await Git.TryRunAsync(dir, ["status", "--porcelain"], ct);
+        if (status.ExitCode != 0)
+            return $"{branch} is checked out in {dir} and its state could not be read, so the app did not update it; {whereTheWorkIs}";
+        var dirty = status.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(l => l.TrimEnd('\r')).Where(l => l.Length > 3).Select(l => l[3..]).ToList();
+        if (dirty.Count > 0)
+        {
+            var shown = string.Join(", ", dirty.Take(5)) + (dirty.Count > 5 ? $", and {dirty.Count - 5} more" : "");
+            return $"{branch} is checked out in {dir} with uncommitted changes ({shown}), so the app did not update it; commit or remove them there, then it moves on the next fetch-back; {whereTheWorkIs}";
+        }
+        var merged = await Git.TryRunAsync(dir, ["merge", "--ff-only", "--quiet", sha], ct);
+        return merged.ExitCode == 0 ? null
+            : $"{branch} is checked out in {dir} and the fast-forward failed ({merged.Stderr.Trim()}), so the app did not update it; {whereTheWorkIs}";
     }
 
     /// <summary>Where <paramref name="branch"/> is checked out in the host repository (its main or a linked worktree), or null.</summary>

@@ -45,7 +45,7 @@ import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
 import BackgroundOpsIndicator from './components/BackgroundOpsIndicator.vue';
-import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, opensGit, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -239,8 +239,12 @@ function openAlert(a: TeamAlert) {
   const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
   // A card left out of Done: the board at its team with that card open (no cardId: just the team's board).
   if (opensCard(a)) { focusCardId.value = cardIdOf(a); focusTeamId.value = known ? a.teamId! : null; go('board'); return; }
-  if (known && !opensNeedsYou(a)) openTeam(a.teamId!);
-  else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
+  if (known && !opensNeedsYou(a)) {
+    openTeam(a.teamId!);
+    // A team sync opens the team's Git dialog on its page (the team page alone changes nothing when it is already open).
+    const name = teams.value.find((t) => t.id === a.teamId)?.name;
+    if (opensGit(a) && name) gitRequest.value = { team: name, focus: 'compare', branch: null, sha: '' };
+  } else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
 }
 const focusCardId = ref<string | null>(null);
 bindAlertOpener(openAlert);

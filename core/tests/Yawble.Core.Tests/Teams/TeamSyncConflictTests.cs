@@ -232,8 +232,9 @@ public class TeamSyncConflictTests
         f.Repos.BusyMembers = Busy("Ada");
         Assert.Empty(await f.Repos.SyncNotesAsync(Ct));
 
-        // A fetch-back that fails for another reason (the branch is checked out in the team repository).
+        // A fetch-back that fails for another reason (the branch is checked out in the team repository with uncommitted work).
         AgentGit.Host(repo, "checkout", "-q", "members/alpha/ada");
+        File.WriteAllText(Path.Combine(repo, "person-notes.txt"), "mine");
         File.WriteAllText(Path.Combine(clone.ClonePath, "more.txt"), "more\n");
         AgentGit.Ok(clone, "add", "more.txt");
         AgentGit.Ok(clone, "commit", "-q", "-m", "more");

@@ -1483,26 +1483,41 @@ public sealed class HostTaskService
                 if (!running && !other.RunAnyway && await FoldsIntoAsync(other, probe, ct)) older.Add(other);
             }
 
-        if (into is not null)
+        // The decision and the reservation are one step under the lock: another request that placed itself while this one waited on
+        // git is seen now, so two identical requests never both start.
+        QueuedRun? joined = null;
+        long coveredId = 0;
+        string? coveredText = null;
+        Reservation? reservation;
+        long runId, ahead;
+        lock (_gate)
         {
-            lock (_gate)
+            if (!runAnyway)
             {
-                if (IsGoing(into.RunId))
-                {
-                    var id = _store.InsertQueued(eval.Task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, into.RunId,
-                        deliverable, causation, fill.ValuesJson);
-                    var q = new QueuedRun(id, eval, fill, probe.Keys, askId, member, deliverable, causation, decision, who);
-                    _waiting[id] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                    Cover(q, into);
-                    return (null, id, into.RunId, CoverText(q));
-                }
+                var same = OthersLike(probe).Select(o => o.Run).FirstOrDefault(o => SameValues(o, probe));
+                if (same is not null) into = same;
             }
+            if (into is not null && IsGoing(into.RunId))
+            {
+                var id = _store.InsertQueued(eval.Task, eval.Repo.Path, askId, member, eval.Commit, eval.DefinitionHash, eval.FilesHash, eval.ProgramResolved, who, into.RunId,
+                    deliverable, causation, fill.ValuesJson);
+                var q = new QueuedRun(id, eval, fill, probe.Keys, askId, member, deliverable, causation, decision, who);
+                _waiting[id] = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                Cover(q, into);
+                (joined, coveredId, coveredText) = (into, id, CoverText(q));
+                (reservation, runId, ahead) = (null, id, into.RunId);
+            }
+            else
+                (reservation, runId, ahead) = ReserveOrQueue(eval, fill, askId, member, deliverable, causation, decision, who, runAnyway);
         }
-
-        var (reservation, runId, ahead) = ReserveOrQueue(eval, fill, askId, member, deliverable, causation, decision, who, runAnyway);
+        if (joined is not null)
+        {
+            await RecordInputAsync(coveredId, eval, fill, ct);
+            return (null, coveredId, joined.RunId, coveredText);
+        }
         if (older.Count > 0)
         {
-            FoldInto(older, runId);
+            await FoldIntoAsync(older, runId, ct);
             // A request folded into this one no longer stands ahead of it: the answer names the run it waits for now.
             if (reservation is null)
                 lock (_gate)
@@ -1512,7 +1527,7 @@ public sealed class HostTaskService
     }
 
     /// <summary>The queued requests in <paramref name="older"/> that still wait fold into run <paramref name="runId"/>; each asker is told.</summary>
-    private void FoldInto(List<QueuedRun> older, long runId)
+    private async Task FoldIntoAsync(List<QueuedRun> older, long runId, CancellationToken ct)
     {
         var folded = new List<QueuedRun>();
         lock (_gate)
@@ -1526,8 +1541,23 @@ public sealed class HostTaskService
             }
             RefreshWaitsFor();
         }
-        foreach (var o in folded) TellCovered(o);
+        foreach (var o in folded)
+        {
+            await RecordInputAsync(o.RunId, o.Eval, o.Fill, ct);
+            TellCovered(o);
+        }
         if (folded.Count > 0) Pump();
+    }
+
+    /// <summary>Keeps the input hash and tested commit on a request's row that never starts a process of its own (a joined or folded one), so a lookup by input hash finds it.</summary>
+    private async Task RecordInputAsync(long runId, TaskEvaluation eval, ParamFill fill, CancellationToken ct)
+    {
+        try
+        {
+            var (hash, commit) = await InputHashOfAsync(eval, fill, ct);
+            _store.SetRunInput(runId, hash, commit);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException and not OperationCanceledException) { _log?.Invoke($"run {runId}: its input hash was not written: {e.Message}"); }
     }
 
     private void TellCovered(QueuedRun q)
@@ -1561,6 +1591,7 @@ public sealed class HostTaskService
             Cover(q, into);
         }
         reservation.Dispose();
+        await RecordInputAsync(q.RunId, q.Eval, q.Fill, CancellationToken.None);
         TellCovered(q);
         return true;
     }
@@ -1876,11 +1907,11 @@ public sealed class HostTaskService
         return behind;
     }
 
-    /// <summary>The latest passed run of the task on the same input hash as a run of <paramref name="eval"/> would have; null when none passed or nothing can be compared.</summary>
+    /// <summary>The latest run of the task on the same input hash as a run of <paramref name="eval"/> would have that passed or failed on its own (a stopped or timed-out one never counts); null when none or nothing can be compared.</summary>
     private async Task<TaskRunRow?> ReusableAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
     {
         var (hash, _) = await InputHashOfAsync(eval, fill, ct);
-        return hash is null ? null : _store.PassedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
+        return hash is null ? null : _store.EndedRun(eval.Task.TeamId, eval.Task.Def.Name, hash);
     }
 
     /// <summary>
@@ -1987,11 +2018,14 @@ public sealed class HostTaskService
         return result;
     }
 
-    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" and what to do to run it again.</summary>
+    /// <summary>"reused: passed on 1a2b3c4 in run T31, inputs identical" (or the failed run's answer with its exit code and log) and what to do to run it again.</summary>
     private string ReusedText(TaskRunRow passed)
     {
         var shown = ShownRun(passed.TeamId, passed.Id);
         if (!shown.Contains('T')) shown = "T" + shown;
+        if (passed.Result == RunResults.Failed)
+            return $"reused: run {shown} already failed on {TaskPinning.Short(passed.RecordCommit ?? "")} with these inputs (exit code {passed.ExitCode?.ToString(CultureInfo.InvariantCulture) ?? "unknown"}, log {passed.LogPath ?? "none"}); "
+                + "nothing ran and nothing was asked of the person. Ask with runAnyway to run it again.";
         return $"reused: passed on {TaskPinning.Short(passed.RecordCommit ?? "")} in run {shown}, inputs identical. Nothing ran and nothing was asked of the person; "
             + "set runAnyway to run it again.";
     }

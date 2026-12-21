@@ -473,6 +473,16 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
             ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
 
     /// <summary>
+    /// The latest run of <paramref name="program"/> of the team on exactly these inputs that ended with an answer worth reusing: it
+    /// passed, or it failed on its own (exit code not 0, not timed out, not killed). A stopped, killed or timed-out run is never
+    /// returned, nor is a row written for a reused answer.
+    /// </summary>
+    public TaskRunRow? EndedRun(long teamId, string program, string inputHash) =>
+        Query($"SELECT {RunColumns} FROM host_task_runs WHERE team_id = $t AND task_name = $n AND input_hash = $h AND reused = 0 " +
+              "AND (result = 'passed' OR (result = 'failed' AND timed_out = 0 AND killed_by IS NULL)) ORDER BY id DESC LIMIT 1;",
+            ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
+
+    /// <summary>
     /// The records of runs that ended (a result is set), newest first, narrowed by <paramref name="filter"/>: program (the task's
     /// name), team, deliverable, commit (the tested commit, else the starting one; a full sha or a prefix of 7 or more), input hash,
     /// result, and runs ended at or after <see cref="RunRecordFilter.Since"/>.
@@ -498,20 +508,23 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     }
 
     /// <summary>
-    /// A request answered by an earlier pass leaves its own row: ended 'done' with result 'passed', reused = 1 and reused_from the run it
-    /// reused, the same input hash and tested commit, duration 0. Nothing ran. Returns the new run's id.
+    /// A request answered by an earlier ended run (passed, or failed on its own) leaves its own row: ended 'done' with that run's result,
+    /// exit code and log path, reused = 1 and reused_from (and covered_by) the run it reused, the same input hash and tested commit,
+    /// duration 0. Nothing ran. Returns the new run's id.
     /// </summary>
     public long InsertReused(HostTask task, TaskRunRow original, string? requestedBy, long? deliverable, long? causation, Provenance.Actor? who)
     {
         var now = Now();
         var id = Scalar("""
             INSERT INTO host_task_runs (task_id, team_id, task_name, repo_path, requested_by, started_at, ended_at, commit_sha, definition_hash, files_hash, program_resolved,
-                exit_code, state, via, user_name, deliverable, causation_seq, param_values, input_hash, tested_commit, result, duration_ms, reused, reused_from)
-            VALUES ($t, $team, $n, $p, $rb, $now, $now, $c, $dh, $fh, $prog, 0, 'done', $via, $u, $dv, $cs, $pv, $ih, $tc, 'passed', 0, 1, $from) RETURNING id;
+                exit_code, state, via, user_name, deliverable, causation_seq, param_values, input_hash, tested_commit, result, duration_ms, reused, reused_from,
+                log_path, covered_by_run_id, covered_relation, covered_commit, covering_commit)
+            VALUES ($t, $team, $n, $p, $rb, $now, $now, $c, $dh, $fh, $prog, $x, 'done', $via, $u, $dv, $cs, $pv, $ih, $tc, $res, 0, 1, $from,
+                $lp, $from, 'same', $tc, $tc) RETURNING id;
             """, ("$t", task.Id), ("$team", task.TeamId), ("$n", task.Def.Name), ("$p", Query("SELECT repo_path FROM host_task_runs WHERE id = $i;", r => r.GetString(0), ("$i", original.Id)).FirstOrDefault() ?? ""),
             ("$rb", requestedBy), ("$now", now), ("$c", original.CommitSha), ("$dh", original.DefinitionHash), ("$fh", original.FilesHash), ("$prog", original.ProgramResolved),
             ("$via", who?.Via), ("$u", who?.User), ("$dv", deliverable), ("$cs", causation), ("$pv", original.ParamValues), ("$ih", original.InputHash), ("$tc", original.TestedCommit),
-            ("$from", original.Id));
+            ("$from", original.Id), ("$x", original.ExitCode ?? 0), ("$res", original.Result ?? RunResults.Passed), ("$lp", original.LogPath));
         RunsChanged?.Invoke();
         return id;
     }

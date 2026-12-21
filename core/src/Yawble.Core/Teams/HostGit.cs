@@ -166,6 +166,36 @@ public sealed class HostGit
         || stderr.Contains("Resource temporarily unavailable", StringComparison.OrdinalIgnoreCase)
         || stderr.Contains("unable to fork", StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// A clone from a repository path on this computer into <paramref name="destination"/>, with the same tries as
+    /// <see cref="FetchLocalAsync"/> when git's transport fails; a half-made destination is removed before each new try.
+    /// Throws <see cref="GitException"/> with the last try's error.
+    /// </summary>
+    public async Task CloneLocalOrThrowAsync(string destination, IReadOnlyList<string> args, CancellationToken ct = default)
+    {
+        var result = await RetryCloneAsync(c => TryRunAsync(null, args, c), destination, LocalFetchAttempts, LocalFetchRetryDelay,
+            (n, stderr) => Log?.Invoke($"git {string.Join(' ', args)}: transport failed (try {n} of {LocalFetchAttempts}), trying again: {stderr}"), ct);
+        if (result.ExitCode != 0) throw new GitException($"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.Stderr}");
+    }
+
+    /// <summary><see cref="RetryTransportAsync"/> for a clone: a half-made <paramref name="destination"/> is removed before each new try.</summary>
+    public static Task<GitResult> RetryCloneAsync(Func<CancellationToken, Task<GitResult>> run, string destination, int attempts, TimeSpan delay,
+        Action<int, string>? retrying, CancellationToken ct)
+    {
+        var first = true;
+        return RetryTransportAsync(c =>
+        {
+            if (!first)
+            {
+                try { if (Directory.Exists(destination)) Directory.Delete(destination, recursive: true); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+            first = false;
+            return run(c);
+        }, attempts, delay, retrying, ct);
+    }
+
     /// <summary><see cref="FetchLocalAsync"/>, throwing <see cref="GitException"/> (with git's whole error) when it still fails.</summary>
     public async Task FetchLocalOrThrowAsync(string? workingDirectory, IReadOnlyList<string> args, CancellationToken ct = default)
     {
