@@ -669,7 +669,9 @@ export const CORE_METHODS = {
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
   'teams.exportStart': m<{ teamId: TeamUid; path: string }, { opId: string }>(),
-  'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
+  // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
+  // ready import sends no goAheadAnyway key.
+  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean }, { opId: string }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
   'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),

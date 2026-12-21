@@ -7,9 +7,10 @@ import type { Dependencies } from '../../../shared/coreTypes';
  * What a team needs that this computer does not have (an import or move preview's dependency check): each missing
  * thing with its plain fix, then "Check again" (look again after installing or signing in) and "Go ahead anyway" (the
  * team comes over with open items; its "Ready on this computer" checklist lists them). Nothing missing: one line says so.
- * busy: every button held; checking: Check again shows the spinner.
+ * busy: every button held; checking: Check again shows the spinner; holdGoAhead: only Go ahead anyway held (something
+ * else, such as a name that is taken, still blocks).
  */
-defineProps<{ dependencies: Dependencies; busy?: boolean; checking?: boolean }>();
+defineProps<{ dependencies: Dependencies; busy?: boolean; checking?: boolean; holdGoAhead?: boolean }>();
 const emit = defineEmits<{ (e: 'recheck'): void; (e: 'goAheadAnyway'): void }>();
 </script>
 
@@ -26,7 +27,7 @@ const emit = defineEmits<{ (e: 'recheck'): void; (e: 'goAheadAnyway'): void }>()
       </ul>
       <div class="row">
         <button :disabled="busy || checking" :aria-busy="checking" data-test="dependency-recheck" @click="emit('recheck')"><BusyLabel :busy="!!checking" text="Checking…">Check again</BusyLabel></button>
-        <button :disabled="busy || checking" data-test="dependency-go-ahead" title="Go on now; the team lists what is still missing until it is fixed" @click="emit('goAheadAnyway')">Go ahead anyway</button>
+        <button :disabled="busy || checking || holdGoAhead" data-test="dependency-go-ahead" title="Go on now; the team lists what is still missing until it is fixed" @click="emit('goAheadAnyway')">Go ahead anyway</button>
       </div>
     </template>
   </div>

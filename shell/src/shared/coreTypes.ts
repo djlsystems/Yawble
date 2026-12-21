@@ -2757,6 +2757,8 @@ export interface ImportPreviewAnswer {
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
+  /** What this computer lacks for the team; null or absent from an older core, which checks nothing. */
+  dependencies?: Dependencies | null;
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
