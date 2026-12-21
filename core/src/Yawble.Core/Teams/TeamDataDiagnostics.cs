@@ -20,9 +20,15 @@ public sealed record DataMemberSize(string Member, bool Running, long HomeBytes,
 /// <summary>An export profile: what it includes and about how big its package is.</summary>
 public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<string> Includes, long EstimateBytes);
 
-/// <summary>What team Settings &gt; Data and the export dialog show: the database by group, the files by kind, the members, the profiles.</summary>
+/// <summary>An optional export part: whether it takes a day limit and about how many bytes it adds with none.</summary>
+public sealed record DataExportPart(string Key, string Label, bool HasDays, long EstimateBytes);
+
+/// <summary>
+/// What team Settings &gt; Data and the export dialog show: the database by group, the files by kind, the members, the
+/// profiles, the optional parts and the large member home files an export can carry.
+/// </summary>
 public sealed record TeamDataReport(long TeamId, DateTimeOffset MeasuredAt, IReadOnlyList<DataGroupSize> Groups, IReadOnlyList<DataFileKind> Files,
-    IReadOnlyList<DataMemberSize> Members, IReadOnlyList<DataExportProfile> Profiles);
+    IReadOnlyList<DataMemberSize> Members, IReadOnlyList<DataExportProfile> Profiles, IReadOnlyList<DataExportPart> Parts, IReadOnlyList<HomeFileCandidate> HomeFiles);
 
 /// <summary>
 /// Measures a team's data, read only: its database rows by data group, and its folder by kind of file. Links are not
@@ -82,6 +88,27 @@ public static class TeamDataDiagnostics
             sums[key] = (rows + r.GetInt64(0), bytes + r.GetInt64(1));
         }
         return [.. Groups.Select(g => new DataGroupSize(g.Key, g.Label, sums[g.Key].Rows, sums[g.Key].Bytes))];
+    }
+
+    /// <summary>
+    /// About how many bytes each optional export part adds, with no day limit: the team's rows of its history tables (as
+    /// <see cref="MeasureDatabase"/> counts them), the transcript files for transcripts, and the listed files for home files.
+    /// </summary>
+    public static IReadOnlyList<DataExportPart> MeasureParts(SqliteConnection c, long teamId, string teamName, string? transcriptsRoot,
+        IReadOnlyList<HomeFileCandidate> homeFiles, CancellationToken ct = default)
+    {
+        var bytes = TeamExportProfile.Parts.ToDictionary(p => p.Key, _ => 0L, StringComparer.Ordinal);
+        foreach (var (table, columns, where) in TeamPackageSchema.TeamRows(c))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!TeamExportProfile.HistoryTables.TryGetValue(table, out var history) || columns.Count == 0) continue;
+            var length = string.Join(" + ", columns.Select(col => $"IFNULL(length(\"{col}\"), 0)"));
+            bytes[history.Part] += c.ScalarLong($"SELECT IFNULL(SUM({length}), 0) FROM \"{table}\" WHERE {where};",
+                ("$t", teamId), ("$name", teamName), ("$prefix", TeamPackageSchema.AddressPrefix(teamName)));
+        }
+        if (transcriptsRoot is not null) bytes[TeamExportProfile.Transcripts] += Measure(transcriptsRoot).Bytes;
+        bytes[TeamExportProfile.HomeFiles] += homeFiles.Sum(h => h.Bytes);
+        return [.. TeamExportProfile.Parts.Select(p => new DataExportPart(p.Key, p.Label, p.HasDays, bytes[p.Key]))];
     }
 
     /// <summary>What the walk of a team's folder found.</summary>
