@@ -42,8 +42,11 @@ public class InstantFieldsTests
     /// <summary>The instant field crosses New York's midnight: the shell's local day is not the UTC one.</summary>
     private static void AssertCrossesLocalMidnight(DateTimeOffset before, string? field, DateTimeOffset expected)
     {
-        Assert.Equal(Iso(expected), field);
-        var at = DateTimeOffset.Parse(field!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        Assert.NotNull(field);
+        // ISO with its UTC offset ("Z" or "+00:00"), never a local one.
+        Assert.True(field.EndsWith('Z') || field.EndsWith("+00:00", StringComparison.Ordinal), field);
+        var at = DateTimeOffset.Parse(field, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+        Assert.Equal(expected, at);
         Assert.Equal(new DateTime(2026, 12, 14), TimeZoneInfo.ConvertTime(before, NewYork).Date);
         Assert.Equal(new DateTime(2026, 12, 15), TimeZoneInfo.ConvertTime(at, NewYork).Date);
     }
