@@ -42,6 +42,7 @@ public sealed partial class IntegrationService
             "DELETE FROM watches WHERE team_id = $t;",
             // Host tasks (0027): the team's definitions and their approvals; run records stay (task_id goes NULL).
             "DELETE FROM host_task_approvals WHERE task_id IN (SELECT id FROM host_tasks WHERE team_id = $t);",
+            "DELETE FROM host_task_needs WHERE task_id IN (SELECT id FROM host_tasks WHERE team_id = $t);",
             "DELETE FROM host_tasks WHERE team_id = $t;",
             // Network asks (0039): waiting or answered, they were about this team's members.
             "DELETE FROM network_asks WHERE team_id = $t;",

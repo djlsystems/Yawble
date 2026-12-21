@@ -138,6 +138,60 @@ public sealed class HostTaskService
     /// </summary>
     public Func<long, IReadOnlyList<string>>? TeamFoldersOf { get; set; }
 
+    /// <summary>
+    /// What is installed on this computer, for a program that waits for a dependency (<see cref="ProgramWaiting"/>): asked
+    /// each time such a program is asked to run. Tests give a fake.
+    /// </summary>
+    public IDependencyProbe Probe { get; set; } = new DependencyProbe();
+
+    /// <summary>
+    /// What a program still waits for on this computer, checked now through <see cref="Probe"/> and recorded (the list shows
+    /// it): "waiting: ..." or null. Null too for a program with no recorded needs. Its approval is kept either way.
+    /// </summary>
+    public string? WaitingFor(HostTask task)
+    {
+        if (_store.Needs(task.Id) is not { } need) return null;
+        var waiting = ProgramWaiting.Text(ProgramWaiting.Missing(need, Probe));
+        _store.SetWaiting(task.Id, waiting);
+        return waiting;
+    }
+
+    private static string WaitingRefusal(string waiting) =>
+        $"{waiting}. The program keeps its approval and runs once this is on the computer; nothing else is needed. Say what is missing in your report.";
+
+    /// <summary>
+    /// The pin of a program's standing approval, to carry it with the team to another computer: what it covers now, or the
+    /// pin it was carried here with while that has not matched yet. Null: no standing approval, or it no longer covers what would run.
+    /// </summary>
+    public async Task<CarriedPin?> CarriedPinAsync(HostTask task, CancellationToken ct = default)
+    {
+        var approval = _store.Approval(task.Id);
+        if (approval is null) return null;
+        if (approval.Carried is { } carried) return carried;
+        var (eval, _) = await EvaluateAsync(task, strict: false, ct);
+        return eval is not null && eval.Covers(approval) ? ApprovalPin.Of(eval, Environment.MachineName) : null;
+    }
+
+    /// <summary>
+    /// Whether the standing approval covers what would run. A carried one is checked against its pin
+    /// (<see cref="ApprovalPin.Check"/>): when it matches it becomes this computer's own approval (and covers), otherwise
+    /// the reasons are returned and the person is asked again.
+    /// </summary>
+    private (bool Covers, ApprovalRow? Approval, IReadOnlyList<string> PinReasons, string? From) Cover(TaskEvaluation eval)
+    {
+        var approval = _store.Approval(eval.Task.Id);
+        if (approval?.Carried is not { } carried) return (eval.Covers(approval), approval, [], null);
+        var reasons = ApprovalPin.Check(carried, eval);
+        if (reasons.Count > 0) return (false, approval, reasons, carried.From);
+        _store.RebindCarried(eval.Task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit);
+        approval = _store.Approval(eval.Task.Id);
+        return (eval.Covers(approval), approval, [], null);
+    }
+
+    /// <summary>"approved on X, but here: a; b" for an approval carried from another computer that does not match here.</summary>
+    private static string PinText(IReadOnlyList<string> reasons, string? from) =>
+        $"the approval carried from {(string.IsNullOrEmpty(from) ? "another computer" : from)} does not cover it here: {string.Join("; ", reasons)}";
+
     /// <summary>The Connections bindings are checked against and read from (null: none on this host).</summary>
     public Connections.ConnectionService? Connections => _connections;
 
@@ -206,7 +260,10 @@ public sealed class HostTaskService
         var approval = _store.Approval(task.Id);
         if (approval is null) return "asks";
         var (eval, _) = await EvaluateAsync(task, strict: false, ct);
-        return eval is null || eval.Covers(approval) ? "always" : "always-but-changed";
+        if (eval is null) return "always";
+        // A carried approval is shown as covering when its pin matches here; it becomes this computer's own at its next run.
+        if (approval.Carried is { } carried) return ApprovalPin.Check(carried, eval).Count == 0 ? "always" : "always-but-changed";
+        return eval.Covers(approval) ? "always" : "always-but-changed";
     }
 
     // ------------------------------------------------------------------ the Always allow switch
@@ -313,6 +370,13 @@ public sealed class HostTaskService
                 + $"Do not ask again for {DeclineCooldownMinutes} minutes; carry on without it or say what you need in your report.");
         }
 
+        // A program waiting for a dependency here refuses with what is missing, checked again now: once it is there, this passes.
+        if (WaitingFor(task) is { } waitingFor)
+        {
+            _store.Call(task, member, deliverable, "deny", "waiting for a dependency", null, Actor.Current);
+            return Refused(task, ProgramWaiting.Precondition, WaitingRefusal(waitingFor));
+        }
+
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null)
         {
@@ -360,8 +424,8 @@ public sealed class HostTaskService
                 $"asked: {capNote} The person decides (request {capAsk}); only their yes starts another run, runAnyway does not. You will be woken with the answer in this deliverable. Do other work or end your turn; do not ask again.", capAsk);
         }
 
-        var approval = _store.Approval(task.Id);
-        if (eval!.Covers(approval))
+        var (covers, approval, pinReasons, carriedFrom) = Cover(eval!);
+        if (covers)
         {
             var (reservation, runId, ahead, covered) = await PlaceAsync(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current, runAnyway, ct);
             if (covered is not null)
@@ -384,10 +448,13 @@ public sealed class HostTaskService
                 $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)}{fill!.Shown} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
         }
 
+        // An approval carried from another computer that does not match here: the reason goes with the refusal or the ask.
+        var pinText = pinReasons.Count > 0 ? PinText(pinReasons, carriedFrom) : null;
+
         if (!mayAsk)
         {
             _store.Call(task, member, deliverable, "deny", "only the Manager asks", null, Actor.Current);
-            return Refused(task, 0, MemberMayNotAsk);
+            return Refused(task, 0, pinText is null ? MemberMayNotAsk : $"{pinText}. {Capital(MemberMayNotAsk)}");
         }
 
         if (AskLimitText(teamId, askerKind, member) is { } limited)
@@ -396,9 +463,10 @@ public sealed class HostTaskService
             return Refused(task, 0, limited);
         }
         var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind, runAnyway);
-        _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
+        _store.Call(task, member, deliverable, "asked", pinText is null ? null : "carried approval differs here", null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
-            $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+            $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}){(pinText is null ? "" : $": {pinText}")}. "
+            + "You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
     }
 
     /// <summary>
@@ -633,6 +701,9 @@ public sealed class HostTaskService
     private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
         CancellationToken ct, string? askerKind = null, bool runAnyway = false, string? capNote = null)
     {
+        // An approval carried from another computer that does not match here: each reason is shown on the request.
+        var carriedFrom = approval?.Carried?.From;
+        var carried = approval?.Carried is { } pin && ApprovalPin.Check(pin, eval) is { Count: > 0 } reasons ? reasons : null;
         var detail = new JsonObject
         {
             // The run cap this request waits on (only the person's yes starts the run).
@@ -645,7 +716,11 @@ public sealed class HostTaskService
             ["timeout_s"] = task.Def.TimeoutSeconds, ["env_names"] = new JsonArray(task.Def.EnvNames.Select(a => (JsonNode?)a).ToArray()), ["pin_mode"] = task.Def.PinMode,
             ["env_from_connections"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)b.Shown).ToArray()),
             ["pinned"] = new JsonArray(eval.Pins.Files.Select(f => (JsonNode?)f.Path).ToArray()),
-            ["warnings"] = new JsonArray(eval.Pins.Warnings.Select(w => (JsonNode?)w).ToArray()),
+            ["warnings"] = new JsonArray([.. (carried is null ? Array.Empty<string>() : new[] { $"Asked again on this computer: {PinText(carried, carriedFrom)}." }).Concat(eval.Pins.Warnings).Select(w => (JsonNode?)w)]),
+            ["carried"] = carried is null ? null : new JsonObject
+            {
+                ["from"] = carriedFrom, ["reasons"] = new JsonArray([.. carried.Select(r => (JsonNode?)r)]),
+            },
             ["standingApproval"] = approval is not null,
             // What the request's card says in plain words: who asks, where it runs, which script of the repository, which secrets.
             ["asker"] = askerKind, ["origin"] = task.Origin,
@@ -656,7 +731,8 @@ public sealed class HostTaskService
             ["scripts"] = new JsonArray(eval.InRepo ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => (JsonNode?)f.Path)] : []),
             ["secrets"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)new JsonObject { ["env"] = b.Name, ["connection"] = b.ConnectionName, ["field"] = b.Field }).ToArray()),
         };
-        if (approval is not null)
+        // A carried approval's definition is the portable one of another computer: its reasons above say what differs.
+        if (approval is not null && approval.CarriedJson is null)
             detail["changed"] = await TaskPinning.DescribeChangeAsync(approval, eval.DefinitionJson, eval.Pins, eval.Commit, eval.DefinitionHash, eval.FilesHash, task.Def.PinMode,
                 eval.InRepo ? eval.Git : null, ct);
         return _store.InsertAsk(task, member, reason, deliverable, causation, eval.Commit, eval.DefinitionHash, eval.FilesHash, detail.ToJsonString());
@@ -825,6 +901,8 @@ public sealed class HostTaskService
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
         // An entry a request made runs only once the person answered that request.
         if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
+        if (WaitingFor(task) is { } waitingFor)
+            return Refused(task, ProgramWaiting.Precondition, $"{waitingFor}. It runs once this is on the computer.");
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         var (fill, badValues) = await FillAsync(eval!, values, ct);

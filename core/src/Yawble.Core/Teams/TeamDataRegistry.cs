@@ -237,6 +237,7 @@ public static class TeamDataRegistry
         R("tool_ask_events", E, "ask_id", TeamRowKey.ParentPlusN, "tool_asks"),
         R("integration_ask_joins", E, "ask_id", TeamRowKey.ParentPlusN, "integration_asks", columns: [("member", M), ("deliverable", D)]),
         R("host_task_approvals", E, "task_id", TeamRowKey.ParentPlusN, "host_tasks"),
+        R("host_task_needs", E, "task_id", TeamRowKey.ParentOneToOne, "host_tasks"),
         R("script_runs", E, "use_id", TeamRowKey.OwnShown, "script_uses", "S", columns: [("team_id", T)]),
         R("script_saved", E, "use_id", TeamRowKey.ParentPlusN, "script_uses"),
         R("script_reports", E, "use_id", TeamRowKey.ParentPlusN, "script_uses"),
