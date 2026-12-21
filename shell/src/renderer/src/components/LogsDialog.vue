@@ -7,6 +7,7 @@ import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import { useNarrow } from '../narrowScreen';
+import { dateTime, localDayEnd, localMidnight } from '../time';
 import { readOnly } from '../remoteAccess';
 
 /**
@@ -107,8 +108,8 @@ function query(offset: number) {
     member: sourceInfo.value?.member ? member.value || undefined : undefined,
     ...(app.value && appOffered.value ? { app: true } : {}),
     ...(level.value && sourceInfo.value?.levels ? { level: level.value } : {}),
-    from: fromDay.value ? `${fromDay.value}T00:00:00` : undefined,
-    to: toDay.value ? `${toDay.value}T23:59:59.9999999` : undefined,
+    from: localMidnight(fromDay.value)?.toISOString(),
+    to: localDayEnd(toDay.value)?.toISOString(),
     text: text.value.trim() || undefined,
     filters: f,
     sort: sort.value,
@@ -266,8 +267,7 @@ function cell(row: LogPage['rows'][number], c: LogColumn): string {
 }
 
 function when(iso: string): string {
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return dateTime(iso) || iso;
 }
 
 function memberLabel(key: string) { return key.slice(key.indexOf('/') + 1); }

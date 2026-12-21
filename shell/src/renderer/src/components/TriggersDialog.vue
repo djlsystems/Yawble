@@ -12,6 +12,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useBusy } from '../busy';
 import { vAutofocus } from '../autofocus';
+import { dateTime, localInput } from '../time';
 
 // Triggers: tell a member an instruction on a schedule (every N, cron, once), each fire a
 // new deliverable. Fires missed while the app was closed are recorded, not caught up. "Only when idle" skips a fire
@@ -53,7 +54,7 @@ watch(members, (list) => { if (editing.value && !form.memberId && list.length) f
 /** The chosen member runs a script: it gets the fire's details as its run's input, so it needs no instruction and wakes no Manager. */
 const isScript = computed(() => props.agents.find((a) => a.member.id === form.memberId)?.kind === 'script');
 const nameOf = (id: number) => members.value.find((m) => m.id === id)?.name ?? `#${id}`;
-const when = (iso: string | null) => (iso ? new Date(iso).toLocaleString() : '—');
+const when = (iso: string | null) => (iso ? dateTime(iso) || iso : '—');
 const describe = (t: Trigger) =>
   t.schedule.kind === 'every' ? `every ${human(t.schedule.intervalSec ?? 0)}`
     : t.schedule.kind === 'cron' ? `cron ${t.schedule.cron} (${t.schedule.timezone})`
@@ -105,7 +106,7 @@ function edit(t: Trigger) {
   const unit = sec % 86400 === 0 ? 86400 : sec % 3600 === 0 ? 3600 : sec % 60 === 0 ? 60 : 1;
   Object.assign(form, { id: t.id, memberId: t.memberId, name: t.name, kind: s.kind, every: sec / unit, unit,
     cron: s.cron ?? '0 9 * * 1-5', timezone: s.timezone ?? localZone,
-    fireAt: s.fireAt ? new Date(s.fireAt).toISOString().slice(0, 16) : '', instruction: t.instruction, onlyWhenIdle: t.onlyWhenIdle, enabled: t.enabled,
+    fireAt: s.fireAt ? localInput(s.fireAt) : '', instruction: t.instruction, onlyWhenIdle: t.onlyWhenIdle, enabled: t.enabled,
     wakeManager: t.wakeManager ?? 'always',
     eventName: t.eventName ?? '',
     watchRoot: t.watch?.root ?? 'documents', watchPath: t.watch?.path ?? '', watchGlob: t.watch?.glob ?? '', quietSec: t.watch?.quietSec ?? 10, fireOn: fireOnOf(t.watch),
