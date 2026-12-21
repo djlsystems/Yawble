@@ -184,8 +184,11 @@ public class ScreenReadsTests
         var rpc = rig.Rpc();
         var w = rig.Tell("Fix the login bug");
         var team = (await rig.Engine.TeamsAsync(Ct)).Single();
-        async Task<JsonNode?> Call(string method, object? args = null) =>
-            await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+        async Task<JsonNode?> Call(string method, object? args = null)
+        {
+            try { return await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct); }
+            catch (TimeoutException e) { throw new TimeoutException($"{method} did not answer within {Wait.DefaultTimeout.TotalSeconds:0} s while the gate was held", e); }
+        }
         await Call("deliverables.get", new { deliverable = w });
 
         await rig.WhileTheGateIsHeld(async () =>
@@ -266,8 +269,11 @@ public class ScreenReadsTests
         var w = rig.Tell("Fix the login bug");
         var team = (await rig.Engine.TeamsAsync(Ct)).Single();
         var ada = (await rig.Engine.AllMemberRowsAsync(Ct)).Single(m => m.Name == "Ada");
-        async Task<JsonNode?> Call(string method, object? args = null) =>
-            await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct);
+        async Task<JsonNode?> Call(string method, object? args = null)
+        {
+            try { return await rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct).WaitAsync(Wait.DefaultTimeout, Ct); }
+            catch (TimeoutException e) { throw new TimeoutException($"{method} did not answer within {Wait.DefaultTimeout.TotalSeconds:0} s while the gate was held", e); }
+        }
         await board.DispatchAsync("board.list", null, Ct);
         var summary = new AppOrgSummarySource(rig.Engine, board.Store, null, null, null, null, () => null, Start, rig.Clock);
 
