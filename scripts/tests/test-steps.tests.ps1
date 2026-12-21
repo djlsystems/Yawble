@@ -574,6 +574,48 @@ try {
     Check 'no run folder: every step still runs' $r.Ran 'one,two,three,four'
     Check 'no run folder: the first failure is the exit code' $r.Code 3
     Check 'no run folder: the recorder says so once' ([regex]::Matches($r.Out, 'test-run: recording stopped').Count) 1
+
+    # A step's Needs: npm ci runs when node_modules is missing, has no .package-lock.json, or differs from the lock; not when current.
+    # A fake npm.cmd first on PATH records its calls, so nothing touches the network.
+    $fakeBin = Join-Path $tmp 'fakebin'
+    New-Item -ItemType Directory -Path $fakeBin | Out-Null
+    Set-Content -LiteralPath (Join-Path $fakeBin 'npm.cmd') -Encoding ASCII -Value '@echo npm %* >> "%FAKE_NPM_LOG%"'
+    $savedPath = $env:PATH
+    $env:PATH = "$fakeBin;$env:PATH"
+    $pkg = Join-Path $tmp 'pkg'
+    function Set-FakeLocks([string]$LockVersion, [string]$InstalledVersion, [switch]$NoHidden, [switch]$NoModules) {
+        Remove-Item -LiteralPath $pkg -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Path $pkg | Out-Null
+        $lockJson = '{"lockfileVersion":3,"packages":{"":{"name":"p"},"node_modules/a":{"version":"' + $LockVersion + '"},"node_modules/fsevents":{"version":"1.0.0","optional":true,"os":["darwin"]}}}'
+        Set-Content -LiteralPath (Join-Path $pkg 'package-lock.json') -Encoding ASCII -Value $lockJson
+        if ($NoModules) { return }
+        New-Item -ItemType Directory -Path (Join-Path $pkg 'node_modules') | Out-Null
+        if (-not $NoHidden) {
+            Set-Content -LiteralPath (Join-Path $pkg 'node_modules/.package-lock.json') -Encoding ASCII -Value ('{"packages":{"node_modules/a":{"version":"' + $InstalledVersion + '"}}}')
+        }
+    }
+    function Get-NpmCalls() { $log = Join-Path $tmp 'npm.log'; if (Test-Path -LiteralPath $log) { return (Get-Content -LiteralPath $log) -join '|' }; return '' }
+    $needStep = New-FakeStep 'needy' 0
+    $needStep.Needs = @($pkg)
+    Set-FakeTable @($needStep)
+    $env:YAWBLE_TEST_RUNS = Join-Path $tmp 'runs-needs'
+    $env:FAKE_NPM_LOG = Join-Path $tmp 'npm.log'
+    foreach ($case in @(
+            @{ Name = 'node_modules missing'; Lock = @('1.0.0', '1.0.0', $false, $true); Ci = $true; Why = 'node_modules is missing' },
+            @{ Name = 'node_modules current'; Lock = @('1.0.0', '1.0.0', $false, $false); Ci = $false; Why = '' },
+            @{ Name = 'lock names another version'; Lock = @('2.0.0', '1.0.0', $false, $false); Ci = $true; Why = 'node_modules/a is 1.0.0, the lock has 2.0.0' },
+            @{ Name = 'no .package-lock.json'; Lock = @('1.0.0', '1.0.0', $true, $false); Ci = $true; Why = 'it has no .package-lock.json' }
+        )) {
+        Remove-Item -LiteralPath $env:FAKE_NPM_LOG -ErrorAction SilentlyContinue
+        Set-FakeLocks -LockVersion $case.Lock[0] -InstalledVersion $case.Lock[1] -NoHidden:$case.Lock[2] -NoModules:$case.Lock[3]
+        $r = Invoke-TestPs1 @()
+        $expectCalls = if ($case.Ci) { 'npm ci --no-audit --no-fund ' } else { '' }
+        Check "needs, $($case.Name): npm ci or not" ((Get-NpmCalls).Trim()) $expectCalls.Trim()
+        Check "needs, $($case.Name): the log says why" ($r.Out -match ('npm ci in ' + [regex]::Escape($pkg) + ' \(.*' + [regex]::Escape($case.Why))) "$($case.Ci)"
+        Check "needs, $($case.Name): the step runs" $r.Ran 'needy'
+    }
+    $env:PATH = $savedPath
+    $env:FAKE_NPM_LOG = $null
 } finally {
     foreach ($name in $saved.Keys) { [Environment]::SetEnvironmentVariable($name, $saved[$name]) }
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
