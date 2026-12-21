@@ -177,6 +177,7 @@ public class HostRunActivityTests
     [Fact]
     public async Task TheHostRunLinesAndCounts_SayRunningAndQueuedInWords()
     {
+        using var zone = Yawble.Core.Concierge.ConciergeTime.Use(TimeZoneInfo.Utc);
         var now = new DateTimeOffset(2026, 12, 6, 2, 0, 0, TimeSpan.Zero);
         HostRunNow Run(long id, string state, long? waits = null, string? by = "Beta/Manager") =>
             new(id, 1, "test-ref", state, "2026-12-06T01:54:00.0000000Z", by, 5, waits, null);
@@ -184,8 +185,8 @@ public class HostRunActivityTests
         Assert.Equal("2 host runs going, 1 queued", ConciergeTools.HostRunsCount([Run(1, "running"), Run(2, "running"), Run(3, "queued", 1)]));
         Assert.Equal("1 host run queued", ConciergeTools.HostRunsCount([Run(3, "queued", 1)]));
         var lines = BusEngine.HostRunLines([Run(59, "running"), Run(60, "queued", 59), Run(61, "running", by: null)], now);
-        Assert.Equal("run 59 test-ref running 6m, started 2026-12-06 01:54 UTC, asked by Beta/Manager", lines[0]);
-        Assert.Equal("run 60 test-ref queued (waits for run 59), since 2026-12-06 01:54 UTC", lines[1]);
+        Assert.Equal("run 59 test-ref running 6m, started 2026-12-06 01:54 (UTC), asked by Beta/Manager", lines[0]);
+        Assert.Equal("run 60 test-ref queued (waits for run 59), since 2026-12-06 01:54 (UTC)", lines[1]);
         Assert.EndsWith("the person's own run", lines[2]);
         Assert.Equal("waiting on host run 59 (test-ref, 1h 05m)", HostTaskRunText.WaitingLine(59, "test-ref", TimeSpan.FromMinutes(65)));
         Assert.Equal("waiting on host run 59 (test-ref, 40s)", HostTaskRunText.WaitingLine(59, "test-ref", TimeSpan.FromSeconds(40)));
@@ -195,6 +196,7 @@ public class HostRunActivityTests
     [Fact]
     public async Task ACoveredRequest_SaysJoinedOrCoveredByRun_AndTheRunningLineListsEveryRequester()
     {
+        using var zone = Yawble.Core.Concierge.ConciergeTime.Use(TimeZoneInfo.Utc);
         var now = new DateTimeOffset(2026, 12, 6, 2, 0, 0, TimeSpan.Zero);
         HostRunNow Run(long id, string state, string? by, long? coveredBy = null, string? relation = null) =>
             new(id, 1, "test-ref", state, "2026-12-06T01:54:00.0000000Z", by, 5, null, null)
@@ -205,15 +207,15 @@ public class HostRunActivityTests
         var runs = new[] { Run(197, "running", "Beta/Manager"), Run(198, "queued", "Beta/Betty", 197, CoverRelations.Same), Run(199, "queued", "Beta/Ada", 197, CoverRelations.Ancestor) };
 
         var bare = BusEngine.HostRunLines(runs, now);
-        Assert.Equal("run 197 test-ref running 6m, started 2026-12-06 01:54 UTC, asked by Beta/Manager, Beta/Betty, Beta/Ada", bare[0]);
-        Assert.Equal("run 198 test-ref joined run 197 (same task and values), since 2026-12-06 01:54 UTC", bare[1]);
-        Assert.Equal("run 199 test-ref covered by run 197 (11111111 is an ancestor of 22222222), since 2026-12-06 01:54 UTC", bare[2]);
+        Assert.Equal("run 197 test-ref running 6m, started 2026-12-06 01:54 (UTC), asked by Beta/Manager, Beta/Betty, Beta/Ada", bare[0]);
+        Assert.Equal("run 198 test-ref joined run 197 (same task and values), since 2026-12-06 01:54 (UTC)", bare[1]);
+        Assert.Equal("run 199 test-ref covered by run 197 (11111111 is an ancestor of 22222222), since 2026-12-06 01:54 (UTC)", bare[2]);
         Assert.DoesNotContain("waits for", string.Join("\n", bare));
 
         // With the team's key the ids read as the wire and the Programs list name them.
         var keyed = BusEngine.HostRunLines(runs, now, new Dictionary<long, string> { [1] = "BET" });
         Assert.StartsWith("run BET-T197 test-ref running", keyed[0]);
-        Assert.Equal("run BET-T198 test-ref joined run BET-T197 (same task and values), since 2026-12-06 01:54 UTC", keyed[1]);
+        Assert.Equal("run BET-T198 test-ref joined run BET-T197 (same task and values), since 2026-12-06 01:54 (UTC)", keyed[1]);
         Assert.Contains("covered by run BET-T197 (", keyed[2]);
     }
 
