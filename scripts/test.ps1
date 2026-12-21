@@ -12,19 +12,28 @@
 # has not ended (a caller such as release.ps1 started it), the steps are recorded into it and the caller ends it.
 # run.json records -Filter as the run's filter and the -Only steps as only. When the recorder cannot start a run, the
 # steps still run, unrecorded. The last line is the steps' exit codes, after the run folder.
+# Run-report lines for a host task's runner are added among the others, which are unchanged: `::yawble progress 0/<n>
+# steps` before the first step, `::yawble step <name>` before each step's blank line and heading, `::yawble failure
+# <test>` for each failed test the run folder names for a failing step (at most 200 a step), `::yawble progress
+# <done>/<n> steps` after each step, and `::yawble result passed|failed [<p> passed, <f> failed, <s> skipped]` (counts
+# when the run folder recorded any) just before the closing blank line. Not printed when YAWBLE_RUN_LINES_BY_CALLER is
+# 1 (release.ps1 reports its own run).
 # A step whose package has no node_modules gets `npm ci --no-audit --no-fund` there first; if that fails, so does the
 # step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
-#   scripts\test.ps1 -Changed                         only the tests the change can affect (base: merge-base of HEAD and origin/main)
+#   scripts\test.ps1 -Changed                         only the tests the change can affect (base: the merge base of HEAD
+#                                                     and origin/main, else main, else the team bundle's main)
 #   scripts\test.ps1 -Changed -Base <ref>             the same against another base; -Only narrows the chosen steps
 #
+# -Changed prints the base first: `base <sha8> (<where from>): <n> commits, <m> changed files`. With no origin/main,
+# no main and no $env:YAWBLE_TEAM_BUNDLE it stops (exit 2) and asks for -Base.
 # -Changed asks scripts/test-coverage/cli.mjs which core test classes the change (base to working tree) can affect, from
 # the coverage map core/tests/coverage-map.json: the core step runs those classes, the shell step runs vitest related
 # the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
 # (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
-# The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): skipped when nothing the specs depend on changed,
-# only the changed spec files when nothing but *.spec.ts under shell/tests/e2e changed, else every spec; see README "Tests".
+# The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): only the changed *.spec.ts files under
+# shell/tests/e2e, else skipped; never every spec, which runs at release (or -Only e2e without -Changed); see README "Tests".
 # The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
@@ -53,7 +62,11 @@ function Get-StepTable {
                 if ("$($_.Name)" -eq 'core') { foreach ($c in @($Classes | Where-Object { $_ })) { $command += @('--filter-class', $c) } }
                 if ("$($_.Name)" -eq 'shell' -and @($ShellFiles | Where-Object { $_ }).Count -gt 0) { $command += @('related') + @($ShellFiles) }
                 if ("$($_.Name)" -eq 'e2e') { $command += @($E2eSpecs | Where-Object { $_ }) }
-                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }) }
+                $prepare = @($_.Prepare | Where-Object { $_ } | ForEach-Object {
+                        $prepDir = if ([IO.Path]::IsPathRooted("$($_.Dir)")) { "$($_.Dir)" } else { Join-Path $root "$($_.Dir)" }
+                        [pscustomobject]@{ Label = "$($_.Label)"; Dir = $prepDir; Command = @($_.Command | ForEach-Object { "$_" }) }
+                    })
+                [pscustomobject]@{ Name = "$($_.Name)"; Dir = $dir; Parse = "$($_.Parse)"; Command = $command; Needs = @($_.Needs | Where-Object { $_ } | ForEach-Object { "$_" }); Prepare = $prepare }
             })
     }
     return @(Get-TestSteps -Root $root -RunDir $RunDir -Filter $Filter -NoBuild $NoBuild -Classes $Classes -ShellFiles $ShellFiles -ShellBuilt $ShellBuilt -E2eSpecs $E2eSpecs)
@@ -132,6 +145,13 @@ if ($Changed) {
         if ($shellAll) { $shellFiles = @() }
     }
 
+    # The base and its reach first, so a too-wide diff is seen before the classes it pulled in.
+    if ($selection.baseLine) {
+        Write-Host "$($selection.baseLine)"
+    } elseif ($selection.baseFrom) {
+        Write-Host "base $base8 ($($selection.baseFrom)): $($selection.baseCommits) commits, $($selection.changedFiles) changed files"
+    }
+
     # The summary: how many classes of the map's total, and why each.
     $commit8 = "$($selection.mapCommit)"
     if ($commit8.Length -gt 8) { $commit8 = $commit8.Substring(0, 8) }
@@ -147,27 +167,37 @@ if ($Changed) {
     if ($selection.mapLine) { Write-Host "$($selection.mapLine)" }
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
     foreach ($l in @($selection.unmappedLines | Where-Object { $_ })) { Write-Host "$l" }
+    foreach ($l in @($selection.narrowedLines | Where-Object { $_ })) { Write-Host "$l" }
 
-    # The e2e step: skipped, narrowed to the changed specs, or whole. A selection without an e2e field runs it whole.
+    # The e2e step: skipped or narrowed to the changed specs, never every spec (those run at release, or with -Only e2e
+    # without -Changed). A selection without a known e2e mode skips it, and so does a list of specs none of which is on
+    # disk; a listed spec not on disk is dropped.
+    $atRelease = 'the e2e specs run at release (or -Only e2e)'
     $e2eProp = $selection.PSObject.Properties['e2e']
     $e2eValue = if ($e2eProp) { $e2eProp.Value } else { $null }
-    $e2eMode = 'all'
-    $e2eWhy = @('the selection has no e2e part')
-    if ($e2eValue -and "$($e2eValue.mode)" -in @('skip', 'specs', 'all')) {
+    $e2eMode = 'skip'
+    $e2eWhy = @("the selection has no e2e part; $atRelease")
+    if ($e2eValue -and "$($e2eValue.mode)" -in @('skip', 'specs')) {
         $e2eMode = "$($e2eValue.mode)"
         $e2eWhy = @($e2eValue.why | Where-Object { $_ } | ForEach-Object { "$_" })
+    } elseif ($e2eValue) {
+        $e2eWhy = @("the selection's e2e mode '$($e2eValue.mode)' is not run under -Changed; $atRelease")
     }
+    $e2eChanged = $false
     if ($e2eMode -eq 'specs') {
-        $e2eSpecs = @($e2eValue.specs | Where-Object { $_ } | ForEach-Object { "$_" })
-        $missing = @($e2eSpecs | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf) })
-        if ($e2eSpecs.Count -eq 0 -or $missing.Count -gt 0) {
-            $e2eMode = 'all'
-            $e2eSpecs = @()
-            $e2eWhy = @('a changed e2e spec is not on disk')
-            # selection.json says what ran.
-            $selection | Add-Member -NotePropertyName e2e -NotePropertyValue ([pscustomobject]@{ mode = 'all'; specs = @(); why = $e2eWhy }) -Force
-            $selectionJson = $selection | ConvertTo-Json -Depth 8
+        $listed = @($e2eValue.specs | Where-Object { $_ } | ForEach-Object { "$_" })
+        $e2eSpecs = @($listed | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf })
+        foreach ($m in @($listed | Where-Object { $e2eSpecs -notcontains $_ })) { $e2eWhy += "a changed e2e spec is not on disk: $m" }
+        if ($e2eSpecs.Count -lt $listed.Count) { $e2eChanged = $true }
+        if ($e2eSpecs.Count -eq 0) {
+            $e2eMode = 'skip'
+            $e2eWhy += 'no changed e2e spec is on disk'
         }
+    }
+    if ($e2eMode -ne "$($e2eValue.mode)" -or $e2eChanged) {
+        # selection.json says what ran.
+        $selection | Add-Member -NotePropertyName e2e -NotePropertyValue ([pscustomobject]@{ mode = $e2eMode; specs = @($e2eSpecs); why = @($e2eWhy) }) -Force
+        $selectionJson = $selection | ConvertTo-Json -Depth 8
     }
     Write-Host "e2e $e2eMode  $($e2eWhy -join '; ')"
     if ($e2eMode -eq 'specs') { foreach ($s in $e2eSpecs) { Write-Host "e2e spec  $s" } }
@@ -185,7 +215,7 @@ if ($Changed -and -not $selection.all -and -not $shellAll -and $shellFiles.Count
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'shell' })
 }
 if ($Changed -and $e2eMode -eq 'skip') {
-    if ($chosenNames -contains 'e2e') { Write-Host 'e2e: skipped, nothing the specs depend on changed' }
+    if ($chosenNames -contains 'e2e') { Write-Host 'e2e: skipped under -Changed (the e2e line above says why)' }
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'e2e' })
 }
 if ($StepName -and $chosenNames.Count -ne 1) {
@@ -233,10 +263,16 @@ if ($runDir -and $selectionJson) {
 $steps = @(Get-StepTable -RunDir $runDir -NoBuild ($chosenNames -contains 'build') -Classes $selectedClasses -ShellFiles $shellFiles -ShellBuilt ($chosenNames -contains 'shell-build') -E2eSpecs $e2eSpecs | Where-Object { $chosenNames -contains $_.Name })
 $exitCode = 0
 $results = @()
+$labels = @()
 $finished = $false
+# The run-report lines (::yawble ...), unless the caller reports the run itself.
+$reportLines = Test-YawbleLinesOn
+if ($reportLines) { Write-Host (Format-YawbleLine 'progress' "0/$($steps.Count) steps") }
 try {
     foreach ($step in $steps) {
         $label = if ($StepName) { $StepName } else { $step.Name }
+        $labels += $label
+        if ($reportLines) { Write-Host (Format-YawbleLine 'step' $label) }
         Write-Host ''
         Write-Host "== $label =="
         $code = 0
@@ -244,6 +280,10 @@ try {
             if (Test-Path -LiteralPath (Join-Path $package 'node_modules')) { continue }
             Write-Host "npm ci in $package"
             Push-Location -LiteralPath $package
+            # 'Continue' for each program a step runs: when the caller redirects this script's error stream (a log),
+            # Windows PowerShell 5.1 makes each stderr line of the program an error record, which 'Stop' would throw
+            # as "could not start". Only a program that cannot be run lands in catch; the exit code decides the rest.
+            $ErrorActionPreference = 'Continue'
             try {
                 & npm ci --no-audit --no-fund
                 $code = $LASTEXITCODE
@@ -251,6 +291,7 @@ try {
                 Write-Host "npm ci could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
             if ($code -ne 0) {
@@ -262,6 +303,7 @@ try {
             if ($code -ne 0) { break }
             Write-Host "Preparing the $label step: $($prep.Command -join ' ')"
             Push-Location -LiteralPath $prep.Dir
+            $ErrorActionPreference = 'Continue'
             try {
                 & $prep.Command[0] @($prep.Command | Select-Object -Skip 1)
                 $code = $LASTEXITCODE
@@ -269,17 +311,20 @@ try {
                 Write-Host "The $label preparation could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
             if ($code -ne 0) {
                 $what = if ($prep.Label -eq 'shell') { 'shell' } else { 'core' }
-                Write-Host "The $what build failed (exit code $code); the $label step fails with it, no spec ran."
+                $none = if ($step.Name -eq 'e2e') { 'no spec ran' } else { 'no test ran' }
+                Write-Host "The $what build failed (exit code $code); the $label step fails with it, $none."
             }
         }
         if ($code -eq 0) {
             $program = $step.Command[0]
             $arguments = @($step.Command | Select-Object -Skip 1)
             Push-Location -LiteralPath $step.Dir
+            $ErrorActionPreference = 'Continue'
             try {
                 & node $recorder suite $label --parse (Get-RecorderParse $step.Parse) -- $program @arguments
                 $code = $LASTEXITCODE
@@ -287,12 +332,26 @@ try {
                 Write-Host "The $label step could not start: $($_.Exception.Message)"
                 $code = 1
             } finally {
+                $ErrorActionPreference = 'Stop'
                 Pop-Location
             }
         }
         if ($null -eq $code) { $code = 1 }
         $results += "$label $code"
         if ($code -ne 0 -and $exitCode -eq 0) { $exitCode = $code }
+        if ($reportLines) {
+            # The failed tests the run folder names for this step (none when its results are read by exit code only).
+            if ($code -ne 0 -and $runDir) {
+                $failedNames = @()
+                try {
+                    $failedNames = @(& node $recorder failed --suite $label | Where-Object { "$_".Trim() } | Select-Object -First 200)
+                } catch {
+                    $failedNames = @()
+                }
+                foreach ($n in $failedNames) { Write-Host (Format-YawbleLine 'failure' "$n") }
+            }
+            Write-Host (Format-YawbleLine 'progress' "$($labels.Count)/$($steps.Count) steps")
+        }
     }
     $finished = $true
 } finally {
@@ -308,6 +367,12 @@ try {
     $env:YAWBLE_TEST_RUN_DIR = $previousRunDir
 }
 
+# The result before the closing lines, which stay the last ones: the counts of this call's steps, when recorded.
+if ($reportLines) {
+    $counts = $null
+    try { $counts = Get-RunStepCounts -RunDir $runDir -Suites $labels } catch { $counts = $null }
+    Write-Host (Format-YawbleResult -ExitCode $exitCode -Counts $counts)
+}
 Write-Host ''
 if ($runDir) { Write-Host "Run folder: $runDir" }
 Write-Host "Steps (exit codes): $($results -join ', ')"

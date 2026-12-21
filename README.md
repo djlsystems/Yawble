@@ -181,7 +181,7 @@ pwsh scripts/test.ps1 -Only build,core -Filter 'Ns.Class.TestA|Ns.Class.TestB'  
 (which core test classes cover which source files):
 
 ```powershell
-pwsh scripts/test.ps1 -Changed                  # base: the merge-base of HEAD and origin/main
+pwsh scripts/test.ps1 -Changed                  # base: the merge-base of HEAD and origin/main (or main, or the bundle's main)
 pwsh scripts/test.ps1 -Changed -Base <ref>      # the same against another base
 ```
 
@@ -218,6 +218,15 @@ above still apply, so a very widely used type such as `BusEngine` can still wide
 each class's `why` is the rule that picked it: `covers <file>` (the map), `type: <Type> in <path>`,
 `namespace: <folder>`, `name: <file>`, `mentions <file>`, `always run`, ...
 
+A changed C# file that the map lists under more than 20 classes selects only the covering classes whose test file names
+a type the file declares, plus its `<FileStem>Tests` classes and the always-run set. If none match, all covering classes
+run. A line per narrowed file shows how many were skipped; those run at release (`selection.json` fields `narrowed`,
+`narrowedLines`):
+
+```
+core/src/Yawble.Core/Bus/BusEngine.cs: covered by 240 classes, ran 31 that name its types; the rest run at release
+```
+
 `-Changed` always prints the map's age and which unmapped files it resolved and how (`selection.json` fields
 `mapLine`, `mapAgeDays`, `unmapped`, `unmappedLines`):
 
@@ -232,21 +241,38 @@ It also prints `coverage map is stale` when the base is more than 200 commits af
 more than 14 days after the map's commit date, or either date cannot be read; that is a warning only, it does not
 widen the selection. The release refreshes the map when it is due (the paragraph on the coverage map below, after the passed-runs routes); nobody rebuilds it by hand.
 
-The `e2e` step under `-Changed` is skipped, narrowed or whole, by what changed (`selection.json` field `e2e` with
-`mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
+The `e2e` step under `-Changed` is skipped or narrowed to the changed specs, never run whole: every spec runs only at
+release (`selection.json` field `e2e` with `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
 
-- **skip**: no changed file the specs depend on (docs, `shell/tests/unit`, `core`, `bridge`, `scripts`, ...), or only
-  removed spec files. The step does not run and the log says so. A core-only change skips e2e; the full suite at
-  release still runs every spec.
-- **specs**: only `*.spec.ts` files under `shell/tests/e2e` were added, changed or renamed (and nothing in the next
-  rule): `playwright test` runs just those specs.
-- **all**: anything else that may reach a spec runs every spec: `shell/src`, `shell/playwright.config.ts`, the shell's
-  package, lock, vite and tsconfig files and any other file under `shell/` outside `tests/unit`, a file under
-  `shell/tests/e2e` that is not a `*.spec.ts` (helper, fixture, seed, the fake core under `phone/`). When unsure, more
-  runs, never fewer: a selection without an `e2e`
-  part, or a changed spec not on disk, runs every spec.
+- **specs**: `*.spec.ts` files under `shell/tests/e2e` were added, changed or renamed: `playwright test` runs just
+  those specs, whatever else changed. A listed spec not on disk is dropped (the log names it).
+- **skip**: everything else. With no changed file the specs depend on (docs, `shell/tests/unit`, `core`, `bridge`,
+  `scripts`, ...), or only removed spec files, the reason is `no changed file the e2e specs depend on`. A change that
+  may reach the specs, but is not a spec, names the file and says `the e2e specs run at release (or -Only e2e)`:
+  `shell app code changed: shell/src/...`, `shell configuration, build or other file changed: ...` (the shell's
+  package, lock, vite, tsconfig and Playwright config, any other file under `shell/` outside `tests/unit`), and
+  `e2e helper, fixture or seed changed: ...` (a file under `shell/tests/e2e` that is not a `*.spec.ts`, the fake core
+  under `phone/`). A selection without an `e2e` part or with an unknown mode also skips it.
 
-`-Only e2e` and runs without `-Changed` are unchanged: every spec runs.
+`-Only e2e` without `-Changed`, and runs without `-Changed`, are unchanged: every spec runs.
+
+The base, when `-Base` is not given: the merge base of `HEAD` and `origin/main`; without `origin/main`, of `HEAD` and
+a local `main`; without either (a team member's clone), of `HEAD` and `main` fetched from the team bundle named by
+`$env:YAWBLE_TEAM_BUNDLE`. With none of these the run stops with exit 2:
+`no origin/main or main here: pass -Base <sha> (the base commit your card names)`. The run prints the base and its
+reach before the class list, so a base that pulls in other work is seen at once (`selection.json` fields `baseFrom`,
+`baseCommits`, `changedFiles`, `baseLine`):
+
+```
+base 47b7f30b (bundle main): 2 commits, 6 changed files
+```
+
+Every .NET build of the run passes `-p:EnableSourceControlManagerQueries=false -p:EnableSourceLink=false` (SourceLink
+reads `~\.gitconfig`, which an agent's sandbox denies; no test needs it). In an agent's sandbox (`IS_SANDBOX=1`)
+`dotnet test` cannot reach its test host (the handshake fails: `Zero tests ran`, exit 5), so the `core`, `bridge` and
+`codebrowser-dotnet` steps run the built test dll with xunit's own runner instead
+(`dotnet exec <dll> -class <class> ...`, `-method` patterns for `-Filter`, a TRX file in the run folder's `trx`); those
+steps are read by exit code, and build their project first when the `build` step is not in the run.
 
 In this repository, developers and testers run `scripts\test.ps1 -Changed`; the full suite runs at release.
 
