@@ -65,5 +65,36 @@ public sealed partial class BusEngine
         return result with { Skipped = [.. result.Skipped.Select(s => s with { Path = Relative(teamRoot, s.Path) })] };
     }
 
+    /// <summary>
+    /// Removes the folder <c>members\&lt;member&gt;</c> of a member who no longer has a members row. Refused, removing nothing,
+    /// for a current member, a name that is not one plain folder name, a missing folder, and while the name has a run or launch
+    /// going. Skipped paths are relative to the team's folder.
+    /// </summary>
+    public async Task<MemberCleanup> DataRemoveMemberFolderAsync(long teamId, string member, CancellationToken ct = default)
+    {
+        var name = member?.Trim() ?? "";
+        if (name.Length == 0 || name is "." or ".." || name.Contains("..", StringComparison.Ordinal) || name.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || Path.IsPathRooted(name))
+            throw new BusRefusal("bad_member", $"'{member}' is not a member folder name");
+        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to clean");
+        var teamRoot = await WithGate(() =>
+        {
+            if (_store.TeamMembers(teamId).Any(m => m.Name.Equals(name, StringComparison.OrdinalIgnoreCase)))
+                throw new BusRefusal("current_member", $"'{name}' is a member of '{team.Name}'; only the folder of a deleted member can be removed");
+            return ExportSourceOf(teamId, team.Name, root).TeamRoot;
+        }, ct);
+        var cleanup = ProfileCleanup ?? throw new BusRefusal("no_cleanup", "this computer cannot tell whether a member is running, so nothing was removed");
+        var members = Path.GetFullPath(Path.Combine(teamRoot, "members"));
+        var folder = Path.GetFullPath(Path.Combine(members, name));
+        if (!string.Equals(Path.GetDirectoryName(folder), members, StringComparison.OrdinalIgnoreCase))
+            throw new BusRefusal("bad_member", $"'{member}' is not a member folder name");
+        if (!Directory.Exists(folder) || Ops.PathLinks.IsLink(folder))
+            throw new BusRefusal("no_such_folder", $"'{team.Name}' has no members folder '{name}'");
+        var result = await Task.Run(() => cleanup.RemoveFolder(team.Name, name, folder), ct)
+            ?? throw new BusRefusal("busy", $"{name} is running; remove the folder when it is idle.");
+        Log($"team {team.Name}: removed the folder of {name}: {result.RemovedEntries} entries, {result.RemovedBytes} bytes");
+        return result with { Skipped = [.. result.Skipped.Select(s => s with { Path = Relative(teamRoot, s.Path) })] };
+    }
+
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 }

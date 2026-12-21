@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { DataCleanupKind, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
+import type { DataCleanupAnswer, DataCleanupKind, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -15,8 +15,11 @@ import LoadingNote from './LoadingNote.vue';
  * kind (size, count; "other home" lists its largest), per member (home, clone, worktrees, profiles, temp) and the export
  * profiles (what each includes, the estimated size). A member that is not running has Remove buttons for its temp folders,
  * profiles and worktrees: each asks once with the size, then calls teams.dataCleanup and reads the diagnostics again. The core
- * refuses a member that runs (busy); its words are shown as they are. Works the same in the remote view. On a phone the
- * members are a stacked card each (name, a label: value line per size, its clean-up buttons) instead of the table.
+ * refuses a member that runs (busy); its words are shown as they are. A deleted member whose folder is still here comes after
+ * the current ones with a "deleted" chip and one Remove folder button instead (teams.dataRemoveMemberFolder, asked once with
+ * the folder's size). Each button's title says what it removes; a help line under Members says it for a phone. Works the
+ * same in the remote view. On a phone the members are a stacked card each (name, a label: value line per size, its clean-up
+ * buttons) instead of the table.
  */
 const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -66,12 +69,32 @@ const groupBytes = computed(() => groups.value.reduce((n, g) => n + g.bytes, 0))
 const fileBytes = computed(() => (data.value?.files ?? []).reduce((n, f) => n + f.bytes, 0));
 const fileCount = computed(() => (data.value?.files ?? []).reduce((n, f) => n + f.count, 0));
 
+/** Current members in the core's order, then the deleted ones whose folder is still here (an older core sends no deleted). */
+const members = computed(() => {
+  const all = data.value?.members ?? [];
+  return [...all.filter((m) => m.deleted !== true), ...all.filter((m) => m.deleted === true)];
+});
+
 const WHAT: Record<DataCleanupKind, string> = { temp: 'temp folders', profiles: 'profiles', worktrees: 'worktrees' };
-const CLEANUP: { kind: DataCleanupKind; label: string; bytes: (m: DataMemberRow) => number }[] = [
-  { kind: 'temp', label: 'Remove temp', bytes: (m) => m.tempBytes },
-  { kind: 'profiles', label: 'Remove profiles', bytes: (m) => m.profileBytes },
-  { kind: 'worktrees', label: 'Remove worktrees', bytes: (m) => m.worktreeBytes },
+const CLEANUP: { kind: DataCleanupKind; label: string; title: string; bytes: (m: DataMemberRow) => number }[] = [
+  {
+    kind: 'temp', label: 'Remove temp', bytes: (m) => m.tempBytes,
+    title: 'The member\'s temp folder (home\\yt): scratch files from ended runs. Safe; old ones are also cleared by the app.',
+  },
+  {
+    kind: 'profiles', label: 'Remove profiles', bytes: (m) => m.profileBytes,
+    title: 'The member\'s sandbox profiles (sandbox.* under home\\AppData\\Local\\Packages): leftovers; every run makes a fresh one. Safe.',
+  },
+  {
+    kind: 'worktrees', label: 'Remove worktrees', bytes: (m) => m.worktreeBytes,
+    title: 'Extra git working folders the member made in its home (t, wt*): only uncommitted changes in them are lost; the member\'s clone is not touched.',
+  },
 ];
+const FOLDER_TITLE = 'Everything this deleted member left on this computer.';
+
+function leftNote(r: DataCleanupAnswer | null | undefined) {
+  if (alive && r && Array.isArray(r.skipped) && r.skipped.length) note.value = `${r.skipped.length} ${r.skipped.length === 1 ? 'entry was' : 'entries were'} left: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`;
+}
 
 const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m.member}-${c.kind}`, async () => {
   error.value = null;
@@ -83,8 +106,23 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
   });
   if (!ok) return;
   try {
-    const r = await api.call('teams.dataCleanup', { teamId: props.teamId, member: m.member, kinds: [c.kind] });
-    if (alive && r && Array.isArray(r.skipped) && r.skipped.length) note.value = `${r.skipped.length} ${r.skipped.length === 1 ? 'entry was' : 'entries were'} left: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`;
+    leftNote(await api.call('teams.dataCleanup', { teamId: props.teamId, member: m.member, kinds: [c.kind] }));
+  } catch (e) { if (alive) error.value = errorText(e); }
+  await load();
+});
+
+/** A deleted member: one ask with the folder's size, then teams.dataRemoveMemberFolder; the core's refusal is shown as it is. */
+const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async () => {
+  error.value = null;
+  note.value = null;
+  const ok = await confirmDialog({
+    message: `Remove the folder of deleted member ${m.member} (${size(m.folderBytes)})? Everything it left on this computer is removed.`,
+    okLabel: 'Continue',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    leftNote(await api.call('teams.dataRemoveMemberFolder', { teamId: props.teamId, member: m.member }));
   } catch (e) { if (alive) error.value = errorText(e); }
   await load();
 });
@@ -92,7 +130,7 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
 
 <template>
   <div class="team-data" data-test="team-data">
-    <p class="muted small lead">What this team holds. Nothing here is changed except the clean-up buttons on a member that is not running.</p>
+    <p class="muted small lead">What this team holds. Nothing here is changed except the clean-up buttons on a member that is not running and Remove folder on a deleted member.</p>
     <p v-if="error" class="error" role="alert" data-test="team-data-error">{{ error }}</p>
     <p v-if="note" class="muted small" data-test="team-data-note">{{ note }}</p>
     <LoadingNote v-if="!data && !error" text="Measuring…" />
@@ -123,17 +161,24 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
       </table></div>
 
       <h4>Members</h4>
+      <p v-if="data.members.length" class="muted small help" data-test="data-members-help">
+        Remove temp, profiles and worktrees clear what an idle member's runs left behind (hover a link for what it removes);
+        sign-in folders (.claude .codex .grok .gemini .yawble) are never removed by them. Remove folder, on a deleted member,
+        removes everything it left on this computer.
+      </p>
       <p v-if="!data.members.length" class="muted" data-test="data-members-empty">The team has no members yet.</p>
       <ul v-else-if="phone" class="member-cards" data-test="data-member-cards">
-        <li v-for="m in data.members" :key="m.member" class="member-card" :data-test="`data-member-${m.member}`">
-          <div class="card-name">{{ m.member }} <span v-if="m.running" class="chip on">running</span></div>
+        <li v-for="m in members" :key="m.member" class="member-card" :data-test="`data-member-${m.member}`">
+          <div class="card-name">{{ m.member }} <span v-if="m.running" class="chip on">running</span><span v-if="m.deleted" class="chip deleted" :data-test="`data-member-${m.member}-deleted`">deleted</span></div>
           <dl class="card-sizes">
             <div v-for="s in SIZES" :key="s.key" class="card-size" :data-test="`data-member-${m.member}-${s.key}`"><dt>{{ s.label }}</dt><dd class="num">{{ size(s.bytes(m)) }}</dd></div>
           </dl>
           <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
             <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+            <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
+              :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">Remove folder</button>
             <template v-else>
-              <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+              <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
                 :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
             </template>
           </div>
@@ -142,14 +187,16 @@ const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m
       <div v-else class="scroll"><table data-test="data-members">
         <thead><tr><th>Member</th><th v-for="s in SIZES" :key="s.key" class="num">{{ s.label }}</th><th>Clean up</th></tr></thead>
         <tbody>
-          <tr v-for="m in data.members" :key="m.member" :data-test="`data-member-${m.member}`">
-            <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span></td>
+          <tr v-for="m in members" :key="m.member" :data-test="`data-member-${m.member}`">
+            <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span><span v-if="m.deleted" class="chip deleted" :data-test="`data-member-${m.member}-deleted`">deleted</span></td>
             <td v-for="s in SIZES" :key="s.key" class="num" :data-test="`data-member-${m.member}-${s.key}`">{{ size(s.bytes(m)) }}</td>
             <td class="actions">
               <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
                 <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+                <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
+                  :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">Remove folder</button>
                 <template v-else>
-                  <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+                  <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
                     :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
                 </template>
               </div>
@@ -197,6 +244,10 @@ tfoot td { font-weight: 600; }
 .profiles li + li { border-top: 1px solid var(--line-soft); }
 .chip { font-size: 11.5px; background: var(--chip); color: var(--ink-soft); border-radius: 10px; padding: 1px 8px; }
 .chip.on { color: var(--ok); }
+.chip.deleted { color: var(--muted); }
+.chip + .chip { margin-left: 4px; }
+.help { margin: 0; max-width: 72ch; }
+.ghost.danger:not(:disabled) { color: var(--bad); }
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .error { color: var(--bad); margin: 0; }
