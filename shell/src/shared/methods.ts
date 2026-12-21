@@ -673,7 +673,9 @@ export const CORE_METHODS = {
   'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean; passphrase?: string }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
   'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
-  /** Removes a deleted member's whole folder. Refusals: current_member, busy, bad_member, no_such_folder, no_cleanup. */
+  /** The clean-ups that run now, with what each removed so far. */
+  'teams.dataCleanupStatus': m<{ teamId: TeamUid }, import('./coreTypes').DataCleanupStatusAnswer>(),
+  /** Removes a deleted member's whole folder. Refusals: current_member, busy, bad_member, no_such_folder, no_cleanup, cleanup_running. */
   'teams.dataRemoveMemberFolder': m<{ teamId: TeamUid; member: string }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key.
