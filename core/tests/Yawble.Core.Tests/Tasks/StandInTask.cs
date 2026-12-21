@@ -90,6 +90,8 @@ internal static partial class StandInTask
         }
         var wait = Array.IndexOf(args, WaitArgument);
         if (wait > 0 && wait + 1 < args.Length) WaitAndExit(args[wait + 1]);
+        var gitExport = Array.IndexOf(args, GitExportArgument);
+        if (gitExport > 0 && gitExport + 3 < args.Length) Environment.Exit(RunGitExport(args[gitExport + 1], args[gitExport + 2], args[gitExport + 3]));
         var script = Array.IndexOf(args, ScriptArgument);
         if (script > 0 && script + 1 < args.Length) Environment.Exit(RunScript(args[script + 1], args[(script + 2)..]));
     }

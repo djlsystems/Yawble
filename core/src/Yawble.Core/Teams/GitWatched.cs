@@ -41,16 +41,26 @@ public interface IGitChildStarter
     IGitChild Start(string? cwd, IReadOnlyList<string> args);
 }
 
-/// <summary>The real git: a process whose output is read as it comes, so growth of it counts as progress.</summary>
+/// <summary>
+/// The real git: a process whose output is read as it comes, so growth of it counts as progress. Its standard input is a
+/// pipe of its own, closed at once: git never inherits the core's own input (the pipe from the window, with a read
+/// pending on it), and never waits for a prompt.
+/// </summary>
 public sealed class ProcessGitChildStarter : IGitChildStarter
 {
     /// <inheritdoc />
     public IGitChild Start(string? cwd, IReadOnlyList<string> args)
     {
-        var psi = new ProcessStartInfo("git") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        var psi = new ProcessStartInfo("git") { RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
+        psi.Environment["GIT_TERMINAL_PROMPT"] = "0";
+        psi.Environment["GCM_INTERACTIVE"] = "never";
         if (cwd is not null) psi.WorkingDirectory = cwd;
         foreach (var a in args) psi.ArgumentList.Add(a);
-        return new ProcessGitChild(GitProgram.Start(psi));
+        var process = GitProgram.Start(psi);
+        // A git that already ended has a closed pipe: closing ours then is not a failure of the step.
+        try { process.StandardInput.Close(); }
+        catch (IOException) { }
+        return new ProcessGitChild(process);
     }
 
     private sealed class ProcessGitChild : IGitChild

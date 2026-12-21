@@ -79,7 +79,7 @@ public class GitRepoBundlerWatchdogTests
 
         var e = Assert.Throws<GitStalledException>(() => bundler.Bundle("repo-path", "x.bundle", "repo", Ct));
 
-        Assert.Equal("git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.", e.Message);
+        Assert.Equal("git bundle for repository repo stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.", e.Message);
         Assert.True(starter.Children[0].Killed);
         Assert.True(starter.Children[0].Disposed);
         var warning = Assert.Single(warnings);
@@ -100,7 +100,7 @@ public class GitRepoBundlerWatchdogTests
 
         var e = Assert.Throws<GitStalledException>(() => bundler.Bundle("p", "x.bundle", "docs", Ct));
 
-        Assert.Equal($"git {verb} for repository docs stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.", e.Message);
+        Assert.Equal($"git {verb} for repository docs stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.", e.Message);
     }
 
     [Fact]
@@ -113,7 +113,7 @@ public class GitRepoBundlerWatchdogTests
 
         var e = Assert.Throws<GitStalledException>(() => bundler.Restore("x.bundle", dest, null, null, "repo", Ct));
 
-        Assert.Equal("git clone for repository repo stopped responding (no progress for 2 minutes); the import was stopped and nothing was kept. Try again.", e.Message);
+        Assert.Equal("git clone for repository repo stopped responding (no progress for 2 minutes); the import was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.", e.Message);
         try { Directory.Delete(Path.GetDirectoryName(dest)!, true); } catch (IOException) { }
     }
 
