@@ -77,6 +77,18 @@ public sealed record HostTaskDef(
     /// </summary>
     public int? MaxRunsPerDeliverable { get; init; }
 
+    /// <summary>How long a run usually takes, in seconds (JSON usualDurationSec, 1 to <see cref="HostTaskRules.MaxUsualDurationSec"/>); null: unknown. Not pinned: shown to people and used for progress, never what runs.</summary>
+    public int? UsualDurationSec { get; init; }
+
+    /// <summary>The repository-relative file or glob the program writes its results to (JSON resultsFile, at most <see cref="HostTaskRules.MaxResultsFileLength"/> characters); null: none. Not pinned.</summary>
+    public string? ResultsFile { get; init; }
+
+    /// <summary>Whether the program prints <c>::yawble </c> progress lines (JSON printsProgress); null: unknown. Not pinned.</summary>
+    public bool? PrintsProgress { get; init; }
+
+    /// <summary>Free text on what the program's exit codes mean, such as "0 passed, 1 tests failed" (JSON exitCodes, at most <see cref="HostTaskRules.MaxExitCodesLength"/> characters); null: none. Not pinned.</summary>
+    public string? ExitCodes { get; init; }
+
     /// <summary>
     /// A different command on some systems (JSON osCommands: windows, linux, macos), each a program and its arguments. Empty by
     /// default: the one command (<see cref="Program"/>, <see cref="Args"/>) runs everywhere. The whole set is part of the
@@ -585,11 +597,33 @@ public static partial class HostTaskRules
         }
         if (d.RunsAtOnce is < 1 or > MaxRunsAtOnce) throw new ArgumentException($"runs at once is a whole number from 1 to {MaxRunsAtOnce}");
         ValidateInputs(d.Inputs);
+        ValidateProgramFields(d);
         ValidateReusePassedOf(d.ReusePassedOf, d.Name);
         if (d.MaxRunsPerDeliverable is < 1 or > MaxRunsPerDeliverableLimit) throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {MaxRunsPerDeliverableLimit} (leave it out for no cap)");
     }
 
     public const int MaxRunsPerDeliverableLimit = 100;
+
+    public const int MaxUsualDurationSec = 86400, MaxResultsFileLength = 200, MaxExitCodesLength = 500;
+
+    /// <summary>The descriptive fields: a usual duration of 1 to a day, a results file that is relative and inside the repository, exit codes text.</summary>
+    public static void ValidateProgramFields(HostTaskDef d)
+    {
+        if (d.UsualDurationSec is < 1 or > MaxUsualDurationSec) throw new ArgumentException($"usualDurationSec is a whole number of seconds from 1 to {MaxUsualDurationSec} (leave it out when unknown)");
+        if (d.ResultsFile is { } f)
+        {
+            if (f.Trim().Length == 0) throw new ArgumentException("resultsFile is a repository-relative file or glob (leave it out for none)");
+            if (f.Length > MaxResultsFileLength) throw new ArgumentException($"resultsFile is at most {MaxResultsFileLength} characters");
+            if (f.Contains('\0') || f.Contains('\n') || f.Contains('\r') || f.Contains('\\')) throw new ArgumentException("resultsFile holds a backslash, a line break or a NUL: use '/' between folders");
+            if (f.StartsWith('/') || (f.Length > 1 && f[1] == ':') || f.Split('/').Contains(".."))
+                throw new ArgumentException("resultsFile must be relative and inside the repository");
+        }
+        if (d.ExitCodes is { } e)
+        {
+            if (e.Length > MaxExitCodesLength) throw new ArgumentException($"exitCodes is at most {MaxExitCodesLength} characters");
+            if (e.Contains('\0')) throw new ArgumentException("exitCodes holds a NUL");
+        }
+    }
 
     public const int MaxReusePassedOf = 10;
 
