@@ -51,6 +51,7 @@ import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
 import HostRunChips from './HostRunChips.vue';
 import { hostCountChips, hostRunsNow, teamHostRuns } from '../hostRuns';
+import { memberNoun } from '../teamState';
 
 // A team's agent list: the Tell Manager box, open needs_decision questions, the cards, and Add agent.
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
@@ -77,6 +78,9 @@ const teamWaiting = computed(() => !props.team.archived && teamWaitsOnYou(props.
 const teamRuns = computed(() => teamHostRuns(hostRunsNow.value, props.team.id));
 
 const cards = ref<Card[]>([]);
+/** The header's counts: a script is a member of the team, not an agent. */
+const scriptCount = computed(() => cards.value.filter((c) => c.kind === 'script').length);
+const agentCount = computed(() => cards.value.length - scriptCount.value);
 // The tiles follow the sort chosen in Details (membersSort.ts) with the table's comparers; no sort: the order given.
 // The Manager is ordered with the others; New member stays in the page head, as New team does on the Teams page.
 const scriptUses = useScriptUses(api, () => props.team.id, () => cards.value.some((c) => c.kind === 'script'));
@@ -485,7 +489,8 @@ defineExpose({ refresh, openDocuments });
         <h2><span class="title-prefix">Team </span>{{ team.name }}</h2>
         <TeamStateChip :team="team" :hold="teamHold" class="page-state" data-test="team-page-state" />
         <span v-if="teamWaiting" class="waiting-on-you" data-test="team-waiting-on-you" title="A question, a blocked report or a stalled deliverable of this team waits on you">{{ WaitingOnYouText }}</span>
-        <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? cards.length : '…' }}</b> {{ loaded && cards.length === 1 ? 'agent' : 'agents' }}</span>
+        <span class="kpi" data-test="kpi-agents"><span class="sep"> · </span><b>{{ loaded ? agentCount : '…' }}</b> {{ loaded ? memberNoun('agent', agentCount) : 'agents' }}</span>
+        <span v-if="loaded && scriptCount > 0" class="kpi" data-test="kpi-scripts"><span class="sep"> · </span><b>{{ scriptCount }}</b> {{ memberNoun('script', scriptCount) }}</span>
         <span class="kpi" :class="{ live: team.running > 0 }" data-test="kpi-running"><span class="sep"> · </span><b>{{ team.running }}</b> running</span>
         <span class="kpi" data-test="kpi-queued"><span class="sep"> · </span><b>{{ team.queued }}</b> queued</span>
         <!-- Its host runs (programs run on this computer for it), beside the agents: "1 host run", "1 queued". -->

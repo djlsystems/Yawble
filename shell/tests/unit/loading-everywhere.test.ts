@@ -261,19 +261,33 @@ describe('a team page', () => {
     expect(w.get('[data-test=team-error]').text()).toContain('the Manager is gone');
   });
 
-  it('the header says "… agents" while loading, then "1 agent" for one and "2 agents" for two', async () => {
-    const agent = (id: number, name: string, role: string) => ({ member: { id, teamId: 'tm1', team: 'payments', name, role }, state: 'idle' });
-    const two = [agent(1, 'Manager', 'manager'), agent(2, 'Ines', 'member')];
-    for (const [cards, says] of [[two.slice(0, 1), '· 1 agent'], [two, '· 2 agents']] as const) {
-      const f = fakeCore(quiet);
-      const w = keep(mount(TeamView, { props: { team, api: f.api, pollMs: 60_000 } }));
-      await flushPromises();
-      expect(w.get('[data-test=kpi-agents]').text()).toBe('· … agents');
-      await f.answer('bus.decisions', []);
-      await f.answer('teams.agents', cards);
-      expect(w.get('[data-test=kpi-agents]').text()).toBe(says);
-      w.unmount();
-    }
+  it.each([
+    [0, 0, '· 0 agents', null],
+    [1, 0, '· 1 agent', null],
+    [2, 0, '· 2 agents', null],
+    [0, 1, '· 0 agents', '· 1 script'],
+    [1, 1, '· 1 agent', '· 1 script'],
+    [1, 2, '· 1 agent', '· 2 scripts'],
+  ])('the header says "… agents" while loading, then counts %i agent(s) and %i script(s) apart', async (agents, scripts, agentsText, scriptsText) => {
+    const member = (id: number, kind: 'agent' | 'script') => ({ member: { id, teamId: 'tm1', team: 'payments', name: `${kind}${id}`, role: 'member' }, state: 'idle', kind });
+    const cards = [
+      ...Array.from({ length: scripts }, (_, i) => member(i + 1, 'script')),
+      ...Array.from({ length: agents }, (_, i) => member(scripts + i + 1, 'agent')),
+    ];
+    const f = fakeCore({ ...quiet, 'scripts.list': [] });
+    const w = keep(mount(TeamView, { props: { team, api: f.api, pollMs: 60_000 } }));
+    await flushPromises();
+    expect(w.get('[data-test=kpi-agents]').text()).toBe('· … agents');
+    expect(w.find('[data-test=kpi-scripts]').exists()).toBe(false);
+    await f.answer('bus.decisions', []);
+    await f.answer('teams.agents', cards);
+    expect(w.get('[data-test=kpi-agents]').text()).toBe(agentsText);
+    // The scripts chip comes right after the agents chip; without scripts the running chip does.
+    const next = w.get('[data-test=kpi-agents]').element.nextElementSibling!;
+    expect(next.getAttribute('data-test')).toBe(scriptsText ? 'kpi-scripts' : 'kpi-running');
+    expect(w.find('[data-test=kpi-scripts]').exists()).toBe(scriptsText !== null);
+    if (scriptsText) expect(w.get('[data-test=kpi-scripts]').text()).toBe(scriptsText);
+    expect(w.get('[data-test=team-title]').text()).toContain(`${agentsText}${scriptsText ? ` ${scriptsText}` : ''} · 0 running · 0 queued`);
   });
 
   it('a failed first load replaces the note with the error', async () => {
