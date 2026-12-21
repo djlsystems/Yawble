@@ -48,12 +48,13 @@ public sealed partial class BusEngine
     /// Writes the team to <paramref name="destFile"/>. The team is paused and drained first (an archived team has nothing to
     /// drain); a drain that does not finish refuses the export. The team stays paused afterwards.
     /// </summary>
-    public Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default) =>
-        ExportCoreAsync(teamId, destFile, ct, null);
+    public Task<ExportResult> ExportTeamAsync(long teamId, string destFile, CancellationToken ct = default, ExportOptions? options = null, ExportSecrets? secrets = null) =>
+        ExportCoreAsync(teamId, destFile, ct, null, options ?? ExportOptions.Essentials, secrets);
 
-    private async Task<ExportResult> ExportCoreAsync(long teamId, string destFile, CancellationToken ct, PackageOps.Entry? op)
+    private async Task<ExportResult> ExportCoreAsync(long teamId, string destFile, CancellationToken ct, PackageOps.Entry? op, ExportOptions options, ExportSecrets? secrets = null)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
+        CheckSecrets(secrets);
         ReportPackage("export", "pausing", 0);
         try
         {
@@ -74,10 +75,12 @@ public sealed partial class BusEngine
             }
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
             var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
+            CheckHomeFiles(source, options);
+            var packaged = await SealSecretsAsync(teamId, secrets, ct);
             PackageHooks? hooks = null;
             if (op is not null)
             {
-                var total = await Task.Run(() => TeamPackage.EstimateBytes(source, team.Name), ct);
+                var total = await Task.Run(() => TeamPackage.EstimateBytes(source, team.Name, options), ct);
                 BackgroundOps.Update(op, e => { e.Total = total; e.Step = "database"; e.StepDetail = null; });
                 hooks = new PackageHooks
                 {
@@ -91,9 +94,10 @@ public sealed partial class BusEngine
             }
             try
             {
+                var pins = await CarriedPinsAsync(teamId, ct);
                 // The package's own steps run from 0 to 95 of the file; the pause before it is the first 5.
                 var result = await Task.Run(() => TeamPackage.Export(_store.ConnectionString, teamId, destFile, source, TeamBundler, _store.Clock,
-                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks), ct);
+                    (step, percent) => ReportPackage("export", step, 5 + percent * 95 / 100), ct, hooks, pins, options, packaged), ct);
                 Log($"team {team.Name}: exported to {destFile}");
                 ReportPackage("export", "done", 100);
                 return result;
@@ -101,6 +105,10 @@ public sealed partial class BusEngine
             catch (GitStalledException e)
             {
                 throw new BusRefusal("git_stalled", e.Message);
+            }
+            catch (PackageRefusal e)
+            {
+                throw new BusRefusal(e.Code, $"'{team.Name}' was not exported: {e.Message}. It stays paused.");
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or SqliteException)
             {
@@ -114,13 +122,47 @@ public sealed partial class BusEngine
         }
     }
 
-    /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>
-    public async Task<ExportEstimate> ExportEstimateAsync(long teamId, CancellationToken ct = default)
+    /// <summary>
+    /// The pins of the team's host program approvals an export carries, by the entry's name. Null: the host programs'
+    /// own (<see cref="Tasks.HostTaskService.CarriedPinAsync"/>); tests give their own.
+    /// </summary>
+    public Func<long, CancellationToken, Task<IReadOnlyDictionary<string, Tasks.CarriedPin>>>? CarriedPinsOf { get; set; }
+
+    /// <summary>The pin of each program's standing approval that still covers what would run; read outside the gate (it runs git).</summary>
+    private async Task<IReadOnlyDictionary<string, Tasks.CarriedPin>> CarriedPinsAsync(long teamId, CancellationToken ct)
     {
+        if (CarriedPinsOf is { } of) return await of(teamId, ct);
+        var pins = new Dictionary<string, Tasks.CarriedPin>(StringComparer.OrdinalIgnoreCase);
+        if (Integrations?.HostTasks?.Service is not { } service) return pins;
+        foreach (var task in service.Store.Tasks(teamId))
+            if (await service.CarriedPinAsync(task, ct) is { } pin) pins[task.Def.Name] = pin;
+        return pins;
+    }
+
+    /// <summary>How big an export of the team would be and what it would leave out. Reads the disk only; the team is not paused.</summary>
+    public async Task<ExportEstimate> ExportEstimateAsync(long teamId, CancellationToken ct = default, ExportOptions? options = null)
+    {
+        options ??= ExportOptions.Essentials;
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
         var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
         var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
-        return await Task.Run(() => TeamPackage.Estimate(source, ct), ct);
+        CheckHomeFiles(source, options);
+        return await Task.Run(() => TeamPackage.Estimate(source, ct, options, _store.Clock), ct);
+    }
+
+    /// <summary>Refuses (<c>bad_parts</c>) home files that are not files of a member's home an export carries.</summary>
+    private static void CheckHomeFiles(ExportSource source, ExportOptions options)
+    {
+        if (options.IsEverything || options.HomeFiles.Count == 0) return;
+        try { TeamExportProfile.CheckHomeFiles(source.TeamRoot, options.HomeFiles); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+    }
+
+    /// <summary>The export options a caller sent (<c>profile</c>, <c>parts</c>); refused as <c>bad_profile</c> or <c>bad_parts</c>.</summary>
+    public static ExportOptions ExportOptionsOf(System.Text.Json.Nodes.JsonNode? profile, System.Text.Json.Nodes.JsonNode? parts)
+    {
+        try { return TeamExportProfile.Parse(profile, parts); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
     }
 
     /// <summary>How often the wait for a pausing team looks at the runs it still waits for. Tests shorten it.</summary>
@@ -133,20 +175,63 @@ public sealed partial class BusEngine
     public async Task<string> StartExportAsync(long teamId, string destFile, CancellationToken ct = default)
     {
         if (string.IsNullOrWhiteSpace(destFile)) throw new BusRefusal("bad_path", "say where to save the file");
+        return (await StartExportToAsync(teamId, destFile, ct)).OpId;
+    }
+
+    /// <summary>
+    /// <see cref="StartExportAsync"/> that also answers where the file goes. With no <paramref name="destFile"/> the file goes
+    /// to <see cref="ExportsFolder"/> (made when missing) as <c>&lt;team&gt;-&lt;yyyyMMdd-HHmm&gt;.yawble-team</c> in local time,
+    /// with -2, -3 and so on when that name is taken.
+    /// </summary>
+    public async Task<(string OpId, string Path)> StartExportToAsync(long teamId, string? destFile, CancellationToken ct = default, ExportOptions? options = null, ExportSecrets? secrets = null)
+    {
+        options ??= ExportOptions.Essentials;
+        CheckSecrets(secrets);
         var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        if (_store.AppDataRoot is { } appRoot) CheckHomeFiles(await WithGate(() => ExportSourceOf(teamId, team.Name, appRoot), ct), options);
+        if (string.IsNullOrWhiteSpace(destFile))
+        {
+            var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export to");
+            var folder = ExportsFolder(root);
+            try { Directory.CreateDirectory(folder); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new BusRefusal("export_failed", $"'{team.Name}' was not exported: the exports folder could not be made: {e.Message}");
+            }
+            destFile = DefaultExportFile(folder, team.Name, _store.Clock.GetLocalNow());
+        }
         var op = BackgroundOps.Start("export", teamId, team.Name, destFile);
         ObserveGitWarnings();
         Log($"export {team.Name}: started, to {destFile}");
-        _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile));
-        return op.Id;
+        _ = Task.Run(() => RunExportAsync(op, teamId, team.Name, destFile, options, secrets));
+        return (op.Id, destFile);
     }
 
-    private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile)
+    /// <summary>Where an export with no path goes: <c>&lt;app data&gt;\data\exports</c>.</summary>
+    public static string ExportsFolder(string appDataRoot) => Path.Combine(appDataRoot, "data", "exports");
+
+    /// <summary>
+    /// A free file name in <paramref name="folder"/> for an export of <paramref name="teamName"/> at <paramref name="localNow"/>:
+    /// <c>&lt;team&gt;-&lt;yyyyMMdd-HHmm&gt;.yawble-team</c>, then -2, -3 and so on before the extension.
+    /// </summary>
+    internal static string DefaultExportFile(string folder, string teamName, DateTimeOffset localNow)
+    {
+        var bad = Path.GetInvalidFileNameChars();
+        var safe = new string(teamName.Select(ch => bad.Contains(ch) ? '-' : ch).ToArray()).Trim().TrimEnd('.');
+        if (safe.Length == 0) safe = "team";
+        var stem = $"{safe}-{localNow.ToString("yyyyMMdd-HHmm", System.Globalization.CultureInfo.InvariantCulture)}";
+        var file = Path.Combine(folder, stem + TeamPackage.Extension);
+        for (var n = 2; File.Exists(file) || File.Exists(file + ".partial"); n++)
+            file = Path.Combine(folder, $"{stem}-{n}{TeamPackage.Extension}");
+        return file;
+    }
+
+    private async Task RunExportAsync(PackageOps.Entry op, long teamId, string teamName, string destFile, ExportOptions options, ExportSecrets? secrets)
     {
         var watch = Stopwatch.StartNew();
         try
         {
-            var result = await ExportCoreAsync(teamId, destFile, op.Token, op);
+            var result = await ExportCoreAsync(teamId, destFile, op.Token, op, options, secrets);
             BackgroundOps.End(op, "done", null, result.Bytes, teamPaused: true);
             Log($"export {teamName}: done, {result.Bytes} bytes, {Seconds(watch)}");
         }
@@ -212,12 +297,38 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Imports the package: the team lands paused, under <paramref name="newName"/> when one is given. Refused while the preview
-    /// has a blocking issue (the same name, the same uid, a branch part another team has, a newer file).
+    /// has a blocking issue (the same name, the same uid, a branch part another team has, a newer file), and while this
+    /// computer is missing what the team needs (<see cref="TeamDependencyCheck.MissingCode"/>) unless
+    /// <paramref name="goAheadAnyway"/>. Afterwards the team's "Ready on this computer" checklist is written.
     /// </summary>
-    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default) =>
-        ImportCoreAsync(file, newName, ct, null);
+    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false) =>
+        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets);
 
-    private Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op) =>
+    /// <summary>
+    /// Checks a passphrase against the sealed secrets of the package at <paramref name="file"/> (teams.importCheckPassphrase): nothing is
+    /// imported and nothing kept. A wrong passphrase, or a changed entry, is refused with <c>secrets_wrong_key</c>.
+    /// </summary>
+    public Task ImportCheckPassphraseAsync(string file, string? passphrase, CancellationToken ct = default) =>
+        Task.Run(() =>
+        {
+            try { TeamPackageImport.CheckPassphrase(file, passphrase); }
+            catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+        }, ct);
+
+    private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets)
+    {
+        // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
+        var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway), ct);
+        var result = await ImportGatedAsync(file, newName, ct, op, secrets);
+        await Task.Run(() => WriteArrivalChecklist(result, needs), CancellationToken.None);
+        if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
+        // The integration tokens are test-called once the team is here (outside the gate: the call goes out over the network).
+        var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
+        return signIn.Count == 0 ? result
+            : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
+    }
+
+    private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -244,6 +355,10 @@ public sealed partial class BusEngine
                 },
                 Bytes = op is null ? null : delta => BackgroundOps.AddBytes(op, delta),
                 Cancel = ct,
+                Secrets = secrets,
+                RestoreSecrets = secrets is null || SecretsService is not { } service ? null
+                    : (teamId, items) => service.Restore(teamId, items, secrets.Via == TeamSecrets.ViaMove ? "the move" : Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser,
+                        secrets.From ?? "an exported file", secrets.Via),
             };
             ReportPackage("import", "checking", 0);
             try
@@ -283,20 +398,23 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Starts an import in the background and returns its op id at once. Refused as "busy" while another import runs.
-    /// The team lands paused.
+    /// The team lands paused. Refused at once, before anything starts, while this computer is missing what the team needs
+    /// (<see cref="TeamDependencyCheck.MissingCode"/>) unless <paramref name="goAheadAnyway"/>.
     /// </summary>
-    public string StartImport(string file, string? newName)
+    public string StartImport(string file, string? newName, bool goAheadAnyway = false, ImportSecrets? secrets = null)
     {
         if (string.IsNullOrWhiteSpace(file)) throw new BusRefusal("bad_path", "say which file to import");
+        // Checked here so the refusal is the start's answer; the background import does not ask again.
+        if (CheckArrival(file, goAheadAnyway) is not null) goAheadAnyway = true;
         var label = string.IsNullOrWhiteSpace(newName) ? Path.GetFileNameWithoutExtension(file) : newName.Trim();
         var op = BackgroundOps.Start("import", null, label, file);
         ObserveGitWarnings();
         Log($"import {label}: started, from {file}");
-        _ = Task.Run(() => RunImportAsync(op, file, newName, label));
+        _ = Task.Run(() => RunImportAsync(op, file, newName, label, goAheadAnyway, secrets));
         return op.Id;
     }
 
-    private async Task RunImportAsync(PackageOps.Entry op, string file, string? newName, string label)
+    private async Task RunImportAsync(PackageOps.Entry op, string file, string? newName, string label, bool goAheadAnyway, ImportSecrets? secrets)
     {
         var watch = Stopwatch.StartNew();
         try
@@ -310,7 +428,7 @@ public sealed partial class BusEngine
                 BackgroundOps.Update(op, e => { e.Total = total; e.Step = "checking"; });
             }
             catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException) { /* the import itself says what is wrong with the file */ }
-            var result = await ImportCoreAsync(file, newName, op.Token, op);
+            var result = await ImportCoreAsync(file, newName, op.Token, op, goAheadAnyway, secrets);
             BackgroundOps.Update(op, e => { e.TeamId = result.TeamId; e.TeamName = result.Name; });
             BackgroundOps.End(op, "done", null, size, teamPaused: true);
             Log($"import {result.Name}: done, {size} bytes read, {Seconds(watch)}");

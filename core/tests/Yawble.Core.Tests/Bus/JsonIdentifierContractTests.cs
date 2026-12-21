@@ -204,6 +204,23 @@ public class JsonIdentifierContractTests
         if (now["runId"] is JsonValue id) Assert.True(id.TryGetValue<string>(out var shown) && shown.StartsWith(key + "-T", StringComparison.Ordinal), "runId " + id);
     }
 
+    /// <summary>hostTasks.runReport takes the run's id as the string the wire shows ("KEY-T197") and answers it the same way.</summary>
+    [Fact]
+    public async Task HostTasksRunReport_TakesAndAnswersTheRunIdAsTheWireString()
+    {
+        await using var rig = await Rig.CreateAsync();
+        using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+        rig.Engine.Integrations = rig.Integrations;
+        var key = (await rig.Engine.TeamKeysForScreenAsync(Ct)).Single().Key;
+        var task = await rig.Tasks.SaveAsync(rig.Tasks.Def("test-ref"));
+        var run = rig.Tasks.Svc.Store.InsertRun(task, rig.Tasks.Repo, null, "Alpha/Ada", "abc123", "dh", "fh", "stand-in", null, null, 0, 0, null);
+
+        var report = (await rig.Rpc.DispatchAsync("hostTasks.runReport", new JsonObject { ["runId"] = $"{key}-T{run}" }, Ct))!.AsObject();
+        Assert.Equal($"{key}-T{run}", report["runId"]!.GetValue<string>());
+        Assert.Equal("test-ref", report["task"]!.GetValue<string>());
+        Assert.Empty(report["steps"]!.AsArray());
+    }
+
     /// <summary>The window sends a run's id as the string it was shown ("KEY-T197"); tasks.run, tasks.stop and tasks.cancel take it, and still a bare number.</summary>
     [Fact]
     public async Task TasksRunStopCancel_TakeTheRunIdAsTheStringTheWireSends()

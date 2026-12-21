@@ -25,6 +25,8 @@
     <PackageVersion Include="MailKit" Version="5.0.0" />
     <!-- The JavaScript parser a script's files are checked with before a save (Scripts/ScriptChecks.cs): BSD-3, pure .NET; it parses, it runs nothing. -->
     <PackageVersion Include="Acornima" Version="1.7.0" />
+    <!-- Argon2id for the passphrase that seals the secrets of a team export (Teams/SecretSeal.cs). MIT; pure .NET. -->
+    <PackageVersion Include="Konscious.Security.Cryptography.Argon2" Version="1.3.1" />
   </ItemGroup>
 
   <ItemGroup Label="Test">

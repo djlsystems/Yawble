@@ -82,6 +82,8 @@ public sealed class HostTaskService
     private readonly ConcurrentDictionary<long, (CancellationTokenSource Cts, Task Done)> _active = new();
     /// <summary>The log file of each run under way (its record names the log only once it is over).</summary>
     private readonly ConcurrentDictionary<long, string> _liveLogs = new();
+    /// <summary>The report events of each run that is going (removed once its report is stored).</summary>
+    private readonly ConcurrentDictionary<long, HostRunCollector> _collectors = new();
 
     /// <param name="repoOf">The team's repository by name ("main" is the primary), or null when the team has none by that name.</param>
     /// <param name="docsRootOf">The team's documents folder, where full logs go (under task-runs/).</param>
@@ -137,6 +139,60 @@ public sealed class HostTaskService
     /// list (the team's settings). Null: none.
     /// </summary>
     public Func<long, IReadOnlyList<string>>? TeamFoldersOf { get; set; }
+
+    /// <summary>
+    /// What is installed on this computer, for a program that waits for a dependency (<see cref="ProgramWaiting"/>): asked
+    /// each time such a program is asked to run. Tests give a fake.
+    /// </summary>
+    public IDependencyProbe Probe { get; set; } = new DependencyProbe();
+
+    /// <summary>
+    /// What a program still waits for on this computer, checked now through <see cref="Probe"/> and recorded (the list shows
+    /// it): "waiting: ..." or null. Null too for a program with no recorded needs. Its approval is kept either way.
+    /// </summary>
+    public string? WaitingFor(HostTask task)
+    {
+        if (_store.Needs(task.Id) is not { } need) return null;
+        var waiting = ProgramWaiting.Text(ProgramWaiting.Missing(need, Probe));
+        _store.SetWaiting(task.Id, waiting);
+        return waiting;
+    }
+
+    private static string WaitingRefusal(string waiting) =>
+        $"{waiting}. The program keeps its approval and runs once this is on the computer; nothing else is needed. Say what is missing in your report.";
+
+    /// <summary>
+    /// The pin of a program's standing approval, to carry it with the team to another computer: what it covers now, or the
+    /// pin it was carried here with while that has not matched yet. Null: no standing approval, or it no longer covers what would run.
+    /// </summary>
+    public async Task<CarriedPin?> CarriedPinAsync(HostTask task, CancellationToken ct = default)
+    {
+        var approval = _store.Approval(task.Id);
+        if (approval is null) return null;
+        if (approval.Carried is { } carried) return carried;
+        var (eval, _) = await EvaluateAsync(task, strict: false, ct);
+        return eval is not null && eval.Covers(approval) ? ApprovalPin.Of(eval, Environment.MachineName) : null;
+    }
+
+    /// <summary>
+    /// Whether the standing approval covers what would run. A carried one is checked against its pin
+    /// (<see cref="ApprovalPin.Check"/>): when it matches it becomes this computer's own approval (and covers), otherwise
+    /// the reasons are returned and the person is asked again.
+    /// </summary>
+    private (bool Covers, ApprovalRow? Approval, IReadOnlyList<string> PinReasons, string? From) Cover(TaskEvaluation eval)
+    {
+        var approval = _store.Approval(eval.Task.Id);
+        if (approval?.Carried is not { } carried) return (eval.Covers(approval), approval, [], null);
+        var reasons = ApprovalPin.Check(carried, eval);
+        if (reasons.Count > 0) return (false, approval, reasons, carried.From);
+        _store.RebindCarried(eval.Task.Id, eval.DefinitionHash, eval.FilesHash, eval.DefinitionJson, TaskPinning.FilesJson(eval.Pins.Files), eval.Commit);
+        approval = _store.Approval(eval.Task.Id);
+        return (eval.Covers(approval), approval, [], null);
+    }
+
+    /// <summary>"approved on X, but here: a; b" for an approval carried from another computer that does not match here.</summary>
+    private static string PinText(IReadOnlyList<string> reasons, string? from) =>
+        $"the approval carried from {(string.IsNullOrEmpty(from) ? "another computer" : from)} does not cover it here: {string.Join("; ", reasons)}";
 
     /// <summary>The Connections bindings are checked against and read from (null: none on this host).</summary>
     public Connections.ConnectionService? Connections => _connections;
@@ -206,7 +262,10 @@ public sealed class HostTaskService
         var approval = _store.Approval(task.Id);
         if (approval is null) return "asks";
         var (eval, _) = await EvaluateAsync(task, strict: false, ct);
-        return eval is null || eval.Covers(approval) ? "always" : "always-but-changed";
+        if (eval is null) return "always";
+        // A carried approval is shown as covering when its pin matches here; it becomes this computer's own at its next run.
+        if (approval.Carried is { } carried) return ApprovalPin.Check(carried, eval).Count == 0 ? "always" : "always-but-changed";
+        return eval.Covers(approval) ? "always" : "always-but-changed";
     }
 
     // ------------------------------------------------------------------ the Always allow switch
@@ -313,6 +372,13 @@ public sealed class HostTaskService
                 + $"Do not ask again for {DeclineCooldownMinutes} minutes; carry on without it or say what you need in your report.");
         }
 
+        // A program waiting for a dependency here refuses with what is missing, checked again now: once it is there, this passes.
+        if (WaitingFor(task) is { } waitingFor)
+        {
+            _store.Call(task, member, deliverable, "deny", "waiting for a dependency", null, Actor.Current);
+            return Refused(task, ProgramWaiting.Precondition, WaitingRefusal(waitingFor));
+        }
+
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null)
         {
@@ -360,8 +426,9 @@ public sealed class HostTaskService
                 $"asked: {capNote} The person decides (request {capAsk}); only their yes starts another run, runAnyway does not. You will be woken with the answer in this deliverable. Do other work or end your turn; do not ask again.", capAsk);
         }
 
-        var approval = _store.Approval(task.Id);
-        if (eval!.Covers(approval))
+        if (eval is null) throw new InvalidOperationException("no evaluation without a refusal");
+        var (covers, approval, pinReasons, carriedFrom) = Cover(eval);
+        if (covers)
         {
             var (reservation, runId, ahead, covered) = await PlaceAsync(eval, fill!, null, member, deliverable, causationSeq, "allow", Actor.Current, runAnyway, ct);
             if (covered is not null)
@@ -384,10 +451,13 @@ public sealed class HostTaskService
                 $"started: run {runId} of task {task.Def.Name}{At(eval.Commit)}{fill!.Shown} (standing approval). You will be woken with the result.{Line(behind)}", RunId: runId);
         }
 
+        // An approval carried from another computer that does not match here: the reason goes with the refusal or the ask.
+        var pinText = pinReasons.Count > 0 ? PinText(pinReasons, carriedFrom) : null;
+
         if (!mayAsk)
         {
             _store.Call(task, member, deliverable, "deny", "only the Manager asks", null, Actor.Current);
-            return Refused(task, 0, MemberMayNotAsk);
+            return Refused(task, 0, pinText is null ? MemberMayNotAsk : $"{pinText}. {Capital(MemberMayNotAsk)}");
         }
 
         if (AskLimitText(teamId, askerKind, member) is { } limited)
@@ -396,9 +466,10 @@ public sealed class HostTaskService
             return Refused(task, 0, limited);
         }
         var askId = await CreateAskAsync(task, eval, fill!, approval, member, reason, deliverable, causationSeq, ct, askerKind, runAnyway);
-        _store.Call(task, member, deliverable, "asked", null, null, Actor.Current);
+        _store.Call(task, member, deliverable, "asked", pinText is null ? null : "carried approval differs here", null, Actor.Current);
         return new TaskRequestResult(RequestKind.Asked,
-            $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}). You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
+            $"asked: task {task.Def.Name}{fill!.Shown} waits for the person (request {askId}){(pinText is null ? "" : $": {pinText}")}. "
+            + "You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.", askId);
     }
 
     /// <summary>
@@ -634,6 +705,9 @@ public sealed class HostTaskService
     private async Task<long> CreateAskAsync(HostTask task, TaskEvaluation eval, ParamFill fill, ApprovalRow? approval, string member, string reason, long deliverable, long causation,
         CancellationToken ct, string? askerKind = null, bool runAnyway = false, string? capNote = null)
     {
+        // An approval carried from another computer that does not match here: each reason is shown on the request.
+        var carriedFrom = approval?.Carried?.From;
+        var carried = approval?.Carried is { } pin && ApprovalPin.Check(pin, eval) is { Count: > 0 } reasons ? reasons : null;
         var detail = new JsonObject
         {
             // The run cap this request waits on (only the person's yes starts the run).
@@ -646,7 +720,11 @@ public sealed class HostTaskService
             ["timeout_s"] = task.Def.TimeoutSeconds, ["env_names"] = new JsonArray(task.Def.EnvNames.Select(a => (JsonNode?)a).ToArray()), ["pin_mode"] = task.Def.PinMode,
             ["env_from_connections"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)b.Shown).ToArray()),
             ["pinned"] = new JsonArray(eval.Pins.Files.Select(f => (JsonNode?)f.Path).ToArray()),
-            ["warnings"] = new JsonArray(eval.Pins.Warnings.Select(w => (JsonNode?)w).ToArray()),
+            ["warnings"] = new JsonArray([.. (carried is null ? Array.Empty<string>() : new[] { $"Asked again on this computer: {PinText(carried, carriedFrom)}." }).Concat(eval.Pins.Warnings).Select(w => (JsonNode?)w)]),
+            ["carried"] = carried is null ? null : new JsonObject
+            {
+                ["from"] = carriedFrom, ["reasons"] = new JsonArray([.. carried.Select(r => (JsonNode?)r)]),
+            },
             ["standingApproval"] = approval is not null,
             // What the request's card says in plain words: who asks, where it runs, which script of the repository, which secrets.
             ["asker"] = askerKind, ["origin"] = task.Origin,
@@ -661,7 +739,8 @@ public sealed class HostTaskService
             ["usualDurationSec"] = task.Def.UsualDurationSec, ["resultsFile"] = task.Def.ResultsFile,
             ["printsProgress"] = task.Def.PrintsProgress, ["exitCodes"] = task.Def.ExitCodes,
         };
-        if (approval is not null)
+        // A carried approval's definition is the portable one of another computer: its reasons above say what differs.
+        if (approval is not null && approval.CarriedJson is null)
             detail["changed"] = await TaskPinning.DescribeChangeAsync(approval, eval.DefinitionJson, eval.Pins, eval.Commit, eval.DefinitionHash, eval.FilesHash, task.Def.PinMode,
                 eval.InRepo ? eval.Git : null, ct);
         return _store.InsertAsk(task, member, reason, deliverable, causation, eval.Commit, eval.DefinitionHash, eval.FilesHash, detail.ToJsonString());
@@ -830,6 +909,8 @@ public sealed class HostTaskService
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");
         // An entry a request made runs only once the person answered that request.
         if (!task.Allowed) throw new ArgumentException("this program waits for your answer to its request: answer the request first");
+        if (WaitingFor(task) is { } waitingFor)
+            return Refused(task, ProgramWaiting.Precondition, $"{waitingFor}. It runs once this is on the computer.");
         var (eval, refusal) = await EvaluateAsync(task, strict: true, ct);
         if (refusal is not null) return Refused(task, refusal.Precondition, refusal.Message);
         var (fill, badValues) = await FillAsync(eval!, values, ct);
@@ -919,6 +1000,106 @@ public sealed class HostTaskService
             ["lines"] = new JsonArray([.. (lines.Length == 0 ? [] : lines.Split('\n')).Select(l => (JsonNode?)l)]),
             ["failures"] = new JsonArray([.. HostTaskRunText.Failures(ReadTail(log, int.MaxValue, FailureScanBytes)).Select(l => (JsonNode?)l)]),
         };
+    }
+
+    /// <summary>How many past passed runs the usual running time is taken from.</summary>
+    public const int UsualRuns = 10;
+
+    /// <summary>
+    /// A run is over: its events are closed and kept with it, its results file (when the program names one) is read, and the counts
+    /// it records come from the file, else from the program's own result and failure lines. Never throws: a report is extra.
+    /// </summary>
+    private void StoreReport(long runId, HostTaskDef def, string workDir)
+    {
+        try
+        {
+            var now = _clock.GetUtcNow();
+            HostRunEvents events = HostRunEvents.Empty;
+            if (_collectors.TryGetValue(runId, out var collector))
+            {
+                collector.End(now);
+                events = collector.Snapshot();
+            }
+            HostRunResultsFile? file = null;
+            if (def.ResultsFile is { Length: > 0 } pattern
+                && _store.Run(runId) is { } row && HostTaskRunText.ParseTime(row.StartedAt) is { } started
+                && HostRunReports.FindResultsFile(workDir, pattern, started - TimeSpan.FromSeconds(2)) is { } found)
+                file = HostRunResults.ReadFile(found);
+            var (passed, failed, skipped, failing) = HostRunReports.Counts(events, file);
+            _store.SetTestResults(runId, passed, failed, failing, skipped);
+            _store.SetRunReport(runId, new HostRunStored(events, file).ToJson());
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            _log?.Invoke($"task run {runId}: its report was not kept: {e.Message}");
+        }
+    }
+
+    /// <summary>
+    /// hostTasks.runReport: the drill-in report of one run: its steps, progress, summary, result and failures as the program printed
+    /// them, the counts of its results file, how long it usually takes, and the end of its log. A run that printed nothing has empty
+    /// lists and null fields.
+    /// </summary>
+    public JsonObject RunReport(long runId)
+    {
+        var run = _store.Run(runId) ?? throw new ArgumentException($"there is no task run {runId}");
+        var log = LogPathOf(runId);
+        var stored = HostRunStored.FromJson(_store.RunReportJson(runId));
+        var events = stored?.Events ?? (_collectors.TryGetValue(runId, out var collector) ? collector.Snapshot() : HostRunEvents.Empty);
+        var file = stored?.ResultsFile;
+        var now = _clock.GetUtcNow();
+        var started = HostTaskRunText.ParseTime(run.StartedAt);
+        var ended = HostTaskRunText.ParseTime(run.EndedAt);
+        var elapsed = started is { } s ? ((ended ?? now) - s).TotalMilliseconds : 0;
+
+        var steps = new JsonArray();
+        foreach (var step in events.Steps)
+        {
+            var from = HostTaskRunText.ParseTime(step.StartedAt);
+            var to = step.EndedAt is { } e ? HostTaskRunText.ParseTime(e) : null;
+            steps.Add(new JsonObject
+            {
+                ["name"] = step.Name, ["startedAt"] = step.StartedAt, ["endedAt"] = step.EndedAt,
+                ["durationMs"] = from is { } f && to is { } t ? (long)Math.Max(0, (t - f).TotalMilliseconds) : null,
+            });
+        }
+        return new JsonObject
+        {
+            ["runId"] = run.Id, ["task"] = run.TaskName, ["teamId"] = run.TeamId, ["team"] = _store.TeamName(run.TeamId),
+            ["state"] = run.State,
+            ["startedAt"] = Utc(run.StartedAt), ["endedAt"] = run.EndedAt is { } end ? Utc(end) : null,
+            ["elapsedMs"] = (long)Math.Max(0, elapsed),
+            ["usualMs"] = UsualMs(run),
+            ["steps"] = steps,
+            ["progress"] = events.Progress is { } p ? new JsonObject { ["done"] = p.Done, ["total"] = p.Total, ["unit"] = p.Unit } : null,
+            ["summary"] = events.Summary,
+            ["result"] = events.Result is { } r
+                ? new JsonObject { ["outcome"] = r.Passed ? "passed" : "failed", ["passed"] = r.PassedCount, ["failed"] = r.FailedCount, ["skipped"] = r.SkippedCount }
+                : null,
+            ["failures"] = new JsonArray([.. events.Failures.Select(x => (JsonNode?)x)]),
+            ["resultsFile"] = file is null ? null : new JsonObject
+            {
+                ["format"] = file.Format, ["passed"] = file.Passed, ["failed"] = file.Failed, ["skipped"] = file.Skipped,
+                ["failures"] = new JsonArray([.. file.Failures.Select(x => (JsonNode?)new JsonObject { ["name"] = x.Name, ["message"] = x.Message })]),
+            },
+            ["logTail"] = ReadTail(log, ViewLines, 256 * 1024),
+        };
+    }
+
+    /// <summary>
+    /// How long a run of this program usually takes: the median running time of its last <see cref="UsualRuns"/> passed runs in the team
+    /// (the run itself left out), else the program's own usualDurationSec in milliseconds, else null.
+    /// </summary>
+    private long? UsualMs(TaskRunRow run)
+    {
+        var times = _store.PassedDurations(run.TeamId, run.TaskName, UsualRuns, run.Id);
+        if (times.Count > 0)
+        {
+            var sorted = times.OrderBy(x => x).ToList();
+            var mid = sorted.Count / 2;
+            return sorted.Count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+        }
+        return (run.TaskId is { } id ? _store.TaskById(id) : _store.Task(run.TeamId, run.TaskName))?.Def.UsualDurationSec is { } sec ? sec * 1000L : null;
     }
 
     private static string Utc(string at) => HostTaskRunText.ParseTime(at) is { } t ? t.UtcDateTime.ToString("O", CultureInfo.InvariantCulture) : at;
@@ -1626,6 +1807,7 @@ public sealed class HostTaskService
             if (run is not null && (c.Relation == CoverRelations.Same ? ran : passed))
             {
                 _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
+                _store.CopyRunReport(runId, c.RunId);
                 var row = _store.Run(c.RunId);
                 if (_store.TaskById(c.TaskId) is { } t) _store.Call(t, c.Member, c.Deliverable, c.Decision, cover, row, c.Who);
                 if (c.Member is not null)
@@ -1889,10 +2071,12 @@ public sealed class HostTaskService
             if (task.Def.ReusePassedOf.Count > 0)
                 if (await WritePassedRunsAsync(task, eval, testedCommit, runId, Path.Combine(Path.GetDirectoryName(logPath)!, Path.GetFileNameWithoutExtension(logName) + ".passed-runs.json"), ct) is { } passedRuns)
                     env["YAWBLE_PASSED_RUNS"] = passedRuns;
+            var collector = _collectors[runId] = new HostRunCollector();
             var options = new TaskProcessOptions
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
                 Timeout = SecondLength * task.Def.TimeoutSeconds, LogPath = logPath, SecretValues = secrets, LogCapBytes = LogCapBytes,
+                OnLine = line => collector.Feed(line, _clock.GetUtcNow()),
             };
             var cts = new CancellationTokenSource();
             _liveLogs[runId] = logPath; // before the run starts: a quick one removes it when it is over
@@ -2101,6 +2285,7 @@ public sealed class HostTaskService
             // A run the person stopped is recorded as stopped, not done.
             _store.FinishRun(runId, result?.KilledBy == "person" ? "stopped" : "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
+            StoreReport(runId, task.Def, options.WorkingDirectory);
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);
             var end = new TaskWake(task.TeamId, member ?? "", deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))
@@ -2121,6 +2306,7 @@ public sealed class HostTaskService
             reservation.Dispose();
             _active.TryRemove(runId, out _);
             _liveLogs.TryRemove(runId, out _);
+            _collectors.TryRemove(runId, out _);
             cts.Dispose();
         }
     }

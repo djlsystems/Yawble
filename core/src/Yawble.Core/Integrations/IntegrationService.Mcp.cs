@@ -511,7 +511,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
     private void McpWorks(McpServerRow s)
     {
         if (s.Transport != "http" || s.ConnectionId is not { } cid || connections?.Brief(cid) is not { } b || b.Status == "works") return;
-        connections.MarkStatus(cid, "works", $"{s.Name} answered at {Stamp()}");
+        connections.MarkStatus(cid, "works", $"{s.Name} answered");
     }
 
     private const string McpPlace = "Settings → Integrations → MCP servers";
@@ -593,6 +593,9 @@ public sealed partial class IntegrationService : IAsyncDisposable
         }
     }
 
+    /// <summary>The test call of an OAuth Connection's stored token (refreshing an expired one); throws when it does not work. <see cref="Teams.TeamSecrets.TestTokens"/> uses it after an import.</summary>
+    public Task TestOAuthTokenAsync(long connectionId, CancellationToken ct) => Teams.TeamSecrets.OAuthTokenTest(OAuthFlow)(connectionId, ct);
+
     /// <summary>The MCP sign-in (protected-resource metadata, registration) on top of <see cref="OAuthFlow"/>.</summary>
     private McpOAuth OAuth
     {
@@ -638,7 +641,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
             DropOrphanedConnection(s.Name, s.ConnectionId, id);
             _challenges.TryRemove(s.Name, out _);
             if (_clients.TryRemove(s.Name, out var old)) await old.DisposeAsync();
-            Conns.MarkStatus(id, "works", $"{s.Name}: signed in at {Stamp()}");
+            Conns.MarkStatus(id, "works", $"{s.Name}: signed in");
             var b = Conns.Brief(id)!;
             return new JsonObject
             {

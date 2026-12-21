@@ -88,13 +88,16 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
             switch (type)
             {
                 case BeginType:
+                    // profile and parts: what the export carries, as teams.exportStart takes them (none: essentials).
+                    var options = TeamMoveSource.OptionsOf(message["profile"], message["parts"]);
                     var (state, runs) = await source.BeginAsync(moveId, message["teamUid"]?.GetValue<string>() ?? "",
-                        message["targetName"]?.GetValue<string>() ?? "", ct);
+                        message["targetName"]?.GetValue<string>() ?? "", ct, options);
                     answer["state"] = state;
                     answer["runsNow"] = runs;
                     break;
                 case ExportType:
-                    answer["accepted"] = await source.ExportAsync(moveId, ct);
+                    // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it, without it none go.
+                    answer["accepted"] = await source.ExportAsync(moveId, ct, message["secretsKey"] is JsonValue sk && sk.TryGetValue<string>(out var secretsKey) ? secretsKey : null);
                     break;
                 case CancelType:
                     var reason = message["reason"]?.GetValue<string>() ?? "";
@@ -117,13 +120,17 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     }
                     if (message["role"]?.GetValue<string>() != "target" || target is null)
                         throw new MoveRefusal("not_legal", "the role of a preview is source or target");
-                    foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct))
+                    // The source preview's needs and repoNames, relayed: the target checks its dependencies before anything is paused.
+                    foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
+                                 moveId, message["includeSecrets"] is JsonValue inc && inc.TryGetValue<bool>(out var includeSecrets) && includeSecrets,
+                                 NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList()))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
-                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>());
+                        message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
@@ -141,5 +148,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
             audit?.Invoke($"{type} move {moveId}: refused ({e.Code}): {e.Message}");
         }
         return answer;
+    }
+
+    /// <summary>A preview message's needs object, or null when it has none (an older cloud); one that cannot be read is refused.</summary>
+    private static TeamNeeds? NeedsOf(JsonNode? node)
+    {
+        if (node is not JsonObject o) return null;
+        try { return TeamNeeds.Parse(o.ToJsonString()); }
+        catch (System.Text.Json.JsonException) { throw new MoveRefusal("bad_request", "the needs of the preview cannot be read"); }
     }
 }

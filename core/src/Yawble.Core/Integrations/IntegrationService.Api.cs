@@ -53,7 +53,10 @@ public sealed partial class IntegrationService
     {
         ["id"] = v.Id, ["name"] = v.Name, ["kind"] = v.Kind,
         ["fields"] = new JsonArray(v.Fields.Select(f => (JsonNode?)new JsonObject { ["key"] = f.Key, ["label"] = f.Label, ["secret"] = f.Secret, ["shown"] = f.Shown, ["set"] = f.Set }).ToArray()),
+        // statusReason names no time: testedAt (when the status was set) and, for an oauth sign-in, signedInUntil (its
+        // expires_at; null when it records none) are the instants, ISO UTC, shown in the viewer's zone.
         ["status"] = v.Status, ["statusReason"] = v.StatusReason, ["testedAt"] = v.TestedAt,
+        ["signedInUntil"] = SignedInUntil(v)?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
         ["usedBy"] = new JsonArray(v.UsedBy.Select(u => (JsonNode?)u).ToArray()),
         ["usedByTasks"] = TaskUsesJson(Conns.UsedByTasks(v.Id)),
     };
@@ -932,8 +935,6 @@ public sealed partial class IntegrationService
         return CliRunner.Redact(text);
     }
 
-    private string Stamp() => _clock.GetUtcNow().ToString("yyyy-MM-dd HH:mm 'UTC'", CultureInfo.InvariantCulture);
-
     /// <summary>
     /// Sends the request with the sign-in, through a handler that never follows redirects: a 3xx of a GET or HEAD is followed once, as the same
     /// method with no body, when <see cref="WhyNotFollow"/> allows it for the calling team (<paramref name="teamId"/>); anything else is shown
@@ -1041,7 +1042,7 @@ public sealed partial class IntegrationService
             sb.Append("\n\n").Append(body);
             if ((status == 403 || status == 401 && markUnauthorized) && sign is not null && view is not null)
             {
-                connections?.MarkStatus(view.Id, "needs_reconnect", $"the service answered {head} at {Stamp()}");
+                connections?.MarkStatus(view.Id, "needs_reconnect", $"the service answered {head}");
                 sb.Append("\n\n").Append(NeedsReconnecting(view, api));
             }
             return new ApiResult(sb.ToString(), new CliOutput(status, "", "", bytes.Length, watch.Elapsed, false, truncated), status, head,
@@ -1182,9 +1183,9 @@ public sealed partial class IntegrationService
             var result = await SendApiAsync(api, request, sign, null, null, ct);
             outcomes.Add(result.Status switch
             {
-                >= 200 and < 300 => ("works", $"{api.Name} answered {result.Head} to {op.Id} at {Stamp()}"),
-                401 or 403 => ("needs_reconnect", $"the service answered {result.Head} at {Stamp()}"),
-                not null => (Unclear, $"{api.Name} answered {result.Head} to {op.Id} at {Stamp()}"),
+                >= 200 and < 300 => ("works", $"{api.Name} answered {result.Head} to {op.Id}"),
+                401 or 403 => ("needs_reconnect", $"the service answered {result.Head}"),
+                not null => (Unclear, $"{api.Name} answered {result.Head} to {op.Id}"),
                 null => (Unclear, Clip(result.Text, 200)),
             });
         }
@@ -1194,7 +1195,8 @@ public sealed partial class IntegrationService
         if (decided is { } d)
         {
             Conns.MarkStatus(id, d.Status, d.Reason);
-            return new JsonObject { ["status"] = d.Status, ["reason"] = d.Reason, ["changed"] = true };
+            // The reason names no time: testedAt is when it was set (ISO UTC), shown in the viewer's zone.
+            return new JsonObject { ["status"] = d.Status, ["reason"] = d.Reason, ["changed"] = true, ["testedAt"] = Conns.Get(id)?.TestedAt };
         }
         // nothing proved either way: the status stays (a real "needs reconnect" is never cleared without a 2xx)
         var reason = outcomes.Count > 0 ? $"the service did not answer clearly ({outcomes[^1].Reason}); status unchanged" : "nothing to test against yet; status unchanged";

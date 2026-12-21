@@ -12,6 +12,7 @@ import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import { SIGN_IN_AT_COMPUTER } from '../atComputer';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
+import { dayClock } from '../time';
 
 /**
  * Connections: the sign-ins (API keys and tokens) that APIs share, kept on this computer. Values are shown masked, never in full.
@@ -75,9 +76,18 @@ async function setMailboxTeam(c: Connection, teamId: TeamUid, on: boolean) {
 
 function statusText(c: Connection) {
   if (checking.value.has(c.id)) return 'checking…';
+  return `${statusWords(c)}${whenText(c)}`;
+}
+function statusWords(c: Connection) {
   if (c.status === 'works') return 'works';
   if (c.status === 'needs_reconnect') return `needs reconnect${c.statusReason ? `: ${c.statusReason}` : ''}`;
   return `untested${c.statusReason ? `: ${c.statusReason}` : ''}`;
+}
+/** The status's instants in the viewer's own clock (the reason names no time): " · tested 2:05 PM · signed in until 3:05 PM". */
+function whenText(c: Connection) {
+  const tested = dayClock(c.testedAt);
+  const until = c.status === 'works' ? dayClock(c.signedInUntil) : '';
+  return `${tested ? ` · tested ${tested}` : ''}${until ? ` · signed in until ${until}` : ''}`;
 }
 function statusWord(s: Connection['status']) { return s === 'works' ? 'works' : s === 'needs_reconnect' ? 'needs reconnect' : 'untested'; }
 async function test(c: Connection) {

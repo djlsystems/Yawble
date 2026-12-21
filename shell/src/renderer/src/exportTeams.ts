@@ -1,4 +1,4 @@
-import type { TeamUid } from '../../shared/coreTypes';
+import type { DataDiagnosticsAnswer, TeamUid } from '../../shared/coreTypes';
 
 // Export several teams: one .yawble-team file per team in one folder, one team at a time (each is paused only when its
 // turn comes). A failure is listed and the rest carry on; Cancel stops after the current team.
@@ -46,9 +46,44 @@ export function estimateText(bytes: number | undefined | null): string {
   return `about ${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
+/** One line of what a team holds: "Database 1,204 rows, 3 MB · files 2.1 GB" (from the diagnostics). */
+export function diagnosticsLine(d: DataDiagnosticsAnswer): string {
+  const rows = d.groups.reduce((n, g) => n + g.rows, 0);
+  const dbBytes = d.groups.reduce((n, g) => n + g.bytes, 0);
+  const fileBytes = d.files.reduce((n, f) => n + f.bytes, 0);
+  const size = (b: number) => estimateText(b).replace(/^about /, '');
+  return `Database ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}, ${size(dbBytes)} · files ${size(fileBytes)}`;
+}
+
 /** One line for a left-out rule: "Tool caches left out: 12,345 files, 3.2 GB." */
 export function leftOutLine(l: { rule: string; count: number; bytes: number }): string {
   const size = estimateText(l.bytes).replace(/^about /, '');
   const name = l.rule ? l.rule.charAt(0).toUpperCase() + l.rule.slice(1) : 'Files';
   return `${name} left out: ${l.count.toLocaleString('en-US')} ${l.count === 1 ? 'file' : 'files'}${size ? `, ${size}` : ''}.`;
+}
+/** The optional parts by their key, as the person reads them (the core's own labels win in the export dialog). */
+export const PART_LABELS: Record<string, string> = {
+  closedDeliverables: 'Closed deliverables', transcripts: 'Transcripts', scriptRuns: 'Script runs', hostRuns: 'Host test runs',
+  logs: 'Logs', homeFiles: 'Large files in member homes',
+};
+
+/** The "last N days" box: empty is all (null); a whole number from 1 to 36500 is the limit; anything else is undefined (not valid). */
+export function parseDays(text: string): number | null | undefined {
+  const t = text.trim();
+  if (!t) return null;
+  if (!/^\d+$/.test(t)) return undefined;
+  const n = Number(t);
+  return n >= 1 && n <= 36500 ? n : undefined;
+}
+
+/** What a package carries, from the import preview: "Essentials, with transcripts (last 30 days) and 2 large home files"; a legacy package is "Everything". */
+export function packageLine(profile: string | undefined, parts: { key: string; days: number | null; files: string[] }[] | undefined): string {
+  if (!profile || profile === 'everything') return 'Everything';
+  const name = profile.charAt(0).toUpperCase() + profile.slice(1);
+  const list = (parts ?? []).map((p) => {
+    if (p.key === 'homeFiles') return `${p.files.length} large home ${p.files.length === 1 ? 'file' : 'files'}`;
+    const label = (PART_LABELS[p.key] ?? p.key).toLowerCase();
+    return p.days ? `${label} (last ${p.days} ${p.days === 1 ? 'day' : 'days'})` : label;
+  });
+  return list.length ? `${name}, with ${list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0]}` : name;
 }

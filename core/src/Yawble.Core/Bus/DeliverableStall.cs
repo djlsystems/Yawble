@@ -103,11 +103,11 @@ public sealed record DeliverableStall(long Deliverable, DateTimeOffset? StalledS
     public DateTimeOffset? Since => StalledSince ?? RaisedAt ?? LastNudgeAt;
 
     /// <summary>
-    /// The stall in plain words for the Concierge, times in UTC: "stalled since 2026-12-08 10:02 UTC, nudged automatically
+    /// The stall in plain words for the Concierge, times local with the zone named: "stalled since 2026-12-08 10:02 (America/New_York), nudged automatically
     /// (2 times in the last 2h), raised to the person (Needs you)".
     /// </summary>
     public string Words() =>
-        "stalled" + (Since is { } at ? $" since {at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture)} UTC" : "")
+        "stalled" + (Since is { } at ? $" since {Concierge.ConciergeTime.Text(at)}" : "")
         + (Nudges > 0 ? $", nudged automatically ({Nudges} time{(Nudges == 1 ? "" : "s")} in the last {DeliverableStallRules.NudgeWindow.TotalHours:0}h)" : "")
         + (Raised ? ", raised to the person (Needs you)" : "");
 }

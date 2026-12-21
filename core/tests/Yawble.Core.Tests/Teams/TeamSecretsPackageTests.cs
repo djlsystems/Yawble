@@ -1,0 +1,686 @@
+using System.IO.Compression;
+using System.Text;
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Xunit;
+using Yawble.Core.Bus;
+using Yawble.Core.Connections;
+using Yawble.Core.Link;
+using Yawble.Core.Provenance;
+using Yawble.Core.Storage;
+using Yawble.Core.Teams;
+using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Connections;
+using Yawble.Core.Tests.Policy;
+using Yawble.Core.Ui.Routes;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// A team's secrets in a file export and import, and sealed to the destination in a cloud move: the wire names, a wrong passphrase,
+/// a changed entry, clean-up, the masked passphrase and the move's one-time key. Fakes only: temp databases, in-memory credential
+/// stores, no git (the teams have no repository), no network.
+/// </summary>
+public class TeamSecretsPackageTests : IDisposable
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string Pass = "correct horse battery staple";
+    private const string EnvValue = "env-value-Qm4!distinct-1";
+    private const string ApiKey = "sk_live_distinct_value_2";
+    private const string OAuthToken = "gho_distinct_oauth_token_3";
+    private const string MoveId = "move0123456789abcdef0123456789ab";
+
+    private readonly string _dir = Directory.CreateTempSubdirectory("yawble-secpkg-").FullName;
+    private readonly List<IDisposable> _later = [];
+
+    public void Dispose()
+    {
+        for (var i = _later.Count - 1; i >= 0; i--) _later[i].Dispose();
+        try { TestFiles.DeleteTree(_dir); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+    }
+
+    private sealed class Disposer(Action dispose) : IDisposable
+    {
+        public void Dispose() => dispose();
+    }
+
+    private sealed class Pc
+    {
+        public required string Root { get; init; }
+        public required TempDb Db { get; init; }
+        public required MemoryCredentialStore Creds { get; init; }
+        public required TeamEnvVault Vault { get; init; }
+        public required ConnectionService Conns { get; init; }
+        public required BusStore Store { get; init; }
+        public required BusEngine Engine { get; init; }
+        public required List<string> Log { get; init; }
+        public HashSet<string> FailingTokens { get; } = [];
+
+        public void SetEnv(long teamId, string name, string value)
+        {
+            var stored = Store.TeamEnvJson(teamId);
+            var entries = TeamEnvVault.Read(Vault, stored).Shown.Where(e => e.Key != name).Append(new(name, value)).ToList();
+            var (json, _) = TeamEnvVault.Write(Vault, entries, stored);
+            Store.SetTeamEnv(teamId, json!);
+        }
+
+        /// <summary>A Connection offered to every team through an API, so the team reaches it.</summary>
+        public long AddConnection(string name, string kind, string field, string value)
+        {
+            var id = Conns.Save(null, name, [new(field, field, true, null), new("user", "User", false, "bob")], new Dictionary<string, string> { [field] = value }, kind).Id;
+            using var c = new SqliteConnection(Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"INSERT INTO apis (name, base_url, connection_id, enabled_all, created_at, updated_at) VALUES ('api-{name}', 'https://x.test', {id}, 1, '2026-01-01', '2026-01-01');";
+            cmd.ExecuteNonQuery();
+            return id;
+        }
+
+        public IReadOnlyDictionary<string, string> Env(long teamId) => TeamEnvVault.Read(Vault, Store.TeamEnvJson(teamId)).Values;
+
+        public string AllLog => string.Join("\n", Log) + "\n" + string.Join("\n", Engine.Audit!.Recent(500).Select(r => $"{r.Method} {r.Target} {r.Outcome}"));
+    }
+
+    private async Task<Pc> NewPc(string name)
+    {
+        var root = Path.Combine(_dir, name);
+        Directory.CreateDirectory(root);
+        var db = new TempDb();
+        var log = new List<string>();
+        var creds = new MemoryCredentialStore();
+        var vault = new TeamEnvVault(creds);
+        var conns = new ConnectionService(creds, db.ConnectionString);
+        var store = new BusStore(db.ConnectionString) { AppDataRoot = root };
+        var engine = new BusEngine(store, new ScriptedRunner(),
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = line => { lock (log) log.Add(line); } })
+        { DrainPoll = TimeSpan.FromMilliseconds(10) };
+        engine.Audit = new AuditLog(db.ConnectionString);
+        var pc = new Pc { Root = root, Db = db, Creds = creds, Vault = vault, Conns = conns, Store = new BusStore(db.ConnectionString), Engine = engine, Log = log };
+        engine.UseSecretStores(vault, conns, (id, ct) =>
+        {
+            var name = conns.List().Single(c => c.Id == id).Name;
+            return pc.FailingTokens.Contains(name) ? throw new InvalidOperationException("token rejected") : Task.CompletedTask;
+        });
+        await engine.StartAsync(Ct);
+        _later.Add(db);
+        _later.Add(new Disposer(() => engine.DisposeAsync().AsTask().GetAwaiter().GetResult()));
+        return pc;
+    }
+
+    /// <summary>Alpha with a variable, an API key Connection and an OAuth Connection; and a documents file.</summary>
+    private async Task<(Pc Pc, long TeamId)> SourceWithSecrets()
+    {
+        var pc = await NewPc("source");
+        var id = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        pc.SetEnv(id, "DB_PASSWORD", EnvValue);
+        pc.AddConnection("Stripe", "secret", "token", ApiKey);
+        pc.AddConnection("GitHub", "oauth", "access_token", OAuthToken);
+        using var c = Db.Open(pc.Db.ConnectionString);
+        var folder = c.ScalarString("SELECT folder FROM teams WHERE id = $id;", ("$id", id))!;
+        Directory.CreateDirectory(Path.Combine(pc.Root, "teams", folder, "documents"));
+        File.WriteAllText(Path.Combine(pc.Root, "teams", folder, "documents", "notes.md"), "# notes");
+        return (pc, id);
+    }
+
+    /// <summary>A computer that has the Connections by name (an import never creates one) and no team.</summary>
+    private async Task<Pc> Destination(string name = "target")
+    {
+        var pc = await NewPc(name);
+        pc.AddConnection("Stripe", "secret", "token", "old-value-on-destination");
+        pc.AddConnection("GitHub", "oauth", "access_token", "old-oauth-on-destination");
+        return pc;
+    }
+
+    private async Task<string> ExportWithSecrets(Pc source, long teamId, string name = "alpha.yawble-team", string pass = Pass)
+    {
+        var file = Path.Combine(_dir, name);
+        await source.Engine.ExportTeamAsync(teamId, file, Ct, ExportOptions.Essentials, new ExportSecrets(pass));
+        return file;
+    }
+
+    private static string AllText(string file)
+    {
+        using var zip = ZipFile.OpenRead(file);
+        var sb = new StringBuilder();
+        foreach (var e in zip.Entries)
+        {
+            using var r = new StreamReader(e.Open());
+            sb.AppendLine(e.FullName).AppendLine(r.ReadToEnd());
+        }
+        return sb.ToString();
+    }
+
+    private static readonly string[] Values = [EnvValue, ApiKey, OAuthToken, Pass];
+
+    private static void AssertNoValue(string text)
+    {
+        foreach (var v in Values) Assert.DoesNotContain(v, text);
+    }
+
+    private static string Everything(string folder) =>
+        string.Join("\n", Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Where(f => !f.EndsWith(".yawble-team", StringComparison.Ordinal))
+            .Select(f => { try { return Encoding.UTF8.GetString(File.ReadAllBytes(f)); } catch (IOException) { return ""; } }));
+
+    // ------------------------------------------------------------------ the file
+
+    [Fact]
+    public async Task FileRoundTrip_SealsTheSecretsUnderThePassphrase_AndTheTargetRestoresThemIntoItsOwnStores()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+
+        using (var zip = ZipFile.OpenRead(file))
+        {
+            Assert.NotNull(zip.GetEntry("secrets.sealed"));
+            var manifest = JsonNode.Parse(new StreamReader(zip.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
+            var secrets = manifest["secrets"]!.AsArray();
+            Assert.Equal(3, secrets.Count);
+            Assert.All(secrets, s => Assert.True(s!["carried"]!.GetValue<bool>()));
+            Assert.Equal(["connection", "integrationToken", "teamEnv"], secrets.Select(s => s!["kind"]!.GetValue<string>()).Order(StringComparer.Ordinal).ToList());
+            Assert.Contains(secrets, s => s!["name"]!.GetValue<string>() == "Stripe" && s["ref"]!.GetValue<string>() == "token");
+        }
+        AssertNoValue(AllText(file));
+        AssertNoValue(source.AllLog);
+
+        var target = await Destination();
+        var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
+        Assert.True(preview.CanImport);
+        Assert.Equal(3, preview.SecretsSealed);
+        Assert.DoesNotContain(preview.Issues, i => i.Code == "secrets");
+        Assert.Equal(3, TeamRoutes.PreviewJson(preview)["secretsSealed"]!.GetValue<int>());
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass));
+
+        Assert.Equal(["DB_PASSWORD", "GitHub/access_token", "Stripe/token"], result.Secrets.Restored.Order(StringComparer.Ordinal).ToList());
+        Assert.Empty(result.Secrets.SetAgain);
+        Assert.DoesNotContain(result.Needs, n => n.StartsWith("Enter the value of", StringComparison.Ordinal));
+        Assert.Equal(EnvValue, target.Env(result.TeamId)["DB_PASSWORD"]);
+        Assert.Equal(ApiKey, target.Conns.Secrets(target.Conns.List().Single(c => c.Name == "Stripe").Id)["token"]);
+        Assert.Equal(OAuthToken, target.Conns.Secrets(target.Conns.List().Single(c => c.Name == "GitHub").Id)["access_token"]);
+        var json = TeamRoutes.ImportJson(result);
+        Assert.Equal(3, json["secretsRestored"]!.GetValue<int>());
+        Assert.Equal(0, json["secretsSetAgain"]!.GetValue<int>());
+
+        // Audit and log name each secret and who carried it, never a value or the passphrase.
+        Assert.Contains("secret restored: teamEnv 'DB_PASSWORD'", target.AllLog);
+        Assert.Contains("via file", target.AllLog);
+        AssertNoValue(target.AllLog);
+        AssertNoValue(Everything(_dir));
+    }
+
+    [Fact]
+    public async Task AnImportedOAuthTokenThatFailsItsTestCall_IsAReadinessItem_SignInAgain()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await Destination();
+        target.FailingTokens.Add("GitHub");
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass));
+
+        Assert.Equal(["sign in again: GitHub"], result.Secrets.SignInAgain);
+        Assert.Contains("sign in again: GitHub", result.Needs);
+        Assert.Contains("secret token test failed", target.AllLog);
+        AssertNoValue(target.AllLog);
+    }
+
+    [Fact]
+    public async Task WrongPassphrase_IsRefusedByTheCheckAndTheImport_ThenImportingWithoutSecretsListsEverythingAsSetAgain()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await Destination();
+
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportCheckPassphraseAsync(file, "not the passphrase at all", Ct))).Code);
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportCheckPassphraseAsync(file, null, Ct))).Code);
+        await target.Engine.ImportCheckPassphraseAsync(file, Pass, Ct);
+
+        // Neither a passphrase nor withoutSecrets: refused, and nothing imported.
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportTeamAsync(file, null, Ct))).Code);
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets("not the passphrase at all")))).Code);
+        Assert.Empty(await target.Engine.TeamsAsync(Ct));
+        Assert.False(Directory.Exists(Path.Combine(target.Root, "teams")));
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(WithoutSecrets: true));
+
+        Assert.Empty(result.Secrets.Restored);
+        Assert.Equal(["DB_PASSWORD", "GitHub/access_token", "Stripe/token"], result.Secrets.SetAgain.Order(StringComparer.Ordinal).ToList());
+        Assert.Contains("Enter the value of DB_PASSWORD again", result.Needs);
+        Assert.Empty(target.Env(result.TeamId));
+        Assert.Equal("old-value-on-destination", target.Conns.Secrets(target.Conns.List().Single(c => c.Name == "Stripe").Id)["token"]);
+        Assert.Equal(3, TeamRoutes.ImportJson(result)["secretsSetAgain"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task AChangedSecretsEntry_FailsTheCheckAndTheImport_AsWrongKey()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+        {
+            var entry = zip.GetEntry("secrets.sealed")!;
+            string text;
+            using (var r = new StreamReader(entry.Open())) text = r.ReadToEnd();
+            var o = JsonNode.Parse(text)!.AsObject();
+            var ct = o["ct"]!.GetValue<string>();
+            o["ct"] = (ct[0] == 'A' ? 'B' : 'A') + ct[1..];
+            entry.Delete();
+            var fresh = zip.CreateEntry("secrets.sealed");
+            using var w = new StreamWriter(fresh.Open());
+            w.Write(o.ToJsonString());
+        }
+        var target = await Destination();
+
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportCheckPassphraseAsync(file, Pass, Ct))).Code);
+        Assert.Equal("secrets_wrong_key", (await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass)))).Code);
+        Assert.Empty(await target.Engine.TeamsAsync(Ct));
+    }
+
+    [Fact]
+    public async Task APackageThatListsSealedSecretsButLacksTheEntry_IsDamaged()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update)) zip.GetEntry("secrets.sealed")!.Delete();
+        var target = await Destination();
+
+        var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
+
+        Assert.False(preview.CanImport);
+        Assert.Contains(preview.Issues, i => i is { Code: "bad_file", Blocking: true });
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("short")]
+    [InlineData("elevenchars")]
+    public async Task IncludingSecretsWithAMissingOrShortPassphrase_IsRefused_AndNothingStarts(string? pass)
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = Path.Combine(_dir, "short.yawble-team");
+
+        var e1 = await Assert.ThrowsAsync<BusRefusal>(() => source.Engine.ExportTeamAsync(id, file, Ct, null, new ExportSecrets(pass)));
+        var e2 = await Assert.ThrowsAsync<BusRefusal>(() => source.Engine.StartExportToAsync(id, file, Ct, null, new ExportSecrets(pass)));
+
+        Assert.Equal("passphrase_too_short", e1.Code);
+        Assert.Equal("passphrase_too_short", e2.Code);
+        Assert.False(File.Exists(file));
+        Assert.Empty(source.Engine.BackgroundOps.List());
+        Assert.False((await source.Engine.TeamsAsync(Ct)).Single().Paused);
+    }
+
+    [Fact]
+    public async Task WithoutIncludeSecrets_NoSecretIsCarried_AsBefore()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = Path.Combine(_dir, "plain.yawble-team");
+        await source.Engine.ExportTeamAsync(id, file, Ct);
+
+        using var zip = ZipFile.OpenRead(file);
+        Assert.Null(zip.GetEntry("secrets.sealed"));
+        var manifest = JsonNode.Parse(new StreamReader(zip.GetEntry("manifest.json")!.Open()).ReadToEnd())!;
+        var entry = Assert.Single(manifest["secrets"]!.AsArray());
+        Assert.Equal("DB_PASSWORD", entry!["name"]!.GetValue<string>());
+        Assert.False(entry["carried"]!.GetValue<bool>());
+        var target = await Destination();
+        var preview = await target.Engine.ImportPreviewAsync(file, null, Ct);
+        Assert.Equal(0, preview.SecretsSealed);
+        Assert.Contains(preview.Issues, i => i.Code == "secrets" && !i.Blocking);
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct);
+        Assert.Equal(["DB_PASSWORD"], result.Secrets.SetAgain);
+        Assert.Contains("Enter the value of DB_PASSWORD again", result.Needs);
+    }
+
+    [Fact]
+    public async Task ABackgroundExportWithSecrets_ThenABackgroundImportWithThePassphrase_Works()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = Path.Combine(_dir, "bg.yawble-team");
+        var (opId, path) = await source.Engine.StartExportToAsync(id, file, Ct, ExportOptions.Essentials, new ExportSecrets(Pass));
+        await Done(source, opId);
+        Assert.Equal(file, path);
+        var target = await Destination();
+
+        var importOp = target.Engine.StartImport(file, null, secrets: new ImportSecrets(Pass));
+        await Done(target, importOp);
+
+        var team = Assert.Single(await target.Engine.TeamsAsync(Ct));
+        Assert.Equal(EnvValue, target.Env(team.Id)["DB_PASSWORD"]);
+    }
+
+    private static async Task Done(Pc pc, string opId)
+    {
+        for (var i = 0; i < 600; i++)
+        {
+            var op = pc.Engine.BackgroundOps.List().Single(o => o.OpId == opId);
+            if (op.State != "running") { Assert.Equal("done", op.State); return; }
+            await Task.Delay(50, Ct);
+        }
+        Assert.Fail("the operation did not end");
+    }
+
+    private ImportContext ContextFor(Pc target, string tempDir, CancellationToken cancel = default, Action<string, int>? progress = null, ImportSecrets? secrets = null) => new()
+    {
+        AppRoot = target.Root,
+        DataDir = Path.Combine(target.Root, "data"),
+        BranchPartRefusal = _ => null,
+        KeyTaken = _ => false,
+        FolderTaken = _ => false,
+        Bundler = new NoGit(),
+        TempDir = tempDir,
+        Cancel = cancel,
+        Progress = progress,
+        Secrets = secrets,
+        RestoreSecrets = (teamId, items) => throw new InvalidOperationException("nothing is restored before the team is merged"),
+    };
+
+    private sealed class NoGit : ITeamRepoBundler
+    {
+        public RepoBundleInfo Bundle(string repoPath, string bundleFile) => throw new NotSupportedException();
+        public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart) => throw new NotSupportedException();
+    }
+
+    [Fact]
+    public async Task AnImportThatFailsOnTheKey_OrIsCancelledMidWay_LeavesNoStagingFolder_NoTeamAndNoPlainValue()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await Destination();
+        var staging = Path.Combine(_dir, "staging");
+        Directory.CreateDirectory(staging);
+
+        // A wrong passphrase: refused before anything is written.
+        var wrong = Assert.Throws<BusRefusal>(() => TeamPackageImport.Apply(file, target.Db.ConnectionString, null, ContextFor(target, staging, Ct, secrets: new ImportSecrets("not the passphrase at all"))));
+        Assert.Equal("secrets_wrong_key", wrong.Code);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
+
+        // Cancelled after the secrets were opened and the staging folder was made.
+        using var cts = new CancellationTokenSource();
+        var steps = new List<string>();
+        Assert.ThrowsAny<OperationCanceledException>(() => TeamPackageImport.Apply(file, target.Db.ConnectionString, null,
+            ContextFor(target, staging, cts.Token, (step, _) => { steps.Add(step); if (step == "files") cts.Cancel(); }, new ImportSecrets(Pass))));
+        Assert.Contains("files", steps);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(staging));
+        Assert.Empty(await target.Engine.TeamsAsync(Ct));
+        Assert.False(Directory.Exists(Path.Combine(target.Root, "teams")));
+        AssertNoValue(Everything(target.Root));
+        AssertNoValue(Everything(staging));
+        AssertNoValue(target.AllLog);
+    }
+
+    [Fact]
+    public async Task ThePassphrase_IsNeverShown_InAToStringTheLogOrTheAudit()
+    {
+        var (source, id) = await SourceWithSecrets();
+        Assert.DoesNotContain(Pass, new ExportSecrets(Pass).ToString());
+        Assert.DoesNotContain(Pass, new ImportSecrets(Pass).ToString());
+        Assert.DoesNotContain(Pass, new ImportSecrets(null, false, "private-key-text", MoveId).ToString());
+        Assert.DoesNotContain("private-key-text", new ImportSecrets(null, false, "private-key-text", MoveId).ToString());
+
+        // The audit keeps only the identifying parameters: a passphrase sent with an export is not among them.
+        source.Engine.Audit!.Record(new Actor(Actor.App, "Ann"), "teams.exportStart",
+            new JsonObject { ["teamId"] = id, ["includeSecrets"] = true, ["passphrase"] = Pass, ["path"] = "C:/x.yawble-team" }, "ok");
+        source.Engine.Audit.Record(new Actor(Actor.App, "Ann"), "teams.importApply",
+            new JsonObject { ["path"] = "C:/x.yawble-team", ["passphrase"] = Pass, ["withoutSecrets"] = false }, "ok");
+        source.Engine.Audit.Record(new Actor(Actor.App, "Ann"), "teams.importCheckPassphrase", new JsonObject { ["path"] = "C:/x", ["passphrase"] = Pass }, "ok");
+        var rows = source.Engine.Audit.Recent(50);
+        Assert.Contains(rows, r => r.Method == "teams.exportStart");
+        Assert.DoesNotContain(Pass, string.Join("\n", rows.Select(r => $"{r.Method} {r.Target} {r.Outcome} {r.User} {r.Client}")));
+
+        await ExportWithSecrets(source, id);
+        AssertNoValue(source.AllLog);
+    }
+
+    [Fact]
+    public void TheWireNames_AreTheContractsExactly()
+    {
+        Assert.True(RemoteAccess.OnAllowList("teams.importCheckPassphrase"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.importCheckPassphrase"]);
+        Assert.Equal(RemoteAccess.Kinds["teams.importPreview"], RemoteAccess.Kinds["teams.importCheckPassphrase"]);
+        Assert.Equal(RemoteAccess.PackageWindowOnly.Contains("teams.importPreview"), RemoteAccess.PackageWindowOnly.Contains("teams.importCheckPassphrase"));
+        Assert.Equal("secrets_wrong_key", SecretSeal.WrongKeyCode);
+        Assert.Equal("passphrase_too_short", SecretSeal.PassphraseShortCode);
+        Assert.Equal("secrets.sealed", TeamPackage.SecretsEntry);
+        var ready = new List<JsonObject>();
+        new HttpTeamMoveCloud(new HttpClient(), () => null, ready.Add).Ready(new MoveReady(MoveId, true, 2, [], 3, 1));
+        Assert.Equal(3, ready[0]["secretsCarried"]!.GetValue<int>());
+        Assert.Equal(1, ready[0]["secretsSetAgain"]!.GetValue<int>());
+        new HttpTeamMoveCloud(new HttpClient(), () => null, ready.Add).Ready(new MoveReady(MoveId, true, 2, []));
+        Assert.False(ready[1].ContainsKey("secretsCarried"));
+        Assert.False(ready[1].ContainsKey("secretsSetAgain"));
+    }
+
+    // ------------------------------------------------------------------ a cloud move
+
+    private sealed class SourceCloud : ITeamMoveCloud
+    {
+        public Dictionary<int, byte[]> Parts { get; } = [];
+        public MoveUploaded? Told { get; private set; }
+        public List<(string State, string? Note)> Progresses { get; } = [];
+
+        public Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<int>>(Enumerable.Range(1, parts).ToList());
+
+        public Task PutPartAsync(string moveId, int n, byte[] stored, CancellationToken ct) { Parts[n] = stored; return Task.CompletedTask; }
+        public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => Task.FromResult<IReadOnlyList<int>>([]);
+        public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, note));
+        public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
+    }
+
+    private sealed class TargetCloud(SourceCloud source) : ITeamMoveTargetCloud
+    {
+        public bool FailParts { get; set; }
+        public List<MoveReady> Readies { get; } = [];
+        public Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct) =>
+            FailParts ? throw new MoveRefusal("gone", "the cloud lost it") : Task.FromResult(source.Parts[n]);
+        public void Progress(string moveId, string state, long done, long total, string? note) { }
+        public void Ready(MoveReady ready) => Readies.Add(ready);
+    }
+
+    private sealed record Move(Pc Source, Pc Target, TeamMoveSource SourceMove, TeamMoveTarget TargetMove, SourceCloud SourceCloud, TargetCloud TargetCloud, string Uid, long TeamId);
+
+    private async Task<Move> NewMove(bool targetCanKeepSecrets = true)
+    {
+        var (source, id) = await SourceWithSecrets();
+        var target = await Destination();
+        if (!targetCanKeepSecrets) target.Engine.SecretsService = null;
+        using var c = Db.Open(source.Db.ConnectionString);
+        var uid = TeamKeys.UidOf((byte[])c.Scalar("SELECT uid FROM teams WHERE id = $id;", ("$id", id))!).ToString("D");
+        var sc = new SourceCloud();
+        var tc = new TargetCloud(sc);
+        var sm = new TeamMoveSource(source.Engine, sc, Path.Combine(source.Root, "data", "moves")) { ProgressInterval = TimeSpan.Zero };
+        var tm = new TeamMoveTarget(target.Engine, tc, Path.Combine(target.Root, "data", "moves-in")) { ProgressInterval = TimeSpan.Zero };
+        return new Move(source, target, sm, tm, sc, tc, uid, id);
+    }
+
+    private static async Task Freeze(Move m)
+    {
+        var (state, _) = await m.SourceMove.BeginAsync(MoveId, m.Uid, "Other PC", Ct);
+        for (var i = 0; i < 200 && state != "frozen"; i++)
+        {
+            await Task.Delay(20, Ct);
+            state = (await m.SourceMove.BeginAsync(MoveId, m.Uid, "Other PC", Ct)).State;
+        }
+        Assert.Equal("frozen", state);
+    }
+
+    private static byte[] Reassemble(SourceCloud cloud)
+    {
+        using var all = new MemoryStream();
+        var key = Convert.FromBase64String(cloud.Told!.ContentKey);
+        for (var n = 1; n <= cloud.Told.Parts; n++) all.Write(TeamMoveParts.Open(key, MoveId, n, cloud.Told.Parts, cloud.Parts[n]));
+        return all.ToArray();
+    }
+
+    private string PackageOf(SourceCloud cloud)
+    {
+        var file = Path.Combine(_dir, "moved-" + Guid.NewGuid().ToString("N") + ".zip");
+        File.WriteAllBytes(file, Reassemble(cloud));
+        return file;
+    }
+
+    private static Task<bool> StartImport(Move m) =>
+        m.TargetMove.ImportAsync(MoveId, m.SourceCloud.Told!.ContentKey, m.SourceCloud.Parts.Values.Sum(p => (long)p.Length), m.SourceCloud.Told.Parts, m.SourceCloud.Told.ManifestHash, "Source PC");
+
+    [Fact]
+    public async Task AMoveWithSecrets_TheTargetMakesAKey_TheSourceSealsToIt_TheTargetOpensAndRestores_AndTheKeyIsGoneAfterwards()
+    {
+        var m = await NewMove();
+
+        var preview = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        var secretsKey = preview["secretsKey"]!.GetValue<string>();
+        Assert.True(SecretSeal.IsRecipientKey(secretsKey));
+        Assert.True(m.TargetMove.HoldsSecretsKey(MoveId));
+        // The dependency check asks again without includeSecrets: the key stays the one the source seals to.
+        var again = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId);
+        Assert.False(again.ContainsKey("secretsKey"));
+        Assert.True(m.TargetMove.HoldsSecretsKey(MoveId));
+
+        await Freeze(m);
+        Assert.True(await m.SourceMove.ExportAsync(MoveId, Ct, secretsKey));
+        await m.SourceMove.WaitAsync(MoveId);
+        Assert.Equal("uploaded", m.SourceMove.StateOf(MoveId));
+        var package = PackageOf(m.SourceCloud);
+        using (var zip = ZipFile.OpenRead(package)) Assert.NotNull(zip.GetEntry("secrets.sealed"));
+        AssertNoValue(AllText(package));
+        AssertNoValue(m.Source.AllLog);
+
+        await StartImport(m);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var ready = Assert.Single(m.TargetCloud.Readies);
+        Assert.True(ready.Ok);
+        Assert.Equal(3, ready.SecretsCarried);
+        Assert.Equal(0, ready.SecretsSetAgain);
+        Assert.Equal("staged", m.TargetMove.StateOf(MoveId));
+        var team = Assert.Single(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.Equal(EnvValue, m.Target.Env(team.Id)["DB_PASSWORD"]);
+        Assert.Equal(ApiKey, m.Target.Conns.Secrets(m.Target.Conns.List().Single(c => c.Name == "Stripe").Id)["token"]);
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+        Assert.Contains("via move", m.Target.AllLog);
+        AssertNoValue(m.Target.AllLog);
+        Assert.Equal("active", m.TargetMove.Activate(MoveId));
+        AssertNoValue(Everything(m.Target.Root));
+    }
+
+    [Fact]
+    public async Task AMoveWithoutAKey_CarriesNoSecret_AndTheReadyMessageSaysNothingAboutSecrets()
+    {
+        var m = await NewMove();
+        var preview = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId);
+        Assert.False(preview.ContainsKey("secretsKey"));
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct);
+        await m.SourceMove.WaitAsync(MoveId);
+        using (var zip = ZipFile.OpenRead(PackageOf(m.SourceCloud))) Assert.Null(zip.GetEntry("secrets.sealed"));
+
+        await StartImport(m);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var ready = Assert.Single(m.TargetCloud.Readies);
+        Assert.True(ready.Ok);
+        Assert.Null(ready.SecretsCarried);
+        Assert.Null(ready.SecretsSetAgain);
+        var team = Assert.Single(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.Empty(m.Target.Env(team.Id));
+    }
+
+    [Fact]
+    public async Task ATargetThatCannotKeepSecrets_SendsNoKey_SoTheCloudStopsTheMove()
+    {
+        var m = await NewMove(targetCanKeepSecrets: false);
+        var preview = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        Assert.False(preview.ContainsKey("secretsKey"));
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+    }
+
+    [Fact]
+    public async Task ASourceRefusesAKeyThatIsNotAKey_AndSealsNothingWithoutOne()
+    {
+        var m = await NewMove();
+        await Freeze(m);
+        var refused = await Assert.ThrowsAsync<MoveRefusal>(() => m.SourceMove.ExportAsync(MoveId, Ct, "not-a-key"));
+        Assert.Equal("no_secrets_key", refused.Code);
+        Assert.Equal("moving:frozen", m.SourceMove.StateOf(MoveId));
+    }
+
+    [Fact]
+    public async Task APackageSealedToAnotherKey_IsNotOpenedByTheTarget_AndTheMoveFailsWithAnEmptyTargetAndNoKeyLeft()
+    {
+        var m = await NewMove();
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        await Freeze(m);
+        // The source seals to a key the target never made.
+        await m.SourceMove.ExportAsync(MoveId, Ct, SecretSeal.NewRecipient().PublicKey);
+        await m.SourceMove.WaitAsync(MoveId);
+
+        await StartImport(m);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var ready = Assert.Single(m.TargetCloud.Readies);
+        Assert.False(ready.Ok);
+        Assert.Equal(["secrets_wrong_key"], ready.Failed);
+        Assert.Empty(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+        AssertNoValue(Everything(m.Target.Root));
+    }
+
+    [Fact]
+    public async Task TheTargetsKey_IsGoneAfterACancel_AfterAFailedDownload_AndOnceItIsOld()
+    {
+        var m = await NewMove();
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        Assert.True(m.TargetMove.HoldsSecretsKey(MoveId));
+        await m.TargetMove.CancelAsync(MoveId, "changed my mind", Ct);
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+
+        // A download that fails ends the move on this computer: the key goes with it.
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        var secretsKey = (await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct, secretsKey);
+        await m.SourceMove.WaitAsync(MoveId);
+        m.TargetCloud.FailParts = true;
+        await StartImport(m);
+        await m.TargetMove.WaitAsync(MoveId);
+        Assert.False(Assert.Single(m.TargetCloud.Readies).Ok);
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+
+        // A key whose import never came goes when the link reconnects after its life.
+        m.TargetMove.SecretsKeyLife = TimeSpan.Zero;
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, "other0123456789abcdef0123456789ab", includeSecrets: true);
+        Assert.True(m.TargetMove.HoldsSecretsKey("other0123456789abcdef0123456789ab"));
+        await Task.Delay(5, Ct);
+        await m.TargetMove.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.False(m.TargetMove.HoldsSecretsKey("other0123456789abcdef0123456789ab"));
+    }
+
+    [Fact]
+    public async Task TheLink_AnswersAPreviewWithSecretsKey_AndPassesTheKeyToTheExport()
+    {
+        var m = await NewMove();
+        var link = new TeamMoveLink(m.SourceMove, () => true, null, m.TargetMove);
+
+        var preview = await link.HandleAsync(new JsonObject
+        {
+            ["type"] = "teams.movePreview", ["id"] = "p1", ["moveId"] = MoveId, ["role"] = "target", ["teamUid"] = m.Uid, ["includeSecrets"] = true,
+        }, Ct);
+        Assert.True(preview["ok"]!.GetValue<bool>());
+        var secretsKey = preview["secretsKey"]!.GetValue<string>();
+        Assert.True(SecretSeal.IsRecipientKey(secretsKey));
+
+        await Freeze(m);
+        var export = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveExport", ["id"] = "e1", ["moveId"] = MoveId, ["secretsKey"] = secretsKey }, Ct);
+        Assert.True(export["ok"]!.GetValue<bool>());
+        await m.SourceMove.WaitAsync(MoveId);
+        using var zip = ZipFile.OpenRead(PackageOf(m.SourceCloud));
+        Assert.NotNull(zip.GetEntry("secrets.sealed"));
+
+        var refused = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveExport", ["id"] = "e2", ["moveId"] = MoveId, ["secretsKey"] = "bad" }, Ct);
+        Assert.False(refused["ok"]!.GetValue<bool>());
+        Assert.Equal("no_secrets_key", refused["reason"]!.GetValue<string>());
+    }
+}

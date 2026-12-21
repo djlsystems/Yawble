@@ -1,0 +1,166 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import type { DataCleanupKind, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { errorText, resolveApi } from '../api';
+import { confirmDialog } from '../confirm';
+import { useBusy } from '../busy';
+import { readOnly } from '../remoteAccess';
+import { estimateText } from '../exportTeams';
+import LoadingNote from './LoadingNote.vue';
+
+/**
+ * Team settings > Data: what the team holds, read-only (teams.dataDiagnostics): the database groups (rows, size), the files by
+ * kind (size, count; "other home" lists its largest), per member (home, clone, worktrees, profiles, temp) and the export
+ * profiles (what each includes, the estimated size). A member that is not running has Remove buttons for its temp folders,
+ * profiles and worktrees: each asks once with the size, then calls teams.dataCleanup and reads the diagnostics again. The core
+ * refuses a member that runs (busy); its words are shown as they are. Works the same in the remote view.
+ */
+const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
+const api = resolveApi(props.api);
+const work = useBusy();
+
+const data = ref<DataDiagnosticsAnswer | null>(null);
+const error = ref<string | null>(null);
+const note = ref<string | null>(null);
+let alive = true;
+onBeforeUnmount(() => { alive = false; });
+
+async function load() {
+  try {
+    const d = await api.call('teams.dataDiagnostics', { teamId: props.teamId });
+    if (alive) data.value = d;
+  } catch (e) { if (alive) error.value = errorText(e); }
+}
+onMounted(() => { void load(); });
+
+/** "17.2 GB", "3 MB", "12 KB"; "0 KB" for nothing. */
+const size = (bytes: number): string => estimateText(bytes).replace(/^about /, '') || '0 KB';
+
+const KINDS: Record<DataFileKind, string> = {
+  documents: 'Documents', bundles: 'Git bundles', clones: 'Clones', worktrees: 'Worktrees', profiles: 'Profiles', temp: 'Temp folders',
+  toolCaches: 'Tool caches', buildOutput: 'Build output', otherHome: 'Other files in members\' homes',
+};
+const kindLabel = (k: DataFileKind) => KINDS[k] ?? k;
+
+const GROUP_ORDER = ['board', 'deliverables', 'messages', 'runs', 'scripts', 'hostRuns', 'lessons', 'settings'];
+const groups = computed(() => {
+  const g = data.value?.groups ?? [];
+  const at = (k: string) => { const i = GROUP_ORDER.indexOf(k); return i < 0 ? GROUP_ORDER.length : i; };
+  return [...g].sort((a, b) => at(a.key) - at(b.key));
+});
+const groupRows = computed(() => groups.value.reduce((n, g) => n + g.rows, 0));
+const groupBytes = computed(() => groups.value.reduce((n, g) => n + g.bytes, 0));
+const fileBytes = computed(() => (data.value?.files ?? []).reduce((n, f) => n + f.bytes, 0));
+const fileCount = computed(() => (data.value?.files ?? []).reduce((n, f) => n + f.count, 0));
+
+const WHAT: Record<DataCleanupKind, string> = { temp: 'temp folders', profiles: 'profiles', worktrees: 'worktrees' };
+const CLEANUP: { kind: DataCleanupKind; label: string; bytes: (m: DataMemberRow) => number }[] = [
+  { kind: 'temp', label: 'Remove temp', bytes: (m) => m.tempBytes },
+  { kind: 'profiles', label: 'Remove profiles', bytes: (m) => m.profileBytes },
+  { kind: 'worktrees', label: 'Remove worktrees', bytes: (m) => m.worktreeBytes },
+];
+
+const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m.member}-${c.kind}`, async () => {
+  error.value = null;
+  note.value = null;
+  const ok = await confirmDialog({
+    message: `Remove ${size(c.bytes(m))} of ${WHAT[c.kind]} for ${m.member}?`,
+    okLabel: 'Continue',
+    danger: true,
+  });
+  if (!ok) return;
+  try {
+    const r = await api.call('teams.dataCleanup', { teamId: props.teamId, member: m.member, kinds: [c.kind] });
+    if (alive && r && Array.isArray(r.skipped) && r.skipped.length) note.value = `${r.skipped.length} ${r.skipped.length === 1 ? 'entry was' : 'entries were'} left: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`;
+  } catch (e) { if (alive) error.value = errorText(e); }
+  await load();
+});
+</script>
+
+<template>
+  <div class="team-data" data-test="team-data">
+    <p class="muted small lead">What this team holds. Nothing here is changed except the clean-up buttons on a member that is not running.</p>
+    <p v-if="error" class="error" role="alert" data-test="team-data-error">{{ error }}</p>
+    <p v-if="note" class="muted small" data-test="team-data-note">{{ note }}</p>
+    <LoadingNote v-if="!data && !error" text="Measuring…" />
+    <template v-if="data">
+      <h4>Database</h4>
+      <div class="scroll"><table data-test="data-groups">
+        <thead><tr><th>Group</th><th class="num">Rows</th><th class="num">Size</th></tr></thead>
+        <tbody>
+          <tr v-for="g in groups" :key="g.key" :data-test="`data-group-${g.key}`"><td>{{ g.label }}</td><td class="num">{{ g.rows.toLocaleString('en-US') }}</td><td class="num">{{ size(g.bytes) }}</td></tr>
+        </tbody>
+        <tfoot><tr data-test="data-groups-total"><td>Total</td><td class="num">{{ groupRows.toLocaleString('en-US') }}</td><td class="num">{{ size(groupBytes) }}</td></tr></tfoot>
+      </table></div>
+
+      <h4>Files</h4>
+      <div class="scroll"><table data-test="data-files">
+        <thead><tr><th>Kind</th><th class="num">Files</th><th class="num">Size</th></tr></thead>
+        <tbody>
+          <template v-for="f in data.files" :key="f.kind">
+            <tr :data-test="`data-file-${f.kind}`"><td>{{ kindLabel(f.kind) }}</td><td class="num">{{ f.count.toLocaleString('en-US') }}</td><td class="num">{{ size(f.bytes) }}</td></tr>
+            <tr v-if="f.kind === 'otherHome' && f.largest?.length" class="largest" :data-test="`data-largest-${f.kind}`">
+              <td colspan="3"><span class="muted small">Largest:</span>
+                <ul><li v-for="l in f.largest" :key="l.path"><span class="path">{{ l.path }}</span> <span class="muted">{{ size(l.bytes) }}</span></li></ul>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+        <tfoot><tr data-test="data-files-total"><td>Total</td><td class="num">{{ fileCount.toLocaleString('en-US') }}</td><td class="num">{{ size(fileBytes) }}</td></tr></tfoot>
+      </table></div>
+
+      <h4>Members</h4>
+      <p v-if="!data.members.length" class="muted" data-test="data-members-empty">The team has no members yet.</p>
+      <div v-else class="scroll"><table data-test="data-members">
+        <thead><tr><th>Member</th><th class="num">Home</th><th class="num">Clone</th><th class="num">Worktrees</th><th class="num">Profiles</th><th class="num">Temp</th><th>Clean up</th></tr></thead>
+        <tbody>
+          <tr v-for="m in data.members" :key="m.member" :data-test="`data-member-${m.member}`">
+            <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span></td>
+            <td class="num">{{ size(m.homeBytes) }}</td><td class="num">{{ size(m.cloneBytes) }}</td><td class="num">{{ size(m.worktreeBytes) }}</td>
+            <td class="num">{{ size(m.profileBytes) }}</td><td class="num">{{ size(m.tempBytes) }}</td>
+            <td class="actions">
+              <template v-if="!m.running">
+                <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+                  :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
+              </template>
+            </td>
+          </tr>
+        </tbody>
+      </table></div>
+
+      <h4>Export profiles</h4>
+      <ul class="profiles" data-test="data-profiles">
+        <li v-for="p in data.profiles" :key="p.key" :data-test="`data-profile-${p.key}`">
+          <b>{{ p.label }}</b> <span class="muted">{{ p.estimateBytes >= 0 ? size(p.estimateBytes) : 'size not known' }}</span>
+          <div v-if="p.includes.length" class="muted small">{{ p.includes.join(', ') }}</div>
+        </li>
+      </ul>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.team-data { display: flex; flex-direction: column; gap: 8px; }
+.lead { margin: 0; max-width: 72ch; }
+h4 { margin: 8px 0 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; }
+.num { text-align: right; font-variant-numeric: tabular-nums; }
+tfoot td { font-weight: 600; }
+.largest ul { margin: 2px 0 0; padding-left: 18px; }
+.path { word-break: break-all; }
+.actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.ghost { border: 0; background: transparent; color: var(--accent); padding: 2px 4px; }
+.ghost:disabled { color: var(--muted); }
+.profiles { list-style: none; margin: 0; padding: 0; border: 1px solid var(--line-soft); border-radius: 8px; }
+.profiles li { padding: 6px 10px; }
+.profiles li + li { border-top: 1px solid var(--line-soft); }
+.chip { font-size: 11.5px; background: var(--chip); color: var(--ink-soft); border-radius: 10px; padding: 1px 8px; }
+.chip.on { color: var(--ok); }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.error { color: var(--bad); margin: 0; }
+@media (max-width: 759.98px) { .ghost { min-height: 44px; } }
+</style>

@@ -118,10 +118,11 @@ public class TeamPackageTests : IDisposable
         return (pc, id);
     }
 
+    /// <summary>An export of everything (homes and transcripts too): these tests are about the package's mechanics, not the profile.</summary>
     private string Export(Computer source, long teamId, string name = "alpha.yawble-team")
     {
         var file = Path.Combine(_dir, name);
-        source.Engine.ExportTeamAsync(teamId, file, Ct).GetAwaiter().GetResult();
+        source.Engine.ExportTeamAsync(teamId, file, Ct, ExportOptions.Everything).GetAwaiter().GetResult();
         return file;
     }
 
@@ -392,7 +393,26 @@ public class TeamPackageTests : IDisposable
     public void TheSuggestedFileName_IsKeyNameDate()
     {
         Assert.Equal("ENG-Yawble-Team-2026-12-17.yawble-team",
-            TeamPackage.SuggestedFileName("ENG", "Yawble/Team", new DateTimeOffset(2026, 12, 17, 1, 0, 0, TimeSpan.Zero)));
+            TeamPackage.SuggestedFileName("ENG", "Yawble/Team", new DateTimeOffset(2026, 12, 17, 12, 0, 0, TimeSpan.Zero), new ZoneClock(TimeZoneInfo.Utc)));
+    }
+
+    private sealed class ZoneClock(TimeZoneInfo zone) : TimeProvider
+    {
+        public override TimeZoneInfo LocalTimeZone => zone;
+    }
+
+    [Fact]
+    public void TheSuggestedFileName_UsesTheLocalDay_AroundLocalMidnight()
+    {
+        var utcPlus10 = TimeZoneInfo.CreateCustomTimeZone("plus10", TimeSpan.FromHours(10), "plus10", "plus10");
+        var utcMinus5 = TimeZoneInfo.CreateCustomTimeZone("minus5", TimeSpan.FromHours(-5), "minus5", "minus5");
+        var instant = new DateTimeOffset(2026, 12, 17, 20, 0, 0, TimeSpan.Zero); // 06:00 on the 18th at +10, 15:00 on the 17th at -5
+        Assert.Equal("ENG-T-2026-12-18.yawble-team", TeamPackage.SuggestedFileName("ENG", "T", instant, new ZoneClock(utcPlus10)));
+        Assert.Equal("ENG-T-2026-12-17.yawble-team", TeamPackage.SuggestedFileName("ENG", "T", instant, new ZoneClock(utcMinus5)));
+        var justBefore = new DateTimeOffset(2026, 12, 17, 4, 59, 59, TimeSpan.Zero); // 23:59:59 on the 16th at -5
+        var atMidnight = new DateTimeOffset(2026, 12, 17, 5, 0, 0, TimeSpan.Zero);
+        Assert.Equal("ENG-T-2026-12-16.yawble-team", TeamPackage.SuggestedFileName("ENG", "T", justBefore, new ZoneClock(utcMinus5)));
+        Assert.Equal("ENG-T-2026-12-17.yawble-team", TeamPackage.SuggestedFileName("ENG", "T", atMidnight, new ZoneClock(utcMinus5)));
     }
 
     [Fact]

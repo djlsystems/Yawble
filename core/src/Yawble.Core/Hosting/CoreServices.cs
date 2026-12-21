@@ -371,6 +371,9 @@ public sealed class CoreServices : IAsyncDisposable
         };
         // Yawble Agent runs on Yawble Cloud only: hiring it is refused while this computer is not linked or not signed in.
         Bus.YawbleAgentNotReady = _yawbleAgent.NotReady;
+        // Team data diagnostics and clean-up: the launcher's own sweep (it knows the launches going), else one over the run registry.
+        Bus.ProfileCleanup = Launch.ProfileCleanup ?? new Yawble.Core.Sandboxing.RunProfileCleanup(new Yawble.Core.Sandboxing.DiskProfileFiles(),
+            TimeProvider.System, (team, member) => Runs.ForMember(team, member) is not null, new Yawble.Core.Sandboxing.MemberRunFlags(), line => _log(line));
         // A Yawble Cloud call that goes through after the monthly usage limit ends yawble-agent's untimed holds.
         _yawbleAgent.CloudAvailableAgain = () => Bus.UsageAvailable(Yawble.Core.Policy.AgentClis.YawbleAgent);
         Layouts =new Yawble.Core.Ui.MemberLayouts(_dataDir,
@@ -527,6 +530,8 @@ public sealed class CoreServices : IAsyncDisposable
             connections: Connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
             websites: WebsiteHost));
         BindIntegrationsToBus();
+        // A team's secrets in a file export or a move: read from and written to this computer's own variable vault and Connections.
+        Bus.UseSecretStores(TeamEnv, Connections, Integrations.TestOAuthTokenAsync);
         // A request a script run left waiting for the person when the app closed is withdrawn before any script calls: its run is gone.
         if (Integrations.WithdrawScriptAsks() is > 0 and var scriptAsksGone)
             _log($"integrations: {scriptAsksGone} request(s) of script runs that are gone were withdrawn");
@@ -635,6 +640,21 @@ public sealed class CoreServices : IAsyncDisposable
     /// </summary>
     private void MakeHostTasks()
     {
+        // The "Ready on this computer" checklist asks this computer on each read: the agent CLIs as found now, the Connections
+        // by name (no secret is read) and the folders by the team's bindings. The host programs ask the same probe.
+        var connections = Connections;
+        var database = _database;
+        var probe = new Yawble.Core.Teams.DependencyProbe(
+            detectedCli: cli => Clis.DetectOneAsync(cli, CancellationToken.None).GetAwaiter().GetResult(),
+            connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)),
+            bindingPath: (teamId, binding) =>
+            {
+                using var c = Yawble.Core.Storage.Db.OpenReadOnly(database);
+                return Yawble.Core.Teams.TeamBindings.HostPath(c, teamId, Yawble.Core.Teams.TeamBindings.TeamFolder, binding);
+            });
+        Bus.ReadyChecklist.Probe = probe;
+        // The import and move previews and starts check a team arriving here with the same probe.
+        Bus.DependencyProbe = probe;
         if (Bus.Repos is not { } taskRepos)
         {
             BindHostTasksToScripts(null);
@@ -677,6 +697,9 @@ public sealed class CoreServices : IAsyncDisposable
                 ? [Path.Combine(taskRepos.TeamRoot(teamName), Yawble.Core.Teams.TeamDocuments.Folder), .. Policies.TeamFolders(teamId).Select(f => f.Path)]
                 : [],
         };
+        hostTasks.Probe = probe;
+        // A program on the checklist is open while it waits for a dependency; a program that is gone is done.
+        Bus.ReadyChecklist.WaitingOf = (teamId, name) => hostTasks.Store.Task(teamId, name) is { } waitingTask ? hostTasks.WaitingFor(waitingTask) : null;
         // The release setup checklist: the team's release-<platform>-check host task, run as any program (the person's approval).
         releaseChecklist = new ReleaseSetupChecklist(new HostTaskReleaseCheckHost(hostTasks, taskRepos.Git, repoOf,
             async (name, ct) => Yawble.Core.Bus.TeamNames.Find(await Bus.TeamsAsync(ct), t => t.Name, name)?.Id,

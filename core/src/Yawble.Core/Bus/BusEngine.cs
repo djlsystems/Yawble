@@ -437,7 +437,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         CheckDepth(decision);
         if (_store.OpenDecisions(team).Any(m => m.Seq == decision)) return target;
         var old = _store.OldDecisions(team).FirstOrDefault(o => o.Question.Seq == decision) ?? throw new BusRefusal("no_such_decision", AnsweredAlready);
-        if (!reopen) throw new BusRefusal(OldDecision.ReopenNeeded, old.ReopenQuestion);
+        if (!reopen) throw new BusRefusal(OldDecision.ReopenNeeded, old.ReopenQuestion(_store.Clock.GetUtcNow()));
         return target;
     }
 

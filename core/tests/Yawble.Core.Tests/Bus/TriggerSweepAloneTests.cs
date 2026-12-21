@@ -66,7 +66,8 @@ public sealed class TriggerSweepAloneTests : IDisposable
 
         var told = Assert.Single(_published);
         Assert.Equal((MessageTypes.Instruction(_dev), BusEngine.TriggerSourcePrefix + id, (long?)null), (told.Type, told.Source, told.CausationSeq));
-        Assert.Contains("Scheduled work (trigger \\u0022Nightly\\u0022, 2026-03-01 10:01 UTC): Check the build", told.Payload);
+        Assert.Contains("Scheduled work (trigger \\u0022Nightly\\u0022): Check the build", told.Payload);
+        Assert.DoesNotContain("UTC", told.Payload); // when it fired is the message's own time
         var row = _store.Trigger(id)!;
         Assert.Equal(("fired", (DateTimeOffset?)Start.AddHours(1), (DateTimeOffset?)Start.AddMinutes(1)), (row.LastOutcome, row.NextDueAt, row.LastFiredAt));
 

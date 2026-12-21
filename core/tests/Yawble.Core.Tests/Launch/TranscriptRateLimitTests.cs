@@ -23,8 +23,11 @@ public class TranscriptRateLimitTests
         Assert.NotNull(rate);
         Assert.Equal(Ended.AddMinutes(5), rate.Until);
         Assert.False(rate.Known);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:05:00 UTC", rate.Reason);
+        Assert.Equal(TimelessReason, rate.Reason);
     }
+
+    /// <summary>The reason names no time: the instant is Until (the run's retryAfter), shown in the viewer's zone.</summary>
+    private const string TimelessReason = "rate limited; the next run waits until the limit resets";
 
     [Theory]
     [InlineData("rate limited")]
@@ -96,7 +99,7 @@ public class TranscriptRateLimitTests
         var rate = Read("Error: rate limit reached\nRetry-After: 30\n");
         Assert.NotNull(rate);
         Assert.Equal(Ended.AddSeconds(30), rate.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:00:30 UTC", rate.Reason);
+        Assert.Equal(TimelessReason, rate.Reason);
     }
 
     [Fact]
@@ -105,7 +108,7 @@ public class TranscriptRateLimitTests
         var rate = Read("429 Too Many Requests\nRetry-After: Mon, 01 Jun 2026 12:10:00 GMT\n");
         Assert.NotNull(rate);
         Assert.Equal(new DateTimeOffset(2026, 6, 1, 12, 10, 0, TimeSpan.Zero), rate.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:10:00 UTC", rate.Reason);
+        Assert.Equal(TimelessReason, rate.Reason);
     }
 
     [Theory]
@@ -123,7 +126,7 @@ public class TranscriptRateLimitTests
         var day = Read("rate limited\nRetry-After: 86400\n");
         Assert.NotNull(day);
         Assert.Equal(Ended.AddDays(1), day.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-02 12:00:00 UTC", day.Reason);
+        Assert.Equal(TimelessReason, day.Reason);
 
         var dayAndASecond = Read("rate limited\nRetry-After: 86401\n");
         Assert.NotNull(dayAndASecond);
@@ -173,13 +176,14 @@ public class TranscriptRateLimitTests
         AssertFirstUnknownWait(Read("\uFEFF\u001b[31mrate limited\u001b[0m\r\n"));
 
     [Fact]
-    public void TheReasonIsUtcWhenTheRunEndedOnAnotherOffset()
+    public void TheInstantIsUtc_AndTheReasonNamesNoTime_WhenTheRunEndedOnAnotherOffset()
     {
         var ended = new DateTimeOffset(2026, 6, 1, 8, 0, 0, TimeSpan.FromHours(-4));
         var rate = Read("rate limited\n", endedAt: ended);
         Assert.NotNull(rate);
         Assert.Equal(new DateTimeOffset(2026, 6, 1, 12, 5, 0, TimeSpan.Zero), rate.Until);
-        Assert.Equal("rate limited; next run no sooner than 2026-06-01 12:05:00 UTC", rate.Reason);
+        Assert.Equal(TimeSpan.Zero, rate.Until.Offset);
+        Assert.Equal(TimelessReason, rate.Reason);
     }
 
     [Fact]
@@ -193,7 +197,7 @@ public class TranscriptRateLimitTests
     public void TheBusKeepsARateLimitedReason_AndTheUsageLimitSentenceWhenTheGatewaySetTheTime()
     {
         var until = new DateTimeOffset(2026, 6, 1, 14, 5, 0, TimeSpan.Zero);
-        var transcriptReason = "rate limited; next run no sooner than 2026-06-01 12:02:00 UTC";
+        var transcriptReason = TimelessReason;
         var fromTranscript = new LaunchOutcome("k", RunEnd.Failed, transcriptReason, null, [])
         {
             RateLimitedUntil = until,
@@ -211,7 +215,7 @@ public class TranscriptRateLimitTests
         };
         var usage = SandboxAgentRunner.RateLimitedResult(fromGateway);
         Assert.Equal(FailureClasses.Rate, usage.FailureClass);
-        Assert.Equal("the model's usage limit was reached; it said to come back at 2026-06-01 14:05 UTC", usage.Reason);
+        Assert.Equal("the model's usage limit was reached; it said when to come back", usage.Reason);
         Assert.Equal(until.ToString("O", CultureInfo.InvariantCulture), usage.Details!["retryAfter"]);
 
         var contained = SandboxAgentRunner.RateLimitedResult(fromGateway with

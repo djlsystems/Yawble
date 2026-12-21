@@ -121,8 +121,6 @@ public sealed class OldQuestionsTests
         }
     }
 
-    private static string Day(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-
     private static DateTimeOffset At(JsonNode? n) => DateTimeOffset.Parse(n!.GetValue<string>(), CultureInfo.InvariantCulture);
 
     [Theory]
@@ -165,9 +163,8 @@ public sealed class OldQuestionsTests
             // As the Deliverables page's endedAt: an expiry counts from the last activity before it.
             var endedAt = how == "expired" ? rig.LastActivity(root) : end.OccurredAt;
             Assert.Equal(endedAt, At(row["endedAt"]));
-            var days = (int)Math.Floor((rig.Clock.Now - asked.OccurredAt).TotalDays);
-            var asks = days switch { <= 0 => "asked today", 1 => "asked 1 day ago", _ => $"asked {days} days ago" };
-            Assert.Equal($"{asks}, deliverable {how} {Day(endedAt)}", row["age"]!.GetValue<string>());
+            Assert.Equal($"asked {OldDecision.Ago(rig.Clock.Now - asked.OccurredAt)}, deliverable {how} {OldDecision.Ago(rig.Clock.Now - endedAt)}",
+                row["age"]!.GetValue<string>());
         }
     }
 
@@ -176,10 +173,12 @@ public sealed class OldQuestionsTests
     {
         var q = new Message(7, MessageTypes.NeedsDecision, "{}", "Alpha/Ada", 3, 3, 1, new DateTimeOffset(2026, 11, 15, 10, 0, 0, TimeSpan.Zero));
         var old = new OldDecision(q, "expired", new DateTimeOffset(2026, 11, 20, 23, 0, 0, TimeSpan.Zero));
-        Assert.Equal("asked 24 days ago, deliverable expired 2026-11-20", old.Age(new DateTimeOffset(2026, 12, 9, 11, 0, 0, TimeSpan.Zero)));
-        Assert.Equal("asked 1 day ago, deliverable expired 2026-11-20", old.Age(q.OccurredAt.AddDays(1).AddHours(1)));
-        Assert.Equal("asked today, deliverable expired 2026-11-20", old.Age(q.OccurredAt.AddHours(3)));
-        Assert.Equal("This deliverable ended on 2026-11-20. Reopen it and wake the Manager?", old.ReopenQuestion);
+        var now = new DateTimeOffset(2026, 12, 9, 11, 0, 0, TimeSpan.Zero);
+        Assert.Equal("asked 24 days ago, deliverable expired 18 days ago", old.Age(now));
+        Assert.Equal("asked 6 days ago, deliverable expired 1 day ago", old.Age(old.EndedAt.AddDays(1).AddHours(1)));
+        Assert.Equal("asked 3 hours ago, deliverable expired less than an hour ago", new OldDecision(q, "expired", q.OccurredAt.AddHours(2.5)).Age(q.OccurredAt.AddHours(3)));
+        Assert.Equal("asked 1 hour ago, deliverable completed less than an hour ago", new OldDecision(q, "completed", q.OccurredAt.AddMinutes(30)).Age(q.OccurredAt.AddMinutes(61)));
+        Assert.Equal("This deliverable ended 18 days ago. Reopen it and wake the Manager?", old.ReopenQuestion(now));
     }
 
     [Fact]
@@ -218,7 +217,7 @@ public sealed class OldQuestionsTests
         var root = await rig.AskedThenEndedAsync("closed");
         var asked = rig.Asked!;
         var old = Assert.Single(await rig.Engine.OldDecisionsAsync("Alpha", Ct));
-        var question = $"This deliverable ended on {Day(old.EndedAt)}. Reopen it and wake the Manager?";
+        var question = $"This deliverable ended {OldDecision.Ago(rig.Clock.Now - old.EndedAt)}. Reopen it and wake the Manager?";
         var before = rig.MaxSeq();
         var runs = rig.AdaRuns;
 
@@ -284,7 +283,7 @@ public sealed class OldQuestionsTests
         var before = rig.MaxSeq();
         var (said, error) = await tools.CallToolAsync("answer", new() { ["team"] = "Alpha", ["question"] = (int)asked.Seq, ["answer"] = "MIT" }, Ct);
         Assert.True(error, said);
-        Assert.StartsWith($"refused ({OldDecision.ReopenNeeded}): {old.ReopenQuestion}", said);
+        Assert.StartsWith($"refused ({OldDecision.ReopenNeeded}): {old.ReopenQuestion(rig.Clock.Now)}", said);
         Assert.Contains("only if they say yes, call answer again with reopen true", said);
         Assert.Equal(before, rig.MaxSeq());
         Assert.True(rig.Ended(root));

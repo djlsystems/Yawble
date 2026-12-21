@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
+using Yawble.Core.Teams;
 
 namespace Yawble.Core.Tasks;
 
@@ -150,20 +151,74 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
     // ------------------------------------------------------------------ the standing approval
 
     public ApprovalRow? Approval(long taskId) => Query(
-        "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at FROM host_task_approvals WHERE task_id = $i;",
-        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8)),
+        "SELECT task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at, carried_json FROM host_task_approvals WHERE task_id = $i;",
+        r => new ApprovalRow(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5), r.StringOrNull(6), r.StringOrNull(7), r.GetString(8))
+            { CarriedJson = r.StringOrNull(9) },
         ("$i", taskId)).FirstOrDefault();
 
-    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one.</summary>
+    /// <summary>Stores "Always allow for this team" at the shown hashes, replacing any older one (a carried one too).</summary>
     public void SetApproval(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit, Provenance.Actor? who) =>
         Exec("""
             INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at)
             VALUES ($i, $dh, $fh, $dj, $fj, $c, $by, $via, $now)
             ON CONFLICT(task_id) DO UPDATE SET definition_hash = $dh, files_hash = $fh, definition_json = $dj, files_json = $fj, commit_sha = $c,
-                approved_by = $by, via = $via, approved_at = $now;
+                approved_by = $by, via = $via, approved_at = $now, carried_json = NULL;
             """, ("$i", taskId), ("$dh", defHash), ("$fh", filesHash), ("$dj", defJson), ("$fj", filesJson), ("$c", commit), ("$by", who?.User), ("$via", who?.Via), ("$now", Now()));
 
+    /// <summary>
+    /// Stores an approval carried from another computer: its pin (<see cref="CarriedPin"/>), with who approved it there and
+    /// when. Its hashes match nothing here, so it covers a run only after <see cref="RebindCarried"/> once what would run
+    /// here matched the pin.
+    /// </summary>
+    public void SetCarriedApproval(long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt)
+    {
+        using var c = Open();
+        WriteCarriedApproval(c, null, taskId, pin, approvedBy, via, approvedAt);
+    }
+
+    /// <summary><see cref="SetCarriedApproval"/> on an open connection, in the caller's transaction (an import's merge).</summary>
+    internal static void WriteCarriedApproval(SqliteConnection c, SqliteTransaction? tx, long taskId, CarriedPin pin, string? approvedBy, string? via, string approvedAt) =>
+        c.Exec(tx, """
+            INSERT INTO host_task_approvals (task_id, definition_hash, files_hash, definition_json, files_json, commit_sha, approved_by, via, approved_at, carried_json)
+            VALUES ($i, $dh, $dh, $dj, $fj, $c, $by, $via, $at, $cj)
+            ON CONFLICT(task_id) DO UPDATE SET definition_hash = $dh, files_hash = $dh, definition_json = $dj, files_json = $fj, commit_sha = $c,
+                approved_by = $by, via = $via, approved_at = $at, carried_json = $cj;
+            """, ("$i", taskId), ("$dh", CarriedPin.Unmatched), ("$dj", pin.Command), ("$fj", TaskPinning.FilesJson(pin.Files)), ("$c", pin.Commit ?? ""),
+            ("$by", approvedBy), ("$via", via), ("$at", approvedAt), ("$cj", pin.ToJson()));
+
+    /// <summary>
+    /// A carried approval whose pin matched what runs here becomes this computer's own, at this computer's hashes; who
+    /// approved it, how and when are kept. False when the row is no longer the carried one.
+    /// </summary>
+    public bool RebindCarried(long taskId, string defHash, string filesHash, string defJson, string filesJson, string commit) =>
+        Count("""
+            UPDATE host_task_approvals SET definition_hash = $dh, files_hash = $fh, definition_json = $dj, files_json = $fj, commit_sha = $c, carried_json = NULL
+            WHERE task_id = $i AND carried_json IS NOT NULL;
+            """, ("$i", taskId), ("$dh", defHash), ("$fh", filesHash), ("$dj", defJson), ("$fj", filesJson), ("$c", commit)) > 0;
+
     public void RevokeApproval(long taskId) => Exec("DELETE FROM host_task_approvals WHERE task_id = $i;", ("$i", taskId));
+
+    // ------------------------------------------------------------------ what a program needs on this computer
+
+    /// <summary>What the program needs here (<see cref="TeamProgramNeed"/>), or null when nothing is recorded.</summary>
+    public TeamProgramNeed? Needs(long taskId) => Query("SELECT needs_json FROM host_task_needs WHERE task_id = $i;",
+        r => TeamProgramNeed.Parse(r.GetString(0)), ("$i", taskId)).FirstOrDefault();
+
+    /// <summary>What the program still waits for here ("the toolchain dotnet ..."), or null when it waits for nothing.</summary>
+    public string? Waiting(long taskId) => Query("SELECT waiting FROM host_task_needs WHERE task_id = $i;", r => r.StringOrNull(0), ("$i", taskId)).FirstOrDefault();
+
+    /// <summary>Records what the program needs here, replacing what was recorded; what it waits for is checked again at its next run.</summary>
+    public void SetNeeds(long taskId, TeamProgramNeed need) =>
+        Exec("""
+            INSERT INTO host_task_needs (task_id, needs_json, waiting, checked_at) VALUES ($i, $n, NULL, NULL)
+            ON CONFLICT(task_id) DO UPDATE SET needs_json = $n, waiting = NULL, checked_at = NULL;
+            """, ("$i", taskId), ("$n", need.ToJson()));
+
+    /// <summary>What the last check found missing (null: nothing), and when it checked.</summary>
+    public void SetWaiting(long taskId, string? waiting) =>
+        Exec("UPDATE host_task_needs SET waiting = $w, checked_at = $now WHERE task_id = $i;", ("$i", taskId), ("$w", waiting), ("$now", Now()));
+
+    public void ClearNeeds(long taskId) => Exec("DELETE FROM host_task_needs WHERE task_id = $i;", ("$i", taskId));
 
     // ------------------------------------------------------------------ asks
 
@@ -258,7 +313,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         "timed_out, killed_by, output_bytes, truncated, log_path, log_sha256, dirty_after, ask_id, requested_by, missing_env, " +
         "waits_for_run_id, (SELECT w.task_name FROM host_task_runs w WHERE w.id = host_task_runs.waits_for_run_id), not_run_reason, deliverable, causation_seq, param_values, " +
         "covered_by_run_id, covered_relation, covered_commit, covering_commit, cover_note, " +
-        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests, reused, reused_from";
+        "input_hash, tested_commit, result, duration_ms, tests_passed, tests_failed, failing_tests, reused, reused_from, tests_skipped";
 
     private static TaskRunRow ReadRun(SqliteDataReader r) => new(r.GetInt64(0), r.LongOrNull(1), r.GetInt64(2), r.GetString(3), r.GetString(4), r.GetString(5),
         r.StringOrNull(6), r.StringOrNull(7), r.StringOrNull(8), r.StringOrNull(9), r.StringOrNull(10), r.StringOrNull(11), r.IsDBNull(12) ? null : r.GetInt32(12), r.GetInt64(13) == 1, r.StringOrNull(14), r.LongOrNull(15),
@@ -270,6 +325,7 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         CoverNote = r.StringOrNull(33),
         InputHash = r.StringOrNull(34), TestedCommit = r.StringOrNull(35), Result = r.StringOrNull(36), DurationMs = r.LongOrNull(37),
         TestsPassed = r.LongOrNull(38) is { } tp ? (int)tp : null, TestsFailed = r.LongOrNull(39) is { } tf ? (int)tf : null, FailingTests = r.StringOrNull(40), Reused = r.GetInt64(41) == 1, ReusedFrom = r.LongOrNull(42),
+        TestsSkipped = r.LongOrNull(43) is { } ts ? (int)ts : null,
     };
 
     public TaskRunRow? Run(long id) => Query($"SELECT {RunColumns} FROM host_task_runs WHERE id = $i;", ReadRun, ("$i", id)).Select(Whole).FirstOrDefault();
@@ -467,9 +523,27 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         Exec("UPDATE host_task_runs SET input_hash = $h, tested_commit = $c WHERE id = $id;", ("$id", id), ("$h", inputHash), ("$c", testedCommit));
 
     /// <summary>The counts and failing test names a results file gave for a run that ended (null leaves a value as it is).</summary>
-    public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing) =>
-        Exec("UPDATE host_task_runs SET tests_passed = coalesce($p, tests_passed), tests_failed = coalesce($f, tests_failed), failing_tests = coalesce($t, failing_tests) WHERE id = $id;",
-            ("$id", id), ("$p", passed), ("$f", failed), ("$t", failing is null ? null : JsonSerializer.Serialize(failing)));
+    public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing, int? skipped = null) =>
+        Exec("UPDATE host_task_runs SET tests_passed = coalesce($p, tests_passed), tests_failed = coalesce($f, tests_failed), tests_skipped = coalesce($s, tests_skipped), failing_tests = coalesce($t, failing_tests) WHERE id = $id;",
+            ("$id", id), ("$p", passed), ("$f", failed), ("$s", skipped), ("$t", failing is null ? null : JsonSerializer.Serialize(failing)));
+
+    /// <summary>The report a run leaves (its events and results file, <see cref="HostRunStored"/>), kept so it survives a restart.</summary>
+    public void SetRunReport(long id, string reportJson) =>
+        Exec("UPDATE host_task_runs SET report_json = $r WHERE id = $id;", ("$id", id), ("$r", reportJson));
+
+    public string? RunReportJson(long id) =>
+        Query("SELECT report_json FROM host_task_runs WHERE id = $i;", r => r.StringOrNull(0), ("$i", id)).FirstOrDefault();
+
+    /// <summary>A run that took over another's end (a covered request) gets that run's report and counts.</summary>
+    public void CopyRunReport(long fromId, long toId) =>
+        Exec("UPDATE host_task_runs SET report_json = (SELECT report_json FROM host_task_runs WHERE id = $f), tests_passed = (SELECT tests_passed FROM host_task_runs WHERE id = $f), " +
+             "tests_failed = (SELECT tests_failed FROM host_task_runs WHERE id = $f), tests_skipped = (SELECT tests_skipped FROM host_task_runs WHERE id = $f), " +
+             "failing_tests = (SELECT failing_tests FROM host_task_runs WHERE id = $f) WHERE id = $t;", ("$f", fromId), ("$t", toId));
+
+    /// <summary>The running times (ms) of the last <paramref name="limit"/> runs of a program of the team that passed, newest first; a run that was only a reused answer never counts.</summary>
+    public IReadOnlyList<long> PassedDurations(long teamId, string program, int limit, long excludeRunId) =>
+        Query("SELECT duration_ms FROM host_task_runs WHERE team_id = $t AND task_name = $n AND result = 'passed' AND reused = 0 AND duration_ms IS NOT NULL AND id <> $x ORDER BY id DESC LIMIT $l;",
+            r => r.GetInt64(0), ("$t", teamId), ("$n", program), ("$x", excludeRunId), ("$l", limit)).ToList();
 
     /// <summary>
     /// The latest run of <paramref name="program"/> (the task's name) of the team that passed on exactly these inputs

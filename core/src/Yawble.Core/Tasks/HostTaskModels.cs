@@ -267,7 +267,13 @@ public sealed record ProgramRequest(string Program, IReadOnlyList<string> Args, 
 }
 
 public sealed record ApprovalRow(long TaskId, string DefinitionHash, string FilesHash, string DefinitionJson, string FilesJson, string CommitSha,
-    string? ApprovedBy, string? Via, string ApprovedAt);
+    string? ApprovedBy, string? Via, string ApprovedAt)
+{
+    /// <summary>Set for an approval carried from another computer, until it matched what runs here (<see cref="CarriedPin"/>).</summary>
+    public string? CarriedJson { get; init; }
+
+    public CarriedPin? Carried => CarriedJson is null ? null : CarriedPin.Parse(CarriedJson);
+}
 
 public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskName, string State, string StartedAt, string? EndedAt, string? CommitSha,
     string? HeadAfter, string? DefinitionHash, string? FilesHash, string? ProgramResolved, int? ExitCode, bool TimedOut, string? KilledBy, long? OutputBytes,
@@ -319,6 +325,7 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     /// <summary>Counts and the failing test names, filled in later from a results file; null until then.</summary>
     public int? TestsPassed { get; init; }
     public int? TestsFailed { get; init; }
+    public int? TestsSkipped { get; init; }
     public string? FailingTests { get; init; }
 
     /// <summary>True for a row written for a request answered with an earlier pass: nothing ran.</summary>
@@ -429,13 +436,13 @@ public static class HostTaskRunText
             var why = r.CoveredByRunId is { } by
                 ? $" {HostTaskService.CoverText(show(by), r.CoveredRelation, r.CoveredCommit, r.CoveringCommit)}"
                 : r.WaitsFor is { } w ? $" queued (waits for run {show(w)})" : " queued";
-            return $"{head}{why}{(started is { } q ? $", since {q:yyyy-MM-dd HH:mm} UTC" : "")}";
+            return $"{head}{why}{(started is { } q ? $", since {Concierge.ConciergeTime.Text(q)}" : "")}";
         }
         var others = (coveredAskers ?? []).Where(a => !string.Equals(a, r.RequestedBy, StringComparison.OrdinalIgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var asked = r.RequestedBy is { } who
             ? $", asked by {string.Join(", ", others.Prepend(who))}"
             : others.Count > 0 ? $", the person's own run, also asked by {string.Join(", ", others)}" : ", the person's own run";
-        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {s:yyyy-MM-dd HH:mm} UTC" : "")}{asked}";
+        return $"{head} running{(started is { } s ? $" {Elapsed(now - s)}, started {Concierge.ConciergeTime.Text(s)}" : "")}{asked}";
     }
 
     /// <summary>"commit=1a2b3c4, n=3" (a commit shortened), or null without values.</summary>
