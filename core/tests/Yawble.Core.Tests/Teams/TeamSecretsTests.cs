@@ -61,7 +61,9 @@ public class TeamSecretsTests
 
         public void SetEnv(string name, string value)
         {
-            var (json, _) = TeamEnvVault.Write(Vault, [new(name, value)], Store.TeamEnvJson(TeamId));
+            var stored = Store.TeamEnvJson(TeamId);
+            var entries = TeamEnvVault.Read(Vault, stored).Shown.Where(e => e.Key != name).Append(new(name, value)).ToList();
+            var (json, _) = TeamEnvVault.Write(Vault, entries, stored);
             Store.SetTeamEnv(TeamId, json!);
         }
 
