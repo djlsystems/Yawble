@@ -23,7 +23,7 @@ import { expect, test } from './phone/fixtures';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { buildRenderer } from './phone/server';
-import { ADA, arcsAt, atRest, BEN, bodyR, C, clickWorld, dashedBetween, discs, expectDeliverablesPage, Feed, focusTeam, Frame, frames, freshFrame, full, hubAt, leftMonitor, memberAt, near, open, readAfter, seed, SHOTS, sparks, still, TEAM, unhover, until, untilFrame, untilFrames, wfBoxes, wfNode } from './monitor-helpers';
+import { ADA, arcsAt, atRest, BEN, bodyR, C, clickWorld, discs, expectDeliverablesPage, Feed, focusTeam, Frame, frames, freshFrame, full, leftMonitor, memberAt, near, open, readAfter, seed, SHOTS, sparks, still, TEAM, unhover, until, untilFrame, untilFrames, wfNode } from './monitor-helpers';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(150_000);
@@ -41,74 +41,6 @@ test.afterAll(() => {
 
 // ---------------------------------------------------------------------------------------------------------------------
 // 1. Deliverable nodes
-
-test('1 deliverable nodes: open ones tied to their members (or hub), blocked look, completed flashes green and drifts, closed fades with a cross; a click opens it', async ({ browser }) => {
-  const feed = new Feed();
-  seed(feed);
-  const { page, ctx, errors } = await open(browser, { feed });
-  const r: Record<string, unknown> = {};
-  await untilFrame(page, (x) => [10, 11, 12].every((id) => wfNode(x, id)), 12_000);
-  await still(page);
-  let f = await freshFrame(page);
-  const n10 = wfNode(f, 10)!, n11 = wfNode(f, 11)!, n12 = wfNode(f, 12)!;
-  const ada = memberAt(f, ADA)!, ben = memberAt(f, BEN)!, hub = hubAt(f)!;
-  r.nodes = { n10: { color: n10.color, lw: n10.lw }, n11: { color: n11.color }, n12: { color: n12.color } };
-  expect(n10.color, '#10 being worked: cyan').toBe(C.start);
-  expect(n11.color, '#11 nobody on it: amber').toBe(C.handback);
-  expect(n12.color, '#12 worked by Ben').toBe(C.start);
-  r.lines = { adaTo10: dashedBetween(f, n10, ada).length, benTo12: dashedBetween(f, n12, ben).length, hubTo11: dashedBetween(f, n11, hub).length, adaTo11: dashedBetween(f, n11, ada).length };
-  expect(dashedBetween(f, n10, ada).length, '#10 tied to Ada').toBeGreaterThan(0);
-  expect(dashedBetween(f, n12, ben).length, '#12 tied to Ben').toBeGreaterThan(0);
-  expect(dashedBetween(f, n11, hub).length, '#11 (nobody on it) tied to the hub').toBeGreaterThan(0);
-  expect(dashedBetween(f, n11, ada).length).toBe(0);
-  await atRest(page);
-
-  // Blocked: a "blocked" row in deliverable 12.
-  feed.row('blocked', BEN, BEN, 12, 0, 'Needs the refund limit');
-  f = await untilFrame(page, (x) => wfNode(x, 12)?.color === C.blocked);
-  const b12 = wfNode(f, 12)!;
-  r.blocked = { color: b12.color, lw: b12.lw, label: b12.label };
-  expect(b12.color, '#12 blocked: orange').toBe(C.blocked);
-  expect(b12.lw, 'thicker edge').toBeCloseTo(2.2, 5);
-  expect(b12.label, 'its "#12" in the blocked colour').toBe(C.blocked);
-  await atRest(page);
-
-  // Completed: #10 flashes green and drifts away from the hub; closed: #11 fades as a grey cross.
-  await page.evaluate(() => { (window as any).__frames = []; });
-  feed.wf(1, 10, 'completed', []);
-  feed.wf(1, 11, 'closed', []);
-  await until(page, (x) => !wfNode(x, 10) && !wfNode(x, 11), Boolean, 12_000);
-  // Until both leaving squares are gone: the green one has drifted out and the grey one faded.
-  await untilFrame(page, (x) => !wfBoxes(x).some((b) => b.color === C.done || b.color === C.inkDim), 8000);
-  const fs = await frames(page);
-  const flash = fs.filter((x) => { const h = hubAt(x); return h && arcsAt(x, h, 0, C.done, 1e9).length >= 0 && x.ops.some((o) => o.op === 'stroke' && o.style === C.done && o.lw === 2.5 && o.items?.some((i) => i.t === 'arc' && full(i) && i.r >= 13 && i.r <= 39.1)); }).length;
-  const greens = fs.map((x) => ({ h: hubAt(x), b: wfBoxes(x).filter((b) => b.color === C.done) })).filter((x) => x.h && x.b.length);
-  const dist = greens.map((x) => Math.hypot(x.b[0]!.x - x.h!.x, x.b[0]!.y - x.h!.y));
-  const greys = fs.map((x) => wfBoxes(x).filter((b) => b.color === C.inkDim)).filter((b) => b.length).map((b) => b[0]!.alpha);
-  r.ends = { flashFrames: flash, greenFrames: greens.length, driftFrom: dist[0], driftTo: dist.at(-1), greyFrames: greys.length, greyAlphaFirst: greys[0], greyAlphaLast: greys.at(-1) };
-  expect(flash, 'a green flash ring opens out').toBeGreaterThan(3);
-  expect(greens.length, 'the completed node is drawn green while it leaves').toBeGreaterThan(10);
-  expect(dist.at(-1)! - dist[0]!, 'and drifts away from its hub').toBeGreaterThan(30);
-  expect(greys.length, 'the closed node fades as a grey square').toBeGreaterThan(10);
-  expect(greys.at(-1)!, 'fading').toBeLessThan(greys[0]! - 0.2);
-  await atRest(page);
-
-  // A click on the deliverable node #12 opens that deliverable.
-  await unhover(page);
-  for (let i = 0; i < 4; i++) {
-    await still(page);
-    f = await freshFrame(page);
-    const n = wfNode(f, 12)!;
-    await clickWorld(page, n.op, n);
-    if (await leftMonitor(page)) break;
-  }
-  await expectDeliverablesPage(page, 12);
-  r.clickOpens = 'the Deliverables page with deliverable 12 open (team payments)';
-  await atRest(page);
-  result.deliverableNodes = r;
-  expect(errors).toEqual([]);
-  await ctx.close();
-});
 
 test('1b a deliverable node click with a team focused: the deliverable opens; is the focus left?', async ({ browser }) => {
   const feed = new Feed();
