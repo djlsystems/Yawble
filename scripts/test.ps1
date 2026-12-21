@@ -4,7 +4,7 @@
 #
 #   scripts\test.ps1                                  every step
 #   scripts\test.ps1 -Only build,core                 the named steps, in table order (an unknown name is refused)
-#   scripts\test.ps1 -Only core -Filter 'A.B.C|D.E.F' the core step runs only those tests (full names, | between)
+#   scripts\test.ps1 -Only core -Filter 'A.B.C|D.E.F' the core step runs only those tests (full test, class or namespace names, | between)
 #   scripts\test.ps1 -Only core -StepName 'core (rerun)'  the one chosen step, recorded under that name
 #
 # Every chosen step runs, whatever an earlier one returned. The exit code is the first failing step's, 0 when all pass.

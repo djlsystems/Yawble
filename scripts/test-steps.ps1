@@ -9,7 +9,7 @@
 
 # The steps, in run order. -RunDir: the run folder (the .NET test steps write TRX files to <RunDir>\trx; without one
 # they write none). -NoBuild $false: the build step is not in the run, so the .NET steps build for themselves.
-# -Filter: full test names separated by |, for the core step only.
+# -Filter: test names separated by |, for the core step only: full test names, class names or namespaces.
 # -ShellBuilt $false: the shell-build step is not in the run, so the e2e step builds the shell first.
 # -Classes: full class names; the core step runs those classes (one --filter-class each); not with -Filter.
 # -ShellFiles: paths relative to shell/; the shell step runs the tests related to them (vitest related --run).
@@ -127,13 +127,22 @@ function Split-TestNames {
     return @($names | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 }
 
-# The VSTest filter (xunit's MTP runner takes one) for full test names: FullyQualifiedName=a|FullyQualifiedName=b.
+# The VSTest filter (xunit's MTP runner takes one) for test names (full test, class or namespace).
 # A FullyQualifiedName holds no theory arguments, so each name is taken up to its first "(" and rows of one theory
 # give one term. Characters the filter syntax reads as operators are escaped with a backslash.
+#
+# A name also selects everything under it: a class name its tests, a namespace its classes' tests. Each name N gives
+#   FullyQualifiedName=N | (FullyQualifiedName~N. & FullyQualifiedName!~.N.)
+# The exact term is a full test name. The contains term has N followed by a dot, so A.B selects A.B.X but never A.BC.X
+# (the dot closes the name), and the second part drops a match that sits inside a longer path (X.A.B.Y): N must start
+# the full name or follow a character that is not a dot.
 function ConvertTo-TestFilter {
     param([string[]]$Names)
     $methods = @($Names | ForEach-Object { ($_ -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
-    $terms = $methods | ForEach-Object { 'FullyQualifiedName=' + ($_ -replace '([()&|!=\\~])', '\$1') }
+    $terms = $methods | ForEach-Object {
+        $n = $_ -replace '([()&|!=\\~])', '\$1'
+        "FullyQualifiedName=$n|(FullyQualifiedName~$n.&FullyQualifiedName!~.$n.)"
+    }
     return ($terms -join '|')
 }
 
