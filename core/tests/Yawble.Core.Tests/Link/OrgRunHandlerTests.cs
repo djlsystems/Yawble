@@ -50,7 +50,9 @@ public class OrgRunHandlerTests
         var activity = g.R.Client.ToJson()["activity"]!.AsArray().Select(a => (string)a!["text"]!).ToList();
         Assert.Contains("Step 1 (Step 1 summary): done", activity);
         Assert.Contains("Step 4 (Step 4 summary): done (cannot be undone)", activity);
-        Assert.Contains("Undo available to your organization until 7 Jan 2027", activity);
+        Assert.Contains(OrgRunHandler.UndoAvailable, activity);
+        var undoLine = g.R.Client.ToJson()["activity"]!.AsArray().Single(a => (string)a!["text"]! == OrgRunHandler.UndoAvailable)!;
+        Assert.Equal(ActionKeyTrust.Stamp(ActionsRig.Start + OrgUndoJournal.KeptFor), (string)undoLine["undoUntil"]!);
         Assert.Equal("\"Clean up\": done (4 steps done)", activity[^1]);
         var detail = g.R.Client.ToJson()["activity"]!.AsArray().First(a => ((string)a!["text"]!).StartsWith("Step 2", StringComparison.Ordinal))!["detail"];
         Assert.Contains("teams.list", (string)detail!);

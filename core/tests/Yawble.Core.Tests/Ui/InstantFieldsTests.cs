@@ -5,9 +5,13 @@ using System.Text.RegularExpressions;
 using Xunit;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
+using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
 using Yawble.Core.Launch;
+using Yawble.Core.Link;
 using Yawble.Core.Ops;
+using Yawble.Core.Scripts;
+using Yawble.Core.Triggers;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Yawble.Core.Ui.Routes;
@@ -166,5 +170,128 @@ public class InstantFieldsTests
         var expired = (await svc.DispatchAsync("integrations.connectionTest", new JsonObject { ["id"] = id }, Ct))!;
         Assert.Equal("needs_reconnect", expired["status"]!.GetValue<string>());
         AssertNamesNoTime(expired["reason"]!.GetValue<string>());
+    }
+
+    // ------------------------------------------------------------------ Old questions: asked when, ended when
+
+    [Fact]
+    public void AnOldQuestionsAgeAndReopenQuestion_NameNoDayOrDate_OnlyElapsedTime()
+    {
+        // Asked at 23:30 on 14 December in New York (04:30 on the 15th in UTC); the deliverable ended at 23:50 there.
+        var askedAt = Edge.AddMinutes(-28);
+        var q = new Message(7, MessageTypes.NeedsDecision, "{}", "Alpha/Ada", 3, 3, 1, askedAt);
+        var old = new OldDecision(q, "expired", Edge.AddMinutes(-8));
+        // Read at 00:10 on the 15th in New York: "today" there is not the day it was asked, and the UTC date is
+        // neither viewer's day. The words carry only elapsed time; the row's at and endedAt are the instants.
+        var now = Edge.AddMinutes(12);
+        Assert.Equal(new DateTime(2026, 12, 15), TimeZoneInfo.ConvertTime(now, NewYork).Date);
+        Assert.Equal(new DateTime(2026, 12, 14), TimeZoneInfo.ConvertTime(askedAt, NewYork).Date);
+        var age = old.Age(now);
+        Assert.Equal("asked less than an hour ago, deliverable expired less than an hour ago", age);
+        AssertNamesNoTime(age);
+        Assert.DoesNotContain("today", age);
+        var reopen = old.ReopenQuestion(now);
+        AssertNamesNoTime(reopen);
+        Assert.Equal("This deliverable ended less than an hour ago. Reopen it and wake the Manager?", reopen);
+        Assert.Equal("asked 2 days ago, deliverable expired 2 days ago", old.Age(now.AddDays(2)));
+    }
+
+    // ------------------------------------------------------------------ A script's trigger, as the person approves it
+
+    [Fact]
+    public void ATriggersWhen_NamesTheLocalTimeAndItsZone_NotAUtcTime()
+    {
+        TriggerDraft Draft(string kind, int? every = null) =>
+            new(null, 1, "Nightly", new TriggerSchedule(kind, every, null, null, Edge), "Check the build", false, true);
+
+        var once = ScriptTriggerSchedules.When(Draft(TriggerKinds.Once), NewYork);
+        Assert.Equal("once, at 2026-12-14 23:58 (America/New_York, UTC-05:00)", once);
+        Assert.DoesNotContain("2026-12-15", once); // the UTC day is not the person's
+        var every = ScriptTriggerSchedules.When(Draft(TriggerKinds.Every, 600), NewYork);
+        Assert.Equal("every 10 minutes, starting 2026-12-14 23:58 (America/New_York, UTC-05:00)", every);
+        // Summer time: the offset named is the one at that instant.
+        var july = new TriggerDraft(null, 1, "N", new TriggerSchedule(TriggerKinds.Once, null, null, null, new DateTimeOffset(2026, 7, 1, 3, 30, 0, TimeSpan.Zero)), "x", false, true);
+        Assert.Equal("once, at 2026-06-30 23:30 (America/New_York, UTC-04:00)", ScriptTriggerSchedules.When(july, NewYork));
+    }
+
+    // ------------------------------------------------------------------ Trigger fires and automatic resumes in the thread
+
+    [Fact]
+    public void ATriggerFiresText_NamesNoTime_WhenItFiredIsTheMessagesOwnTime()
+    {
+        using var db = new TempDb();
+        var clock = new Clock(Edge);
+        using var store = new BusStore(db.ConnectionString, clock);
+        var team = store.CreateTeam("Alpha");
+        var manager = store.AddMember(team, "Manager", MemberRole.Manager);
+        var dev = store.AddMember(team, "Dev", MemberRole.Member);
+        var published = new List<NewMessage>();
+        var sweep = new TriggerSweep(store, m => { published.Add(m); return store.Append(m); }, () => { }, _ => false, _ => { }, repos: null, () => null, () => true);
+
+        store.SaveTrigger(new TriggerDraft(null, dev.Id, "Nightly", new TriggerSchedule(TriggerKinds.Every, 3600, null, null, null), "Check the build", false, true),
+            team, Edge.AddMinutes(-1));
+        sweep.SweepTriggers(Edge);
+        var told = Assert.Single(published);
+        var text = JsonNode.Parse(told.Payload)!["text"]!.GetValue<string>();
+        Assert.Equal("Scheduled work (trigger \"Nightly\"): Check the build", text);
+        AssertNamesNoTime(text);
+    }
+
+    [Fact]
+    public async Task AnAutomaticResumesText_NamesNoTime_HoldUntilIsTheInstant()
+    {
+        // The provider said to come back at 00:03 on the 15th in New York (05:03 UTC): the resume's words say only that
+        // the time has passed; the instant is the payload's holdUntil.
+        var retryAt = Edge.AddMinutes(5);
+        var details = new Dictionary<string, object?> { ["retryAfter"] = Iso(retryAt) };
+        var runner = new ScriptedRunner().On("Alpha/Ada", (_, _) => Task.FromResult(new RunResult(false, "usage limit", FailureClasses.Rate, details)));
+        using var db = new TempDb();
+        await using var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        await engine.StartAsync(Ct);
+        var root = await engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
+        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "Ada's limited run and the Manager's run");
+        await engine.SweepTriggersAsync(retryAt.AddSeconds(1), Ct);
+
+        using var s = db.OpenStore();
+        var resume = s.Deliverable(root.Seq).Single(m => m.Payload.Contains($"\"{BusEngine.AutomaticResumeMarker}\":true", StringComparison.Ordinal));
+        var payload = JsonNode.Parse(resume.Payload)!;
+        var text = payload["text"]!.GetValue<string>();
+        AssertNamesNoTime(text);
+        Assert.Contains("the provider said when to come back, and that time has passed", text);
+        AssertCrossesLocalMidnight(Edge, payload[BusEngine.HoldUntilField]!.GetValue<string>(), retryAt);
+    }
+
+    // ------------------------------------------------------------------ The organization's Activity: undo until
+
+    [Fact]
+    public void AnUndoLine_NamesNoDate_UndoUntilIsTheInstant()
+    {
+        AssertNamesNoTime(OrgRunHandler.UndoAvailable);
+        AssertNamesNoTime(OrgRunHandler.UndoOfWhatRanAvailable);
+        var line = new OrgActionActivity { At = Edge, Text = OrgRunHandler.UndoAvailable, Dim = true, UndoUntil = Edge.AddMinutes(5) };
+        Assert.Equal(new DateTime(2026, 12, 15), TimeZoneInfo.ConvertTime(line.UndoUntil!.Value, NewYork).Date);
+    }
+
+    // ------------------------------------------------------------------ The network log's repeat summary
+
+    [Fact]
+    public void AGatewayRepeatSummary_NamesNoClockTime_OnlyHowLongBeforeItsRow()
+    {
+        using var db = new TempDb();
+        var clock = new Clock(Edge.AddSeconds(-30)); // 23:57:30 in New York
+        var log = new GatewayLog(db.ConnectionString, clock);
+        GatewayEvent Denied() => new(7, "alpha/Wren", clock.Now, GatewayEventKinds.PathDenied, true, "model.yawble.internal", "POST", "/v1/files", 403, "path not allowed");
+        for (var i = 0; i < GatewayLog.RepeatLimit + 3; i++) log.Write(Denied());
+        clock.Now = Edge.AddMinutes(2).AddSeconds(5); // 00:00:35 on the 15th there: the next denial ends the window
+        log.Write(Denied());
+
+        var summary = Assert.Single(log.Read(7), e => e.Detail?.Contains("more like it", StringComparison.Ordinal) == true);
+        Assert.Equal("path not allowed (and 3 more like it in the minute that began 2 min 35 s before this row, not logged one by one)", summary.Detail);
+        AssertNamesNoTime(summary.Detail);
+        Assert.Equal(Edge.AddMinutes(2).AddSeconds(5), summary.At);
+        Assert.Equal("3 d 4 h", GatewayLog.Before(TimeSpan.FromHours(76)));
+        Assert.Equal("45 s", GatewayLog.Before(TimeSpan.FromSeconds(45)));
     }
 }

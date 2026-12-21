@@ -106,6 +106,8 @@ public sealed class OrgActionActivity
     public bool Dim { get; set; }
     /// <summary>A step's output, kept on this computer and shown under the line; null for most lines.</summary>
     public string? Detail { get; set; }
+    /// <summary>Until when the organization can undo what the line names; the screen shows it in the viewer's zone. Null for most lines.</summary>
+    public DateTimeOffset? UndoUntil { get; set; }
 }
 
 /// <summary>Everything in org-actions.json.</summary>
@@ -195,9 +197,9 @@ public sealed class OrgActionsStore
     }
 
     /// <summary>Adds an Activity line (call under <see cref="Gate"/>); the oldest go past <see cref="MaxActivity"/>.</summary>
-    internal void Note(string text, bool dim = false, string? detail = null)
+    internal void Note(string text, bool dim = false, string? detail = null, DateTimeOffset? undoUntil = null)
     {
-        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim, Detail = detail });
+        _data.Activity.Add(new OrgActionActivity { At = Clock.GetUtcNow(), Text = text, Dim = dim, Detail = detail, UndoUntil = undoUntil });
         if (_data.Activity.Count > MaxActivity) _data.Activity.RemoveRange(0, _data.Activity.Count - MaxActivity);
     }
 
