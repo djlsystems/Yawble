@@ -59,7 +59,58 @@ public static class TreeRemoval
         RemoveInside(root, left);
         if (keepFolder) return;
         try { Directory.Delete(N(root)); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{root}: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Refuse(left, root, e); }
+    }
+
+    /// <summary>What an <see cref="Attempt"/> left: the same lines <see cref="Remove(string, List{string})"/> reports, and why.</summary>
+    public sealed record Attempted(IReadOnlyList<string> Left, bool AccessDenied, bool InUse)
+    {
+        public bool Complete => Left.Count == 0;
+    }
+
+    private sealed class Tally { public bool Denied, InUse; }
+
+    private static readonly AsyncLocal<Tally?> Tallied = new();
+
+    /// <summary>
+    /// Removes one entry (a folder with everything in it, or a file or link by its own name) as the other calls do, and tells
+    /// which kind of refusal left something: the file system said access denied, or said it is in use (any other I/O error).
+    /// Never throws for what it cannot remove.
+    /// </summary>
+    public static Attempted Attempt(string path, bool isDirectory)
+    {
+        var left = new List<string>();
+        var tally = new Tally();
+        Tallied.Value = tally;
+        try
+        {
+            if (isDirectory) Remove(path, left);
+            else
+            {
+                var full = WindowsDelete.Given(path);
+                try
+                {
+                    if (PathLinks.IsLink(full, N(full))) RemoveLink(full, left);
+                    else RemoveFile(full, File.GetAttributes(N(full)), left);
+                }
+                catch (FileNotFoundException) { }
+                catch (DirectoryNotFoundException) { }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Refuse(left, full, e); }
+            }
+        }
+        finally { Tallied.Value = null; }
+        return new Attempted(left, tally.Denied, tally.InUse);
+    }
+
+    /// <summary>Reports an entry the file system refused, and counts the kind of refusal for <see cref="Attempt"/>.</summary>
+    private static void Refuse(List<string> left, string entry, Exception e)
+    {
+        left.Add($"{entry}: {e.Message}");
+        if (Tallied.Value is { } tally)
+        {
+            if (e is UnauthorizedAccessException) tally.Denied = true;
+            else tally.InUse = true;
+        }
     }
 
     /// <summary>
@@ -80,7 +131,7 @@ public static class TreeRemoval
         try { entries = Directory.EnumerateFileSystemEntries(N(dir), "*", Entries).Select(Walked).ToList(); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            left.Add($"{dir}: {e.Message}");
+            Refuse(left, dir, e);
             return;
         }
         foreach (var entry in entries)
@@ -105,7 +156,7 @@ public static class TreeRemoval
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException)
             {
-                left.Add($"{entry}: {e.Message}");
+                Refuse(left, entry, e);
             }
         }
 
@@ -136,7 +187,7 @@ public static class TreeRemoval
     internal static void RemoveListedFile(string entry, FileAttributes attributes, List<string> left)
     {
         try { RemoveFile(entry, attributes, left); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{entry}: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Refuse(left, entry, e); }
     }
 
     /// <summary>
@@ -147,7 +198,7 @@ public static class TreeRemoval
     internal static void RemoveListedLink(string entry, List<string> left)
     {
         try { RemoveLink(entry, left); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { left.Add($"{entry}: {e.Message}"); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Refuse(left, entry, e); }
     }
 
     /// <summary>

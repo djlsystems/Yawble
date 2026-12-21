@@ -135,7 +135,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             [.. (p["kinds"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")], ct)));
         // Each members row also carries deleted (the folder has no members row; listed after the current members) and folderBytes (the
         // whole members folder). dataRemoveMemberFolder: { teamId, member } -> the dataCleanup answer; removes the folder of a deleted
-        // member; refused: current_member, busy, bad_member, no_such_folder, no_cleanup.
+        // member; refused: current_member, busy, bad_member, no_such_folder, no_cleanup. A clean-up or a folder removal of a member who
+        // already has one running is refused: cleanup_running ("a clean-up of <member> is already running"); different members run
+        // at the same time. Each skipped reason is one of: "locked or in use" (tried a second time after about a second), "access
+        // denied", "a link; links are not followed", "<member> started running". removedBytes also counts what a folder lost before it stopped.
+        // dataCleanupStatus: { teamId } -> { running: [{member, kinds: [temp|profiles|worktrees|folder], startedAt (ISO UTC),
+        // removedEntries, removedBytes}] }, the clean-ups going now (kept in memory, read without the bus gate, empty when none).
+        routes.Read("teams.dataCleanupStatus", async (p, ct) => CleanupStatusJson(bus.DataCleanupStatus(await TeamIdAsync(p, ct))));
         routes.Change("teams.dataRemoveMemberFolder", async (p, ct) => CleanupJson(await bus.DataRemoveMemberFolderAsync(await TeamIdAsync(p, ct), p.Str("member"), ct)));
         // Both previews also answer dependencies: { ready, missing: [{kind, name, fix}] }, what this computer lacks for the team
         // (TeamDependencyCheck); "Check again" is the preview asked again. importApply and importStart take goAheadAnyway: true;
@@ -287,6 +293,18 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["removedBytes"] = c.RemovedBytes,
         ["removedEntries"] = c.RemovedEntries,
         ["skipped"] = new JsonArray([.. c.Skipped.Select(s => (JsonNode?)new JsonObject { ["path"] = s.Path, ["reason"] = s.Reason })]),
+    };
+
+    internal static JsonObject CleanupStatusJson(IReadOnlyList<Sandboxing.CleanupProgress> running) => new()
+    {
+        ["running"] = new JsonArray([.. running.Select(r => (JsonNode?)new JsonObject
+        {
+            ["member"] = r.Member,
+            ["kinds"] = new JsonArray([.. r.Kinds.Select(k => (JsonNode?)k)]),
+            ["startedAt"] = r.StartedAt.UtcDateTime.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture),
+            ["removedEntries"] = r.RemovedEntries,
+            ["removedBytes"] = r.RemovedBytes,
+        })]),
     };
 
     private static JsonObject EstimateJson(Teams.ExportEstimate e) => new() { ["bytes"] = e.Bytes, ["files"] = e.Files, ["leftOut"] = LeftOutJson(e.LeftOut) };
