@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamData from '../../src/renderer/src/components/TeamData.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
@@ -23,20 +23,30 @@ const answer = (): DataDiagnosticsAnswer => ({
     { kind: 'otherHome', bytes: GB, count: 4, largest: [{ path: 'C:\\homes\\big.bin', bytes: 600 * MB }] },
   ],
   members: [
-    { member: 'TesterWren', running: false, homeBytes: 20 * GB, cloneBytes: GB, worktreeBytes: 2 * GB, profileBytes: 5 * MB, tempBytes: 17.2 * GB },
-    { member: 'DeveloperJennifer', running: true, homeBytes: GB, cloneBytes: GB, worktreeBytes: GB, profileBytes: MB, tempBytes: GB },
+    { member: 'TesterWren', running: false, homeBytes: 20 * GB, cloneBytes: GB, worktreeBytes: 2 * GB, profileBytes: 5 * MB, tempBytes: 17.2 * GB, deleted: false, folderBytes: 40 * GB },
+    { member: 'DeveloperJennifer', running: true, homeBytes: GB, cloneBytes: GB, worktreeBytes: GB, profileBytes: MB, tempBytes: GB, deleted: false, folderBytes: 4 * GB },
   ],
   profiles: [{ key: 'essentials', label: 'Essentials', includes: ['board', 'files'], estimateBytes: 2.5 * GB }],
 });
 
-function fake(opts: { refuse?: string } = {}) {
+// A deleted member whose folder is still on the computer; the core sends it first here, the view lists it last.
+const withDeleted = (): DataDiagnosticsAnswer => {
+  const a = answer();
+  a.members = [
+    { member: 'OldDev', running: false, homeBytes: 3 * GB, cloneBytes: GB, worktreeBytes: 0, profileBytes: 0, tempBytes: MB, deleted: true, folderBytes: 5.5 * GB },
+    ...a.members,
+  ];
+  return a;
+};
+
+function fake(opts: { refuse?: string; code?: string; diag?: () => DataDiagnosticsAnswer } = {}) {
   const calls: { method: string; params: any }[] = [];
   const api = {
     call: async (method: string, params: any) => {
       calls.push({ method, params });
-      if (method === 'teams.dataDiagnostics') return answer();
-      if (method === 'teams.dataCleanup') {
-        if (opts.refuse) throw Object.assign(new Error(opts.refuse), { code: 'busy' });
+      if (method === 'teams.dataDiagnostics') return (opts.diag ?? answer)();
+      if (method === 'teams.dataCleanup' || method === 'teams.dataRemoveMemberFolder') {
+        if (opts.refuse) throw Object.assign(new Error(opts.refuse), { code: opts.code ?? 'busy' });
         return { removedBytes: 1, removedEntries: 1, skipped: [] };
       }
       throw new Error(`unexpected ${method}`);
@@ -70,10 +80,85 @@ describe('Team settings > Data', () => {
     expect(w.get('[data-test=data-profile-essentials]').text()).toContain('2.5 GB');
   });
 
-  it('hides the clean-up buttons for a running member', async () => {
+  it('a running member has no clean-up buttons, its Clean up cell says it is running', async () => {
     const { w } = await shown();
     expect(w.find(CLEAN).exists()).toBe(true);
-    expect(w.findAll('[data-test^=data-cleanup-DeveloperJennifer-]')).toHaveLength(0);
+    expect(w.findAll('button[data-test^=data-cleanup-DeveloperJennifer-]')).toHaveLength(0);
+    expect(w.get('[data-test=data-member-DeveloperJennifer] [data-test=data-cleanup-DeveloperJennifer-running]').text()).toContain('Running');
+  });
+
+  it('0 bytes shows as 0 in every size cell (not 1 KB); 1 and 1023 bytes are 1 KB, 1024 is 1 KB, 2048 is 2 KB', async () => {
+    const zero = answer();
+    zero.groups = [{ key: 'board', label: 'Board cards', rows: 0, bytes: 0 }];
+    zero.files = [{ kind: 'worktrees', bytes: 0, count: 0, largest: [] }];
+    zero.members = [
+      { member: 'Manager', running: false, homeBytes: 1, cloneBytes: 1023, worktreeBytes: 0, profileBytes: 1024, tempBytes: 2048, deleted: false, folderBytes: 4096 },
+    ];
+    zero.profiles = [{ key: 'essentials', label: 'Essentials', includes: [], estimateBytes: 0 }];
+    const f = fake();
+    f.api.call = (async (method: string) => { if (method === 'teams.dataDiagnostics') return zero; throw new Error(method); }) as any;
+    const { w } = await shown(f);
+    const cell = (k: string) => w.get(`[data-test=data-member-Manager-${k}]`).text();
+    expect(cell('worktrees')).toBe('0');
+    expect(cell('home')).toBe('1 KB');
+    expect(cell('clone')).toBe('1 KB');
+    expect(cell('profiles')).toBe('1 KB');
+    expect(cell('temp')).toBe('2 KB');
+    expect(w.get('[data-test=data-group-board]').text()).toBe('Board cards00');
+    expect(w.get('[data-test=data-groups-total]').text()).toBe('Total00');
+    expect(w.get('[data-test=data-file-worktrees]').text()).toBe('Worktrees00');
+    expect(w.get('[data-test=data-profile-essentials]').text()).toBe('Essentials 0');
+    expect(w.text()).not.toContain('0 KB');
+    expect((w.get('[data-test=data-cleanup-Manager-worktrees]').element as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('desktop: each member is one table row holding its own Clean up cell (buttons or the running note), no extra rows', async () => {
+    const { w } = await shown();
+    const rows = w.findAll('[data-test=data-members] tbody > tr');
+    expect(rows.map((r) => r.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer']);
+    const heads = w.findAll('[data-test=data-members] thead th').map((h) => h.text());
+    expect(heads).toEqual(['Member', 'Home', 'Clone', 'Worktrees', 'Profiles', 'Temp', 'Clean up']);
+    for (const r of rows) {
+      const cells = r.findAll(':scope > td');
+      expect(cells).toHaveLength(heads.length);
+      // The last cell holds the clean-up, as a real table cell (not a flex box that leaves the row).
+      expect(cells[cells.length - 1].find('.cleanup').exists()).toBe(true);
+      expect(cells[cells.length - 1].classes()).not.toContain('cleanup');
+    }
+    const wren = rows[0].findAll('button[data-test^=data-cleanup-TesterWren-]').map((b) => b.attributes('data-test'));
+    expect(wren).toEqual(['data-cleanup-TesterWren-temp', 'data-cleanup-TesterWren-profiles', 'data-cleanup-TesterWren-worktrees']);
+    for (const b of w.findAll('button[data-test^=data-cleanup-]')) expect(b.element.closest('tr')).toBe(rows[0].element);
+    expect(rows[1].find('[data-test=data-cleanup-DeveloperJennifer-running]').exists()).toBe(true);
+    expect(w.find('[data-test=data-member-cards]').exists()).toBe(false);
+  });
+
+  describe('on a phone', () => {
+    beforeEach(() => vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} })));
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('one stacked card per member with every size and its buttons; no members table', async () => {
+      const { w } = await shown();
+      expect(w.find('[data-test=data-members]').exists()).toBe(false);
+      const cards = w.findAll('[data-test=data-member-cards] > li');
+      expect(cards.map((c) => c.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer']);
+      for (const c of cards) {
+        expect(c.find('table').exists()).toBe(false);
+        expect(c.findAll('dt').map((d) => d.text())).toEqual(['Home', 'Clone', 'Worktrees', 'Profiles', 'Temp']);
+      }
+      expect(w.get('[data-test=data-member-TesterWren-temp]').text()).toBe('Temp17.2 GB');
+      expect(cards[0].findAll('button').map((b) => b.attributes('data-test')))
+        .toEqual(['data-cleanup-TesterWren-temp', 'data-cleanup-TesterWren-profiles', 'data-cleanup-TesterWren-worktrees']);
+      expect(cards[1].findAll('button')).toHaveLength(0);
+      expect(cards[1].find('[data-test=data-cleanup-DeveloperJennifer-running]').exists()).toBe(true);
+    });
+
+    it('a card button still asks and cleans up', async () => {
+      stubConfirm(() => true);
+      const { w, f } = await shown();
+      await w.get(CLEAN).trigger('click');
+      await flushPromises();
+      expect(f.of('teams.dataCleanup').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'TesterWren', kinds: ['temp'] }]);
+    });
   });
 
   it('the confirm names the size; Cancel calls nothing', async () => {
@@ -93,6 +178,100 @@ describe('Team settings > Data', () => {
     await flushPromises();
     expect(f.of('teams.dataCleanup').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'TesterWren', kinds: ['temp'] }]);
     expect(f.of('teams.dataDiagnostics')).toHaveLength(2);
+  });
+
+  describe('a deleted member', () => {
+    const FOLDER = '[data-test=data-cleanup-OldDev-folder]';
+
+    it('comes after the current members with a deleted chip; current members have none', async () => {
+      const { w } = await shown(fake({ diag: withDeleted }));
+      expect(w.findAll('[data-test=data-members] tbody > tr').map((r) => r.attributes('data-test')))
+        .toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer', 'data-member-OldDev']);
+      expect(w.get('[data-test=data-member-OldDev] .chip.deleted').text()).toBe('deleted');
+      expect(w.findAll('.chip.deleted')).toHaveLength(1);
+    });
+
+    it('an older core without deleted keeps every member current, with the three links', async () => {
+      const old = answer();
+      for (const m of old.members) { delete (m as Partial<typeof m>).deleted; delete (m as Partial<typeof m>).folderBytes; }
+      const { w } = await shown(fake({ diag: () => old }));
+      expect(w.findAll('.chip.deleted')).toHaveLength(0);
+      expect(w.find('[data-test=data-cleanup-TesterWren-folder]').exists()).toBe(false);
+      expect(w.find(CLEAN).exists()).toBe(true);
+    });
+
+    it('has one action, Remove folder, and none of the three', async () => {
+      const { w } = await shown(fake({ diag: withDeleted }));
+      const buttons = w.findAll('[data-test=data-cleanup-OldDev] button');
+      expect(buttons.map((b) => b.text())).toEqual(['Remove folder']);
+      expect(buttons[0].attributes('data-test')).toBe('data-cleanup-OldDev-folder');
+      expect(buttons[0].attributes('title')).toBe('Everything this deleted member left on this computer.');
+      expect(buttons[0].classes()).toContain('danger');
+      for (const k of ['temp', 'profiles', 'worktrees']) expect(w.find(`[data-test=data-cleanup-OldDev-${k}]`).exists()).toBe(false);
+      expect(w.find('[data-test=data-cleanup-TesterWren-folder]').exists()).toBe(false);
+    });
+
+    it('the confirm shows the folder size; Cancel calls nothing', async () => {
+      const asked = stubConfirm(() => false);
+      const { w, f } = await shown(fake({ diag: withDeleted }));
+      await w.get(FOLDER).trigger('click');
+      await flushPromises();
+      expect(asked).toHaveBeenCalledWith('Remove the folder of deleted member OldDev (5.5 GB)? Everything it left on this computer is removed.');
+      expect(f.of('teams.dataRemoveMemberFolder')).toHaveLength(0);
+      expect(f.of('teams.dataDiagnostics')).toHaveLength(1);
+    });
+
+    it('Continue calls teams.dataRemoveMemberFolder once with exactly teamId and member, then reads the diagnostics again', async () => {
+      stubConfirm(() => true);
+      const { w, f } = await shown(fake({ diag: withDeleted }));
+      await w.get(FOLDER).trigger('click');
+      await flushPromises();
+      expect(f.of('teams.dataRemoveMemberFolder').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'OldDev' }]);
+      expect(f.of('teams.dataCleanup')).toHaveLength(0);
+      expect(f.of('teams.dataDiagnostics')).toHaveLength(2);
+    });
+
+    it("shows the core's refusal text like the other clean-ups", async () => {
+      stubConfirm(() => true);
+      const { w } = await shown(fake({ diag: withDeleted, refuse: "OldDev's folder is not on this computer.", code: 'no_such_folder' }));
+      await w.get(FOLDER).trigger('click');
+      await flushPromises();
+      expect(w.get('[data-test=team-data-error]').text()).toBe("OldDev's folder is not on this computer.");
+    });
+
+    it('remote view: the same row; a read-only view disables Remove folder', async () => {
+      applyRemoteAccess('read');
+      const { w } = await shown(fake({ diag: withDeleted }));
+      expect(w.get(FOLDER).text()).toBe('Remove folder');
+      expect((w.get(FOLDER).element as HTMLButtonElement).disabled).toBe(true);
+    });
+
+    it('on a phone: the card comes last with the chip and only Remove folder, which asks and removes', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} }));
+      try {
+        stubConfirm(() => true);
+        const { w, f } = await shown(fake({ diag: withDeleted }));
+        const cards = w.findAll('[data-test=data-member-cards] > li');
+        expect(cards.map((c) => c.attributes('data-test'))).toEqual(['data-member-TesterWren', 'data-member-DeveloperJennifer', 'data-member-OldDev']);
+        expect(cards[2].find('.chip.deleted').text()).toBe('deleted');
+        expect(cards[2].findAll('button').map((b) => b.text())).toEqual(['Remove folder']);
+        expect(w.get('[data-test=data-members-help]').text()).toContain('Remove folder');
+        await w.get(FOLDER).trigger('click');
+        await flushPromises();
+        expect(f.of('teams.dataRemoveMemberFolder').map((c) => c.params)).toEqual([{ teamId: 'tm1', member: 'OldDev' }]);
+      } finally { vi.unstubAllGlobals(); }
+    });
+  });
+
+  it('a help line under Members, and each clean-up link has a title saying what it removes', async () => {
+    const { w } = await shown();
+    const help = w.get('[data-test=data-members-help]');
+    expect(help.element.previousElementSibling?.textContent).toBe('Members');
+    for (const t of ['Remove temp', 'Remove folder', '.claude .codex .grok .gemini .yawble', 'never removed']) expect(help.text()).toContain(t);
+    const title = (k: string) => w.get(`[data-test=data-cleanup-TesterWren-${k}]`).attributes('title');
+    expect(title('temp')).toBe("The member's temp folder (home\\yt): scratch files from ended runs. Safe; old ones are also cleared by the app.");
+    expect(title('profiles')).toBe("The member's sandbox profiles (sandbox.* under home\\AppData\\Local\\Packages): leftovers; every run makes a fresh one. Safe.");
+    expect(title('worktrees')).toBe("Extra git working folders the member made in its home (t, wt*): only uncommitted changes in them are lost; the member's clone is not touched.");
   });
 
   it("shows the core's refusal text", async () => {

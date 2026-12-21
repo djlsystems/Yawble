@@ -20,8 +20,22 @@ export const runText = (r: TaskRun): string =>
 export const runTone = (r: { state: TaskRunState; exitCode: number | null }): 'ok' | 'muted' | 'warn' =>
   r.state === 'done' && r.exitCode === 0 ? 'ok' : r.state === 'running' || r.state === 'queued' ? 'muted' : 'warn';
 
+/**
+ * A run's live view header colour: bad (red, as the report's "failed") for a run that ended with a non-zero exit, else
+ * as runTone, so a failed run reads in one colour.
+ */
+export const runHeadTone = (r: { state: TaskRunState; exitCode: number | null }): 'ok' | 'muted' | 'warn' | 'bad' =>
+  r.state === 'done' && r.exitCode !== null && r.exitCode !== 0 ? 'bad' : runTone(r);
+
 /** Who asked for a run: the member ("Team/Member" as given), the Concierge, a companion, or "you" for the person's own. */
 export const askedByWords = (requestedBy: string | null | undefined): string => (requestedBy ? requesterName(requestedBy) : 'you');
+
+/** As askedByWords with the member's name only ("Manager"), for a place that already names the team. */
+export const askedByMemberWords = (requestedBy: string | null | undefined): string =>
+  (requestedBy ? requesterName(requestedBy, { memberOnly: true }) : 'you');
+
+/** A count with a thousands separator in one fixed form ("2,380"), whatever the machine's locale. */
+export const countText = (n: number): string => n.toLocaleString('en-US');
 
 /** How long an ended run took: "42 s"; '' while it goes. */
 export const durationOf = (r: Pick<TaskRun, 'startedAt' | 'endedAt'>): string =>

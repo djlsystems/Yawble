@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { HostRunReport } from '../../../shared/coreTypes';
+import { countText } from '../taskRuns';
 import { formatDuration } from '../timeline/time';
 
 /**
@@ -25,13 +26,16 @@ const percent = computed(() => {
 });
 const progressText = computed(() => {
   const p = props.report.progress;
-  return p ? `${p.done} of ${p.total}${p.unit ? ` ${p.unit}` : ''}` : '';
+  return p ? `${countText(p.done)} of ${countText(p.total)}${p.unit ? ` ${p.unit}` : ''}` : '';
 });
-/** "12 min of usually 15" while it goes; "took 12m 00s, usually 15m 00s" once it ended. */
+/**
+ * "12m 00s of usually 15m 00s" while it goes, with a bar; "usually 15m 00s" once it ended, without a bar (a bar stopped
+ * short of its end reads as unfinished) and without the time taken, which the header already says.
+ */
 const usualText = computed(() => {
   const u = props.report.usualMs;
   if (u === null || u <= 0) return '';
-  return props.live ? `${formatDuration(props.elapsedMs)} of usually ${formatDuration(u)}` : `took ${formatDuration(props.elapsedMs)}, usually ${formatDuration(u)}`;
+  return props.live ? `${formatDuration(props.elapsedMs)} of usually ${formatDuration(u)}` : `usually ${formatDuration(u)}`;
 });
 const usualPercent = computed(() => {
   const u = props.report.usualMs;
@@ -67,38 +71,41 @@ const outcome = computed(() => props.report.result?.outcome ?? null);
       <div class="bar" role="progressbar" :aria-valuenow="percent" aria-valuemin="0" aria-valuemax="100"><div class="fill" :style="{ width: percent + '%' }" /></div>
       <span class="small muted" data-test="host-run-progress-text">{{ progressText }}</span>
     </div>
-    <div v-else-if="usualText" class="prog" data-test="host-run-usual" :data-percent="usualPercent">
-      <div class="bar" role="progressbar" :aria-valuenow="usualPercent" aria-valuemin="0" aria-valuemax="100"><div class="fill" :style="{ width: usualPercent + '%' }" /></div>
+    <div v-else-if="usualText" class="prog" data-test="host-run-usual" :data-percent="live ? usualPercent : 100">
+      <div v-if="live" class="bar" role="progressbar" :aria-valuenow="usualPercent" aria-valuemin="0" aria-valuemax="100"><div class="fill" :style="{ width: usualPercent + '%' }" /></div>
       <span class="small muted" data-test="host-run-usual-text">{{ usualText }}</span>
     </div>
-    <p v-else class="small muted" data-test="host-run-plain-elapsed">{{ live ? 'running for' : 'took' }} {{ elapsedText }}</p>
+    <!-- An ended run's time taken is in the header ("took ..."): it is not said twice. -->
+    <p v-else-if="live" class="small muted" data-test="host-run-plain-elapsed">running for {{ elapsedText }}</p>
 
     <p v-if="report.summary" class="summary" data-test="host-run-summary">{{ report.summary }}</p>
 
     <div v-if="counts || outcome" class="result" data-test="host-run-result" :data-outcome="outcome ?? ''">
       <span v-if="outcome" class="outcome" :class="outcome === 'passed' ? 'ok' : 'bad'" data-test="host-run-outcome">{{ outcome }}</span>
-      <span v-if="counts && counts.passed !== null" class="ok" data-test="host-run-passed">{{ counts.passed }} passed</span>
-      <span v-if="counts && counts.failed !== null" :class="counts.failed > 0 ? 'bad' : 'muted'" data-test="host-run-failed">{{ counts.failed }} failed</span>
-      <span v-if="counts && counts.skipped !== null" class="muted" data-test="host-run-skipped">{{ counts.skipped }} skipped</span>
+      <span v-if="counts && counts.passed !== null" class="ok" data-test="host-run-passed">{{ countText(counts.passed) }} passed</span>
+      <span v-if="counts && counts.failed !== null" :class="counts.failed > 0 ? 'bad' : 'muted'" data-test="host-run-failed">{{ countText(counts.failed) }} failed</span>
+      <span v-if="counts && counts.skipped !== null" class="muted" data-test="host-run-skipped">{{ countText(counts.skipped) }} skipped</span>
       <span v-if="counts && counts.from" class="muted small" data-test="host-run-format">({{ counts.from }} results file)</span>
     </div>
 
     <section v-if="report.steps.length" data-test="host-run-steps">
       <h3>Steps</h3>
       <ol class="steps">
-        <li v-for="(s, i) in report.steps" :key="i" data-test="host-run-step" :data-running="s.endedAt === null">
+        <li v-for="(s, i) in report.steps" :key="i" data-test="host-run-step" :data-running="s.endedAt === null" :class="{ running: live && s.endedAt === null }">
+          <span v-if="live && s.endedAt === null" class="dot" aria-hidden="true" data-test="host-run-step-dot" />
           <span class="sname">{{ s.name }}</span>
+          <span v-if="live && s.endedAt === null" class="now small" data-test="host-run-step-running">running</span>
           <span class="muted small" data-test="host-run-step-time">{{ stepTime(s) }}</span>
         </li>
       </ol>
     </section>
 
     <section v-if="failureRows.length" class="failures" data-test="host-run-report-failures">
-      <h3>Failures ({{ failureRows.length }})</h3>
+      <h3>Failures ({{ countText(failureRows.length) }})</h3>
       <ul>
         <li v-for="(f, i) in failureRows" :key="i" data-test="host-run-report-failure">
           <span class="mono" data-test="host-run-report-failure-name">{{ f.name }}</span>
-          <template v-if="f.message"><br><span class="mono small" data-test="host-run-report-failure-message">{{ f.message }}</span></template>
+          <span v-if="f.message" class="mono small fmsg" data-test="host-run-report-failure-message">{{ f.message }}</span>
         </li>
       </ul>
     </section>
@@ -117,6 +124,12 @@ h3 { font-size: 13px; margin: 8px 0 2px; }
 .steps { margin: 2px 0; padding-left: 20px; font-size: 13px; }
 .steps li { overflow-wrap: anywhere; }
 .sname { margin-right: 8px; }
+.steps li.running .sname { font-weight: 600; }
+.dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: middle; animation: pulse 1.2s ease-in-out infinite; }
+.now { color: var(--accent); margin-right: 8px; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .dot { animation: none; } }
+.fmsg { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
 .failures ul { margin: 2px 0; padding-left: 18px; font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .muted { color: var(--muted); }
