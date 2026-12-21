@@ -52,8 +52,11 @@ public sealed class DiskProfileFiles : IProfileFiles
 
     public void Delete(ProfileEntry entry)
     {
-        if (entry.IsDirectory) Directory.Delete(entry.Path, recursive: true);
-        else File.Delete(entry.Path);
+        var outcome = TreeRemoval.Attempt(entry.Path, entry.IsDirectory);
+        if (outcome.Complete) return;
+        // Something in use is worth another try later; only a pure refusal is access denied.
+        if (outcome.InUse) throw new IOException("in use");
+        throw new UnauthorizedAccessException("access denied");
     }
 }
 
@@ -113,8 +116,10 @@ public sealed record MemberCleanup(long RemovedBytes, int RemovedEntries, IReadO
 /// Nothing else is touched: not the member's CLI sign-in and state folders (.claude, .codex, .grok, .gemini, .yawble),
 /// not t or wt*, not a link. A locked entry is left and counted, never an error; the next sweep retries it.
 /// </summary>
-public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, Func<string, string, bool> hasRun, MemberRunFlags flags, Action<string>? log = null)
+public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, Func<string, string, bool> hasRun, MemberRunFlags flags, Action<string>? log = null, Action<TimeSpan>? wait = null)
 {
+    private readonly Action<TimeSpan> _wait = wait ?? Thread.Sleep;
+
     public const string ProfilePrefix = "sandbox.";
     public const string TempFolder = "yt";
     public static readonly TimeSpan TempAge = TimeSpan.FromDays(2);
@@ -168,17 +173,37 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
     private bool Remove(ProfileEntry entry, string team, string member, ref long bytes, ref int skipped)
     {
         if (IsGoing(team, member)) return false;
-        var size = files.Size(entry);
+        if (TryDelete(entry, files.Size(entry), ref bytes, null) is null) return true;
+        skipped++;
+        return false;
+    }
+
+    public const string ReasonInUse = "locked or in use", ReasonDenied = "access denied", ReasonLink = "a link; links are not followed";
+
+    /// <summary>How long a clean-up waits before it tries what was in use once more.</summary>
+    public static readonly TimeSpan RetryWait = TimeSpan.FromSeconds(1);
+
+    private static string ReasonOf(Exception e) => e is UnauthorizedAccessException ? ReasonDenied : ReasonInUse;
+
+    /// <summary>
+    /// Removes the entry; null when it is gone, else why it is not. What a folder lost before it stopped counts as freed
+    /// (<paramref name="size"/> is what it held before).
+    /// </summary>
+    private Exception? TryDelete(ProfileEntry entry, long size, ref long bytes, CleanupRun? run)
+    {
         try
         {
             files.Delete(entry);
             bytes += size;
-            return true;
+            run?.Add(1, size);
+            return null;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            skipped++;
-            return false;
+            var freed = Math.Max(0, size - files.Size(entry));
+            bytes += freed;
+            run?.Add(0, freed);
+            return e;
         }
     }
 
@@ -200,30 +225,42 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
     /// Null, removing nothing, while the member has anything going. A link is not followed and not removed; a locked entry,
     /// and anything left after a launch starts meanwhile, is skipped and listed.
     /// </summary>
-    public MemberCleanup? CleanKinds(string team, string member, string home, IReadOnlyCollection<string> kinds)
+    public MemberCleanup? CleanKinds(string team, string member, string home, IReadOnlyCollection<string> kinds, CleanupRun? run = null)
     {
         if (IsGoing(team, member)) return null;
         long bytes = 0;
         var removed = 0;
         var skipped = new List<CleanupSkip>();
+        var inUse = new List<ProfileEntry>();
         foreach (var kind in CleanableKinds.Where(k => kinds.Contains(k, StringComparer.Ordinal)))
         {
             foreach (var entry in EntriesOf(kind, home))
             {
                 if (ProtectedNames.Contains(entry.Name)) continue;
-                if (entry.IsLink) { skipped.Add(new CleanupSkip(entry.Path, "a link; links are not followed")); continue; }
+                if (entry.IsLink) { skipped.Add(new CleanupSkip(entry.Path, ReasonLink)); continue; }
                 if (IsGoing(team, member)) { skipped.Add(new CleanupSkip(entry.Path, $"{member} started running")); continue; }
-                var size = files.Size(entry);
-                try
+                if (TryDelete(entry, files.Size(entry), ref bytes, run) is not { } failure) removed++;
+                else
                 {
-                    files.Delete(entry);
-                    bytes += size;
+                    skipped.Add(new CleanupSkip(entry.Path, ReasonOf(failure)));
+                    if (ReasonOf(failure) == ReasonInUse) inUse.Add(entry);
+                }
+            }
+        }
+        // What was in use is tried once more, together, when the member still has nothing going.
+        if (inUse.Count > 0 && !IsGoing(team, member))
+        {
+            _wait(RetryWait);
+            foreach (var entry in inUse)
+            {
+                if (IsGoing(team, member)) break;
+                var at = skipped.FindIndex(s => s.Path == entry.Path);
+                if (TryDelete(entry, files.Size(entry), ref bytes, run) is not { } failure)
+                {
                     removed++;
+                    skipped.RemoveAt(at);
                 }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    skipped.Add(new CleanupSkip(entry.Path, "locked or in use"));
-                }
+                else skipped[at] = skipped[at] with { Reason = ReasonOf(failure) };
             }
         }
         log?.Invoke($"{team}/{member}: cleaned {string.Join(", ", kinds)}: removed {removed} entries, "
@@ -236,38 +273,51 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
     /// going. A link is not followed and not removed; a locked entry, and anything left after a launch starts meanwhile, is
     /// skipped and listed. The folder itself goes when nothing is left in it.
     /// </summary>
-    public MemberCleanup? RemoveFolder(string team, string member, string folder)
+    public MemberCleanup? RemoveFolder(string team, string member, string folder, CleanupRun? run = null)
     {
         if (IsGoing(team, member)) return null;
         long bytes = 0;
         var removed = 0;
         var skipped = new List<CleanupSkip>();
+        var root = new ProfileEntry(System.IO.Path.GetFileName(folder), folder, true, false, default);
 
-        bool RemoveTree(ProfileEntry entry)
+        bool RemoveTree(ProfileEntry entry, List<CleanupSkip> left)
         {
-            if (entry.IsLink) { skipped.Add(new CleanupSkip(entry.Path, "a link; links are not followed")); return false; }
-            if (IsGoing(team, member)) { skipped.Add(new CleanupSkip(entry.Path, $"{member} started running")); return false; }
+            if (entry.IsLink) { left.Add(new CleanupSkip(entry.Path, ReasonLink)); return false; }
+            if (IsGoing(team, member)) { left.Add(new CleanupSkip(entry.Path, $"{member} started running")); return false; }
             var clear = true;
             if (entry.IsDirectory)
                 foreach (var child in files.Children(entry.Path))
-                    if (!RemoveTree(child)) clear = false;
+                    if (!RemoveTree(child, left)) clear = false;
             if (!clear) return false;
-            var size = entry.IsDirectory ? 0 : files.Size(entry);
-            try
+            if (TryDelete(entry, entry.IsDirectory ? 0 : files.Size(entry), ref bytes, run) is not { } failure)
             {
-                files.Delete(entry);
-                bytes += size;
                 removed++;
                 return true;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-                skipped.Add(new CleanupSkip(entry.Path, "locked or in use"));
-                return false;
-            }
+            left.Add(new CleanupSkip(entry.Path, ReasonOf(failure)));
+            return false;
         }
 
-        RemoveTree(new ProfileEntry(System.IO.Path.GetFileName(folder), folder, true, false, default));
+        RemoveTree(root, skipped);
+        // What was in use is tried once more: the whole tree is walked again, and only what is still there is met.
+        if (skipped.Any(s => s.Reason == ReasonInUse) && !IsGoing(team, member))
+        {
+            _wait(RetryWait);
+            var again = new List<CleanupSkip>();
+            RemoveTree(root, again);
+            // What was refused another way keeps its place and reason; what was in use is what the second walk says of it.
+            var kept = skipped.Where(s => s.Reason != ReasonInUse).ToList();
+            var keptPaths = kept.Select(s => s.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var merged = new List<CleanupSkip>();
+            foreach (var s in skipped)
+            {
+                if (s.Reason != ReasonInUse) merged.Add(s);
+                else if (again.FirstOrDefault(a => a.Path.Equals(s.Path, StringComparison.OrdinalIgnoreCase)) is { } later) merged.Add(later);
+            }
+            merged.AddRange(again.Where(a => !keptPaths.Contains(a.Path) && !merged.Any(m => m.Path.Equals(a.Path, StringComparison.OrdinalIgnoreCase))));
+            skipped = merged;
+        }
         log?.Invoke($"{team}/{member}: removed the folder: {removed} entries, "
             + $"{(bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB" + (skipped.Count > 0 ? $" ({skipped.Count} skipped)" : ""));
         return new MemberCleanup(bytes, removed, skipped);

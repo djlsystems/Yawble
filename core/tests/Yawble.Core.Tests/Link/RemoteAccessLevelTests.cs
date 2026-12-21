@@ -70,6 +70,7 @@ public class RemoteAccessLevelTests
     [InlineData("teams.list")]
     [InlineData("teams.exportEstimate")]
     [InlineData("teams.dataDiagnostics")]
+    [InlineData("teams.dataCleanupStatus")]
     [InlineData("docs.read")]
     [InlineData("board.list")]
     [InlineData("backlog.item")]
