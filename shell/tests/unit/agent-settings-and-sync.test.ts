@@ -146,6 +146,35 @@ describe('the team\'s sync setting, behind-count, Sync now and the note on the t
     expect(w.findAll('[data-test=team-sync-files] code').map((c) => c.text())).toEqual(['a.txt', 'b/c.txt', 'd.txt']);
   });
 
+  it('while a note shows, Sync now is offered even with the team branch level, and the next read drops the lines', async () => {
+    let note: string | null = 'main not landed: the base moved to ac10f2d; merge it into the team branch and move main again\n'
+      + 'main is checked out in C:/r, so the app did not update it; the Manager\'s main is at refs/sandbox/fetch/main';
+    const { api, calls } = fakeApi({
+      'teams.syncToBase': () => ({ on: true, note, baseBranch: 'main', behind: null }),
+      'git.sync': () => { note = null; return { outcome: 'in-step', baseBranch: 'main', baseSha: 'abc', behind: 0, moved: [], conflicts: [], note: null }; },
+    });
+    const w = mount(TeamSyncBanner, { props: { team, api } });
+    await flushPromises();
+    expect(w.find('[data-test=team-behind]').exists()).toBe(false); // level
+    expect(w.findAll('[data-test=team-sync-note-line]')).toHaveLength(2);
+    const sync = w.get('[data-test=team-sync-note] [data-test=team-sync-now]');
+    expect(sync.text()).toBe('Sync now');
+    await sync.trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'git.sync')!.params).toEqual({ teamId: 'tm3' });
+    expect(w.find('[data-test=team-sync-note]').exists()).toBe(false);
+    expect(w.get('[data-test=team-sync-done]').text()).toBe('Already up to main.');
+  });
+
+  it('a note with the team branch behind keeps one Sync now, on the behind line', async () => {
+    const { api } = fakeApi({ 'teams.syncToBase': () => ({ on: true, note: 'main is checked out in C:/r, so the app did not update it', baseBranch: 'main',
+      behind: { teamBranch: 'team/ops', count: 2, text: 'team/ops is 2 commits behind main' } }) });
+    const w = mount(TeamSyncBanner, { props: { team, api } });
+    await flushPromises();
+    expect(w.findAll('[data-test=team-sync-now]')).toHaveLength(1);
+    expect(w.find('[data-test=team-behind] [data-test=team-sync-now]').exists()).toBe(true);
+  });
+
   it('shows nothing when the team is in step', async () => {
     const { api } = fakeApi({ 'teams.syncToBase': () => ({ on: true, note: null, baseBranch: 'main', behind: null }) });
     const w = mount(TeamSyncBanner, { props: { team, api } });
