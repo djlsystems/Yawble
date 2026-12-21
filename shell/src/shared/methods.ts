@@ -223,8 +223,11 @@ export interface OrgActionAsking {
   /** An older core sends none. */
   undoable?: number[];
 }
-/** One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none. */
-export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null }
+/**
+ * One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none.
+ * undoUntil: until when the organization can undo what the line names (ISO UTC; the text names no time); null on most lines.
+ */
+export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null; undoUntil?: string | null }
 
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
 export type TeamsView = 'tiles' | 'details';

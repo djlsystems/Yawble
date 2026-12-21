@@ -40,9 +40,11 @@ public sealed class DoctorRpc(DoctorService doctor)
 
     /// <summary>
     /// One check. The leftover-run-processes check also carries its processes, one object per line of its detail:
-    /// { name, pid, memoryMb, runningForSec, team, member } (empty when there are none).
+    /// { name, pid, memoryMb, runningForSec, team, member } (empty when there are none). The usage-limits check also
+    /// carries limitWaits, one per wait in the detail's order: { who, what, until (ISO UTC, null when it waits on a person),
+    /// resetKnown }; its detail names no clock time, so a screen shows until in the viewer's zone.
     /// </summary>
-    private static JsonObject Check(DoctorCheck c)
+    internal static JsonObject Check(DoctorCheck c)
     {
         var o = new JsonObject
         {
@@ -62,6 +64,14 @@ public sealed class DoctorRpc(DoctorService doctor)
                 ["runningForSec"] = p.RunningForSec,
                 ["team"] = p.Team,
                 ["member"] = p.Member,
+            })]);
+        if (c.LimitWaits is { } waits)
+            o["limitWaits"] = new JsonArray([.. waits.Select(w => (JsonNode?)new JsonObject
+            {
+                ["who"] = w.Who,
+                ["what"] = w.What,
+                ["until"] = w.Until?.UtcDateTime.ToString("O", CultureInfo.InvariantCulture),
+                ["resetKnown"] = w.ResetKnown,
             })]);
         return o;
     }

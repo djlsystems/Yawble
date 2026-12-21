@@ -511,7 +511,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
     private void McpWorks(McpServerRow s)
     {
         if (s.Transport != "http" || s.ConnectionId is not { } cid || connections?.Brief(cid) is not { } b || b.Status == "works") return;
-        connections.MarkStatus(cid, "works", $"{s.Name} answered at {Stamp()}");
+        connections.MarkStatus(cid, "works", $"{s.Name} answered");
     }
 
     private const string McpPlace = "Settings → Integrations → MCP servers";
@@ -638,7 +638,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
             DropOrphanedConnection(s.Name, s.ConnectionId, id);
             _challenges.TryRemove(s.Name, out _);
             if (_clients.TryRemove(s.Name, out var old)) await old.DisposeAsync();
-            Conns.MarkStatus(id, "works", $"{s.Name}: signed in at {Stamp()}");
+            Conns.MarkStatus(id, "works", $"{s.Name}: signed in");
             var b = Conns.Brief(id)!;
             return new JsonObject
             {

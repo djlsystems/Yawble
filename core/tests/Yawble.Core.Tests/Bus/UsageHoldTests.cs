@@ -200,6 +200,7 @@ public class UsageHoldTests
             Assert.Equal(b.Clock.Now + expected[i], hold.Until);
             Assert.Equal("agent:codex/default", hold.Key);
             Assert.EndsWith($"(unknown-reset wait {i + 1})", hold.Reason);
+            Assert.DoesNotContain("UTC", hold.Reason); // the instant is the hold's Until, not words in the reason
             b.Clock.Now = hold.Until!.Value.AddMinutes(10); // well after the wait: not an immediate repeat
         }
 
@@ -380,9 +381,13 @@ public class UsageHoldTests
             Hold(UsageLimitPolicy.AgentScope, UsageLimitKinds.Monthly, null, false),
         ], Now);
         Assert.Equal(DoctorStatus.Warn, warn.Status);
-        Assert.Contains("every member on claude (default) waits for a usage limit until 2026-12-14 11:00 UTC (the reset was not stated; the app's wait)", warn.Detail);
-        Assert.Contains("Alpha/Ada waits for a rate limit until 2026-12-14 11:00 UTC", warn.Detail);
+        // The detail names how long is left, never a clock time: the instants are in LimitWaits.
+        Assert.Contains("every member on claude (default) waits for a usage limit for about 2 h more (the reset was not stated; the app's wait)", warn.Detail);
+        Assert.Contains("Alpha/Ada waits for a rate limit for about 2 h more", warn.Detail);
         Assert.Contains("waits for Yawble Cloud's monthly usage limit until a person resumes it or the service accepts calls again", warn.Detail);
+        Assert.DoesNotContain("UTC", warn.Detail);
+        Assert.Equal([until, until, null], warn.LimitWaits!.Select(w => w.Until));
+        Assert.Equal([false, true, false], warn.LimitWaits!.Select(w => w.ResetKnown));
     }
 
     // ------------------------------------------------------------------ stop and cancellation
