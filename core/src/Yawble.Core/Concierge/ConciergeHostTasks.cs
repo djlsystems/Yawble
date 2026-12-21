@@ -103,7 +103,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             sb.Append($"  check after: {d.CheckAfter ?? "(none given)"}\n");
             sb.Append($"  approval: {approval}; state: {state}");
             if (store.Runs(t.Id, 1).FirstOrDefault() is { } last)
-                sb.Append($"; last run {last.Id}: {RunOutcome(last)}{(last.EndedAt is { } e ? $" ({e})" : "")}");
+                sb.Append($"; last run {last.Id}: {RunOutcome(last)}{(last.EndedAt is { } e ? $" ({ConciergeTime.Text(e)})" : "")}");
             sb.Append('\n');
         }
         return sb.ToString().TrimEnd();
@@ -183,14 +183,14 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
             var teamId = teamIdOf(team) ?? throw new ArgumentException($"there is no team '{team}'");
             var task = store.Task(teamId, name.Trim()) ?? throw new ArgumentException($"{team} has no task named '{name}' (see {ListTool})");
             if (store.PendingAsk(task.Id) is { } ask)
-                return $"task {task.Def.Name}: waiting for the person to approve request {ask.Id} (asked {ask.At}); nothing has run for it yet.";
+                return $"task {task.Def.Name}: waiting for the person to approve request {ask.Id} (asked {ConciergeTime.Text(ask.At)}); nothing has run for it yet.";
             run = store.Runs(task.Id, 1).FirstOrDefault();
             if (run is null) return $"task {task.Def.Name} has not run yet.";
         }
         var def = run.TaskId is { } id ? store.TaskById(id)?.Def : null;
         var sb = new StringBuilder($"run {run.Id} of task {run.TaskName} ({store.TeamName(run.TeamId) ?? "team " + run.TeamId}): {RunOutcome(run)}");
-        sb.Append($"; started {run.StartedAt}");
-        if (run.EndedAt is { } ended) sb.Append($", ended {ended}{(Duration(run) is { } d ? $" ({Seconds(d)})" : "")}");
+        sb.Append($"; started {ConciergeTime.Text(run.StartedAt)}");
+        if (run.EndedAt is { } ended) sb.Append($", ended {ConciergeTime.Text(ended)}{(Duration(run) is { } d ? $" ({Seconds(d)})" : "")}");
         if (run.CommitSha is { } sha) sb.Append($"; at {TaskPinning.Short(sha)}");
         sb.Append('\n');
         // Joined or folded into another run: its result is that run's. Covered and then run on its own: why.
