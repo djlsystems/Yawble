@@ -161,6 +161,8 @@ public static class RemoteAccess
             "tasks.list", "tasks.asks", "tasks.runs", "tasks.testRuns",
             // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
             "tasks.run",
+            // The same run's report (steps, progress, result, failures, log tail): a read.
+            "hostTasks.runReport",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
             "ops.doctor", "ops.doctorLast",

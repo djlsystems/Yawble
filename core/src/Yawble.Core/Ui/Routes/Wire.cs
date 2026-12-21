@@ -36,7 +36,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
 
     /// <summary>The methods whose answers are named here: integrations, host tasks, triggers, scripts, the board and the backlog.</summary>
     public static bool Applies(string method) =>
-        method.StartsWith("integrations.", StringComparison.Ordinal) || method.StartsWith("tasks.", StringComparison.Ordinal)
+        method.StartsWith("integrations.", StringComparison.Ordinal) || method.StartsWith("tasks.", StringComparison.Ordinal) || method == "hostTasks.runReport"
         || method.StartsWith("triggers.", StringComparison.Ordinal) || method.StartsWith("scripts.", StringComparison.Ordinal)
         || method.StartsWith("board.", StringComparison.Ordinal) || method.StartsWith("backlog.", StringComparison.Ordinal)
         || method.StartsWith("bus.", StringComparison.Ordinal) || method.StartsWith("deliverables.", StringComparison.Ordinal)
@@ -48,7 +48,7 @@ internal sealed class Wire(IReadOnlyList<TeamKeyRow> rows)
     /// <summary>Names the answer of <paramref name="method"/> as <see cref="Rename"/> does, with the kinds of run and row that method answers.</summary>
     public static void Of(string method, Wire wire, JsonNode answer)
     {
-        IdentKind? runs = method.StartsWith("tasks.", StringComparison.Ordinal) || method == "integrations.taskRuns" ? IdentKind.HostTaskRun
+        IdentKind? runs = method.StartsWith("tasks.", StringComparison.Ordinal) || method is "integrations.taskRuns" or "hostTasks.runReport" ? IdentKind.HostTaskRun
             : method.StartsWith("scripts.", StringComparison.Ordinal) || method.StartsWith("triggers.", StringComparison.Ordinal) ? IdentKind.ScriptRun
             : method == "runs.processes" ? IdentKind.BusRun
             : method.StartsWith("teams.release", StringComparison.Ordinal) ? IdentKind.HostTaskRun

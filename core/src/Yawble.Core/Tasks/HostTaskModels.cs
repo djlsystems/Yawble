@@ -307,6 +307,7 @@ public sealed record TaskRunRow(long Id, long? TaskId, long TeamId, string TaskN
     /// <summary>Counts and the failing test names, filled in later from a results file; null until then.</summary>
     public int? TestsPassed { get; init; }
     public int? TestsFailed { get; init; }
+    public int? TestsSkipped { get; init; }
     public string? FailingTests { get; init; }
 
     /// <summary>True for a row written for a request answered with an earlier pass: nothing ran.</summary>
