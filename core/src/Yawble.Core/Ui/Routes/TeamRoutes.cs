@@ -198,7 +198,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     private static JsonObject ExportJson(Teams.ExportResult r) => new() { ["path"] = r.Path, ["bytes"] = r.Bytes, ["key"] = r.TeamKey, ["name"] = r.TeamName };
 
-    private static JsonObject PreviewJson(Teams.ImportPreview v) => new()
+    internal static JsonObject PreviewJson(Teams.ImportPreview v) => new()
     {
         ["canImport"] = v.CanImport,
         ["team"] = v.Team is null ? null : new JsonObject { ["uid"] = v.Team.Uid, ["key"] = v.Team.Key, ["name"] = v.Team.Name },

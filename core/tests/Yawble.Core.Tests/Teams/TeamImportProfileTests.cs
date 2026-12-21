@@ -117,7 +117,8 @@ public class TeamImportProfileTests : IDisposable
         pc.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($id, 'tools', 'repos/tools', 1, 'develop', 't');", ("$id", id));
         pc.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($id, 'docs', 'reference/docs', 0, 'main', 't');", ("$id", id));
         var file = Path.Combine(_dir, "alpha.yawble-team");
-        await pc.Engine.ExportTeamAsync(id, file, Ct);
+        // The package as before profiles: everything, homes too (the export's default is essentials).
+        await pc.Engine.ExportTeamAsync(id, file, Ct, ExportOptions.Everything);
         return file;
     }
 
