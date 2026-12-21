@@ -32,7 +32,9 @@ foreach ($name in $names) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yawble-test-ref-" + [guid]::NewGuid().ToString('N'))
+# A short name: git finds a worktree's git folder (<repo>\.git\worktrees\ytr-<8 hex>) before it reads core.longpaths,
+# so under a deep temp folder (an app's sandbox) a long name here puts it past 260 characters and test-ref.ps1 fails.
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("ytt-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 $fakeTestPs1 = @'
@@ -60,7 +62,7 @@ exit ([int]$env:FAKE_EXIT)
 
 function Invoke-Git([string]$Repo, [string[]]$GitArgs) {
     $ErrorActionPreference = 'Continue'
-    $out = & git -C $Repo @GitArgs 2>&1
+    $out = & git -c core.longpaths=true -C $Repo @GitArgs 2>&1
     if ($LASTEXITCODE -ne 0) { throw "git $($GitArgs -join ' ') failed: $out" }
     return $out
 }
@@ -152,6 +154,27 @@ process.exit(Number(process.env.FAKE_CI_EXIT || 0));
     Check 'exit code is the child''s' $r.Code 3
     Check 'the worktree is removed when the child fails' "$(Test-Path -LiteralPath $r.Tree) $($r.Worktrees)" 'False 1'
     $env:FAKE_EXIT = $null
+
+    # --- a deep temp folder (an app's sandbox): the worktree's files go past 260 characters -------------------------
+    # TEMP is 200 characters (git itself refuses a worktree much deeper) and the commit holds a 60-character file name,
+    # so its path in the worktree is about 286. The file is added to the index only, never written in this checkout.
+    $deep = New-FakeRepo 'lp' $false
+    $blob = (Invoke-Git $deep.Path @('rev-parse', 'HEAD:readme.txt') | Select-Object -First 1).Trim()
+    Invoke-Git $deep.Path @('update-index', '--add', '--cacheinfo', "100644,$blob,scripts/$('f' * 60).txt") | Out-Null
+    Invoke-Git $deep.Path @('commit', '--quiet', '-m', 'long name') | Out-Null
+    $deepHead = (Invoke-Git $deep.Path @('rev-parse', 'HEAD') | Select-Object -First 1).Trim()
+    $deepTemp = Join-Path $tmp ('d' * [Math]::Max(1, 200 - $tmp.Length - 1))
+    New-Item -ItemType Directory -Path $deepTemp -Force | Out-Null
+    $savedTemp = $env:TEMP
+    $env:TEMP = $deepTemp
+    try { $r = Invoke-TestRef $deep @('-Ref', $deepHead, '-Only', 'core') } finally { $env:TEMP = $savedTemp }
+    Check 'deep temp folder: test.ps1 runs in the worktree' "$($r.Code) $($r.Out -match 'FAKE summary line')" '0 True'
+    Check 'deep temp folder: the worktree was under that temp folder' ($r.Tree -ne '' -and $r.Tree.StartsWith($deepTemp)) 'True'
+    Check 'deep temp folder: no worktree is left registered' $r.Worktrees 1
+    $env:FAKE_EXIT = '5'
+    $env:TEMP = $deepTemp
+    try { $r = Invoke-TestRef $deep @('-Ref', $deepHead, '-Only', 'core') } finally { $env:TEMP = $savedTemp; $env:FAKE_EXIT = $null }
+    Check 'deep temp folder: a failing test.ps1 still fails with its exit code' $r.Code 5
 
     # --- npm ci only for steps that need node_modules (older commit: no recorder, so unrecorded) ----------------------
     function Get-CiRuns { if (Test-Path -LiteralPath $mark) { (Get-Content -Raw -LiteralPath $mark).TrimEnd(',') } else { '' } }
