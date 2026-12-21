@@ -95,12 +95,18 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
         return await r.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
     }
 
-    public void Ready(MoveReady r) =>
-        send(new JsonObject
+    public void Ready(MoveReady r)
+    {
+        var message = new JsonObject
         {
             ["type"] = "move.ready", ["moveId"] = r.MoveId, ["ok"] = r.Ok, ["checks"] = r.Checks,
             ["failed"] = new JsonArray(r.Failed.Select(f => (JsonNode?)f).ToArray()),
-        });
+        };
+        // Counts only, and only for a move that carried secrets.
+        if (r.SecretsCarried is { } carried) message["secretsCarried"] = carried;
+        if (r.SecretsSetAgain is { } again) message["secretsSetAgain"] = again;
+        send(message);
+    }
 
     public void Uploaded(MoveUploaded u) =>
         send(new JsonObject

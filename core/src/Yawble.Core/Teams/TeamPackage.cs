@@ -92,6 +92,9 @@ public static class TeamPackage
 
     internal const string ManifestEntry = "manifest.json";
 
+    /// <summary>The zip entry that holds the sealed secrets (<see cref="SecretSeal"/>, passphrase form); the manifest lists them by name.</summary>
+    public const string SecretsEntry = "secrets.sealed";
+
     /// <summary>The name a package is suggested to be saved as: <c>KEY-name-date.yawble-team</c>.</summary>
     public static string SuggestedFileName(string key, string teamName, DateTimeOffset now, TimeProvider? clock = null)
     {
@@ -104,10 +107,13 @@ public static class TeamPackage
     /// <summary>
     /// Writes the team <paramref name="teamId"/> to <paramref name="destFile"/>: to a temporary name first, renamed when
     /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
-    /// drained by the caller.
+    /// drained by the caller. <paramref name="pins"/> is the pin of each host program's standing approval (by the entry's
+    /// name) that goes with the team; a program without one arrives with no approval.
     /// </summary>
-    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null)
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null,
+        IReadOnlyDictionary<string, Tasks.CarriedPin>? pins = null, ExportOptions? options = null, PackagedSecrets? packagedSecrets = null)
     {
+        options ??= ExportOptions.Essentials;
         var partial = destFile + ".partial";
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destFile))!);
         var bundleDir = Path.Combine(Path.GetTempPath(), "yawble-export-" + Guid.NewGuid().ToString("N"));
@@ -128,19 +134,32 @@ public static class TeamPackage
                 progress?.Invoke("rows", 0);
                 hooks?.Step?.Invoke("database", null);
                 var done = 0;
+                var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
+                var left = TeamExportProfile.LeftOutDeliverables(options, startedAt) is { } deliverables ? TeamPackageSchema.LeftOut(tables, deliverables) : PackageLeftOut.None;
                 foreach (var t in tables)
                 {
                     ct.ThrowIfCancellationRequested();
                     progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
-                    using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {t.Where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
+                    if (TeamExportProfile.RowsWhere(t.Name, t.Where, options, startedAt) is not { } where) continue;
+                    if (left.Rows.TryGetValue(t.Name, out var leftOutRows)) where = $"({where}) AND NOT ({leftOutRows})";
+                    using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
-                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, team, w), hooks?.Bytes);
+                    var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                 }
 
                 progress?.Invoke("files", 30);
-                var walk = WalkFiles(source, ct);
+                var walk = WalkFiles(source, options, clock, ct);
                 var files = walk.Files;
+                // A run left out takes its transcript file with it.
+                if (left.Runs is { } leftRuns && files.Any(f => f.Relative.StartsWith("transcripts/", StringComparison.Ordinal)) && TableExists(c, "transcripts"))
+                {
+                    var gone = new HashSet<string>(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+                    using (var cmd = c.Command($"SELECT path FROM transcripts WHERE run_id IN ({leftRuns});"))
+                    using (var r = cmd.ExecuteReader())
+                        while (r.Read()) if (!r.IsDBNull(0)) gone.Add(Path.GetFullPath(r.GetString(0)));
+                    files.RemoveAll(f => f.Relative.StartsWith("transcripts/", StringComparison.Ordinal) && gone.Contains(Path.GetFullPath(f.Absolute)));
+                }
                 foreach (var path in walk.Credentials) excluded.Add(new JsonObject { ["path"] = path, ["why"] = "sign-in or secret" });
                 foreach (var rule in walk.LeftOut) leftOut.Add(new JsonObject { ["rule"] = rule.Rule, ["count"] = rule.Count, ["bytes"] = rule.Bytes });
                 var fileNo = 0;
@@ -178,7 +197,18 @@ public static class TeamPackage
                 progress?.Invoke("manifest", 92);
                 hooks?.Step?.Invoke("zipping", null);
                 var secrets = new JsonArray();
-                foreach (var name in EnvNames(c, teamId)) secrets.Add(new JsonObject { ["name"] = name, ["kind"] = "teamEnv", ["carried"] = false });
+                // Names only; carried is true for each one sealed into secrets.sealed (the sealed entry holds the values, the manifest never).
+                var sealedNames = (packagedSecrets?.Names ?? []).ToHashSet();
+                foreach (var name in EnvNames(c, teamId))
+                    secrets.Add(new JsonObject { ["name"] = name, ["kind"] = SecretItem.TeamEnvKind, ["carried"] = sealedNames.Contains((SecretItem.TeamEnvKind, name, "")) });
+                foreach (var (kind, name, field) in sealedNames.Where(n => n.Kind != SecretItem.TeamEnvKind).OrderBy(n => n.Name, StringComparer.Ordinal).ThenBy(n => n.Ref, StringComparer.Ordinal))
+                    secrets.Add(new JsonObject { ["name"] = name, ["kind"] = kind, ["ref"] = field, ["carried"] = true });
+                if (packagedSecrets is not null)
+                {
+                    var sealedEntry = zip.CreateEntry(SecretsEntry, CompressionLevel.Optimal);
+                    using var ss = sealedEntry.Open();
+                    ss.Write(Encoding.UTF8.GetBytes(packagedSecrets.Entry));
+                }
 
                 var bindings = new JsonArray();
                 if (TableExists(c, "team_bindings"))
@@ -200,12 +230,16 @@ public static class TeamPackage
                         ["uid"] = team.Uid.ToString("D"), ["key"] = team.Key, ["name"] = team.Name, ["id"] = teamId,
                         ["branchName"] = team.BranchName, ["folder"] = team.Folder,
                     },
+                    ["profile"] = options.Profile,
+                    ["parts"] = options.ManifestParts(),
                     ["schema"] = new JsonObject { ["migrations"] = new JsonArray(AppliedMigrations(c).Select(m => (JsonNode?)m).ToArray()) },
                     ["tables"] = tableList,
                     ["files"] = fileList,
                     ["repos"] = repoList,
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
+                    ["approvals"] = TeamCarry.Collect(c, teamId, pins).ToJson(),
+                    ["needs"] = JsonNode.Parse(TeamCarry.Needs(c, teamId).ToJson()),
                     ["excluded"] = excluded,
                     ["leftOut"] = leftOut,
                     ["notCarried"] = skippedList,
@@ -234,10 +268,10 @@ public static class TeamPackage
     /// About how many bytes an export will put in the package, from the sizes on disk before it starts: the files it carries plus
     /// each repository's git folder (its bundle is about that size). An estimate: files change and a bundle packs differently.
     /// </summary>
-    public static long EstimateBytes(ExportSource source, string teamName)
+    public static long EstimateBytes(ExportSource source, string teamName, ExportOptions? options = null)
     {
         long total = 0;
-        foreach (var (_, absolute) in WalkFiles(source).Files)
+        foreach (var (_, absolute) in WalkFiles(source, options, null).Files)
             total += SizeOf(absolute);
         foreach (var repo in source.Repos)
         {
@@ -328,10 +362,11 @@ public static class TeamPackage
         _ => JsonValue.Create(Convert.ToString(value, CultureInfo.InvariantCulture)),
     };
 
-    private static long WriteRows(SqliteConnection c, PackageTable t, SourceTeam team, Stream output)
+    private static long WriteRows(SqliteConnection c, PackageTable t, string where, SourceTeam team, Stream output, PackageLeftOut left)
     {
-        var columns = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
-        using var cmd = c.Command($"SELECT {columns} FROM \"{t.Name}\" WHERE {t.Where};",
+        var columns = string.Join(", ", t.Columns.Select(n => left.Cleared.TryGetValue((t.Name, n), out var gone)
+            ? $"CASE WHEN {gone} THEN NULL ELSE \"{n}\" END" : "\"" + n + "\""));
+        using var cmd = c.Command($"SELECT {columns} FROM \"{t.Name}\" WHERE {where};",
             ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name)));
         using var r = cmd.ExecuteReader();
         long rows = 0;
@@ -437,11 +472,15 @@ public static class TeamPackage
     }
 
     /// <summary>
-    /// Walks the files a package carries: the team's documents, its members' homes, its transcripts. A folder a rule leaves out is
-    /// not entered for the package; it is only measured, so its files are counted for the rule.
+    /// Walks the files a package carries. Everything: the team's documents, its members' homes, its transcripts; a folder a
+    /// rule leaves out is not entered for the package, it is only measured, so its files are counted for the rule.
+    /// Essentials (the default): the documents, the home files chosen (checked by <see cref="TeamExportProfile.CheckHomeFiles"/>),
+    /// and the transcripts only when that part is chosen, those last written inside its day limit.
     /// </summary>
-    internal static PackageWalk WalkFiles(ExportSource source, CancellationToken ct = default)
+    internal static PackageWalk WalkFiles(ExportSource source, ExportOptions? options = null, TimeProvider? clock = null, CancellationToken ct = default)
     {
+        options ??= ExportOptions.Essentials;
+        if (!options.IsEverything) return WalkEssentials(source, options, clock, ct);
         var walk = new PackageWalk();
         // keep: the folder's files are carried. home: the folder's path below the member's home, for the rules.
         void Visit(string dir, string rel, bool keep, List<string>? home)
@@ -492,10 +531,41 @@ public static class TeamPackage
         return walk;
     }
 
-    /// <summary>What an export would hold, worked out by the walk the export uses, without writing anything.</summary>
-    public static ExportEstimate Estimate(ExportSource source, CancellationToken ct = default)
+    private static PackageWalk WalkEssentials(ExportSource source, ExportOptions options, TimeProvider? clock, CancellationToken ct)
     {
-        var walk = WalkFiles(source, ct);
+        var walk = new PackageWalk();
+        void Carry(string dir, string rel, Func<string, bool> keep)
+        {
+            ct.ThrowIfCancellationRequested();
+            foreach (var file in Directory.EnumerateFiles(dir))
+            {
+                var fileRel = rel + Path.GetFileName(file);
+                if (LooksLikeCredential(fileRel)) walk.Credentials.Add(fileRel);
+                else if (keep(file)) walk.Files.Add((fileRel, file));
+            }
+            foreach (var sub in Directory.EnumerateDirectories(dir)) Carry(sub, rel + Path.GetFileName(sub) + "/", keep);
+        }
+        var documents = Path.Combine(source.TeamRoot, "documents");
+        if (Directory.Exists(documents)) Carry(documents, "team/documents/", _ => true);
+        if (options.HomeFiles.Count > 0)
+        {
+            TeamExportProfile.CheckHomeFiles(source.TeamRoot, options.HomeFiles);
+            foreach (var path in options.HomeFiles) walk.Files.Add(("team/" + path, Path.Combine([source.TeamRoot, .. path.Split('/')])));
+        }
+        if (options.Carries(TeamExportProfile.Transcripts) && source.TranscriptsRoot is { } transcripts && Directory.Exists(transcripts))
+        {
+            var since = options.Since(TeamExportProfile.Transcripts, (clock ?? TimeProvider.System).GetUtcNow());
+            Carry(transcripts, "transcripts/", file => since is null || File.GetLastWriteTimeUtc(file) >= since.Value.UtcDateTime);
+        }
+        walk.Files.Sort((a, b) => string.CompareOrdinal(a.Relative, b.Relative));
+        walk.Credentials.Sort(StringComparer.Ordinal);
+        return walk;
+    }
+
+    /// <summary>What an export would hold, worked out by the walk the export uses, without writing anything.</summary>
+    public static ExportEstimate Estimate(ExportSource source, CancellationToken ct = default, ExportOptions? options = null, TimeProvider? clock = null)
+    {
+        var walk = WalkFiles(source, options, clock, ct);
         long bytes = 0;
         foreach (var (_, absolute) in walk.Files)
         {

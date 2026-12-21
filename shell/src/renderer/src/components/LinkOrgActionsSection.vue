@@ -4,6 +4,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import type { OrgActions, OrgActionsValue } from '../../../shared/methods';
 import { errorCode, errorText, when } from '../api';
 import { confirmDialog } from '../confirm';
+import { dateTime, dayClock } from '../time';
 import BusyLabel from './BusyLabel.vue';
 import ManagedBy from './ManagedBy.vue';
 import {
@@ -165,7 +166,7 @@ onBeforeUnmount(() => off?.());
       <h5 class="sub">Activity</h5>
       <ul>
         <li v-for="(l, i) in shownLines" :key="`${l.at}-${i}`" :class="{ dim: l.dim }" data-test="link-org-activity-line">
-          <span class="at">{{ when(l.at) }}</span> <span data-test="link-org-activity-text">{{ l.text }}</span>
+          <span class="at">{{ when(l.at) }}</span> <span data-test="link-org-activity-text">{{ l.text }}<template v-if="dayClock(l.undoUntil)"> until <span data-test="link-org-activity-undo-until" :title="dateTime(l.undoUntil)">{{ dayClock(l.undoUntil) }}</span></template></span>
           <button v-if="l.detail" class="link" type="button" :aria-expanded="openDetail.has(i)" data-test="link-org-activity-detail-toggle"
             @click="toggleDetail(i)">{{ openDetail.has(i) ? '▾ hide output' : '▸ show output' }}</button>
           <pre v-if="l.detail && openDetail.has(i)" class="detail" data-test="link-org-activity-detail">{{ l.detail }}</pre>

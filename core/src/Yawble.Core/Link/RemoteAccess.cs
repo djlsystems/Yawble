@@ -17,6 +17,8 @@ public static class RemoteAccess
         "guardrail.", "agents.", "runs.", "concierge.", "board.", "backlog.", "integrations.", "tasks.",
         // A card's or a deliverable's timeline (the cloud's detail dialog).
         "timeline.get",
+        // A host task run's report (its events and results), read by any viewer; the other hostTasks methods stay on the computer.
+        "hostTasks.runReport",
         "ops.backups",
         // Network asks: listed and answered like the other policy changes (policy. is a screen prefix above).
         "network.",
@@ -99,7 +101,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.dataDiagnostics", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",
@@ -111,6 +113,8 @@ public static class RemoteAccess
             "roles.list", "teams.hireList",
             // The names (never values) a team needs re-entered on another computer: a Visitor may read them.
             "teams.secretsManifest",
+            // The "Ready on this computer" checklist after an import or move: what is still to do, never a value.
+            "teams.readyChecklist",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
@@ -161,6 +165,8 @@ public static class RemoteAccess
             "tasks.list", "tasks.asks", "tasks.runs", "tasks.testRuns",
             // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
             "tasks.run",
+            // The same run's report (steps, progress, result, failures, log tail): a read.
+            "hostTasks.runReport",
             "ops.backups", "ops.restoreStatus", "ops.keepDaily",
             // Health as Settings shows it, run now or the last run kept (ShapeResult leaves out what stays on the computer).
             "ops.doctor", "ops.doctorLast",
@@ -204,9 +210,13 @@ public static class RemoteAccess
             "teams.checkRepos",
             "teams.githubRepos",
             // Export team and Import team read and write a file the caller names: a full viewer's.
-            "teams.exportTeam", "teams.importPreview", "teams.importApply",
-            // The background export and import: starting, cancelling and dismissing one work on the computer's own files (refused to every viewer, see WindowOnlyRefusal).
-            "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            "teams.exportTeam", "teams.importPreview", "teams.importCheckPassphrase", "teams.importApply",
+            // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
+            "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
+            "teams.dataCleanup",
+            // Starting a background export (with no path it goes to the app's exports folder): a full viewer's, like the window's dialog.
+            "teams.exportStart",
             // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
             "computer.killSwitch", "computer.killSwitchOn",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
@@ -361,10 +371,11 @@ public static class RemoteAccess
         return null;
     }
 
-    /// <summary>The background export and import calls that work on this computer's own files: refused over the Cloud Link at any access.</summary>
+    /// <summary>The background import calls that work on this computer's own files: refused over the Cloud Link at any access.
+    /// Starting an export is not one: a full viewer may (teams.exportStart).</summary>
     public static readonly IReadOnlySet<string> PackageWindowOnly = new HashSet<string>(StringComparer.Ordinal)
     {
-        "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+        "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
     };
 
     /// <summary>What a cloud viewer reads for a background export or import call: the files are on the computer itself.</summary>

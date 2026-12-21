@@ -38,10 +38,78 @@ public sealed record ImportPreview(
     IReadOnlyList<string> NotCarried,
     string? ExportedAt,
     long Bytes,
-    IReadOnlyList<LeftOutRule> LeftOut);
+    IReadOnlyList<LeftOutRule> LeftOut)
+{
+    /// <summary>The manifest's profile: "essentials", or "everything" for a package from before profiles.</summary>
+    public string Profile { get; init; } = TeamPackageImport.ProfileEverything;
+
+    /// <summary>The optional parts the export chose (none for an "everything" package).</summary>
+    public IReadOnlyList<PackagePart> Parts { get; init; } = [];
+
+    /// <summary>How many secrets the package carries sealed (secrets.sealed); 0 when it has none. They need the passphrase, or <c>withoutSecrets</c>.</summary>
+    public int SecretsSealed { get; init; }
+
+    /// <summary>What the team needs on this computer (the manifest's <c>needs</c>; empty for a package from before needs).</summary>
+    public TeamNeeds Needs { get; init; } = new();
+
+    /// <summary>The approvals the package carries (the manifest's <c>approvals</c>); null for a package from before approvals were carried.</summary>
+    public CarriedApprovals? Approvals { get; init; }
+}
+
+/// <summary>One secret the manifest lists, by name only.</summary>
+internal sealed record SecretEntry(string Kind, string Name, string Ref, bool Carried)
+{
+    public string Label => Ref.Length == 0 ? Name : Name + "/" + Ref;
+}
+
+/// <summary>An optional part of an essentials package.</summary>
+/// <param name="Key">closedDeliverables, transcripts, scriptRuns, hostRuns, logs or homeFiles.</param>
+/// <param name="Days">The "last N days" the part was cut to, or null: all of it.</param>
+/// <param name="Files">For homeFiles: the files carried, relative to the team folder (members/&lt;member&gt;/home/...); else empty.</param>
+public sealed record PackagePart(string Key, int? Days, IReadOnlyList<string> Files);
+
+/// <summary>A member's clone an essentials import makes from a restored repository.</summary>
+/// <param name="Member">The member's name.</param>
+/// <param name="Team">The team's name after the import.</param>
+/// <param name="Repo">The repository's name in the package ("repo" for the team's own).</param>
+/// <param name="SourcePath">The restored repository.</param>
+/// <param name="BaseBranch">Its base branch, used when the source has no branch of the member.</param>
+/// <param name="ClonePath">Where the clone goes.</param>
+/// <param name="Branch">The member's branch, with the team's new branch part when the team was renamed.</param>
+public sealed record MemberClonePlan(string Member, string Team, string Repo, string SourcePath, string BaseBranch, string ClonePath, string Branch);
+
+/// <summary>Makes a member's clone on import. Tests give a fake; the app's makes the clone a member's first run makes.</summary>
+public interface IMemberCloneMaker
+{
+    /// <summary>Makes the clone the plan names.</summary>
+    void CloneMember(MemberClonePlan plan, CancellationToken ct);
+}
+
+/// <summary>The member clone of a first run (<see cref="TeamRepos.CloneMemberAsync"/>): a local clone with no remote and no credential helper.</summary>
+public sealed class GitMemberCloneMaker(string appRoot) : IMemberCloneMaker
+{
+    private readonly HostGit _git = new(Path.Combine(appRoot, "data", "git", "empty.gitconfig"));
+
+    /// <inheritdoc />
+    public void CloneMember(MemberClonePlan plan, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(plan.ClonePath)!);
+        TeamRepos.CloneMemberAsync(_git, plan.Member, plan.Team, plan.SourcePath, plan.BaseBranch, plan.ClonePath, plan.Branch, ct).GetAwaiter().GetResult();
+    }
+}
+
+/// <summary>What a package's manifest says about the computer it lands on (<see cref="TeamPackageImport.NeedsOfFile"/>).</summary>
+/// <param name="Needs">The manifest's <c>needs</c> (empty for a package from before needs).</param>
+/// <param name="Repos">The repositories the package carries.</param>
+/// <param name="Secrets">The team variables whose values must be entered again.</param>
+public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo> Repos, IReadOnlyList<string> Secrets);
 
 /// <summary>What an import made.</summary>
-public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
+public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs)
+{
+    /// <summary>What happened to the package's secrets, by name: restored, to set again, to sign in again.</summary>
+    public ImportedSecrets Secrets { get; init; } = ImportedSecrets.None;
+}
 
 /// <summary>What the import needs from the computer it runs on.</summary>
 public sealed class ImportContext
@@ -64,6 +132,9 @@ public sealed class ImportContext
     /// <summary>The part of git.</summary>
     public required ITeamRepoBundler Bundler { get; init; }
 
+    /// <summary>Makes the members' clones of an essentials package; null: the bundler when it makes them too, else git.</summary>
+    public IMemberCloneMaker? CloneMaker { get; init; }
+
     /// <summary>Where the database is copied to before the merge; null: no copy.</summary>
     public string? BackupDir { get; init; }
 
@@ -79,6 +150,14 @@ public sealed class ImportContext
     /// <summary>Told how many more bytes were written to this computer (files extracted, repositories restored).</summary>
     public Action<long>? Bytes { get; init; }
 
+    /// <summary>
+    /// The folder on this computer a folder binding of the package maps to (the person's mapping), or null when it is not
+    /// mapped. Null: a binding maps to the same path when that folder exists here.
+    /// </summary>
+    public Func<string, string?>? FolderFor { get; init; }
+
+    /// <summary>Who the restored folder and action allows are recorded as added by.</summary>
+    public string CarriedBy { get; init; } = "import";
 
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
@@ -86,6 +165,15 @@ public sealed class ImportContext
 
     /// <summary>Where the staging folder is made; null: the system's temp folder.</summary>
     public string? TempDir { get; init; }
+
+    /// <summary>What to do with the secrets the package carries sealed (the passphrase, or without them, or a move's key); null: none given.</summary>
+    public ImportSecrets? Secrets { get; init; }
+
+    /// <summary>
+    /// Writes the opened secrets into this computer's own stores once the team is here (<see cref="TeamSecrets.Restore"/>), by the
+    /// new team's id. Null: this computer cannot keep secrets, so they are all set again.
+    /// </summary>
+    public Func<long, IReadOnlyList<SecretItem>, SecretRestore>? RestoreSecrets { get; init; }
 }
 
 /// <summary>A package that cannot be imported, with the code of the first blocking issue.</summary>
@@ -157,9 +245,14 @@ public static class TeamPackageImport
             if (team.Key.Length > 0 && c.ScalarLong("SELECT count(*) FROM teams WHERE key = $k;", ("$k", team.Key)) > 0)
                 issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
 
-            var secrets = (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0).ToList();
-            if (secrets.Count > 0)
-                issues.Add(new PackageIssue("secrets", $"{secrets.Count} variable value(s) must be entered again: {string.Join(", ", secrets)}.", false));
+            var secretEntries = SecretEntriesOf(m);
+            var secrets = secretEntries.Select(s => s.Label).ToList();
+            var sealedCount = secretEntries.Count(s => s.Carried);
+            if (sealedCount > 0 && package.Zip.GetEntry(TeamPackage.SecretsEntry) is null)
+                issues.Add(new PackageIssue("bad_file", $"The file is damaged: it lacks {TeamPackage.SecretsEntry}.", true));
+            var notCarried = secretEntries.Where(s => !s.Carried).Select(s => s.Label).ToList();
+            if (notCarried.Count > 0)
+                issues.Add(new PackageIssue("secrets", $"{notCarried.Count} secret value(s) are not in the file and are set again here: {string.Join(", ", notCarried)}.", false));
             if ((m["bindings"] as JsonArray)?.Count > 0)
                 issues.Add(new PackageIssue("bindings", "Folders on the source computer must be chosen again here.", false));
 
@@ -170,10 +263,60 @@ public static class TeamPackageImport
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
-            var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
-            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
-                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m));
+            var notCarriedTables = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
+            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarriedTables,
+                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
+            { Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
         }
+    }
+
+    /// <summary>The profile of a package that carries no member clones and only the home files it lists.</summary>
+    public const string ProfileEssentials = "essentials";
+
+    /// <summary>The profile of a package from before profiles: everything, member clones and homes too.</summary>
+    public const string ProfileEverything = "everything";
+
+    /// <summary>The optional part that lists the member home files carried.</summary>
+    public const string HomeFilesPart = "homeFiles";
+
+    private static List<SecretEntry> SecretEntriesOf(JsonObject m) =>
+        [.. (m["secrets"] as JsonArray ?? []).OfType<JsonObject>().Select(s => new SecretEntry(
+            s["kind"] is JsonValue k && k.TryGetValue<string>(out var kind) ? kind : SecretItem.TeamEnvKind,
+            s["name"] is JsonValue n && n.TryGetValue<string>(out var name) ? name : "",
+            s["ref"] is JsonValue r && r.TryGetValue<string>(out var field) ? field : "",
+            s["carried"] is JsonValue c && c.TryGetValue<bool>(out var carried) && carried)).Where(s => s.Name.Length > 0)];
+
+    private static string ProfileOf(JsonObject m) =>
+        m["profile"] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : ProfileEverything;
+
+    private static bool IsEssentials(JsonObject m) => ProfileOf(m) == ProfileEssentials;
+
+    /// <summary>The parts the manifest lists; a package from before profiles has none.</summary>
+    private static IReadOnlyList<PackagePart> PartsOf(JsonObject m) =>
+        [.. (m["parts"] as JsonArray ?? []).OfType<JsonObject>().Select(o => o["key"] is JsonValue k && k.TryGetValue<string>(out var key) && key.Length > 0
+            ? new PackagePart(key, o["days"] is JsonValue d && d.TryGetValue<int>(out var days) ? days : null,
+                [.. (o["files"] as JsonArray ?? []).Select(f => f is JsonValue fv && fv.TryGetValue<string>(out var p) ? p : null).OfType<string>()])
+            : null).OfType<PackagePart>()];
+
+    /// <summary>
+    /// What the package's manifest says the team needs here, the repositories it carries and the variables whose values
+    /// must be entered again, read without checking the file's hashes (the import checks them). Refuses a file that is not
+    /// a team package (<see cref="PackageRefusal"/>).
+    /// </summary>
+    public static PackageNeeds NeedsOfFile(string file)
+    {
+        using var package = PackageFile.Open(file);
+        var m = package.Manifest;
+        return new PackageNeeds(NeedsOf(m),
+            [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>()))],
+            [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)]);
+    }
+
+    private static TeamNeeds NeedsOf(JsonObject m)
+    {
+        if (m["needs"] is not JsonObject needs) return new TeamNeeds();
+        try { return TeamNeeds.Parse(needs.ToJsonString()); }
+        catch (JsonException) { return new TeamNeeds(); }
     }
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
@@ -229,6 +372,9 @@ public static class TeamPackageImport
         var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
         var finalName = preview.FinalName!;
+        // A package with sealed secrets goes on only with the passphrase (or the move's key), or by choosing to leave them out.
+        if (preview.SecretsSealed > 0 && ctx.Secrets is not { WithoutSecrets: true } and not { Passphrase.Length: > 0 } and not { RecipientPrivateKey.Length: > 0 })
+            throw new BusRefusal(SecretSeal.WrongKeyCode, "The file carries secrets: give its passphrase, or import without them.");
 
         var stagingDir = Path.Combine(ctx.TempDir ?? Path.GetTempPath(), "yawble-import-" + Guid.NewGuid().ToString("N"));
         string? teamRoot = null;
@@ -240,6 +386,8 @@ public static class TeamPackageImport
             Directory.CreateDirectory(stagingDir);
             using var package = PackageFile.Open(file);
             var manifest = package.Manifest;
+            // Opened first: a wrong passphrase or a changed entry refuses before anything is written. The values stay in memory only.
+            var openedSecrets = OpenSecrets(package, preview.SecretsSealed, ctx.Secrets);
             var sourceName = preview.Team!.Name;
             var sourceId = manifest["team"]?["id"]?.GetValue<long>() ?? throw new PackageRefusal("bad_file", "the file does not name the team's row");
 
@@ -264,22 +412,40 @@ public static class TeamPackageImport
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
-            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes);
+            var essentials = IsEssentials(manifest);
+            var members = essentials ? AgentMembers(stagingCs, sourceId) : [];
+            HashSet<string>? homeFiles = null;
+            if (essentials)
+            {
+                homeFiles = HomeFilesOf(manifest);
+                // Fresh homes: nothing of the source's homes comes but the files the export listed.
+                foreach (var member in members) Directory.CreateDirectory(Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name), "home"));
+            }
+            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
             Step("repositories", 65);
             RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
                 (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
+            if (essentials)
+            {
+                var maker = ctx.CloneMaker ?? ctx.Bundler as IMemberCloneMaker ?? new GitMemberCloneMaker(ctx.AppRoot);
+                RebuildClones(stagingCs, sourceId, package, teamRoot, finalName, branchPart ?? TeamRepos.SlugOf(finalName), members, maker,
+                    (n, total) => Step("repositories", 80 + 2 * n / Math.Max(1, total)), ctx.Cancel);
+            }
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
 
             Step("merging", 88);
-            var newId = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created);
+            var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
+            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals);
             ctx.Progress?.Invoke("done", 100);
+            var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
             var needs = new List<string>();
-            foreach (var s in preview.Secrets) needs.Add($"Enter the value of {s} again");
+            foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
+            needs.AddRange(restore.NotRestored);
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
-            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs);
+            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
         }
         catch
         {
@@ -291,6 +457,48 @@ public static class TeamPackageImport
         {
             TryDeleteDirectory(stagingDir);
         }
+    }
+
+    /// <summary>
+    /// Checks the passphrase against the package's sealed secrets without importing anything or keeping what it opens. A package
+    /// with no sealed secrets passes. A wrong passphrase, or a changed entry, is refused with code secrets_wrong_key.
+    /// </summary>
+    public static void CheckPassphrase(string file, string? passphrase)
+    {
+        using var package = PackageFile.Open(file);
+        if (SecretEntriesOf(package.Manifest).All(s => !s.Carried)) return;
+        _ = OpenSecrets(package, 1, new ImportSecrets(passphrase ?? ""));
+    }
+
+    /// <summary>The secrets the package carries, opened in memory (never written anywhere); null when none are to be restored.</summary>
+    private static IReadOnlyList<SecretItem>? OpenSecrets(PackageFile package, int sealedCount, ImportSecrets? choice)
+    {
+        if (sealedCount == 0 || choice is null || choice.WithoutSecrets) return null;
+        var entry = package.Zip.GetEntry(TeamPackage.SecretsEntry) ?? throw new PackageRefusal("bad_file", $"The file is damaged: it lacks {TeamPackage.SecretsEntry}.");
+        string text;
+        using (var reader = new StreamReader(entry.Open(), System.Text.Encoding.UTF8)) text = reader.ReadToEnd();
+        return choice.Open(text);
+    }
+
+    /// <summary>
+    /// Restores the opened secrets into this computer's stores; what cannot be restored is listed to set again, and so is every
+    /// secret the package listed that was not carried (or was left out by choice). Then the integration tokens are test-called later by the caller.
+    /// </summary>
+    private static ImportedSecrets RestoreOpened(ImportContext ctx, long teamId, IReadOnlyList<SecretItem>? opened, IReadOnlyList<string> listed)
+    {
+        var restored = new List<string>();
+        var again = new List<string>();
+        if (opened is { Count: > 0 })
+        {
+            SecretRestore? done = null;
+            try { done = ctx.RestoreSecrets?.Invoke(teamId, opened); }
+            catch (Exception e) when (e is not OperationCanceledException) { /* every one is then set again; the team itself is imported */ }
+            if (done is null) again.AddRange(opened.Select(i => i.Label));
+            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); }
+        }
+        var handled = restored.Concat(again).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in listed) if (!handled.Contains(name)) again.Add(name);
+        return new ImportedSecrets(restored, again, []);
     }
 
     /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>
@@ -441,6 +649,8 @@ public static class TeamPackageImport
                 branch_name = CASE WHEN $renamed = 1 THEN NULL ELSE branch_name END
             WHERE id = $id;
             """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$renamed", renamed ? 1L : 0L), ("$id", teamId));
+        // What a program waited for on the source is checked again here, at its first run.
+        c.Exec("UPDATE host_task_needs SET waiting = NULL, checked_at = NULL;");
         // Transcripts: the files go under the team's folder of this computer; the rows name them there.
         var rows = new List<(long Id, string Path)>();
         using (var cmd = c.Command("SELECT run_id, path FROM transcripts WHERE path IS NOT NULL;"))
@@ -472,15 +682,26 @@ public static class TeamPackageImport
         }
     }
 
-    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes)
+    /// <summary>
+    /// Writes the package's files. <paramref name="homeFiles"/> is null for an "everything" package (every file is written);
+    /// for an essentials one it is the listed home files, and nothing else under a member's folder is written.
+    /// </summary>
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes, HashSet<string>? homeFiles = null)
     {
         Directory.CreateDirectory(teamRoot);
         var all = package.Manifest["files"] as JsonArray ?? [];
+        if (homeFiles is not null)
+        {
+            var carried = all.Select(f => f?["path"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (homeFiles.FirstOrDefault(h => !carried.Contains(h)) is { } missing)
+                throw new PackageRefusal("bad_file", $"the file lists a home file it does not hold: {missing[5..]}");
+        }
         var n = 0;
         foreach (var f in all)
         {
             progress(n++, all.Count);
             var rel = f?["path"]?.GetValue<string>() ?? "";
+            if (homeFiles is not null && rel.StartsWith("team/members/", StringComparison.Ordinal) && !homeFiles.Contains(rel)) continue;
             var (root, inner) = rel.StartsWith("team/", StringComparison.Ordinal) ? (teamRoot, rel[5..])
                 : rel.StartsWith("transcripts/", StringComparison.Ordinal) ? (transcriptsRoot, rel[12..])
                 : throw new PackageRefusal("bad_file", $"the file holds a path this version does not know: {rel}");
@@ -492,6 +713,71 @@ public static class TeamPackageImport
             using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             input.CopyTo(output);
             bytes?.Invoke(output.Length);
+        }
+    }
+
+    private sealed record StagedMember(long Id, string Name, bool Manager);
+
+    /// <summary>The team's agent members in the staging database (a script member has no clone and no home).</summary>
+    private static List<StagedMember> AgentMembers(string stagingCs, long teamId)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        return [.. c.Query("SELECT id, name, role FROM members WHERE team_id = $t AND kind = 'agent' ORDER BY id;",
+            r => new StagedMember(r.GetInt64(0), r.GetString(1), r.GetString(2) == "manager"), ("$t", teamId))];
+    }
+
+    /// <summary>
+    /// The home files an essentials manifest lists, as package paths (team/members/&lt;member&gt;/home/...). One that is not
+    /// inside a member's home is refused.
+    /// </summary>
+    private static HashSet<string> HomeFilesOf(JsonObject m)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in PartsOf(m).Where(p => p.Key == HomeFilesPart))
+            foreach (var file in part.Files)
+            {
+                var segments = file.Replace('\\', '/').Split('/');
+                if (segments.Length < 4 || segments[0] != "members" || segments[2] != "home" || segments.Any(s => s is "" or "." or ".."))
+                    throw new PackageRefusal("bad_file", $"the file lists a home file outside a member's home: {file}");
+                set.Add("team/" + string.Join('/', segments));
+            }
+        return set;
+    }
+
+    /// <summary>
+    /// Essentials: each agent member gets a clone of the team's repository and of each writable extra repository, made from
+    /// the restored repository at the member's branch (the team branch for the Manager), with the new branch part when the
+    /// team was renamed (<paramref name="branchPart"/> is the part after the import).
+    /// </summary>
+    private static void RebuildClones(string stagingCs, long teamId, PackageFile package, string teamRoot, string teamName, string branchPart,
+        IReadOnlyList<StagedMember> members, IMemberCloneMaker maker, Action<int, int> progress, CancellationToken ct)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        var restored = (package.Manifest["repos"] as JsonArray ?? []).Select(r => (Name: r?["name"]?.GetValue<string>() ?? "", Role: r?["role"]?.GetValue<string>() ?? "")).ToList();
+        // (package name, source path, base branch, extra or the team's own)
+        var sources = new List<(string Name, string Path, string Base, bool Extra)>();
+        if (restored.FirstOrDefault(r => r.Role == "team") is { Name.Length: > 0 } teamRepo)
+            sources.Add((teamRepo.Name, Path.Combine(teamRoot, "repo"),
+                c.ScalarString("SELECT base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId)) ?? "main", false));
+        foreach (var (name, @base) in c.Query("SELECT name, base_branch FROM team_extra_repos WHERE team_id = $t AND writable = 1 ORDER BY name;",
+                     r => (r.GetString(0), r.GetString(1)), ("$t", teamId)))
+            if (restored.Any(r => r.Role == "extra" && r.Name == name))
+                sources.Add((name, SafeJoin(Path.Combine(teamRoot, "repos"), name), @base, true));
+
+        var total = members.Count * sources.Count;
+        var n = 0;
+        foreach (var member in members)
+        {
+            var memberRoot = Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name));
+            // The branch a first run puts the member on; the clone rows are not carried, and the first run records these clones.
+            var branch = member.Manager ? TeamRepos.TeamBranchPrefix + branchPart : TeamRepos.BranchPrefix + branchPart + "/" + TeamRepos.SlugOf(member.Name);
+            foreach (var source in sources)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress(n++, total);
+                var clone = source.Extra ? Path.Combine(memberRoot, TeamRepos.ExtraClonesFolder, TeamRepos.RepoName(source.Name)) : Path.Combine(memberRoot, "repo");
+                maker.CloneMember(new MemberClonePlan(member.Name, teamName, source.Name, source.Path, source.Base, clone, branch), ct);
+            }
         }
     }
 
@@ -533,8 +819,27 @@ public static class TeamPackageImport
         }
     }
 
-    /// <summary>Moves the staged team into the real database in one transaction; returns the team's new id.</summary>
-    private static long Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created)
+    /// <summary>
+    /// A package from before approvals were carried: its folder list came as rows with the source computer's paths; each is
+    /// mapped as a binding of that path. Its program approvals are not carried: each program is asked again.
+    /// </summary>
+    private static CarriedApprovals LegacyApprovals(string stagingCs, long teamId)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        var folders = c.Query("SELECT path, access FROM team_folders WHERE team_id = $t ORDER BY path;",
+            r => new CarriedFolderAllow(TeamCarry.FolderBinding(r.GetString(0)), r.GetString(1)), ("$t", teamId));
+        return CarriedApprovals.None with { Folders = folders };
+    }
+
+    /// <summary>A binding maps to its own path when that folder exists on this computer.</summary>
+    private static string? SamePathIfThere(string binding) =>
+        Path.IsPathFullyQualified(binding) && Directory.Exists(binding) ? binding : null;
+
+    /// <summary>
+    /// Moves the staged team into the real database in one transaction, with its carried approvals restored in it; returns
+    /// the team's new id and what was not restored.
+    /// </summary>
+    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -573,11 +878,13 @@ public static class TeamPackageImport
             // The board reads the bus from its cursor on: the imported messages are already told, so the cursor passes them.
             if (previousMax >= 0 && tables.Any(t => t.Name == TeamPackageSchema.Messages))
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
+            var newTeamId = sourceTeamId + offsets["teams"];
+            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock);
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
             tx.Commit();
-            return sourceTeamId + offsets["teams"];
+            return (newTeamId, restore);
         }
         finally
         {

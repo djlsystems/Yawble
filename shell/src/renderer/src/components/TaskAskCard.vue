@@ -4,6 +4,7 @@ import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import { usePhone } from '../phone';
 import { alwaysAllowParamsLine, markedArgs, paramKindWords, paramsOf, paramValueShort, programAskTitle, secretWords, timeLimitWords } from '../programAsks';
+import { ASKED_AGAIN_PREFIX, carriedIntro } from '../readiness';
 import type { IntegrationAsk, TaskParam } from '../../../shared/coreTypes';
 
 /**
@@ -38,7 +39,15 @@ const params = computed(() => paramsOf(d.value?.params ?? props.ask.params));
 const args = computed(() => markedArgs(d.value?.args ?? [], params.value, d.value?.paramArgs ?? props.ask.paramArgs));
 /** What Always allow lets the team do with a program that takes parameters; null without parameters. */
 const paramsLine = computed(() => (d.value ? alwaysAllowParamsLine(params.value) : null));
+/** A usual duration in minutes: "about 12 minutes", "about 1 minute", "30 seconds" under a minute. */
+function usualWords(sec: number): string {
+  if (sec < 60) return `${sec} second${sec === 1 ? '' : 's'}`;
+  const m = Math.round((sec / 60) * 10) / 10;
+  return `about ${m} minute${m === 1 ? '' : 's'}`;
+}
 const argLabel = (p: TaskParam, value: string) => `The ${p.name} parameter, ${paramKindWords(p)}: ${value}`;
+/** The warnings; a re-asked carried approval's own sentence goes when its reasons are listed apart (an older core: kept). */
+const warnings = computed(() => (d.value?.warnings ?? []).filter((w) => !(d.value?.carried?.reasons.length && w.startsWith(ASKED_AGAIN_PREFIX))));
 const secrets = computed(() => {
   if (d.value?.secrets?.length) return d.value.secrets.map(secretWords);
   return d.value?.env_from_connections ?? [];
@@ -85,8 +94,34 @@ const secrets = computed(() => {
           <dt>Also gets</dt>
           <dd data-test="task-ask-env">these variables of yours: <span class="mono">{{ d.env_names.join(', ') }}</span></dd>
         </template>
+        <template v-if="d.inputs?.length">
+          <dt>Files it reads</dt>
+          <dd data-test="task-ask-inputs"><ul class="inputs"><li v-for="i in d.inputs" :key="i" class="mono" data-test="task-ask-input">{{ i }}</li></ul></dd>
+        </template>
+        <template v-if="d.usualDurationSec">
+          <dt>Usual duration</dt>
+          <dd data-test="task-ask-usual">{{ usualWords(d.usualDurationSec) }}</dd>
+        </template>
+        <template v-if="d.resultsFile">
+          <dt>Results file</dt>
+          <dd class="mono" data-test="task-ask-results-file">{{ d.resultsFile }}</dd>
+        </template>
+        <template v-if="typeof d.printsProgress === 'boolean'">
+          <dt>Prints progress</dt>
+          <dd data-test="task-ask-prints-progress">{{ d.printsProgress ? 'Yes' : 'No' }}</dd>
+        </template>
+        <template v-if="d.exitCodes">
+          <dt>Exit codes</dt>
+          <dd data-test="task-ask-exit-codes">{{ d.exitCodes }}</dd>
+        </template>
       </dl>
-      <p v-for="w in d.warnings" :key="w" class="small warn">{{ w }}</p>
+      <div v-if="d.carried" class="changed" data-test="task-ask-carried">
+        <p class="small"><strong data-test="task-ask-carried-intro">{{ carriedIntro(d.carried) }}</strong></p>
+        <ul class="small">
+          <li v-for="(r, i) in d.carried.reasons" :key="i" data-test="task-ask-carried-reason">{{ r }}</li>
+        </ul>
+      </div>
+      <p v-for="w in warnings" :key="w" class="small warn" data-test="task-ask-warning-line">{{ w }}</p>
       <div v-if="d.changed" class="changed" data-test="task-ask-changed">
         <p class="small"><strong>You chose Always allow for this. It changed since, so you are asked again.</strong>
           <span v-if="d.changed.approvedCommit" class="muted"> ({{ short(d.changed.approvedCommit) }} → {{ short(d.changed.currentCommit) }})</span></p>
@@ -131,6 +166,7 @@ const secrets = computed(() => {
 .caution { color: var(--warn); font-weight: 600; margin: 8px 0 6px; }
 .what { display: grid; grid-template-columns: max-content 1fr; gap: 3px 12px; margin: 6px 0; font-size: 12px; }
 .what dt { color: var(--muted); }
+.what .inputs { margin: 0; padding: 0; list-style: none; }
 .what dd { margin: 0; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
 .what dd.mono { background: var(--surface-sunken); padding: 3px 6px; border-radius: 4px; }
 .arg, .script, .secret { display: block; white-space: pre-wrap; }

@@ -24,7 +24,7 @@ import type {
   TeamSyncState, TerminalBanner, TerminalSnapshot, TidyPlan, Timeline, ToolAsk, ToolInstallResult, ToolNotNowResult,
   Trigger, TriggerFire, UpdateAutoStatus, UpdateStatus, WatchInfo,
 } from './coreTypes';
-import type { HostRunView, ImportPreviewAnswer, TaskStopAnswer } from './coreTypes';
+import type { HostRunReport, HostRunView, ImportPreviewAnswer, ReadyChecklistAnswer, TaskStopAnswer } from './coreTypes';
 
 /** One background team export or import (teams.backgroundOps): running, or finished and not yet dismissed. */
 export interface BackgroundOp {
@@ -223,8 +223,11 @@ export interface OrgActionAsking {
   /** An older core sends none. */
   undoable?: number[];
 }
-/** One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none. */
-export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null }
+/**
+ * One Activity line (dim: for support). detail: a step's output, kept on this computer; an older core sends none.
+ * undoUntil: until when the organization can undo what the line names (ISO UTC; the text names no time); null on most lines.
+ */
+export interface OrgActionActivity { at: string; text: string; dim: boolean; detail?: string | null; undoUntil?: string | null }
 
 /** The Teams page's view kept on this computer (app.teamsView / app.setTeamsView): exactly 'tiles' or 'details'. */
 export type TeamsView = 'tiles' | 'details';
@@ -611,6 +614,7 @@ export const CORE_METHODS = {
   // values: the parameters it runs with; runAnyway: no joining or folding into another run of the same task.
   'tasks.runNow': m<{ teamId: TeamUid; name: string; values?: Record<string, string> | null; runAnyway?: boolean }, TaskRunNowAnswer>(),
   'tasks.run': m<{ runId: HostRunId }, HostRunView>(),
+  'hostTasks.runReport': m<{ runId: HostRunId }, HostRunReport>(),
   'tasks.runs': m<{ teamId?: TeamUid; limit?: number }, TaskRun[]>(),
   // The records of runs that ended, newest first; same filters as the test_runs tool.
   'tasks.testRuns': m<{ teamId?: TeamUid; program?: string; deliverable?: number; commit?: string; inputHash?: string; since?: string; result?: 'passed' | 'failed' | 'stopped'; limit?: number }, TestRunRow[]>(),
@@ -664,9 +668,16 @@ export const CORE_METHODS = {
   'teams.removeReadWebPassthrough': m<{ teamId: TeamUid; host: string }, import('./coreTypes').ReadWebState>(),
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
-  'teams.exportEstimate': m<{ teamId: TeamUid }, import('./coreTypes').ExportEstimateAnswer>(),
-  'teams.exportStart': m<{ teamId: TeamUid; path: string }, { opId: string }>(),
-  'teams.importStart': m<{ path: string; name?: string }, { opId: string }>(),
+  'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean }, import('./coreTypes').ExportEstimateAnswer>(),
+  // path is optional: the core picks a default file when it is absent (the remote view sends none).
+  'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean; passphrase?: string }, { opId: string; path: string }>(),
+  'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
+  'teams.dataCleanup': m<{ teamId: TeamUid; member: string; kinds: import('./coreTypes').DataCleanupKind[] }, import('./coreTypes').DataCleanupAnswer>(),
+  // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
+  // ready import sends no goAheadAnyway key.
+  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
+  // Checks a sealed-secrets passphrase against the file without importing: { ok: true }, or the refusal secrets_wrong_key.
+  'teams.importCheckPassphrase': m<{ path: string; passphrase: string }, { ok: true }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
   'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),
@@ -678,6 +689,8 @@ export const CORE_METHODS = {
   // Without on: whether it is on.
   'teams.push': m<{ teamId: TeamUid; on?: boolean }, TeamPushState>(),
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
+  // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
+  'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

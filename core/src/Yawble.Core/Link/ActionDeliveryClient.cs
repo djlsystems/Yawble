@@ -570,6 +570,7 @@ public sealed class ActionDeliveryClient : IDisposable
             json["activity"] = new JsonArray(_store.Data.Activity.Select(a => (JsonNode)new JsonObject
             {
                 ["at"] = ActionKeyTrust.Stamp(a.At), ["text"] = a.Text, ["dim"] = a.Dim, ["detail"] = a.Detail,
+                ["undoUntil"] = a.UndoUntil is { } until ? ActionKeyTrust.Stamp(until) : null,
             }).ToArray());
         }
         return json;

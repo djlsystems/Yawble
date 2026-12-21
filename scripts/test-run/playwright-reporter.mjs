@@ -1,5 +1,5 @@
 // A Playwright reporter that writes the exact test total, class (spec file) and test events into the test-run folder.
-// Loaded by absolute path: npx playwright test --reporter=list,<this file>.
+// Loaded by absolute path: npx playwright test --add-reporter=<this file> (on top of the config's reporters).
 // test-run.mjs writes suite-start and suite-end. Playwright has no per-file end hook, so class-end events
 // are written in onEnd. Does nothing unless YAWBLE_TEST_RUN_DIR and YAWBLE_TEST_RUN_SUITE are set.
 import { dirname, relative } from 'node:path';

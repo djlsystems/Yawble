@@ -16,7 +16,9 @@ namespace Yawble.Core.Tasks;
 /// </summary>
 public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<string>> repoNames, Func<long, IReadOnlyCollection<string>>? teamKeysOf = null)
 {
-    public static bool Handles(string method) => method.StartsWith("tasks.", StringComparison.Ordinal);
+    public const string RunReportMethod = "hostTasks.runReport";
+
+    public static bool Handles(string method) => method.StartsWith("tasks.", StringComparison.Ordinal) || method == RunReportMethod;
 
     public HostTaskService Service => tasks;
 
@@ -45,6 +47,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 "tasks.cancel" => new JsonObject { ["cancelled"] = tasks.Cancel(RunId(p)) },
                 "tasks.stop" => await StopAsync(RunId(p)),
                 "tasks.run" => tasks.View(RunId(p)),
+                "hostTasks.runReport" => tasks.RunReport(RunId(p)),
                 "tasks.asks" => Asks(Opt(p, "teamId")),
                 "tasks.approve" => Result(await tasks.ApproveAsync(Long(p, "id"), p?["always"]?.GetValue<bool>() == true, ct)),
                 "tasks.decline" => await DeclineAsync(Long(p, "id"), p?["note"]?.GetValue<string>(), ct),
@@ -202,6 +205,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["pinned"] = new JsonArray((preview.Pins?.Files ?? []).Select(f => (JsonNode?)f.Path).ToArray()),
                 ["warnings"] = new JsonArray((preview.Pins?.Warnings ?? []).Select(w => (JsonNode?)w).ToArray()),
                 ["problem"] = preview.Refusal?.Message,
+                // "waiting: <what is missing>" (as the last check found it), and the computer a carried approval was given on until it matched here.
+                ["waiting"] = store.Waiting(t.Id), ["approvalCarriedFrom"] = approval?.CarriedJson is null ? null : approval.Carried?.From ?? "",
                 ["runningRunId"] = store.RunningRun(t.Id)?.Id, ["pendingAskId"] = store.PendingAsk(t.Id)?.Id,
                 // Up to how many of its runs start together, and the ones running now (more than one when that is above 1).
                 ["runsAtOnce"] = t.Def.RunsAtOnce,
@@ -221,6 +226,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["name"] = d.Name, ["repo"] = d.Repo, ["program"] = d.Program, ["args"] = Arr(d.Args), ["workdir"] = d.Workdir, ["timeoutSeconds"] = d.TimeoutSeconds,
         ["envNames"] = Arr(d.EnvNames), ["watch"] = Arr(d.Watch), ["pinMode"] = d.PinMode, ["commandLineOnly"] = d.CommandLineOnly,
         ["description"] = d.Description, ["checkAfter"] = d.CheckAfter, ["folder"] = d.Folder, ["params"] = TaskParams.Json(d.Params), ["runsAtOnce"] = d.RunsAtOnce, ["inputs"] = Arr(d.Inputs), ["reusePassedOf"] = Arr(d.ReusePassedOf), ["maxRunsPerDeliverable"] = d.MaxRunsPerDeliverable,
+        ["usualDurationSec"] = d.UsualDurationSec, ["resultsFile"] = d.ResultsFile, ["printsProgress"] = d.PrintsProgress, ["exitCodes"] = d.ExitCodes,
         ["osCommands"] = JsonNode.Parse(HostTaskStore.OsCommandsJson(d)),
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
@@ -247,7 +253,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         // The record of a run that ended: what its result depends on, the result and what a results file found.
         ["inputHash"] = r.InputHash, ["testedCommit"] = r.TestedCommit, ["result"] = r.Result, ["durationMs"] = r.DurationMs,
         ["reused"] = r.Reused, ["reusedFrom"] = r.ReusedFrom,
-        ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["failingTests"] = FailingNode(r.FailingTests),
+        ["testsPassed"] = r.TestsPassed, ["testsFailed"] = r.TestsFailed, ["testsSkipped"] = r.TestsSkipped, ["failingTests"] = FailingNode(r.FailingTests),
     };
 
     private static JsonNode? FailingNode(string? json)
@@ -356,6 +362,31 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 JsonValue v when v.TryGetValue<int>(out var n) => n,
                 JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue, // out of range: refused by the rules with the range
                 _ => throw new ArgumentException($"maxRunsPerDeliverable is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit} (leave it out for no cap)"),
+            },
+            UsualDurationSec = d["usualDurationSec"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue, // out of range: refused by the rules with the range
+                _ => throw new ArgumentException($"usualDurationSec is a whole number of seconds from 1 to {HostTaskRules.MaxUsualDurationSec} (leave it out when unknown)"),
+            },
+            ResultsFile = d["resultsFile"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s.Trim(),
+                _ => throw new ArgumentException("resultsFile is a repository-relative file or glob"),
+            },
+            PrintsProgress = d["printsProgress"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                _ => throw new ArgumentException("printsProgress is true or false"),
+            },
+            ExitCodes = d["exitCodes"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s,
+                _ => throw new ArgumentException("exitCodes is text, such as \"0 passed, 1 tests failed\""),
             },
             RunsAtOnce = d["runsAtOnce"] switch
             {
@@ -621,6 +652,14 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             ["type"] = "integer", ["minimum"] = 1, ["maximum"] = HostTaskRules.MaxRunsPerDeliverableLimit,
             ["description"] = "The most runs of this program one deliverable may execute (answers by reuse are not counted). Past it a run is not started: the person is asked, and only their yes runs it. Left out: no cap. Optional.",
         }, false));
+        parameters.Add(new ToolParam("usualDurationSec", new JsonObject
+        {
+            ["type"] = "integer", ["minimum"] = 1, ["maximum"] = HostTaskRules.MaxUsualDurationSec,
+            ["description"] = "How long a run usually takes, in seconds. Shown to people and used for progress. Optional.",
+        }, false));
+        parameters.Add(("resultsFile", "string", $"The file or glob, relative to the repository, the program writes its results to (at most {HostTaskRules.MaxResultsFileLength} characters, '/' between folders, never outside the repository). Optional.", false));
+        parameters.Add(("printsProgress", "boolean", "true when the program prints '::yawble ' progress lines. Optional.", false));
+        parameters.Add(("exitCodes", "string", $"What the exit codes mean, such as \"0 passed, 1 tests failed\" (at most {HostTaskRules.MaxExitCodesLength} characters). Optional.", false));
         return Tool(name,
             forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
@@ -641,10 +680,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf" or "maxRunsPerDeliverable")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf" or "maxRunsPerDeliverable" or "usualDurationSec" or "resultsFile" or "printsProgress" or "exitCodes")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
-                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs, reusePassedOf and maxRunsPerDeliverable");
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs, reusePassedOf, maxRunsPerDeliverable, usualDurationSec, resultsFile, printsProgress and exitCodes");
         if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
         var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
@@ -670,6 +709,31 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 JsonValue v when v.TryGetValue<int>(out var n) => n,
                 JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue,
                 _ => throw new ArgumentException($"'maxRunsPerDeliverable' is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit}"),
+            },
+            UsualDurationSec = args["usualDurationSec"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue,
+                _ => throw new ArgumentException($"'usualDurationSec' is a whole number of seconds from 1 to {HostTaskRules.MaxUsualDurationSec}"),
+            },
+            ResultsFile = args["resultsFile"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s.Trim(),
+                _ => throw new ArgumentException("'resultsFile' is a repository-relative file or glob"),
+            },
+            PrintsProgress = args["printsProgress"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                _ => throw new ArgumentException("'printsProgress' is true or false"),
+            },
+            ExitCodes = args["exitCodes"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s,
+                _ => throw new ArgumentException("'exitCodes' is text, such as \"0 passed, 1 tests failed\""),
             },
         };
     }
@@ -728,7 +792,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         foreach (var t in store.Tasks(teamId))
         {
             var last = store.Runs(t.Id, 1).FirstOrDefault();
-            rows.Add(new JsonObject
+            var row = new JsonObject
             {
                 ["name"] = t.Def.Name, ["description"] = t.Def.Description, ["check_after"] = t.Def.CheckAfter,
                 ["repo"] = t.Def.Repo, ["command"] = CommandLine(t.Def), ["params"] = TaskParams.Json(t.Def.Params), ["workdir"] = t.Def.Workdir, ["timeout_s"] = t.Def.TimeoutSeconds,
@@ -736,7 +800,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["state"] = store.RunningRun(t.Id) is not null ? "running" : store.QueuedRunIds(t.Id).Count > 0 ? "queued"
                     : store.PendingAsk(t.Id) is not null ? "waiting-for-person" : "idle",
                 ["last_run"] = last is null ? null : new JsonObject { ["run"] = last.Id, ["exit"] = last.ExitCode, ["ended"] = last.EndedAt, ["commit"] = last.CommitSha, ["log"] = last.LogPath },
-            });
+            };
+            // A program that waits for a dependency on this computer says what is missing (as its last check found it).
+            if (store.Waiting(t.Id) is { } waiting) row["waiting"] = waiting;
+            rows.Add(row);
         }
         return rows;
     }

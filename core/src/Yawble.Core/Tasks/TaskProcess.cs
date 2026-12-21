@@ -24,6 +24,8 @@ public sealed class TaskProcessOptions
     public int TailLines { get; init; } = 200;
     public int TailBytes { get; init; } = 32 * 1024;
     public TimeSpan KillGrace { get; init; } = TimeSpan.FromSeconds(2);
+    /// <summary>Each line of output as it is logged (masked, without control sequences), in the order it was logged; it must not block.</summary>
+    public Action<string>? OnLine { get; init; }
 }
 
 /// <summary>
@@ -190,6 +192,7 @@ public static class TaskProcess
                     var note = Encoding.UTF8.GetBytes($"log cut at {o.LogCapBytes / (1024 * 1024)} MB (the process keeps running until it ends or hits its time limit)\n");
                     log.Write(note);
                 }
+                o.OnLine?.Invoke(text);
                 tail.AddLast(text);
                 tailBytes += data.Length;
                 while (tail.Count > o.TailLines || (tailBytes > o.TailBytes && tail.Count > 1))

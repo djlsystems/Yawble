@@ -5,6 +5,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords } from '../programAsks';
+import { openHostRun } from '../hostRuns';
 import BusyLabel from './BusyLabel.vue';
 
 /**
@@ -66,20 +67,20 @@ defineExpose({ load });
     <p v-if="loaded && !rows.length && !error" class="muted small" data-test="test-runs-empty">No test runs yet.</p>
     <table v-if="rows.length" class="tbl" data-test="test-runs-table">
       <thead>
-        <tr class="muted"><th>Run</th><th>Program</th><th>Commit</th><th>Result</th><th>Took</th><th>Deliverable</th><th>Started</th><th /></tr>
+        <tr class="muted"><th>Run</th><th>Program</th><th>Commit</th><th>Result</th><th>Took</th><th class="hide-sm">Deliverable</th><th class="hide-sm">Started</th><th /></tr>
       </thead>
       <tbody>
-        <tr v-for="r in rows" :key="r.run" :data-test="`test-run-${r.run}`">
-          <td data-test="test-run-number">{{ r.run }}</td>
+        <tr v-for="r in rows" :key="r.run" class="clickable" :data-test="`test-run-${r.run}`" @click="openHostRun(r.id)">
+          <td data-test="test-run-number"><button class="link num" type="button" aria-haspopup="dialog" data-test="test-run-open" :title="`Open ${r.run}: its steps, result and failures`" @click.stop="openHostRun(r.id)">{{ r.run }}</button></td>
           <td class="mono" data-test="test-run-program">{{ r.task }}</td>
           <td class="mono" data-test="test-run-commit">{{ commitOf(r) }}</td>
           <td :class="tone(r)" data-test="test-run-result">{{ resultWords(r) }}<span v-if="r.reused === true" class="reused muted" data-test="test-run-reused"> · reused</span></td>
           <td class="muted" data-test="test-run-duration">{{ durationWords(r.durationMs) }}</td>
-          <td class="muted" data-test="test-run-deliverable">{{ r.deliverable ?? '' }}</td>
-          <td class="muted" data-test="test-run-started" :title="r.startedAt">{{ agoWords(r.startedAt) || r.startedAt }}</td>
+          <td class="muted hide-sm" data-test="test-run-deliverable">{{ r.deliverable ?? '' }}</td>
+          <td class="muted hide-sm" data-test="test-run-started" :title="r.startedAt">{{ agoWords(r.startedAt) || r.startedAt }}</td>
           <td>
             <button class="mini" data-test="test-run-anyway" :disabled="!!starting || readOnly" :title="readOnly ? READ_ONLY_TITLE : 'Start a new run of this program now, even if one passed on these inputs'"
-              @click="runAnyway(r)"><BusyLabel :busy="starting === r.run" text="Starting…">Run anyway</BusyLabel></button>
+              @click.stop="runAnyway(r)"><BusyLabel :busy="starting === r.run" text="Starting…">Run anyway</BusyLabel></button>
           </td>
         </tr>
       </tbody>
@@ -96,4 +97,10 @@ defineExpose({ load });
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 12px; margin: 2px 0; }
 .ok { color: var(--ok); } .bad, .error { color: var(--bad); }
+.clickable { cursor: pointer; }
+.num { font: inherit; padding: 0; background: none; border: 0; color: var(--accent); cursor: pointer; text-decoration: underline; overflow-wrap: anywhere; }
+@media (max-width: 759.98px) {
+  .hide-sm { display: none; }
+  .tbl td, .tbl th { overflow-wrap: anywhere; }
+}
 </style>

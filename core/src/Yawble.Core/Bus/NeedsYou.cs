@@ -119,17 +119,14 @@ internal static partial class NeedsYouRules
         }
     }
 
-    /// <summary>The stall's reason in one sentence for the person: why nothing moves and what was done about it.</summary>
-    public static string StalledWhy(IReadOnlyList<Message> thread, DateTimeOffset? stalledSince)
+    /// <summary>
+    /// The stall's reason in one sentence for the person: why nothing moves and what was done about it. It names no time:
+    /// the entry's nudgedAt and stalledSince carry the instants, which a screen shows in the viewer's own zone.
+    /// </summary>
+    public static string StalledWhy(IReadOnlyList<Message> thread)
     {
         var sentence = "Nobody is working it: every member finished, nothing is queued and no wake is set";
-        if (thread.LastOrDefault(DeliverableStallRules.IsNudge) is { } nudge)
-        {
-            var at = nudge.OccurredAt.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture);
-            sentence += $"; the Manager was nudged at {at} UTC and did not act";
-        }
-        else if (stalledSince is { } since)
-            sentence += $" since {since.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture)} UTC";
+        if (thread.Any(DeliverableStallRules.IsNudge)) sentence += "; the Manager was nudged and did not act";
         return sentence + ".";
     }
 

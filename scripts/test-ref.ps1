@@ -15,6 +15,9 @@
 # test.ps1 join it and ends it with the exit code; a commit without the recorder runs unrecorded and says so. Run as a
 # host task (YAWBLE_HOST_TASK set, with YAWBLE_TEAM when the task belongs to a team), the run's starter (YAWBLE_TEST_RUN_BY) is host-task:<task> (<team>), or host-task:<task>
 # without a team; otherwise it is left as it is. The last line is the one test.ps1 prints last.
+# With the e2e step chosen (-Only e2e, or every step), the Playwright JSON report shell\test-results\e2e-results.json
+# is copied from the worktree to the same path in this checkout before the worktree goes (an older one there is
+# deleted at the start). The npm ci step adds the run-report line `::yawble step npm ci`.
 # YAWBLE_TEST_REF_NPM_CI (for scripts/tests/test-ref.tests.ps1 only): a node script that runs in place of npm ci.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
 param([string]$Ref, [string[]]$Only, [string]$Filter)
@@ -26,6 +29,15 @@ $root = Split-Path -Parent $PSScriptRoot
 $commit = git -C $root rev-parse --verify --quiet "$Ref^{commit}"
 if ($LASTEXITCODE -ne 0 -or -not $commit) { throw "No commit found for -Ref $Ref" }
 $onlyNames = @($Only | ForEach-Object { "$_" -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+# The e2e step's Playwright JSON report is written in the worktree, which is removed at the end: it is copied to the
+# same path in this checkout first, so the run's results outlive the worktree. A report from an earlier run there is
+# deleted when e2e is chosen, so the file is always this run's (or missing).
+$e2eReportPath = 'shell\test-results\e2e-results.json'
+$e2eReportOut = Join-Path $root $e2eReportPath
+$e2eChosen = ($onlyNames.Count -eq 0) -or ($onlyNames -contains 'e2e')
+if ($e2eChosen) {
+    try { if (Test-Path -LiteralPath $e2eReportOut) { Remove-Item -LiteralPath $e2eReportOut -Force -ErrorAction Stop } } catch { }
+}
 
 $tree = Join-Path $env:TEMP ("ytr-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 git -C $root worktree add --quiet --detach -- $tree $commit
@@ -90,6 +102,8 @@ try {
         $code = 0
         if ($needsNodeModules) {
             $ci = if ($env:YAWBLE_TEST_REF_NPM_CI) { @('node', $env:YAWBLE_TEST_REF_NPM_CI) } else { @('npm', 'ci', '--no-audit', '--no-fund') }
+            # The run-report line for this step (test.ps1 prints its own steps' lines after it).
+            if ($env:YAWBLE_RUN_LINES_BY_CALLER -ne '1') { Write-Host '::yawble step npm ci' }
             Write-Host "npm ci in $(Join-Path $tree 'shell')"
             Push-Location -LiteralPath (Join-Path $tree 'shell')
             try {
@@ -131,6 +145,15 @@ try {
     }
     $env:YAWBLE_TEST_RUN_BY = $savedBy
     $env:YAWBLE_TEST_RUN_DIR = $savedRunDir
+    if ($e2eChosen) {
+        $e2eReportIn = Join-Path $tree $e2eReportPath
+        try {
+            if (Test-Path -LiteralPath $e2eReportIn -PathType Leaf) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $e2eReportOut) | Out-Null
+                Copy-Item -LiteralPath $e2eReportIn -Destination $e2eReportOut -Force -ErrorAction Stop
+            }
+        } catch { }
+    }
     git -C $root worktree remove --force -- $tree
     # A file still held open (a test process not yet gone, a virus scanner) can make git give up: the folder is then
     # deleted here, retrying for about ten seconds, and git forgets the worktree.

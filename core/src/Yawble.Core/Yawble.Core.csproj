@@ -15,6 +15,7 @@
     <PackageReference Include="YamlDotNet" />
     <PackageReference Include="MailKit" />
     <PackageReference Include="Acornima" />
+    <PackageReference Include="Konscious.Security.Cryptography.Argon2" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Storage/Migrations/*.sql" LogicalName="Yawble.Core.Migrations.%(Filename)%(Extension)" />

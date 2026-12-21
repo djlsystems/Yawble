@@ -457,6 +457,119 @@ public class TeamMoveSourceTests : IDisposable
         Assert.DoesNotContain(audit, a => a.Contains(s.Uid));
     }
 
+    private static JsonObject PackageManifest(byte[] package)
+    {
+        using var zip = new ZipArchive(new MemoryStream(package));
+        using var m = zip.GetEntry("manifest.json")!.Open();
+        return (JsonObject)JsonNode.Parse(m)!;
+    }
+
+    private static List<string> PackageEntries(byte[] package)
+    {
+        using var zip = new ZipArchive(new MemoryStream(package));
+        return [.. zip.Entries.Select(e => e.FullName)];
+    }
+
+    private async Task<byte[]> MoveThrough(Setup s, TeamMoveLink link, JsonObject begin)
+    {
+        begin["type"] = TeamMoveLink.BeginType;
+        begin["id"] = "r1";
+        begin["moveId"] = MoveId;
+        begin["teamUid"] = s.Uid;
+        begin["targetName"] = "Other PC";
+        var answer = await link.HandleAsync(begin, Ct);
+        Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+        return Reassemble(s);
+    }
+
+    [Fact]
+    public async Task Move_PassesTheProfileAndParts_ToTheExport()
+    {
+        var s = await NewSource();
+        var home = Path.Combine(s.TeamRoot, "members", "Ada", "home");
+        Directory.CreateDirectory(Path.Combine(home, "data"));
+        File.WriteAllText(Path.Combine(home, "data", "big.bin"), "the big file");
+        File.WriteAllText(Path.Combine(home, "todo.txt"), "todo");
+        var link = new TeamMoveLink(s.Source, () => true);
+
+        var package = await MoveThrough(s, link, new JsonObject
+        {
+            ["profile"] = "essentials",
+            ["parts"] = new JsonArray(
+                new JsonObject { ["key"] = "transcripts", ["days"] = 30 },
+                new JsonObject { ["key"] = "homeFiles", ["files"] = new JsonArray("members/Ada/home/data/big.bin") }),
+        });
+
+        var manifest = PackageManifest(package);
+        Assert.Equal("essentials", manifest["profile"]!.GetValue<string>());
+        var parts = manifest["parts"]!.AsArray();
+        Assert.Equal(["transcripts", "homeFiles"], parts.Select(p => p!["key"]!.GetValue<string>()));
+        Assert.Equal(30, parts[0]!["days"]!.GetValue<int>());
+        var entries = PackageEntries(package);
+        Assert.Contains("files/team/members/Ada/home/data/big.bin", entries);
+        Assert.DoesNotContain("files/team/members/Ada/home/todo.txt", entries);
+        // The move's state file keeps the options, so an export after a restart carries the same.
+        Assert.Equal(["transcripts", "homeFiles"], s.Source.OptionsOfMove(MoveId)!.Parts.Select(p => p.Key));
+    }
+
+    [Fact]
+    public async Task Move_WithNoProfile_ExportsEssentials()
+    {
+        var s = await NewSource();
+        var home = Path.Combine(s.TeamRoot, "members", "Ada", "home");
+        Directory.CreateDirectory(home);
+        File.WriteAllText(Path.Combine(home, "todo.txt"), "todo");
+        var link = new TeamMoveLink(s.Source, () => true);
+
+        var package = await MoveThrough(s, link, []);
+
+        var manifest = PackageManifest(package);
+        Assert.Equal("essentials", manifest["profile"]!.GetValue<string>());
+        Assert.Empty(manifest["parts"]!.AsArray());
+        Assert.DoesNotContain(PackageEntries(package), e => e.StartsWith("files/team/members/", StringComparison.Ordinal));
+        var recorded = s.Source.OptionsOfMove(MoveId)!;
+        Assert.Equal(("essentials", 0), (recorded.Profile, recorded.Parts.Count));
+    }
+
+    public static TheoryData<string, string> BadMoveOptions => new()
+    {
+        { "bad_profile", """{"profile":"everything"}""" },
+        { "bad_parts", """{"parts":[{"key":"secrets"}]}""" },
+        { "bad_parts", """{"parts":[{"key":"logs","days":0}]}""" },
+        { "bad_parts", """{"parts":{"key":"logs"}}""" },
+        { "bad_parts", """{"parts":[{"key":"homeFiles","files":["documents/notes.md"]}]}""" },
+        { "bad_parts", """{"parts":[{"key":"homeFiles","files":["members/Ada/home/missing.bin"]}]}""" },
+        { "bad_parts", """{"parts":[{"key":"homeFiles","files":["members/Ada/home/yt/scratch.bin"]}]}""" },
+    };
+
+    [Theory]
+    [MemberData(nameof(BadMoveOptions))]
+    public async Task Move_WithABadProfileOrPart_IsRefused_AndTheTeamIsNotPaused(string code, string options)
+    {
+        var s = await NewSource();
+        var temp = Path.Combine(s.TeamRoot, "members", "Ada", "home", "yt");
+        Directory.CreateDirectory(temp);
+        File.WriteAllText(Path.Combine(temp, "scratch.bin"), "temp");
+        var link = new TeamMoveLink(s.Source, () => true);
+        var begin = (JsonObject)JsonNode.Parse(options)!;
+        begin["type"] = TeamMoveLink.BeginType;
+        begin["id"] = "r1";
+        begin["moveId"] = MoveId;
+        begin["teamUid"] = s.Uid;
+        begin["targetName"] = "Other PC";
+
+        var answer = await link.HandleAsync(begin, Ct);
+
+        Assert.False(answer["ok"]!.GetValue<bool>());
+        Assert.Equal(code, answer["reason"]!.GetValue<string>());
+        Assert.False(await PausedAsync(s));
+        Assert.Equal("none", s.Source.StateOf(MoveId));
+    }
+
     [Fact]
     public void Hello_ListsTeamMovesOnlyWhenOffered_AndTheAllowanceIsOffUntilTheOwnerTurnsItOn()
     {

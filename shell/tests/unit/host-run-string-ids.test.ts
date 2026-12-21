@@ -123,13 +123,14 @@ describe('the screens with string run ids', () => {
     };
     const calls: { method: string; params: unknown }[] = [];
     const api = {
-      call: async (method: string, params?: unknown) => { calls.push({ method, params }); return view as never; },
+      call: async (method: string, params?: unknown) => { calls.push({ method, params }); if (method !== TASKS_RUN) throw new Error('no report'); return view as never; },
       onEvent: () => () => {},
     } as unknown as YawbleApi;
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
     w = mount(HostRunDialog, { props: { api, runId: 'YAWENG-T201' }, attachTo: document.body });
     await flushPromises();
     expect(calls[0]).toEqual({ method: TASKS_RUN, params: { runId: 'YAWENG-T201' } });
+    expect(calls[1]).toEqual({ method: 'hostTasks.runReport', params: { runId: 'YAWENG-T201' } });
     expect(document.body.textContent).toContain('Run #YAWENG-T201 · test-ref');
   });
 });

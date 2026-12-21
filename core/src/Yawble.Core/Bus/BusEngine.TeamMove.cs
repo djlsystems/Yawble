@@ -14,6 +14,18 @@ public sealed partial class BusEngine
             return key is null ? null : (key.TeamId, key.Name);
         }, ct);
 
+    /// <summary>
+    /// Checks a move's export options against the team's folder before the team is paused: each home file chosen must be one
+    /// an export carries (<c>bad_parts</c>), as exportStart checks them. Nothing is changed.
+    /// </summary>
+    public async Task CheckExportOptionsAsync(long teamId, ExportOptions options, CancellationToken ct = default)
+    {
+        if (options.IsEverything || options.HomeFiles.Count == 0) return;
+        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
+        CheckHomeFiles(await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct), options);
+    }
+
     /// <summary>What moving the team with this uid would carry: a rough size, the runs going now, the repositories and the tables. Nothing is changed.</summary>
     public Task<MovePreview?> MovePreviewAsync(Guid uid, CancellationToken ct = default) =>
         WithGate<MovePreview?>(() =>
@@ -23,6 +35,9 @@ public sealed partial class BusEngine
             var runs = _store.TeamMembers(key.TeamId).Count(m => _active.Values.Any(a => a.Context.Member.Id == m.Id));
             long bytes = 0;
             int repos = 0, tables = 0;
+            var repoNames = new List<string>();
+            TeamNeeds needs;
+            using (var nc = Db.OpenReadOnly(_store.ConnectionString)) needs = TeamCarry.Needs(nc, key.TeamId);
             if (_store.AppDataRoot is { } root)
             {
                 using var c = Db.OpenReadOnly(_store.ConnectionString);
@@ -33,17 +48,17 @@ public sealed partial class BusEngine
                 if (teamRoot is not null)
                 {
                     if (c.ScalarString("SELECT path FROM team_repos WHERE team_id = $t;", ("$t", key.TeamId)) is { Length: > 0 } main
-                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); }
-                    using var cmd = c.Command("SELECT path FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
+                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); repoNames.Add("main"); }
+                    using var cmd = c.Command("SELECT path, name FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
                     using var r = cmd.ExecuteReader();
                     while (r.Read())
                     {
                         var path = StoredPaths.Whole(teamRoot, r.GetString(0));
-                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); }
+                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); repoNames.Add(r.GetString(1)); }
                     }
                 }
             }
-            return new MovePreview(bytes, runs, repos, tables);
+            return new MovePreview(bytes, runs, repos, tables) { Needs = needs, RepoNames = repoNames };
         }, ct);
 
     private static long SizeOf(string? dir)
@@ -61,4 +76,11 @@ public sealed partial class BusEngine
 }
 
 /// <summary>teams.movePreview as the source: bytesEstimate, runsNow, repos, tables.</summary>
-public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables);
+public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables)
+{
+    /// <summary>What the team needs on the computer it moves to (as the package's manifest will say), for the target's dependency check.</summary>
+    public TeamNeeds Needs { get; init; } = new();
+
+    /// <summary>The repositories the package will carry, by the name a program gives ("main" for the team's own).</summary>
+    public IReadOnlyList<string> RepoNames { get; init; } = [];
+}

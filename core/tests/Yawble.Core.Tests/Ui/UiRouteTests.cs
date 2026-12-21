@@ -144,6 +144,8 @@ public class UiRouteTests
         teams.checkBranchName: read
         teams.checkRepos: change
         teams.create: change
+        teams.dataCleanup: change
+        teams.dataDiagnostics: read
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
@@ -158,6 +160,7 @@ public class UiRouteTests
         teams.githubRepos: change
         teams.hireList: read
         teams.importApply: change
+        teams.importCheckPassphrase: change
         teams.importPreview: change
         teams.importStart: change
         teams.keyClashes: read
@@ -175,6 +178,7 @@ public class UiRouteTests
         teams.quiet: read
         teams.readWeb: read, change with on
         teams.readWebSites: read
+        teams.readyChecklist: read
         teams.releaseCheckAgain: change
         teams.releaseChecklists: read
         teams.releaseKey: change
