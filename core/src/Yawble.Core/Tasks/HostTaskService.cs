@@ -1808,6 +1808,7 @@ public sealed class HostTaskService
             {
                 _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
                 _store.CopyRunReport(runId, c.RunId);
+                _store.MarkAttached(runId, c.RunId);
                 var row = _store.Run(c.RunId);
                 if (_store.TaskById(c.TaskId) is { } t) _store.Call(t, c.Member, c.Deliverable, c.Decision, cover, row, c.Who);
                 if (c.Member is not null)

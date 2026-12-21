@@ -1348,6 +1348,9 @@ for it; if the app restarts first, a waiting run does not run and whoever asked 
   own" sentence); an entry's `runsAtOnce: number` (in `tasks.list`, on the entry and in its `def`, which `tasks.save`
   takes) and `runningRunIds`; and `tasks.runNow`'s `runAnyway: boolean`. A joined or covered request answers kind
   `queued` with its own `runId`.
+- A joined or covered request that gets the covering run's result is recorded as reused from it (`reused: true`,
+  `reusedFrom` that run, `durationMs: 0`, its `inputHash` and `testedCommit`; `coveredBy` stays); one that runs on its
+  own is a real run with its own duration.
 
 A program can take checked
 parameters, so one entry serves every commit to test: an argument that is exactly `{commit}` (or another parameter's

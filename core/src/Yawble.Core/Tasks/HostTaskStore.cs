@@ -518,9 +518,12 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
             ? Math.Max(0, (long)(e - s).TotalMilliseconds) : null;
     }
 
-    /// <summary>What a run's result depends on, set when it starts: the hash of its inputs and the commit whose tree it covers.</summary>
+    /// <summary>
+    /// What a run's result depends on, set when it starts: the hash of its inputs and the commit whose tree it covers. A row already
+    /// recorded as reused (<see cref="MarkAttached"/>) keeps its covering run's, even when this comes late.
+    /// </summary>
     public void SetRunInput(long id, string? inputHash, string? testedCommit) =>
-        Exec("UPDATE host_task_runs SET input_hash = $h, tested_commit = $c WHERE id = $id;", ("$id", id), ("$h", inputHash), ("$c", testedCommit));
+        Exec("UPDATE host_task_runs SET input_hash = $h, tested_commit = $c WHERE id = $id AND reused = 0;", ("$id", id), ("$h", inputHash), ("$c", testedCommit));
 
     /// <summary>The counts and failing test names a results file gave for a run that ended (null leaves a value as it is).</summary>
     public void SetTestResults(long id, int? passed, int? failed, IReadOnlyList<string>? failing, int? skipped = null) =>
@@ -539,6 +542,22 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         Exec("UPDATE host_task_runs SET report_json = (SELECT report_json FROM host_task_runs WHERE id = $f), tests_passed = (SELECT tests_passed FROM host_task_runs WHERE id = $f), " +
              "tests_failed = (SELECT tests_failed FROM host_task_runs WHERE id = $f), tests_skipped = (SELECT tests_skipped FROM host_task_runs WHERE id = $f), " +
              "failing_tests = (SELECT failing_tests FROM host_task_runs WHERE id = $f) WHERE id = $t;", ("$f", fromId), ("$t", toId));
+
+    /// <summary>
+    /// A covered request that got its covering run's result is recorded like a reused answer: reused = 1, reused_from the covering
+    /// run, duration 0 (nothing ran for it), and the covering run's input hash and tested commit. Its cover columns stay.
+    /// Migration 0118 applies the same rule to rows written before it.
+    /// </summary>
+    public void MarkAttached(long fromId, long toId)
+    {
+        Exec("""
+            UPDATE host_task_runs SET reused = 1, reused_from = $f, duration_ms = 0,
+                input_hash = (SELECT c.input_hash FROM host_task_runs c WHERE c.id = $f),
+                tested_commit = (SELECT c.tested_commit FROM host_task_runs c WHERE c.id = $f)
+            WHERE id = $t;
+            """, ("$f", fromId), ("$t", toId));
+        RunsChanged?.Invoke();
+    }
 
     /// <summary>The running times (ms) of the last <paramref name="limit"/> runs of a program of the team that passed, newest first; a run that was only a reused answer never counts.</summary>
     public IReadOnlyList<long> PassedDurations(long teamId, string program, int limit, long excludeRunId) =>
