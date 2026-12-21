@@ -1,0 +1,208 @@
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Ops;
+using Yawble.Core.Sandboxing;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Teams;
+
+/// <summary>One data group of the database: its rows and about how many bytes they hold.</summary>
+public sealed record DataGroupSize(string Key, string Label, long Rows, long Bytes);
+
+/// <summary>A file under the team's folder or a folder measured whole.</summary>
+public sealed record DataPathSize(string Path, long Bytes);
+
+/// <summary>One kind of file in the team's folder: its bytes, its file count and (other files in homes only) the largest folders.</summary>
+public sealed record DataFileKind(string Kind, long Bytes, long Count, IReadOnlyList<DataPathSize> Largest);
+
+/// <summary>One member's folders, measured.</summary>
+public sealed record DataMemberSize(string Member, bool Running, long HomeBytes, long CloneBytes, long WorktreeBytes, long ProfileBytes, long TempBytes);
+
+/// <summary>An export profile: what it includes and about how big its package is.</summary>
+public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<string> Includes, long EstimateBytes);
+
+/// <summary>What team Settings &gt; Data and the export dialog show: the database by group, the files by kind, the members, the profiles.</summary>
+public sealed record TeamDataReport(long TeamId, DateTimeOffset MeasuredAt, IReadOnlyList<DataGroupSize> Groups, IReadOnlyList<DataFileKind> Files,
+    IReadOnlyList<DataMemberSize> Members, IReadOnlyList<DataExportProfile> Profiles);
+
+/// <summary>
+/// Measures a team's data, read only: its database rows by data group, and its folder by kind of file. Links are not
+/// followed. Sizes are about right, not exact: a row's bytes are the lengths of its values.
+/// </summary>
+public static class TeamDataDiagnostics
+{
+    /// <summary>The data groups, in the order they are shown.</summary>
+    public static readonly IReadOnlyList<(string Key, string Label)> Groups =
+    [
+        ("board", "Board"),
+        ("deliverables", "Deliverables"),
+        ("messages", "Messages"),
+        ("runs", "Runs and transcripts"),
+        ("scripts", "Scripts and script runs"),
+        ("hostRuns", "Host runs"),
+        ("lessons", "Lessons and retros"),
+        ("settings", "Backlog and settings"),
+    ];
+
+    /// <summary>The kinds of file, in the order they are shown.</summary>
+    public const string Documents = "documents", Bundles = "bundles", Clones = "clones", Worktrees = "worktrees", Profiles = "profiles",
+        Temp = "temp", ToolCaches = "toolCaches", BuildOutput = "buildOutput", OtherHome = "otherHome";
+
+    public static readonly IReadOnlyList<string> FileKinds = [Documents, Bundles, Clones, Worktrees, Profiles, Temp, ToolCaches, BuildOutput, OtherHome];
+
+    /// <summary>How many of the largest folders of other home files are listed.</summary>
+    public const int LargestCount = 10;
+
+    /// <summary>The data group a team table belongs to; anything not named goes with the backlog and settings.</summary>
+    public static string GroupOf(string table)
+    {
+        if (table.StartsWith("board_", StringComparison.Ordinal)) return "board";
+        if (table.StartsWith("deliverable_", StringComparison.Ordinal)) return "deliverables";
+        if (table is "messages" or "subscriptions" or "cursors" or "pending_deliveries") return "messages";
+        if (table is "runs" or "transcripts" or "gateway_events" or "usage_events" or "sessions" or "wakes" || table.StartsWith("run_", StringComparison.Ordinal)) return "runs";
+        if (table.StartsWith("script_", StringComparison.Ordinal)) return "scripts";
+        if (table.StartsWith("host_task", StringComparison.Ordinal)) return "hostRuns";
+        if (table is "skills" or "skill_versions") return "lessons";
+        return "settings";
+    }
+
+    /// <summary>Rows and approximate bytes per data group, for the team's rows of every table that holds them.</summary>
+    public static IReadOnlyList<DataGroupSize> MeasureDatabase(SqliteConnection c, long teamId, string teamName, CancellationToken ct = default)
+    {
+        var sums = Groups.ToDictionary(g => g.Key, _ => (Rows: 0L, Bytes: 0L), StringComparer.Ordinal);
+        foreach (var (table, columns, where) in TeamPackageSchema.TeamRows(c))
+        {
+            ct.ThrowIfCancellationRequested();
+            var length = columns.Count == 0 ? "0" : string.Join(" + ", columns.Select(col => $"IFNULL(length(\"{col}\"), 0)"));
+            using var cmd = c.Command($"SELECT COUNT(*), IFNULL(SUM({length}), 0) FROM \"{table}\" WHERE {where};",
+                ("$t", teamId), ("$name", teamName), ("$prefix", TeamPackageSchema.AddressPrefix(teamName)));
+            using var r = cmd.ExecuteReader();
+            if (!r.Read()) continue;
+            var key = GroupOf(table);
+            var (rows, bytes) = sums[key];
+            sums[key] = (rows + r.GetInt64(0), bytes + r.GetInt64(1));
+        }
+        return [.. Groups.Select(g => new DataGroupSize(g.Key, g.Label, sums[g.Key].Rows, sums[g.Key].Bytes))];
+    }
+
+    /// <summary>What the walk of a team's folder found.</summary>
+    public sealed record FolderMeasure(IReadOnlyList<DataFileKind> Files, IReadOnlyList<DataMemberSize> Members);
+
+    /// <summary>
+    /// The team's folder by kind of file, and each member's folders. <paramref name="members"/> are the team's members (a
+    /// member folder on disk is measured too); <paramref name="running"/> says whether one has anything going.
+    /// </summary>
+    public static FolderMeasure MeasureFolder(string teamRoot, IEnumerable<string> members, Func<string, bool> running, CancellationToken ct = default)
+    {
+        var walk = new Walk(ct);
+        var names = new List<string>();
+        foreach (var m in members) if (!names.Contains(m, StringComparer.OrdinalIgnoreCase)) names.Add(m);
+        foreach (var entry in Children(teamRoot))
+        {
+            if (entry.IsLink) continue;
+            if (entry.Name.Equals("documents", StringComparison.OrdinalIgnoreCase)) walk.Add(Documents, entry.Path);
+            else if (entry.Name.Equals("shared", StringComparison.OrdinalIgnoreCase) || entry.Name.Equals("shared.git", StringComparison.OrdinalIgnoreCase)) walk.Add(Bundles, entry.Path);
+            else if (entry.Name.Equals("reference", StringComparison.OrdinalIgnoreCase)) walk.Add(Clones, entry.Path);
+            else if (entry.Name.Equals("members", StringComparison.OrdinalIgnoreCase) && entry.IsDirectory)
+                foreach (var m in Children(entry.Path).Where(m => m.IsDirectory && !m.IsLink))
+                    if (!names.Contains(m.Name, StringComparer.OrdinalIgnoreCase)) names.Add(m.Name);
+        }
+        var sizes = new List<DataMemberSize>();
+        foreach (var member in names)
+        {
+            var folder = Path.Combine(teamRoot, "members", member);
+            var before = walk.Snapshot();
+            long home = 0;
+            foreach (var entry in Children(folder))
+            {
+                if (entry.IsLink) continue;
+                var rel = $"members/{member}/{entry.Name}";
+                if (entry.Name.Equals("home", StringComparison.OrdinalIgnoreCase) && entry.IsDirectory) home = walk.Home(entry.Path, $"members/{member}/home");
+                else if (entry.Name.Equals("repo", StringComparison.OrdinalIgnoreCase) || entry.Name.Equals("repos", StringComparison.OrdinalIgnoreCase)) walk.Add(Clones, entry.Path);
+                else walk.Add(OtherHome, entry.Path, rel);
+            }
+            var after = walk.Snapshot();
+            long Delta(string kind) => after[kind] - before[kind];
+            sizes.Add(new DataMemberSize(member, running(member), home, Delta(Clones), Delta(Worktrees), Delta(Profiles), Delta(Temp)));
+        }
+        return new FolderMeasure(walk.Kinds(), sizes);
+    }
+
+    private sealed class Walk(CancellationToken ct)
+    {
+        private readonly Dictionary<string, (long Bytes, long Count)> _kinds = FileKinds.ToDictionary(k => k, _ => (0L, 0L), StringComparer.Ordinal);
+        private readonly Dictionary<string, long> _other = new(StringComparer.Ordinal);
+
+        public Dictionary<string, long> Snapshot() => _kinds.ToDictionary(k => k.Key, k => k.Value.Bytes, StringComparer.Ordinal);
+
+        public IReadOnlyList<DataFileKind> Kinds() => [.. FileKinds.Select(k => new DataFileKind(k, _kinds[k].Bytes, _kinds[k].Count,
+            k == OtherHome ? [.. _other.Where(o => o.Value > 0).OrderByDescending(o => o.Value).ThenBy(o => o.Key, StringComparer.Ordinal).Take(LargestCount).Select(o => new DataPathSize(o.Key, o.Value))] : []))];
+
+        /// <summary>Counts everything under <paramref name="path"/> (a file or a folder) for <paramref name="kind"/>; returns the bytes.</summary>
+        public long Add(string kind, string path, string? otherKey = null)
+        {
+            var (bytes, count) = Measure(path);
+            var (b, n) = _kinds[kind];
+            _kinds[kind] = (b + bytes, n + count);
+            if (otherKey is not null) _other[otherKey] = _other.GetValueOrDefault(otherKey) + bytes;
+            return bytes;
+        }
+
+        /// <summary>A member's home, by kind; returns its bytes.</summary>
+        public long Home(string home, string rel)
+        {
+            long total = 0;
+            void Visit(string dir, List<string> below)
+            {
+                ct.ThrowIfCancellationRequested();
+                foreach (var entry in Children(dir))
+                {
+                    if (entry.IsLink) continue;
+                    var top = below.Count == 0 ? entry.Name : below[0];
+                    var key = $"{rel}/{top}";
+                    if (!entry.IsDirectory) { total += Add(OtherHome, entry.Path, key); continue; }
+                    var path = new List<string>(below) { entry.Name };
+                    var kind = below.Count == 0 && entry.Name.Equals(RunProfileCleanup.TempFolder, StringComparison.OrdinalIgnoreCase) ? Temp
+                        : below.Count == 0 && RunProfileCleanup.IsWorktreeName(entry.Name) ? Worktrees
+                        : below.Count == 3 && IsPackages(below) && entry.Name.StartsWith(RunProfileCleanup.ProfilePrefix, StringComparison.OrdinalIgnoreCase) ? Profiles
+                        : TeamPackage.FolderRule(path, entry.Path) switch
+                        {
+                            TeamPackage.RuleToolCaches => ToolCaches,
+                            TeamPackage.RuleBuildOutput => BuildOutput,
+                            _ => null,
+                        };
+                    if (kind is not null) total += Add(kind, entry.Path);
+                    else Visit(entry.Path, path);
+                }
+            }
+            Visit(home, []);
+            return total;
+        }
+
+        private static bool IsPackages(List<string> below) =>
+            below[0].Equals("AppData", StringComparison.OrdinalIgnoreCase) && below[1].Equals("Local", StringComparison.OrdinalIgnoreCase)
+            && below[2].Equals("Packages", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static readonly EnumerationOptions Recurse = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+
+    /// <summary>The bytes and file count under a file or a folder; links are neither followed nor counted.</summary>
+    private static (long Bytes, long Count) Measure(string path)
+    {
+        try
+        {
+            if (File.Exists(path)) return PathLinks.IsLink(path) ? (0, 0) : (new FileInfo(path).Length, 1);
+            if (!Directory.Exists(path) || PathLinks.IsLink(path)) return (0, 0);
+            long bytes = 0, count = 0;
+            foreach (var f in new DirectoryInfo(path).EnumerateFiles("*", Recurse))
+            {
+                try { bytes += f.Length; count++; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            return (bytes, count);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return (0, 0); }
+    }
+
+    private static readonly DiskProfileFiles Disk = new();
+
+    private static IReadOnlyList<ProfileEntry> Children(string folder) => Disk.Children(folder);
+}

@@ -117,6 +117,32 @@ internal static class TeamPackageSchema
         return (result, skipped);
     }
 
+    /// <summary>
+    /// Every table in the database that holds a team's rows (carried or not), with its columns and the condition that picks
+    /// the team's rows (parameters as <see cref="PackageTable.Where"/>). Shared and computer tables are not a team's.
+    /// </summary>
+    public static List<(string Table, IReadOnlyList<string> Columns, string Where)> TeamRows(SqliteConnection c)
+    {
+        var existing = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        using (var cmd = c.Command("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) existing[r.GetString(0)] = [];
+        foreach (var table in existing.Keys.ToList())
+        {
+            using var cmd = c.Command("SELECT name FROM pragma_table_info($t);", ("$t", table));
+            using var r = cmd.ExecuteReader();
+            while (r.Read()) existing[table].Add(r.GetString(0));
+        }
+        var result = new List<(string, IReadOnlyList<string>, string)>();
+        foreach (var t in TeamDataRegistry.Tables)
+        {
+            if (!existing.TryGetValue(t.Name, out var cols) || !CarriedGroups.Contains(t.Group)) continue;
+            if (t.Group == TeamDataGroup.Parent && !cols.Contains("team_id") && !existing.ContainsKey(t.Parent)) continue;
+            result.Add((t.Name, cols, WhereOf(t, n => existing.TryGetValue(n, out var x) ? x.ToHashSet(StringComparer.Ordinal) : [])));
+        }
+        return result;
+    }
+
     /// <summary>The id space of an integer column, or null when its value is not an id of this computer.</summary>
     private static string? SpaceOf(TeamTable t, string column, bool soleKey, List<(string From, string Parent)> fks)
     {

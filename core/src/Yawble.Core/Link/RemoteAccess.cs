@@ -99,7 +99,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.dataDiagnostics", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",
@@ -207,6 +207,8 @@ public static class RemoteAccess
             "teams.exportTeam", "teams.importPreview", "teams.importApply",
             // The background export and import: starting, cancelling and dismissing one work on the computer's own files (refused to every viewer, see WindowOnlyRefusal).
             "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
+            "teams.dataCleanup",
             // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
             "computer.killSwitch", "computer.killSwitchOn",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
