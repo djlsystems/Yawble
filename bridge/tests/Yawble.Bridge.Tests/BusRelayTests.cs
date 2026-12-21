@@ -48,6 +48,7 @@ public class BusRelayTests
     [Fact]
     public async Task TheGatewayIsReachedOnAPlainIPv4Socket_NeverADualModeOne()
     {
+        LoopbackConnect.Require();
         // macOS: the sandbox's loopback rule does not match ::ffff:127.0.0.1, which a dual-mode socket connects as.
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
@@ -70,6 +71,7 @@ public class BusRelayTests
     [Fact]
     public async Task ABusCall_GoesThroughTheProxyOnTheIPv4Connect()
     {
+        LoopbackConnect.Require();
         // A one-request stand-in proxy on 127.0.0.1: it reads the absolute-form POST and answers one JSON-RPC result.
         var listener = new TcpListener(IPAddress.Loopback, 0);
         listener.Start();
