@@ -58,6 +58,8 @@ public sealed class LaunchWiring : IAsyncDisposable
 
     public SandboxLauncher? Launcher { get; }
 
+    private Timer? _profileTimer;
+
     /// <summary>The credential service, host Grok home and keeper the launcher's gateway uses (null when off), so the
     /// Settings screens act on the same objects and the core never runs two keepers on one Grok home.</summary>
     public CredentialService? Credentials { get; private init; }
@@ -161,15 +163,34 @@ public sealed class LaunchWiring : IAsyncDisposable
         // Paths are canonicalised (symlinks resolved) before they are compared or handed to the sandbox.
         var agentDefaults = new Agents.AgentDefaultsStore(connectionString);
         var modelSettings = Agents.CliModelSettings.ForThisComputer();
-        var launcher = new SandboxLauncher(host, new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log)),
+        // Windows: each run leaves a profile folder and the tests leave temp files in the member's home; they are removed
+        // at core start and once a day, for a member with nothing going (and a run's end removes its member's profiles).
+        var memberDirectory = new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log));
+        var profileCleanup = new Sandboxing.RunProfileCleanup(new Sandboxing.DiskProfileFiles(), TimeProvider.System,
+            (team, member) => registry.ForMember(team, member) is not null, new Sandboxing.MemberRunFlags(), log);
+        Timer? profileTimer = null;
+        if (OperatingSystem.IsWindows())
+        {
+            void SweepProfiles()
+            {
+                try
+                {
+                    profileCleanup.SweepAll(host.AppDataRoot, memberDirectory.All().Select(m => (m.Team, string.IsNullOrEmpty(m.Folder) ? m.Team : m.Folder, m.Member)));
+                }
+                catch (Exception e) when (e is not OutOfMemoryException) { log?.Invoke("profile cleanup failed: " + e.Message); }
+            }
+            profileTimer = new Timer(_ => SweepProfiles(), null, TimeSpan.Zero, TimeSpan.FromDays(1));
+        }
+        var launcher = new SandboxLauncher(host, memberDirectory,
             new PolicyStore(connectionString, canonicalize: HostPathCanonicalizer.Canonicalize),
             // Each CLI's own sign-in on this host; the app's credential store is a source for Yawble Agent's model only.
             new HostSignInModes(yawbleAgent), new GatewayRunFactory(gatewayHost, new ReadWebSetting(connectionString), log: log), backend,
             new RunRecordStore(connectionString), registry,
             transcripts: new StoreTranscripts(new TranscriptStore(data, connectionString)), agentDefaults: agentDefaults,
-            log: log, cliSettings: modelSettings);
+            log: log, cliSettings: modelSettings, profileCleanup: profileCleanup);
         return new LaunchWiring(new SandboxAgentRunner(launcher), launcher, gatewayHost, keeper, null)
         {
+            _profileTimer = profileTimer,
             AgentDefaults = agentDefaults,
             ModelSettings = modelSettings,
             Credentials = credentials,
@@ -190,6 +211,7 @@ public sealed class LaunchWiring : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        if (_profileTimer is not null) await _profileTimer.DisposeAsync();
         if (_keeper is not null) await _keeper.DisposeAsync();
         _gatewayHost?.Dispose();
     }
