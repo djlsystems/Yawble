@@ -107,8 +107,18 @@ public class SchemaMigratorTests
         }
     }
 
-    /// <summary>The numbers three pairs of migrations share. No other number may be used twice.</summary>
-    private static readonly string[] KnownSharedNumbers = ["0044", "0048", "0059"];
+    /// <summary>The numbers four pairs of migrations share. No other number may be used twice.</summary>
+    private static readonly string[] KnownSharedNumbers = ["0044", "0048", "0059", "0115"];
+
+    /// <summary>
+    /// Shared numbers from 0062 on that are allowed anyway. Both 0115 files already shipped and the migrator records
+    /// applied migrations by full name, so renaming either would make a database that applied it refuse to open (or
+    /// apply it twice). They change different tables, so either order gives the same schema.
+    /// </summary>
+    private static readonly string[] KnownLateSharedNumbers = ["0115"];
+
+    /// <summary>Numbers no migration uses: 0116 was skipped when the second 0115 landed and nothing shipped under it.</summary>
+    private static readonly int[] KnownMissingNumbers = [116];
 
     [Fact]
     public void EachMigrationHasItsOwnNumber_ExceptTheKnownSharedOnes()
@@ -116,8 +126,10 @@ public class SchemaMigratorTests
         var shared = SchemaMigrator.Available.GroupBy(n => n[..4]).Where(g => g.Count() > 1).Select(g => g.Key).ToList();
 
         Assert.Equal(KnownSharedNumbers, shared);
-        // From 0062 on every number is used once, so the files apply in one order on every database.
-        Assert.All(shared, n => Assert.True(string.CompareOrdinal(n, "0062") < 0, $"{n} is used by more than one migration"));
+        // From 0062 on every number is used once, so the files apply in one order on every database; only the listed
+        // late pair is let through.
+        Assert.All(shared.Except(KnownLateSharedNumbers),
+            n => Assert.True(string.CompareOrdinal(n, "0062") < 0, $"{n} is used by more than one migration"));
     }
 
     [Fact]
@@ -125,6 +137,7 @@ public class SchemaMigratorTests
     {
         var numbers = SchemaMigrator.Available.Select(n => int.Parse(n[..4], System.Globalization.CultureInfo.InvariantCulture)).Distinct().ToList();
 
-        Assert.Equal(Enumerable.Range(1, numbers.Count), numbers);
+        var expected = Enumerable.Range(1, numbers.Max()).Except(KnownMissingNumbers);
+        Assert.Equal(expected, numbers);
     }
 }
