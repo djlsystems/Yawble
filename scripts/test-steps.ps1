@@ -14,25 +14,48 @@
 # -Classes: full class names; the core step runs those classes (one --filter-class each); not with -Filter.
 # -ShellFiles: paths relative to shell/; the shell step runs the tests related to them (vitest related --run).
 # -E2eSpecs: spec paths relative to shell/; the e2e step runs only those (playwright test <paths>).
+# -Sandbox (default: $env:IS_SANDBOX is 1, an agent's sandbox): `dotnet test` cannot reach its test host there (the
+# Microsoft.Testing.Platform handshake fails: "Zero tests ran", exit 5), so the .NET test steps run the built test dll
+# with xunit's own runner (dotnet exec <dll>: -class per class, -method for -Filter, -result-trx in the run folder) and
+# are read by exit code only (Parse none). Without the build step they build their project first (Prepare).
+# Every build here passes $SandboxBuildFlags: SourceLink reads ~\.gitconfig, which the sandbox denies.
+$SandboxBuildFlags = @('-p:EnableSourceControlManagerQueries=false', '-p:EnableSourceLink=false')
 function Get-TestSteps {
-    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true, [string[]]$E2eSpecs)
+    param([string]$Root, [string]$RunDir, [string]$Filter, [bool]$NoBuild = $true, [string[]]$Classes, [string[]]$ShellFiles, [bool]$ShellBuilt = $true, [string[]]$E2eSpecs,
+        [bool]$Sandbox = ($env:IS_SANDBOX -eq '1'))
     $e2eSpecList = @($E2eSpecs | Where-Object { $_ })
     $classNames = @($Classes | Where-Object { $_ })
     $shellFileList = @($ShellFiles | Where-Object { $_ })
     if ($classNames.Count -gt 0 -and $Filter) { throw '-Filter and -Classes are separate: choose one.' }
     $noBuildFlag = if ($NoBuild) { @('--no-build') } else { @() }
     $trx = if ($RunDir) { @('--report-trx', '--results-directory', (Join-Path $RunDir 'trx')) } else { @() }
-    $dotnetTest = {
-        param([string]$Project)
-        @('dotnet', 'test', '--project', $Project, '-c', 'Debug') + $noBuildFlag +
-            @('--output', 'detailed', '--no-ansi', '--no-progress') + $trx + @('--hangdump', '--hangdump-timeout', '10m')
-    }
-    $coreCommand = & $dotnetTest 'core/tests/Yawble.Core.Tests'
     $names = @(Split-TestNames $Filter)
-    if ($names.Count -gt 0) {
-        $coreCommand += @('--filter', (ConvertTo-TestFilter $names))
+    $dotnetTest = {
+        param([string]$Project, [string[]]$Selection)
+        if ($Sandbox) {
+            $leaf = Split-Path -Leaf $Project
+            $exec = @('dotnet', 'exec', "$Project/bin/Debug/net10.0/$leaf.dll", '-noColor', '-noLogo') + $Selection
+            if ($RunDir) { $exec += @('-result-trx', (Join-Path (Join-Path $RunDir 'trx') "$leaf.trx")) }
+            return $exec
+        }
+        @('dotnet', 'test', '--project', $Project, '-c', 'Debug') + $noBuildFlag +
+            @('--output', 'detailed', '--no-ansi', '--no-progress') + $trx + @('--hangdump', '--hangdump-timeout', '10m') + $Selection
     }
-    foreach ($class in $classNames) { $coreCommand += @('--filter-class', $class) }
+    $coreSelection = @()
+    if ($Sandbox) {
+        if ($names.Count -gt 0) { foreach ($m in @(ConvertTo-XunitMethodFilters $names)) { $coreSelection += @('-method', $m) } }
+        foreach ($class in $classNames) { $coreSelection += @('-class', $class) }
+    } else {
+        if ($names.Count -gt 0) { $coreSelection += @('--filter', (ConvertTo-TestFilter $names)) }
+        foreach ($class in $classNames) { $coreSelection += @('--filter-class', $class) }
+    }
+    $coreCommand = & $dotnetTest 'core/tests/Yawble.Core.Tests' $coreSelection
+    $dotnetParse = if ($Sandbox) { 'none' } else { 'mtp' }
+    # Sandbox, no build step: the test dll is built first (dotnet exec does not build).
+    $buildFirst = {
+        param([string]$Project)
+        if ($Sandbox -and -not $NoBuild) { @(@{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', $Project, '-c', 'Debug') + $SandboxBuildFlags }) } else { $null }
+    }
     $gate = @('dotnet', 'run', '--project', 'core/tools/Yawble.SandboxCheck') + $noBuildFlag
     if ($env:YAWBLE_GATE_ARGS) { $gate += @('--') + @($env:YAWBLE_GATE_ARGS.Trim() -split '\s+') }
 
@@ -54,10 +77,10 @@ function Get-TestSteps {
     $packaging = Join-Path $Root 'packaging'
 
     $table = @(
-        @{ Name = 'build'; Dir = $Root; Parse = 'none'; Command = @('dotnet', 'build', 'Yawble.slnx', '-c', 'Debug') },
-        @{ Name = 'core'; Dir = $Root; Parse = 'mtp'; Command = $coreCommand },
-        @{ Name = 'bridge'; Dir = $Root; Parse = 'mtp'; Command = (& $dotnetTest 'bridge/tests/Yawble.Bridge.Tests') },
-        @{ Name = 'codebrowser-dotnet'; Dir = $Root; Parse = 'mtp'; Command = (& $dotnetTest 'core/tests/Yawble.CodeBrowser.Tests') },
+        @{ Name = 'build'; Dir = $Root; Parse = 'none'; Command = @('dotnet', 'build', 'Yawble.slnx', '-c', 'Debug') + $SandboxBuildFlags },
+        @{ Name = 'core'; Dir = $Root; Parse = $dotnetParse; Command = $coreCommand; Prepare = (& $buildFirst 'core/tests/Yawble.Core.Tests') },
+        @{ Name = 'bridge'; Dir = $Root; Parse = $dotnetParse; Command = (& $dotnetTest 'bridge/tests/Yawble.Bridge.Tests' @()); Prepare = (& $buildFirst 'bridge/tests/Yawble.Bridge.Tests') },
+        @{ Name = 'codebrowser-dotnet'; Dir = $Root; Parse = $dotnetParse; Command = (& $dotnetTest 'core/tests/Yawble.CodeBrowser.Tests' @()); Prepare = (& $buildFirst 'core/tests/Yawble.CodeBrowser.Tests') },
         @{ Name = 'sandbox-gate'; Dir = $Root; Parse = 'none'; Command = $gate },
         @{ Name = 'release-functions'; Dir = $Root; Parse = 'none'; Command = @($poshExe, '-NoProfile', '-Command', $psCommand) },
         @{ Name = 'script-tests'; Dir = $Root; Parse = 'none'; Command = @('node', '--test', '--test-concurrency=1',
@@ -87,14 +110,14 @@ function Get-TestSteps {
         # the step runs npm run build in shell. Prepare: a list of @{ Label; Dir; Command }, run in order.
         @{ Name = 'e2e'; Dir = $shell; Parse = 'playwright'; Needs = @($shell)
             Prepare = @(
-                $(if (-not $NoBuild) { @{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') } })
+                $(if (-not $NoBuild) { @{ Label = 'core'; Dir = $Root; Command = @('dotnet', 'build', 'core/src/Yawble.Core', '-c', 'Debug') + $SandboxBuildFlags } })
                 $(if (-not $ShellBuilt) { @{ Label = 'shell'; Dir = $shell; Command = @('npm', 'run', 'build') } })
             ) | Where-Object { $_ }
             Command = @('npx', 'playwright', 'test', "--reporter=list,$(Join-Path $Root 'scripts/test-run/playwright-reporter.mjs')") + $e2eSpecList }
     )
     foreach ($s in $table) {
         if (-not $s.ContainsKey('Needs')) { $s.Needs = @() }
-        if (-not $s.ContainsKey('Prepare')) { $s.Prepare = $null }
+        if (-not $s.ContainsKey('Prepare') -or -not $s.Prepare) { $s.Prepare = $null }
         [pscustomobject]$s
     }
 }
@@ -151,6 +174,22 @@ function ConvertTo-TestFilter {
         $t
     }
     return ($terms -join '|')
+}
+
+# The same names as xunit -method patterns (the sandbox runner, where `dotnet test` cannot run). A -method pattern is
+# matched against the full method name (Ns.Class.Method) with * at its start and/or end, and the patterns are or-ed, so
+# each name N gives the same reach as ConvertTo-TestFilter: N (the method itself), *.N (a bare or tail name: Class,
+# Class.Method), *.N.* (a class or namespace inside the name) and, when N holds a dot, N.* (N at the start).
+function ConvertTo-XunitMethodFilters {
+    param([string[]]$Names)
+    $methods = @($Names | ForEach-Object { ($_ -split '\(', 2)[0].Trim() } | Where-Object { $_ } | Select-Object -Unique)
+    $patterns = foreach ($n in $methods) {
+        $n
+        "*.$n"
+        "*.$n.*"
+        if ($n.Contains('.')) { "$n.*" }
+    }
+    return @($patterns)
 }
 
 # The steps named in -Only (names may come comma-separated in one string), in table order; every step when -Only is

@@ -16,15 +16,18 @@
 # step. Without the build step, the .NET steps build for themselves.
 # YAWBLE_TEST_STEPS_FILE (for scripts/tests/test-steps.tests.ps1 only): a JSON list of steps that replaces the table.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
-#   scripts\test.ps1 -Changed                         only the tests the change can affect (base: merge-base of HEAD and origin/main)
+#   scripts\test.ps1 -Changed                         only the tests the change can affect (base: the merge base of HEAD
+#                                                     and origin/main, else main, else the team bundle's main)
 #   scripts\test.ps1 -Changed -Base <ref>             the same against another base; -Only narrows the chosen steps
 #
+# -Changed prints the base first: `base <sha8> (<where from>): <n> commits, <m> changed files`. With no origin/main,
+# no main and no $env:YAWBLE_TEAM_BUNDLE it stops (exit 2) and asks for -Base.
 # -Changed asks scripts/test-coverage/cli.mjs which core test classes the change (base to working tree) can affect, from
 # the coverage map core/tests/coverage-map.json: the core step runs those classes, the shell step runs vitest related
 # the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
 # (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
-# The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): skipped when nothing the specs depend on changed,
-# only the changed spec files when nothing but *.spec.ts under shell/tests/e2e changed, else every spec; see README "Tests".
+# The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): only the changed *.spec.ts files under
+# shell/tests/e2e, else skipped; never every spec, which runs at release (or -Only e2e without -Changed); see README "Tests".
 # The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
@@ -132,6 +135,13 @@ if ($Changed) {
         if ($shellAll) { $shellFiles = @() }
     }
 
+    # The base and its reach first, so a too-wide diff is seen before the classes it pulled in.
+    if ($selection.baseLine) {
+        Write-Host "$($selection.baseLine)"
+    } elseif ($selection.baseFrom) {
+        Write-Host "base $base8 ($($selection.baseFrom)): $($selection.baseCommits) commits, $($selection.changedFiles) changed files"
+    }
+
     # The summary: how many classes of the map's total, and why each.
     $commit8 = "$($selection.mapCommit)"
     if ($commit8.Length -gt 8) { $commit8 = $commit8.Substring(0, 8) }
@@ -148,26 +158,35 @@ if ($Changed) {
     if ($selection.stale -and $selection.staleText) { Write-Host "$($selection.staleText)" }
     foreach ($l in @($selection.unmappedLines | Where-Object { $_ })) { Write-Host "$l" }
 
-    # The e2e step: skipped, narrowed to the changed specs, or whole. A selection without an e2e field runs it whole.
+    # The e2e step: skipped or narrowed to the changed specs, never every spec (those run at release, or with -Only e2e
+    # without -Changed). A selection without a known e2e mode skips it, and so does a list of specs none of which is on
+    # disk; a listed spec not on disk is dropped.
+    $atRelease = 'the e2e specs run at release (or -Only e2e)'
     $e2eProp = $selection.PSObject.Properties['e2e']
     $e2eValue = if ($e2eProp) { $e2eProp.Value } else { $null }
-    $e2eMode = 'all'
-    $e2eWhy = @('the selection has no e2e part')
-    if ($e2eValue -and "$($e2eValue.mode)" -in @('skip', 'specs', 'all')) {
+    $e2eMode = 'skip'
+    $e2eWhy = @("the selection has no e2e part; $atRelease")
+    if ($e2eValue -and "$($e2eValue.mode)" -in @('skip', 'specs')) {
         $e2eMode = "$($e2eValue.mode)"
         $e2eWhy = @($e2eValue.why | Where-Object { $_ } | ForEach-Object { "$_" })
+    } elseif ($e2eValue) {
+        $e2eWhy = @("the selection's e2e mode '$($e2eValue.mode)' is not run under -Changed; $atRelease")
     }
+    $e2eChanged = $false
     if ($e2eMode -eq 'specs') {
-        $e2eSpecs = @($e2eValue.specs | Where-Object { $_ } | ForEach-Object { "$_" })
-        $missing = @($e2eSpecs | Where-Object { -not (Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf) })
-        if ($e2eSpecs.Count -eq 0 -or $missing.Count -gt 0) {
-            $e2eMode = 'all'
-            $e2eSpecs = @()
-            $e2eWhy = @('a changed e2e spec is not on disk')
-            # selection.json says what ran.
-            $selection | Add-Member -NotePropertyName e2e -NotePropertyValue ([pscustomobject]@{ mode = 'all'; specs = @(); why = $e2eWhy }) -Force
-            $selectionJson = $selection | ConvertTo-Json -Depth 8
+        $listed = @($e2eValue.specs | Where-Object { $_ } | ForEach-Object { "$_" })
+        $e2eSpecs = @($listed | Where-Object { Test-Path -LiteralPath (Join-Path (Join-Path $root 'shell') $_) -PathType Leaf })
+        foreach ($m in @($listed | Where-Object { $e2eSpecs -notcontains $_ })) { $e2eWhy += "a changed e2e spec is not on disk: $m" }
+        if ($e2eSpecs.Count -lt $listed.Count) { $e2eChanged = $true }
+        if ($e2eSpecs.Count -eq 0) {
+            $e2eMode = 'skip'
+            $e2eWhy += 'no changed e2e spec is on disk'
         }
+    }
+    if ($e2eMode -ne "$($e2eValue.mode)" -or $e2eChanged) {
+        # selection.json says what ran.
+        $selection | Add-Member -NotePropertyName e2e -NotePropertyValue ([pscustomobject]@{ mode = $e2eMode; specs = @($e2eSpecs); why = @($e2eWhy) }) -Force
+        $selectionJson = $selection | ConvertTo-Json -Depth 8
     }
     Write-Host "e2e $e2eMode  $($e2eWhy -join '; ')"
     if ($e2eMode -eq 'specs') { foreach ($s in $e2eSpecs) { Write-Host "e2e spec  $s" } }
@@ -185,7 +204,7 @@ if ($Changed -and -not $selection.all -and -not $shellAll -and $shellFiles.Count
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'shell' })
 }
 if ($Changed -and $e2eMode -eq 'skip') {
-    if ($chosenNames -contains 'e2e') { Write-Host 'e2e: skipped, nothing the specs depend on changed' }
+    if ($chosenNames -contains 'e2e') { Write-Host 'e2e: skipped under -Changed (the e2e line above says why)' }
     $chosenNames = @($chosenNames | Where-Object { $_ -ne 'e2e' })
 }
 if ($StepName -and $chosenNames.Count -ne 1) {
@@ -273,7 +292,8 @@ try {
             }
             if ($code -ne 0) {
                 $what = if ($prep.Label -eq 'shell') { 'shell' } else { 'core' }
-                Write-Host "The $what build failed (exit code $code); the $label step fails with it, no spec ran."
+                $none = if ($step.Name -eq 'e2e') { 'no spec ran' } else { 'no test ran' }
+                Write-Host "The $what build failed (exit code $code); the $label step fails with it, $none."
             }
         }
         if ($code -eq 0) {
