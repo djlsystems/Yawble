@@ -552,4 +552,38 @@ public class TeamExportProfileTests : IDisposable
         Assert.Equal(0, target.Long("SELECT count(*) FROM messages WHERE type = 'deliverable.closed' AND team_id = $t;", ("$t", team)));
         Assert.NotNull(result);
     }
+
+    [Fact]
+    public async Task TheClosedDeliverablesEstimate_CountsTheEndedDeliverablesAndTheirRows_AndIsZeroWithoutOne()
+    {
+        var plain = await MakeAlpha();
+        var none = (await plain.Pc.Engine.DataDiagnosticsAsync(plain.Id, Ct)).Parts.Single(p => p.Key == "closedDeliverables");
+        Assert.Equal(0, none.EstimateBytes);
+
+        var (a, open, _, _) = await MakeAlphaWithDeliverables();
+        var twoClosed = (await a.Pc.Engine.DataDiagnosticsAsync(a.Id, Ct)).Parts.Single(p => p.Key == "closedDeliverables").EstimateBytes;
+        Assert.True(twoClosed > 0);
+
+        // Closing the open one adds its rows (its messages, card, trail and run) to the estimate.
+        var end = a.Pc.Long("INSERT INTO messages (type, payload, source, correlation_id, depth, occurred_at) VALUES ('deliverable.closed', '{}', 'Alpha/Ada', $d, 2, $at) RETURNING seq;",
+            ("$d", open.Id), ("$at", Iso(DateTimeOffset.UtcNow)));
+        a.Pc.Exec("UPDATE deliverable_heads SET last_end = $e WHERE id = $d;", ("$e", end), ("$d", open.Id));
+        var allClosed = (await a.Pc.Engine.DataDiagnosticsAsync(a.Id, Ct)).Parts.Single(p => p.Key == "closedDeliverables").EstimateBytes;
+        Assert.True(allClosed > twoClosed, $"{allClosed} > {twoClosed}");
+    }
+
+    [Fact]
+    public async Task TheEssentialsPackage_IsSmallerThanEverything_ForTheSameTeam()
+    {
+        var (a, _, _, _) = await MakeAlphaWithDeliverables();
+        var essentials = Path.Combine(_dir, "size-essentials.yawble-team");
+        var everything = Path.Combine(_dir, "size-everything.yawble-team");
+
+        var small = await a.Pc.Engine.ExportTeamAsync(a.Id, essentials, Ct);
+        var big = await a.Pc.Engine.ExportTeamAsync(a.Id, everything, Ct, ExportOptions.Everything);
+
+        TestContext.Current.TestOutputHelper?.WriteLine($"package size: essentials {small.Bytes} bytes, everything {big.Bytes} bytes");
+        Assert.Equal(new FileInfo(essentials).Length, small.Bytes);
+        Assert.True(small.Bytes < big.Bytes, $"essentials {small.Bytes} < everything {big.Bytes}");
+    }
 }

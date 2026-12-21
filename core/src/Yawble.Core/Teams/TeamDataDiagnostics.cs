@@ -106,9 +106,32 @@ public static class TeamDataDiagnostics
             bytes[history.Part] += c.ScalarLong($"SELECT IFNULL(SUM({length}), 0) FROM \"{table}\" WHERE {where};",
                 ("$t", teamId), ("$name", teamName), ("$prefix", TeamPackageSchema.AddressPrefix(teamName)));
         }
+        bytes[TeamExportProfile.ClosedDeliverables] += MeasureClosedDeliverables(c, teamId, teamName, ct);
         if (transcriptsRoot is not null) bytes[TeamExportProfile.Transcripts] += Measure(transcriptsRoot).Bytes;
         bytes[TeamExportProfile.HomeFiles] += homeFiles.Sum(h => h.Bytes);
         return [.. TeamExportProfile.Parts.Select(p => new DataExportPart(p.Key, p.Label, p.HasDays, bytes[p.Key]))];
+    }
+
+    /// <summary>
+    /// About how many bytes the closedDeliverables part adds: the team's rows essentials leaves out with the ended
+    /// deliverables (the same walk as the export, <see cref="TeamPackageSchema.LeftOut"/>), less those of history tables,
+    /// which their own parts count.
+    /// </summary>
+    private static long MeasureClosedDeliverables(SqliteConnection c, long teamId, string teamName, CancellationToken ct)
+    {
+        if (TeamExportProfile.LeftOutDeliverables(ExportOptions.Essentials, DateTimeOffset.UtcNow) is not { } deliverables) return 0;
+        var tables = TeamPackageSchema.Plan(c).Carried;
+        var left = TeamPackageSchema.LeftOut(tables, deliverables);
+        long total = 0;
+        foreach (var t in tables)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (TeamExportProfile.HistoryTables.ContainsKey(t.Name) || !left.Rows.TryGetValue(t.Name, out var rows) || t.Columns.Count == 0) continue;
+            var length = string.Join(" + ", t.Columns.Select(col => $"IFNULL(length(\"{col}\"), 0)"));
+            total += c.ScalarLong($"SELECT IFNULL(SUM({length}), 0) FROM \"{t.Name}\" WHERE ({t.Where}) AND ({rows});",
+                ("$t", teamId), ("$name", teamName), ("$prefix", TeamPackageSchema.AddressPrefix(teamName)));
+        }
+        return total;
     }
 
     /// <summary>What the walk of a team's folder found.</summary>

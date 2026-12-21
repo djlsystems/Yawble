@@ -14,6 +14,18 @@ public sealed partial class BusEngine
             return key is null ? null : (key.TeamId, key.Name);
         }, ct);
 
+    /// <summary>
+    /// Checks a move's export options against the team's folder before the team is paused: each home file chosen must be one
+    /// an export carries (<c>bad_parts</c>), as exportStart checks them. Nothing is changed.
+    /// </summary>
+    public async Task CheckExportOptionsAsync(long teamId, ExportOptions options, CancellationToken ct = default)
+    {
+        if (options.IsEverything || options.HomeFiles.Count == 0) return;
+        var team = await WithGate(() => _store.Team(teamId) ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}"), ct);
+        var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
+        CheckHomeFiles(await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct), options);
+    }
+
     /// <summary>What moving the team with this uid would carry: a rough size, the runs going now, the repositories and the tables. Nothing is changed.</summary>
     public Task<MovePreview?> MovePreviewAsync(Guid uid, CancellationToken ct = default) =>
         WithGate<MovePreview?>(() =>
