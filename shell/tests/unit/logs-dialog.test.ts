@@ -117,7 +117,13 @@ describe('LogsDialog', () => {
     expect(queries(calls).at(-1).filters).toEqual({ via: 'cloud' });
     await w.find('[data-test=logs-from]').setValue('2026-11-01');
     await flushPromises();
-    expect(queries(calls).at(-1).from).toBe('2026-11-01T00:00:00');
+    // The day is the person's local day, sent as instants (UTC "Z" text), not a zoneless midnight.
+    expect(queries(calls).at(-1).from).toBe(new Date(2026, 10, 1, 0, 0, 0, 0).toISOString());
+    await w.find('[data-test=logs-to]').setValue('2026-11-01');
+    await flushPromises();
+    expect(queries(calls).at(-1).to).toBe(new Date(new Date(2026, 10, 2, 0, 0, 0, 0).getTime() - 1).toISOString());
+    await w.find('[data-test=logs-to]').setValue('');
+    await flushPromises();
     await w.find('[data-test=logs-text]').setValue('pause');
     vi.advanceTimersByTime(350);
     await flushPromises();

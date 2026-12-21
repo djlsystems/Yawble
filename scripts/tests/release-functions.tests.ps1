@@ -72,7 +72,7 @@ Check 'failed names: none in a passing run' ((Get-FailedTestNames -Lines @('  fa
 # --- Invoke-ReleaseSuites with a fake step table -------------------------------------------------------------------
 $root = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $saved = @{}
-foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'FAKE_MARK') {
+foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUNS', 'YAWBLE_TEST_STEPS_FILE', 'FAKE_MARK', 'YAWBLE_RUN_LINES_BY_CALLER') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
@@ -149,7 +149,13 @@ try {
     Check 'suites pass: run.json by release, its suites, ended with 0' "$($r.Run.by) | $($r.Run.suites -join ',') | $($r.Run.exitCode) | $($null -ne $r.Run.endedAt)" 'release | build,release-functions,core,typecheck,shell | 0 | True'
     Check 'suites pass: the run names the commit' $r.Run.commit ('b' * 40)
     Check 'suites pass: every step recorded in that run' $r.Suites 'build=0,release-functions=0,core=0,typecheck=0,shell=0'
-    Check 'suites pass: the environment is put back' "[$env:YAWBLE_TEST_RUN_DIR][$env:YAWBLE_TEST_RUN_BY]" '[][]'
+    Check 'suites pass: the environment is put back' "[$env:YAWBLE_TEST_RUN_DIR][$env:YAWBLE_TEST_RUN_BY][$env:YAWBLE_RUN_LINES_BY_CALLER]" '[][][]'
+    Check 'run-report lines: one step line per stage, in order' (@($r.Out | Where-Object { $_ -like '::yawble *' }) -join ' / ') '::yawble step build / ::yawble step release-functions / ::yawble step core / ::yawble step shell / ::yawble step coverage map'
+    $stepBefore = { param($out, $step, $marker) $i = [array]::IndexOf($out, $marker); ($i -gt 0) -and ($out[$i - 1] -ceq "::yawble step $step") }
+    Check 'run-report lines: each step line just before its unchanged marker' "$(& $stepBefore $r.Out 'release-functions' '== Release functions ==') $(& $stepBefore $r.Out 'core' '== Core suite ==') $(& $stepBefore $r.Out 'shell' '== Shell suite ==')" 'True True True'
+    Check 'run-report lines: the test.ps1 calls print none of their own' (@($r.Out | Where-Object { $_ -like '::yawble progress*' -or $_ -like '::yawble result*' }).Count) 0
+    Check 'run-report lines: each test.ps1 call still ends with its exit-code line' (@($r.Out | Where-Object { $_ -like 'Steps (exit codes): *' }) -join ' / ') 'Steps (exit codes): build 0 / Steps (exit codes): release-functions 0 / Steps (exit codes): core 0 / Steps (exit codes): typecheck 0 / Steps (exit codes): shell 0'
+    Check 'run-report lines: each step heading unchanged' (@($r.Out | Where-Object { $_ -like '== * ==' -and $_ -cnotmatch '^== (Release functions|Core suite|Shell suite) ==$' }) -join ' / ') '== build == / == release-functions == / == core == / == typecheck == / == shell =='
 
     # Core fails with two tests (one a theory with two rows); they pass when rerun alone: warned, and the release goes on.
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T(x: 1)', 'Y.A.T(x: 2)', 'Y.B.U') -RerunCode 0
@@ -159,6 +165,7 @@ try {
     Check 'rerun passes: the markers and the warning in order' (@($r.Out | Where-Object { $_ -match $markers }) -join ' / ') '== Release functions == / == Core suite == / Rerunning alone, once: Y.A.T, Y.B.U / Passed when rerun alone (timing under full load): Y.A.T, Y.B.U / == Shell suite =='
     Check 'rerun passes: one run folder, by release, ended with 0' "$($r.Folders) $($r.Run.by) $($r.Run.exitCode)" '1 release 0'
     Check 'rerun passes: the run records core and core (rerun)' $r.Suites 'build=0,release-functions=0,core=1,core (rerun)=0,typecheck=0,shell=0'
+    Check 'rerun passes: a step line for the rerun, no failure lines' (@($r.Out | Where-Object { $_ -like '::yawble *' }) -join ' / ') '::yawble step build / ::yawble step release-functions / ::yawble step core / ::yawble step core (rerun) / ::yawble step shell / ::yawble step coverage map'
 
     # -SkipCore with the team's word: core does not run (not even a failing one), the marker says why, the rest runs.
     Set-ReleaseTable @{ core = 1 } -CoreFailed @('Y.A.T')
@@ -262,6 +269,8 @@ try {
     Check 'four failures: refused, not retried' $r.Thrown 'The core suite failed (exit code 1) with 4 failing test(s) named; not retrying.'
     Check 'four failures: no rerun, no shell' $r.Ran 'build;release-functions;core'
     Check 'four failures: the run ended with the failure' "$($r.Folders) $($r.Run.exitCode)" '1 1'
+    Check 'four failures: a failure line each' (@($r.Out | Where-Object { $_ -like '::yawble failure *' }) -join ' / ') '::yawble failure Y.A.A / ::yawble failure Y.A.B / ::yawble failure Y.A.C / ::yawble failure Y.A.D'
+    Check 'four failures: the environment is put back' "[$env:YAWBLE_RUN_LINES_BY_CALLER]" '[]'
 
     # A failed core run that names no test: refused.
     Set-ReleaseTable @{ core = 4 }
@@ -274,6 +283,7 @@ try {
     Check 'rerun fails: refused' $r.Thrown 'The core tests rerun alone failed (exit code 2).'
     Check 'rerun fails: nothing after the rerun' $r.Ran 'build;release-functions;core;core (rerun)'
     Check 'rerun fails: the run ended with the failure' "$($r.Folders) $($r.Run.exitCode)" '1 2'
+    Check 'rerun fails: the rerun test as a failure line' (@($r.Out | Where-Object { $_ -like '::yawble failure *' }) -join ' / ') '::yawble failure Y.A.T'
 
     # Any other step failing stops the release there.
     Set-ReleaseTable @{ shell = 7 }

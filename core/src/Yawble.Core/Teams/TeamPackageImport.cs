@@ -38,7 +38,50 @@ public sealed record ImportPreview(
     IReadOnlyList<string> NotCarried,
     string? ExportedAt,
     long Bytes,
-    IReadOnlyList<LeftOutRule> LeftOut);
+    IReadOnlyList<LeftOutRule> LeftOut)
+{
+    /// <summary>The manifest's profile: "essentials", or "everything" for a package from before profiles.</summary>
+    public string Profile { get; init; } = TeamPackageImport.ProfileEverything;
+
+    /// <summary>The optional parts the export chose (none for an "everything" package).</summary>
+    public IReadOnlyList<PackagePart> Parts { get; init; } = [];
+}
+
+/// <summary>An optional part of an essentials package.</summary>
+/// <param name="Key">closedDeliverables, transcripts, scriptRuns, hostRuns, logs or homeFiles.</param>
+/// <param name="Days">The "last N days" the part was cut to, or null: all of it.</param>
+/// <param name="Files">For homeFiles: the files carried, relative to the team folder (members/&lt;member&gt;/home/...); else empty.</param>
+public sealed record PackagePart(string Key, int? Days, IReadOnlyList<string> Files);
+
+/// <summary>A member's clone an essentials import makes from a restored repository.</summary>
+/// <param name="Member">The member's name.</param>
+/// <param name="Team">The team's name after the import.</param>
+/// <param name="Repo">The repository's name in the package ("repo" for the team's own).</param>
+/// <param name="SourcePath">The restored repository.</param>
+/// <param name="BaseBranch">Its base branch, used when the source has no branch of the member.</param>
+/// <param name="ClonePath">Where the clone goes.</param>
+/// <param name="Branch">The member's branch, with the team's new branch part when the team was renamed.</param>
+public sealed record MemberClonePlan(string Member, string Team, string Repo, string SourcePath, string BaseBranch, string ClonePath, string Branch);
+
+/// <summary>Makes a member's clone on import. Tests give a fake; the app's makes the clone a member's first run makes.</summary>
+public interface IMemberCloneMaker
+{
+    /// <summary>Makes the clone the plan names.</summary>
+    void CloneMember(MemberClonePlan plan, CancellationToken ct);
+}
+
+/// <summary>The member clone of a first run (<see cref="TeamRepos.CloneMemberAsync"/>): a local clone with no remote and no credential helper.</summary>
+public sealed class GitMemberCloneMaker(string appRoot) : IMemberCloneMaker
+{
+    private readonly HostGit _git = new(Path.Combine(appRoot, "data", "git", "empty.gitconfig"));
+
+    /// <inheritdoc />
+    public void CloneMember(MemberClonePlan plan, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(plan.ClonePath)!);
+        TeamRepos.CloneMemberAsync(_git, plan.Member, plan.Team, plan.SourcePath, plan.BaseBranch, plan.ClonePath, plan.Branch, ct).GetAwaiter().GetResult();
+    }
+}
 
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
@@ -63,6 +106,9 @@ public sealed class ImportContext
 
     /// <summary>The part of git.</summary>
     public required ITeamRepoBundler Bundler { get; init; }
+
+    /// <summary>Makes the members' clones of an essentials package; null: the bundler when it makes them too, else git.</summary>
+    public IMemberCloneMaker? CloneMaker { get; init; }
 
     /// <summary>Where the database is copied to before the merge; null: no copy.</summary>
     public string? BackupDir { get; init; }
@@ -172,9 +218,31 @@ public static class TeamPackageImport
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
             var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
-                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m));
+                m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
+            { Profile = ProfileOf(m), Parts = PartsOf(m) };
         }
     }
+
+    /// <summary>The profile of a package that carries no member clones and only the home files it lists.</summary>
+    public const string ProfileEssentials = "essentials";
+
+    /// <summary>The profile of a package from before profiles: everything, member clones and homes too.</summary>
+    public const string ProfileEverything = "everything";
+
+    /// <summary>The optional part that lists the member home files carried.</summary>
+    public const string HomeFilesPart = "homeFiles";
+
+    private static string ProfileOf(JsonObject m) =>
+        m["profile"] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : ProfileEverything;
+
+    private static bool IsEssentials(JsonObject m) => ProfileOf(m) == ProfileEssentials;
+
+    /// <summary>The parts the manifest lists; a package from before profiles has none.</summary>
+    private static IReadOnlyList<PackagePart> PartsOf(JsonObject m) =>
+        [.. (m["parts"] as JsonArray ?? []).OfType<JsonObject>().Select(o => o["key"] is JsonValue k && k.TryGetValue<string>(out var key) && key.Length > 0
+            ? new PackagePart(key, o["days"] is JsonValue d && d.TryGetValue<int>(out var days) ? days : null,
+                [.. (o["files"] as JsonArray ?? []).Select(f => f is JsonValue fv && fv.TryGetValue<string>(out var p) ? p : null).OfType<string>()])
+            : null).OfType<PackagePart>()];
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
         new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []);
@@ -264,10 +332,25 @@ public static class TeamPackageImport
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
-            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes);
+            var essentials = IsEssentials(manifest);
+            var members = essentials ? AgentMembers(stagingCs, sourceId) : [];
+            HashSet<string>? homeFiles = null;
+            if (essentials)
+            {
+                homeFiles = HomeFilesOf(manifest);
+                // Fresh homes: nothing of the source's homes comes but the files the export listed.
+                foreach (var member in members) Directory.CreateDirectory(Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name), "home"));
+            }
+            Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
             Step("repositories", 65);
             RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
                 (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
+            if (essentials)
+            {
+                var maker = ctx.CloneMaker ?? ctx.Bundler as IMemberCloneMaker ?? new GitMemberCloneMaker(ctx.AppRoot);
+                RebuildClones(stagingCs, sourceId, package, teamRoot, finalName, branchPart ?? TeamRepos.SlugOf(finalName), members, maker,
+                    (n, total) => Step("repositories", 80 + 2 * n / Math.Max(1, total)), ctx.Cancel);
+            }
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
@@ -472,15 +555,26 @@ public static class TeamPackageImport
         }
     }
 
-    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes)
+    /// <summary>
+    /// Writes the package's files. <paramref name="homeFiles"/> is null for an "everything" package (every file is written);
+    /// for an essentials one it is the listed home files, and nothing else under a member's folder is written.
+    /// </summary>
+    private static void Extract(PackageFile package, string teamRoot, string transcriptsRoot, Created created, Action<int, int> progress, Action<long>? bytes, HashSet<string>? homeFiles = null)
     {
         Directory.CreateDirectory(teamRoot);
         var all = package.Manifest["files"] as JsonArray ?? [];
+        if (homeFiles is not null)
+        {
+            var carried = all.Select(f => f?["path"]?.GetValue<string>()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            if (homeFiles.FirstOrDefault(h => !carried.Contains(h)) is { } missing)
+                throw new PackageRefusal("bad_file", $"the file lists a home file it does not hold: {missing[5..]}");
+        }
         var n = 0;
         foreach (var f in all)
         {
             progress(n++, all.Count);
             var rel = f?["path"]?.GetValue<string>() ?? "";
+            if (homeFiles is not null && rel.StartsWith("team/members/", StringComparison.Ordinal) && !homeFiles.Contains(rel)) continue;
             var (root, inner) = rel.StartsWith("team/", StringComparison.Ordinal) ? (teamRoot, rel[5..])
                 : rel.StartsWith("transcripts/", StringComparison.Ordinal) ? (transcriptsRoot, rel[12..])
                 : throw new PackageRefusal("bad_file", $"the file holds a path this version does not know: {rel}");
@@ -492,6 +586,71 @@ public static class TeamPackageImport
             using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
             input.CopyTo(output);
             bytes?.Invoke(output.Length);
+        }
+    }
+
+    private sealed record StagedMember(long Id, string Name, bool Manager);
+
+    /// <summary>The team's agent members in the staging database (a script member has no clone and no home).</summary>
+    private static List<StagedMember> AgentMembers(string stagingCs, long teamId)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        return [.. c.Query("SELECT id, name, role FROM members WHERE team_id = $t AND kind = 'agent' ORDER BY id;",
+            r => new StagedMember(r.GetInt64(0), r.GetString(1), r.GetString(2) == "manager"), ("$t", teamId))];
+    }
+
+    /// <summary>
+    /// The home files an essentials manifest lists, as package paths (team/members/&lt;member&gt;/home/...). One that is not
+    /// inside a member's home is refused.
+    /// </summary>
+    private static HashSet<string> HomeFilesOf(JsonObject m)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var part in PartsOf(m).Where(p => p.Key == HomeFilesPart))
+            foreach (var file in part.Files)
+            {
+                var segments = file.Replace('\\', '/').Split('/');
+                if (segments.Length < 4 || segments[0] != "members" || segments[2] != "home" || segments.Any(s => s is "" or "." or ".."))
+                    throw new PackageRefusal("bad_file", $"the file lists a home file outside a member's home: {file}");
+                set.Add("team/" + string.Join('/', segments));
+            }
+        return set;
+    }
+
+    /// <summary>
+    /// Essentials: each agent member gets a clone of the team's repository and of each writable extra repository, made from
+    /// the restored repository at the member's branch (the team branch for the Manager), with the new branch part when the
+    /// team was renamed (<paramref name="branchPart"/> is the part after the import).
+    /// </summary>
+    private static void RebuildClones(string stagingCs, long teamId, PackageFile package, string teamRoot, string teamName, string branchPart,
+        IReadOnlyList<StagedMember> members, IMemberCloneMaker maker, Action<int, int> progress, CancellationToken ct)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        var restored = (package.Manifest["repos"] as JsonArray ?? []).Select(r => (Name: r?["name"]?.GetValue<string>() ?? "", Role: r?["role"]?.GetValue<string>() ?? "")).ToList();
+        // (package name, source path, base branch, extra or the team's own)
+        var sources = new List<(string Name, string Path, string Base, bool Extra)>();
+        if (restored.FirstOrDefault(r => r.Role == "team") is { Name.Length: > 0 } teamRepo)
+            sources.Add((teamRepo.Name, Path.Combine(teamRoot, "repo"),
+                c.ScalarString("SELECT base_branch FROM team_repos WHERE team_id = $t;", ("$t", teamId)) ?? "main", false));
+        foreach (var (name, @base) in c.Query("SELECT name, base_branch FROM team_extra_repos WHERE team_id = $t AND writable = 1 ORDER BY name;",
+                     r => (r.GetString(0), r.GetString(1)), ("$t", teamId)))
+            if (restored.Any(r => r.Role == "extra" && r.Name == name))
+                sources.Add((name, SafeJoin(Path.Combine(teamRoot, "repos"), name), @base, true));
+
+        var total = members.Count * sources.Count;
+        var n = 0;
+        foreach (var member in members)
+        {
+            var memberRoot = Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name));
+            // The branch a first run puts the member on; the clone rows are not carried, and the first run records these clones.
+            var branch = member.Manager ? TeamRepos.TeamBranchPrefix + branchPart : TeamRepos.BranchPrefix + branchPart + "/" + TeamRepos.SlugOf(member.Name);
+            foreach (var source in sources)
+            {
+                ct.ThrowIfCancellationRequested();
+                progress(n++, total);
+                var clone = source.Extra ? Path.Combine(memberRoot, TeamRepos.ExtraClonesFolder, TeamRepos.RepoName(source.Name)) : Path.Combine(memberRoot, "repo");
+                maker.CloneMember(new MemberClonePlan(member.Name, teamName, source.Name, source.Path, source.Base, clone, branch), ct);
+            }
         }
     }
 

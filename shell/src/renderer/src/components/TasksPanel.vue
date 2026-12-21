@@ -7,6 +7,7 @@ import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
 import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
+import { dateTime } from '../time';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
 import { openHostRun } from '../hostRuns';
 import { coveredWords, MAX_WAITING_ASKS, runLabel, type HostRunId } from '../../../shared/hostTasks';
@@ -253,10 +254,11 @@ onMounted(load);
     <div v-for="t in allowed" :key="t.id" class="task" :data-test="`task-${t.def.name}`">
       <header class="row">
         <div class="grow">
-          <div class="mono cmd" data-test="task-command">{{ t.commandLine }}</div>
+          <div class="mono title" data-test="task-title"><strong>{{ t.def.name }}</strong></div>
+          <div class="mono cmd muted" data-test="task-command">{{ t.commandLine }}</div>
           <div class="small">
             <span :class="t.approval === 'always' ? 'ok' : t.approval === 'always-but-changed' ? 'warn' : 'muted'" data-test="task-approval">{{ approvalText(t) }}</span>
-            <span class="muted"> · runs in {{ whereText(t) }} · named <span class="mono">{{ t.def.name }}</span></span>
+            <span class="muted"> · runs in {{ whereText(t) }}</span>
           </div>
           <div class="small" data-test="task-asked">{{ askedText(t) }}</div>
           <div v-if="paramsOfTask(t).length" class="small" data-test="task-params"><span class="muted">Takes:</span> {{ takesText(t) }}</div>
@@ -313,7 +315,7 @@ onMounted(load);
         </td>
       </tr>
       <tr v-if="openRun === r.id"><td class="detail" colspan="6">
-          <div class="small">Started {{ r.startedAt }}<template v-if="r.endedAt">, ended {{ r.endedAt }}</template></div>
+          <div class="small">Started {{ dateTime(r.startedAt) || r.startedAt }}<template v-if="r.endedAt">, ended {{ dateTime(r.endedAt) || r.endedAt }}</template></div>
           <div class="small mono">{{ r.program }}</div>
           <div v-if="r.commit" class="small">At commit <span class="mono">{{ r.commit.slice(0, 8) }}</span><template v-if="r.askId"> · from request {{ r.askId }}</template></div>
           <div class="small">Output: {{ r.outputBytes ?? 0 }} bytes<template v-if="r.truncated"> (the log is cut at its size limit)</template></div>
@@ -334,7 +336,8 @@ onMounted(load);
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .grow { flex: 1; min-width: 0; }
 .task { border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; margin: 8px 0; background: var(--surface); }
-.cmd { font-size: 13px; overflow-wrap: anywhere; }
+.title { font-size: 14px; overflow-wrap: anywhere; }
+.cmd { font-size: 12.5px; overflow-wrap: anywhere; }
 label { display: flex; flex-direction: row; gap: 6px; align-items: center; font-size: 12.5px; }
 select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .tbl { border-collapse: collapse; font-size: 12.5px; width: 100%; }

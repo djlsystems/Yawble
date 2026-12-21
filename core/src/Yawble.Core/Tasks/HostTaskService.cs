@@ -585,6 +585,7 @@ public sealed class HostTaskService
         return new HostTaskDef("x", repo, r.Program.Trim(), [.. r.Args], workdir, r.TimeoutSeconds ?? 600, [], [], PinModes.Files, CommandLineOnly: true)
         {
             EnvFromConnections = bindings, Folder = teamFolder, Params = [.. r.Params], Inputs = [.. r.Inputs], ReusePassedOf = [.. r.ReusePassedOf], MaxRunsPerDeliverable = r.MaxRunsPerDeliverable,
+            UsualDurationSec = r.UsualDurationSec, ResultsFile = r.ResultsFile, PrintsProgress = r.PrintsProgress, ExitCodes = r.ExitCodes,
         };
     }
 
@@ -657,6 +658,10 @@ public sealed class HostTaskService
             ["repo"] = eval.InRepo ? task.Def.Repo : null, ["branch"] = eval.InRepo ? eval.Repo.BaseBranch : null,
             ["scripts"] = new JsonArray(eval.InRepo ? [.. eval.Pins.Files.Where(f => !Path.IsPathFullyQualified(f.Path) && IsNamed(eval, f.Path)).Select(f => (JsonNode?)f.Path)] : []),
             ["secrets"] = new JsonArray(task.Def.EnvFromConnections.Select(b => (JsonNode?)new JsonObject { ["env"] = b.Name, ["connection"] = b.ConnectionName, ["field"] = b.Field }).ToArray()),
+            // What the program is, for the person's approval: the files it reads and the descriptive fields (each left out when not set).
+            ["inputs"] = task.Def.Inputs.Count > 0 ? new JsonArray(task.Def.Inputs.Select(i => (JsonNode?)i).ToArray()) : null,
+            ["usualDurationSec"] = task.Def.UsualDurationSec, ["resultsFile"] = task.Def.ResultsFile,
+            ["printsProgress"] = task.Def.PrintsProgress, ["exitCodes"] = task.Def.ExitCodes,
         };
         if (approval is not null)
             detail["changed"] = await TaskPinning.DescribeChangeAsync(approval, eval.DefinitionJson, eval.Pins, eval.Commit, eval.DefinitionHash, eval.FilesHash, task.Def.PinMode,

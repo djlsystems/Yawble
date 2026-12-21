@@ -13,10 +13,20 @@ const map = {
   alwaysRun: [],
 };
 
-const fakeGit = ({ diff = '', untracked = '', fail = null, revList = '5\n', atBase = {} } = {}) =>
+// refs: the refs rev-parse resolves (origin/main by default); fetchFail: what `git fetch` throws.
+const fakeGit = ({ diff = '', untracked = '', fail = null, revList = '5\n', atBase = {}, refs = ['origin/main'], fetchFail = null } = {}) =>
   (args) => {
-    if (fail) throw new Error(fail);
+    if (fail) throw Object.assign(new Error(fail), { stderr: fail });
     const a = args.join(' ');
+    if (a.startsWith('rev-parse --verify --quiet ')) {
+      const ref = args[3].replace(/\^\{commit\}$/, '');
+      if (!refs.includes(ref)) throw Object.assign(new Error('exit 1'), { stderr: '' });
+      return `${'c'.repeat(40)}\n`;
+    }
+    if (a.startsWith('fetch')) {
+      if (fetchFail) throw Object.assign(new Error('fetch failed'), { stderr: fetchFail });
+      return '';
+    }
     const at = /^show (\w+):(.+)$/.exec(a);
     if (at) {
       if (!(at[2] in atBase)) throw new Error(`fatal: path ${at[2]} does not exist`);
@@ -136,15 +146,67 @@ test('--json carries shellAll and shellWhy for a shell configuration change', ()
   assert.deepEqual(out.shellWhy, ['shell configuration changed: shell/vite.config.mts']);
 });
 
-test('--base overrides the merge-base', () => {
+const recording = (opts) => {
   const calls = [];
+  const inner = fakeGit(opts);
   const git = (args) => {
     calls.push(args.join(' '));
-    return fakeGit()(args);
+    return inner(args);
   };
-  main(['select', '--base', 'abc123', '--json'], deps(git));
-  assert.ok(!calls.some((c) => c.startsWith('merge-base')));
+  return { git, calls };
+};
+
+test('--base overrides the merge-base', () => {
+  const { git, calls } = recording();
+  const out = JSON.parse(main(['select', '--base', 'abc123', '--json'], deps(git)).stdout);
+  assert.ok(!calls.some((c) => c.startsWith('merge-base') || c.startsWith('rev-parse') || c.startsWith('fetch')));
   assert.ok(calls.some((c) => c.startsWith('diff abc123 ')));
+  assert.equal(out.base, 'abc123');
+  assert.equal(out.baseFrom, '--base');
+});
+
+test('base: origin/main first, when it resolves', () => {
+  const { git, calls } = recording({ refs: ['origin/main', 'main'] });
+  const out = JSON.parse(main(['select', '--json'], { ...deps(git), env: { YAWBLE_TEAM_BUNDLE: 'C:\\b\\team.bundle' } }).stdout);
+  assert.equal(out.base, BASE);
+  assert.equal(out.baseFrom, 'origin/main');
+  assert.ok(calls.includes('merge-base HEAD origin/main'));
+  assert.ok(!calls.some((c) => c.startsWith('fetch')));
+});
+
+test('base: a local main when there is no origin/main', () => {
+  const { git, calls } = recording({ refs: ['main'] });
+  const out = JSON.parse(main(['select', '--json'], { ...deps(git), env: { YAWBLE_TEAM_BUNDLE: 'C:\\b\\team.bundle' } }).stdout);
+  assert.equal(out.baseFrom, 'main');
+  assert.ok(calls.includes('merge-base HEAD main'));
+  assert.ok(!calls.some((c) => c.startsWith('fetch')));
+});
+
+test("base: a member's clone (neither origin/main nor main) fetches the bundle's main", () => {
+  const { git, calls } = recording({ refs: [] });
+  const out = JSON.parse(main(['select', '--json'], { ...deps(git), env: { YAWBLE_TEAM_BUNDLE: 'C:\\b\\team.bundle' } }).stdout);
+  assert.equal(out.base, BASE);
+  assert.equal(out.baseFrom, 'bundle main');
+  assert.ok(calls.includes('fetch --quiet --no-tags C:\\b\\team.bundle refs/heads/main'));
+  assert.ok(calls.includes('merge-base HEAD FETCH_HEAD'));
+});
+
+test('base: nothing to go by exits 2 and asks for -Base', () => {
+  const r = main(['select', '--json'], { ...deps(fakeGit({ refs: [] })), env: {} });
+  assert.equal(r.exitCode, 2);
+  assert.equal(r.stdout, 'no origin/main or main here: pass -Base <sha> (the base commit your card names)\n');
+  const failed = main(['select'], { ...deps(fakeGit({ refs: [], fetchFail: 'fatal: not a bundle' })), env: { YAWBLE_TEAM_BUNDLE: 'C:\\b\\x' } });
+  assert.equal(failed.exitCode, 2);
+  assert.match(failed.stdout, /^no origin\/main or main here: pass -Base <sha> .*the bundle's main could not be fetched: fatal: not a bundle/);
+});
+
+test('the base line: sha8, where it came from, commits since it and changed files (untracked included)', () => {
+  const git = fakeGit({ diff: 'M\0docs/a.md\0M\0docs/b.md\0', untracked: 'docs/c.md\0', revList: '12\n' });
+  const out = JSON.parse(main(['select', '--json'], deps(git)).stdout);
+  assert.equal(out.baseCommits, 12);
+  assert.equal(out.changedFiles, 3);
+  assert.equal(out.baseLine, 'base bbbbbbbb (origin/main): 12 commits, 3 changed files');
+  assert.equal(main(['select'], deps(git)).stdout.split('\n')[0], out.baseLine);
 });
 
 test('an unknown map commit counts as stale', () => {
@@ -210,6 +272,47 @@ test('a deleted core file resolves by the type names read at the base commit; th
   assert.match(main(['select'], d).stdout, /1 changed core file not in the map: 1 by type names/);
 });
 
+test('a widely covered changed file: narrowed and narrowedLines in the JSON, printed after the unmapped lines', () => {
+  const wide = 'core/src/Yawble.Core/Foo/Wide.cs';
+  const gone = 'core/src/Yawble.Core/Other/Gone.cs';
+  const testFile = (i) => `core/tests/Yawble.Core.Tests/Foo/W${i}Tests.cs`;
+  const files = Array.from({ length: 21 }, (_, i) => testFile(i));
+  const wideMap = { ...map, files: { [wide]: files.map((_, i) => `Yawble.Core.Tests.W${i}Tests`) } };
+  const git = fakeGit({
+    diff: `M\0${wide}\0D\0${gone}\0`,
+    atBase: { [gone]: 'namespace Yawble.Core.Foo;\npublic class GoneThing { }\n' },
+  });
+  const d = deps(git, wideMap);
+  const readFile = d.readFile;
+  d.readFile = (p) => {
+    if (p === wide) return 'namespace Yawble.Core.Foo;\npublic class WideThing { }\n';
+    const i = files.indexOf(p);
+    if (i < 0) return readFile(p);
+    const body = i === 3 ? 'new WideThing(); new GoneThing();' : '';
+    return `namespace Yawble.Core.Tests;\npublic class W${i}Tests { [Fact] void A() { ${body} } }\n`;
+  };
+  d.listFiles = () => files;
+  const line = `${wide}: covered by 21 classes, ran 1 that name its types; the rest run at release`;
+  const out = JSON.parse(main(['select', '--json'], d).stdout);
+  assert.equal(out.all, false);
+  assert.deepEqual(out.narrowed, [wide]);
+  assert.deepEqual(out.narrowedLines, [line]);
+  // the always-run set is added too; of the 21 covering classes only the one naming WideThing runs
+  assert.deepEqual(out.classes.map((c) => c.cls).filter((c) => /\.W\d+Tests$/.test(c)), ['Yawble.Core.Tests.W3Tests']);
+  assert.equal(out.unmappedLines.length, 2);
+  const text = main(['select'], d).stdout.split('\n');
+  const at = text.indexOf(line);
+  assert.ok(at > 0, text.join('\n'));
+  assert.equal(text[at - 1], out.unmappedLines[1]);
+  assert.match(text[at + 1], /^e2e /);
+});
+
+test('a file covered by few classes is not narrowed: empty narrowed fields', () => {
+  const out = JSON.parse(main(['select', '--json'], deps(fakeGit({ diff: 'M\0core/src/Yawble.Core/Foo/Bar.cs\0' }))).stdout);
+  assert.deepEqual(out.narrowed, []);
+  assert.deepEqual(out.narrowedLines, []);
+});
+
 test('e2eSelection: nothing the specs depend on changed skips e2e and says why', () => {
   const none = e2eSelection([]);
   assert.equal(none.mode, 'skip');
@@ -233,17 +336,37 @@ test('e2eSelection: only spec files changed runs just those specs, relative to s
   assert.deepEqual(s.specs, ['tests/e2e/b.spec.ts', 'tests/e2e/phone/a.spec.ts']);
 });
 
-test('e2eSelection: shell app code, config, build or fake core runs every spec', () => {
-  for (const p of [
-    'shell/src/main/a.ts', 'shell/src/renderer/A.vue', 'shell/playwright.config.ts', 'shell/package.json', 'shell/package-lock.json',
-    'shell/electron.vite.config.ts', 'shell/tsconfig.json', 'shell/vite.config.mts', 'shell/resources/icon.png',
-    'shell/tests/e2e/phone/fake-core.ts', 'shell/tests/e2e/settle.ts', 'shell/tests/e2e/global-setup.ts',
-    'shell/tests/e2e/phone/summary.mjs', 'shell/tests/e2e/seed.json',
-  ]) {
+const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+test('e2eSelection: shell app code, config, build or an e2e helper never runs every spec: skip, the specs run at release', () => {
+  const cases = [
+    ['shell app code changed', ['shell/src/main/a.ts', 'shell/src/renderer/A.vue']],
+    ['shell configuration, build or other file changed', [
+      'shell/playwright.config.ts', 'shell/package.json', 'shell/package-lock.json', 'shell/electron.vite.config.ts',
+      'shell/tsconfig.json', 'shell/vite.config.mts', 'shell/resources/icon.png',
+    ]],
+    ['e2e helper, fixture or seed changed', [
+      'shell/tests/e2e/phone/fake-core.ts', 'shell/tests/e2e/settle.ts', 'shell/tests/e2e/global-setup.ts',
+      'shell/tests/e2e/phone/summary.mjs', 'shell/tests/e2e/seed.json',
+    ]],
+  ];
+  for (const [reason, paths] of cases) {
+    for (const p of paths) {
+      const s = e2eSelection([{ status: 'M', path: p }]);
+      assert.equal(s.mode, 'skip', p);
+      assert.deepEqual(s.specs, [], p);
+      assert.deepEqual(s.why, [`${reason}: ${p}; the e2e specs run at release (or -Only e2e)`], p);
+    }
+  }
+});
+
+test('e2eSelection: a changed spec beside shell app code still runs just that spec, and says the rest runs at release', () => {
+  for (const p of ['shell/src/main/a.ts', 'shell/package.json', 'shell/tests/e2e/settle.ts']) {
     const s = e2eSelection([{ status: 'M', path: 'shell/tests/e2e/a.spec.ts' }, { status: 'M', path: p }]);
-    assert.equal(s.mode, 'all', p);
-    assert.deepEqual(s.specs, [], p);
-    assert.match(s.why.join(), new RegExp(p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')), p);
+    assert.equal(s.mode, 'specs', p);
+    assert.deepEqual(s.specs, ['tests/e2e/a.spec.ts'], p);
+    assert.equal(s.why[0], 'the changed e2e spec files: 1 spec(s)', p);
+    assert.match(s.why.join(), new RegExp(`${esc(p)}; the e2e specs run at release`), p);
   }
 });
 
@@ -254,9 +377,13 @@ test('e2eSelection: a deleted spec has nothing to run; a renamed spec runs under
   const ren = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]);
   assert.equal(ren.mode, 'specs');
   assert.deepEqual(ren.specs, ['tests/e2e/new.spec.ts']);
-  // A spec renamed into a helper, or a helper renamed away, is not a spec change.
-  assert.equal(e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]).mode, 'all');
-  assert.equal(e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.ts' }]).mode, 'all');
+  // A spec renamed into a helper is a helper change (skip, at release); a helper renamed into a spec runs that spec.
+  const toHelper = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]);
+  assert.equal(toHelper.mode, 'skip');
+  assert.match(toHelper.why.join(), /e2e helper, fixture or seed changed: shell\/tests\/e2e\/new\.ts; the e2e specs run at release/);
+  const toSpec = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.ts' }]);
+  assert.equal(toSpec.mode, 'specs');
+  assert.deepEqual(toSpec.specs, ['tests/e2e/new.spec.ts']);
   // A deleted spec beside a changed one: the changed one runs.
   assert.deepEqual(e2eSelection([{ status: 'D', path: 'shell/tests/e2e/gone.spec.ts' }, { status: 'M', path: 'shell/tests/e2e/b.spec.ts' }]).specs, ['tests/e2e/b.spec.ts']);
 });

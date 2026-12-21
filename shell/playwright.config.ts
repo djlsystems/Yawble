@@ -17,10 +17,15 @@ const problems = checkPhoneSpecs(E2E_DIR, PHONE_SPECS);
 if (problems.length) throw new Error(`playwright.config.ts: phone specs:\n  ${problems.join('\n  ')}`);
 const PHONE_WORKERS = Number(process.env.E2E_PHONE_WORKERS) || 2;
 
+// The JSON report a host task reads for its pass, fail and skip counts and its failures. It is written when the run
+// ends, inside outputDir, which Playwright empties when a run starts, so it never holds an earlier run's results.
+// scripts/test-steps.ps1 adds its own reporter with --add-reporter, which keeps these two.
+const E2E_JSON_REPORT = 'test-results/e2e-results.json';
+
 export default defineConfig({
   testDir: 'tests/e2e',
   timeout: 90_000,
-  reporter: [['list']],
+  reporter: [['list'], ['json', { outputFile: E2E_JSON_REPORT }]],
   outputDir: 'test-results',
   globalSetup: './tests/e2e/global-setup.ts',
   projects: [

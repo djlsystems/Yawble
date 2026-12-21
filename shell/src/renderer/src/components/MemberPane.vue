@@ -67,13 +67,13 @@ const guardrailsOpen = ref(false);
 function openGuardrails() { guardrailsOpen.value = true; }
 const stateLine = computed(() => {
   const c = { ...props.card, state: state.value };
-  // A rate-limited wait (class "rate" and the reason says so) names itself and the time in the reason. It stays on
-  // the row while the member is idle or waiting; a run that is going, or a question, speaks for itself.
+  // A rate-limited wait (class "rate" and the reason says so) names itself, and its reset in local time from the card's
+  // limitResumesAt. It stays on the row while the member is idle or waiting; a run that is going, or a question, speaks for itself.
   const rate = c.lastRunState !== 'completed' && c.lastRunState !== 'interrupted' && isRateLimitedText(c.lastRunFailureClass, c.lastRunReason)
-    ? rateLimitedLine(c.lastRunReason) : '';
+    ? rateLimitedLine(c.lastRunReason, c.limitResumesAt, new Date(clock.value)) : '';
   const joinRate = (line: string) => (rate ? (line ? `${line} · ${rate}` : rate) : line);
   if (c.attention === 'decision' || c.decisionId != null) return 'a question is waiting for your answer';
-  // A usage limit ended the last run: paused, with the local time it resumes (not the run's own UTC words).
+  // A usage limit ended the last run: paused, with the local time it resumes (from limitResumesAt).
   if (face.value === 'paused') {
     const line = pausedLine(c, new Date(clock.value));
     return c.state === 'queued' || c.state === 'waits-for-run' || c.state === 'held' || c.state === 'pending'

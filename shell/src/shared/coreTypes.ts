@@ -226,7 +226,13 @@ export interface GitStatus {
 /** git.install: what it did, and the git found afterwards. */
 export interface GitInstallResult { done: boolean; message: string; status: GitStatus }
 
-export interface DoctorCheck { id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[] }
+export interface DoctorCheck {
+  id: string; title: string; status: 'ok' | 'warn' | 'fail'; detail: string; fix: DoctorFix | null; fixes: DoctorFix[];
+  /** The usage-limits check only: one per wait, in the detail's order (the detail names no clock time). Absent elsewhere and from an older core. */
+  limitWaits?: DoctorLimitWait[];
+}
+/** One wait of the usage-limits check: who waits, for what, until (ISO UTC; null when a person or the service must act) and whether the provider stated it. */
+export interface DoctorLimitWait { who: string; what: string; until: string | null; resetKnown: boolean }
 /** ops.doctor: the checks just run and when they finished (ISO time; absent from an older core). */
 export interface DoctorRun { checks: DoctorCheck[]; checkedAt?: string | null }
 /** ops.doctorLast: the latest run the core kept, without running anything; both null before the first run. */
@@ -426,6 +432,8 @@ export interface StallRaiseRow { team: string; teamId: TeamUid; deliverable: Ide
 export interface NeedsYouStalled {
   kind: 'stalled'; team: string; teamId: TeamUid; deliverable: Ident; deliverableTitle: string; at: string; why: string;
   expiresAt: string | null; nudgedAt: string | null; title: string; actions: string[];
+  /** When the deliverable stalled (ISO UTC; the why names no time); null when the watcher has no stall for it, absent from an older core. */
+  stalledSince?: string | null;
   /** Always null for a stalled entry (older cores: absent). */
   path?: string | null;
 }
@@ -740,7 +748,10 @@ export interface ConnectionField { key: string; label: string; secret: boolean; 
 export type ConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
 export interface Connection {
   id: number; name: string; kind: ConnectionKind; fields: ConnectionField[];
+  /** statusReason names no time: testedAt is when the status was set (ISO UTC), shown in the viewer's zone. */
   status: 'untested' | 'works' | 'needs_reconnect'; statusReason: string | null; testedAt: string | null; usedBy: string[];
+  /** An oauth sign-in's expiry (its expires_at, ISO UTC); null when it records none, absent from an older core. */
+  signedInUntil?: string | null;
   /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
 }
@@ -837,6 +848,8 @@ export interface TaskAskDetail {
   /** Where it runs: a repository of the team (repo, branch; scripts: its files the command names) or one of the team's folders. */
   place?: 'repo' | 'folder'; repo?: string | null; branch?: string | null; scripts?: string[];
   secrets?: TaskAskSecret[];
+  /** The files it reads (globs, `!` excludes); absent: the whole tree. And its descriptive fields, each absent when not set. */
+  inputs?: string[] | null; usualDurationSec?: number | null; resultsFile?: string | null; printsProgress?: boolean | null; exitCodes?: string | null;
   changed?: {
     approvedCommit: string; currentCommit: string; diffAvailable: boolean; definitionHashChanged: boolean; filesHashChanged: boolean;
     definition: { field: string; old: string | null; new: string | null }[];
@@ -884,6 +897,14 @@ export interface HostTaskDef {
   reusePassedOf?: string[];
   /** The most runs of it one deliverable may execute before the person is asked (1 to 100); null or omitted: no cap. */
   maxRunsPerDeliverable?: number | null;
+  /** How long a run usually takes, in seconds (1 to 86400); null or omitted: unknown. Not pinned. */
+  usualDurationSec?: number | null;
+  /** The repository-relative file or glob the program writes its results to (at most 200 characters); null or omitted: none. */
+  resultsFile?: string | null;
+  /** Whether it prints progress lines; null or omitted: unknown. */
+  printsProgress?: boolean | null;
+  /** What its exit codes mean, in words (at most 500 characters); null or omitted: none. */
+  exitCodes?: string | null;
 }
 /** One system's own command of a program. */
 export interface OsCommand { program: string; args: string[] }
@@ -920,6 +941,31 @@ export interface TaskStopAnswer { stopped: boolean; text: string }
 /** The live view's read of one host run (HostRunView) and the person's Stop (TaskStopAnswer), for the screens to call by name. */
 export const TASKS_RUN = 'tasks.run';
 export const TASKS_STOP = 'tasks.stop';
+
+/** hostTasks.runReport: one step of a host run (endedAt/durationMs null while it runs). */
+export interface HostRunReportStep { name: string; startedAt: string; endedAt: string | null; durationMs: number | null }
+/** The program's own result file (junit, trx or playwright), read by the core: counts and each failure's name and message. */
+export interface HostRunResultsFile {
+  format: 'junit' | 'trx' | 'playwright'; passed: number; failed: number; skipped: number;
+  failures: { name: string; message: string }[];
+}
+/**
+ * hostTasks.runReport: the drill-in report of one host run. usualMs: how long it usually takes (null when unknown);
+ * progress: done of total (unit e.g. "tests"); result: the counts the core recognised in the log; resultsFile: the
+ * counts and failures of the result file, which win over result/failures; logTail: the end of its log (untrusted text).
+ */
+export interface HostRunReport {
+  runId: HostRunId; task: string; state: TaskRunState;
+  startedAt: string; endedAt: string | null; elapsedMs: number; usualMs: number | null;
+  steps: HostRunReportStep[];
+  progress: { done: number; total: number; unit: string | null } | null;
+  summary: string | null;
+  result: { outcome: 'passed' | 'failed'; passed: number | null; failed: number | null; skipped: number | null } | null;
+  failures: string[];
+  resultsFile: HostRunResultsFile | null;
+  logTail: string;
+}
+export const HOST_TASKS_RUN_REPORT = 'hostTasks.runReport';
 /**
  * The record of one run of a program agents may run (tasks.runs / integrations.taskRuns). queued: allowed, and waits for
  * another run to finish (waitsForRunId / waitsForTaskName name it); not-run: it never started (notRunReason says why).
@@ -1927,7 +1973,8 @@ export type BusAnswerParams =
   | { teamId: TeamUid; seq: Ident; optionIndex: number; text?: string; images?: MessageImage[]; reopen?: boolean };
 /**
  * bus.oldDecisions: a question still unanswered in a deliverable that has ended (completed, closed or expired), as a
- * Decision plus how it ended, when (ISO) and its age line ("asked 24 days ago, deliverable expired 2026-11-20").
+ * Decision plus how it ended, when (endedAt, ISO UTC) and its age line in elapsed time only ("asked 24 days ago,
+ * deliverable expired 19 days ago"); the screen says "today" or the date from at and endedAt on the viewer's calendar.
  * Not in bus.decisions, so not counted in Needs You or the bell.
  */
 export interface OldDecision extends Decision {
@@ -2078,7 +2125,11 @@ export interface AskDeclineResult { ok: true; remembered?: string | null }
 /** integrations.connectionRemove: ok false (nothing removed) while it is in use and confirm was not sent. */
 export type ConnectionRemoveResult = { ok: true } | { ok: false; usedBy: string[]; usedByTasks: ConnectionTaskUse[] };
 /** integrations.connectionTest: the status after the test; changed false = as it was; checking = a website check runs in the background. */
-export interface ConnectionTestResult { status: Connection['status']; reason: string | null; changed: boolean; checking?: true }
+export interface ConnectionTestResult {
+  status: Connection['status']; reason: string | null; changed: boolean; checking?: true;
+  /** When the status was set (ISO UTC; the reason names no time) and an oauth sign-in's expiry; absent from an older core or an unchanged answer. */
+  testedAt?: string | null; signedInUntil?: string | null;
+}
 /** One field sent to integrations.connectionSave (a secret one carries no value; its value goes in secrets). */
 export interface ConnectionFieldInput { key: string; label?: string; secret?: boolean; value?: string }
 /** integrations.connectionSave params, by kind: key/token fields, a website login, an email account, or an edit of a browser sign-in (by id). */
@@ -2709,6 +2760,9 @@ export interface ImportPreviewAnswer {
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
   bytes: number;
+  /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
+  profile?: string;
+  parts?: ExportPartChoice[];
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
@@ -2716,3 +2770,27 @@ export interface LeftOutRule { rule: string; count: number; bytes: number }
 
 /** teams.exportEstimate: the size an export would have and what it leaves out. */
 export interface ExportEstimateAnswer { bytes: number; files: number; leftOut: LeftOutRule[] }
+
+/** The kinds of files teams.dataDiagnostics measures. */
+export type DataFileKind = 'documents' | 'bundles' | 'clones' | 'worktrees' | 'profiles' | 'temp' | 'toolCaches' | 'buildOutput' | 'otherHome';
+/** The kinds teams.dataCleanup can remove. */
+export type DataCleanupKind = 'temp' | 'profiles' | 'worktrees';
+export interface DataGroup { key: string; label: string; rows: number; bytes: number }
+export interface DataFileKindRow { kind: DataFileKind; bytes: number; count: number; largest: { path: string; bytes: number }[] }
+export interface DataMemberRow { member: string; running: boolean; homeBytes: number; cloneBytes: number; worktreeBytes: number; profileBytes: number; tempBytes: number }
+export interface DataExportProfile { key: string; label: string; includes: string[]; estimateBytes: number }
+/** An optional part of an export (closedDeliverables, transcripts, scriptRuns, hostRuns, logs, homeFiles); hasDays: a last-N-days limit applies. */
+export interface DataExportPart { key: string; label: string; hasDays: boolean; estimateBytes: number }
+/** A large file in a member's home that an export can carry (path: members/<member>/home/...). */
+export interface DataHomeFile { member: string; path: string; bytes: number }
+/** One part chosen for an export: days 1 to 36500 or null (all); files only on homeFiles. */
+export interface ExportPartChoice { key: string; days: number | null; files: string[] }
+/** teams.dataDiagnostics: what a team holds, by database group, file kind, member and export profile. */
+export interface DataDiagnosticsAnswer {
+  teamId: TeamUid; measuredAt: string;
+  groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
+  /** The optional parts and the large home files to pick from (absent on an older core). */
+  parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
+}
+/** teams.dataCleanup: what a clean-up removed and what it left. */
+export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }

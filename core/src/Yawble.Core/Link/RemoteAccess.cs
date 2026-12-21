@@ -101,7 +101,7 @@ public static class RemoteAccess
             "monitor.readWeb", "teams.readWebSites",
             // Needs you's release setup checklists (Check again and the checkout update are changes).
             "teams.releaseChecklists",
-            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.env", "teams.approvals", "teams.repos",
+            "teams.list", "teams.agents", "teams.bottleneck", "teams.quiet", "teams.drainStatus", "teams.packageProgress", "teams.backgroundOps", "teams.exportEstimate", "teams.dataDiagnostics", "teams.env", "teams.approvals", "teams.repos",
             // Team keys as shown, the suggestion for a new team's name and the one-time notice (changing a key and
             // dismissing the notice are a full viewer's).
             "teams.keys", "teams.suggestKey", "teams.checkBranchName", "teams.keyNotice", "teams.keyClashes",
@@ -209,8 +209,12 @@ public static class RemoteAccess
             "teams.githubRepos",
             // Export team and Import team read and write a file the caller names: a full viewer's.
             "teams.exportTeam", "teams.importPreview", "teams.importApply",
-            // The background export and import: starting, cancelling and dismissing one work on the computer's own files (refused to every viewer, see WindowOnlyRefusal).
-            "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
+            "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+            // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
+            "teams.dataCleanup",
+            // Starting a background export (with no path it goes to the app's exports folder): a full viewer's, like the window's dialog.
+            "teams.exportStart",
             // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
             "computer.killSwitch", "computer.killSwitchOn",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
@@ -365,10 +369,11 @@ public static class RemoteAccess
         return null;
     }
 
-    /// <summary>The background export and import calls that work on this computer's own files: refused over the Cloud Link at any access.</summary>
+    /// <summary>The background import calls that work on this computer's own files: refused over the Cloud Link at any access.
+    /// Starting an export is not one: a full viewer may (teams.exportStart).</summary>
     public static readonly IReadOnlySet<string> PackageWindowOnly = new HashSet<string>(StringComparer.Ordinal)
     {
-        "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
+        "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
     };
 
     /// <summary>What a cloud viewer reads for a background export or import call: the files are on the computer itself.</summary>

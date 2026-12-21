@@ -5,6 +5,7 @@ import type { ConciergeToolUse } from '../../../shared/coreTypes';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
 import Icon from './Icon.vue';
 import { usePhone } from '../phone';
+import { clock } from '../time';
 // A phone: wider bubbles, and a wide table or code block scrolls inside the message instead of the page.
 const phone = usePhone();
 
@@ -34,10 +35,7 @@ const kinds: Record<string, { icon: string; label: string }> = {
   failed: { icon: 'alert', label: 'Failed' }, blocked: { icon: 'alert', label: 'Blocked' }, expired: { icon: 'eye', label: 'Stopped watching' },
 };
 const kind = computed(() => kinds[props.kind ?? ''] ?? { icon: 'eye', label: 'Update' });
-const time = computed(() => {
-  const d = props.at ? new Date(props.at) : null;
-  return d && !Number.isNaN(d.getTime()) ? d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-});
+const time = computed(() => clock(props.at));
 </script>
 
 <template>

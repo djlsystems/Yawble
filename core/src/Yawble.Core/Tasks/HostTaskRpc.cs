@@ -650,6 +650,14 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
             ["type"] = "integer", ["minimum"] = 1, ["maximum"] = HostTaskRules.MaxRunsPerDeliverableLimit,
             ["description"] = "The most runs of this program one deliverable may execute (answers by reuse are not counted). Past it a run is not started: the person is asked, and only their yes runs it. Left out: no cap. Optional.",
         }, false));
+        parameters.Add(new ToolParam("usualDurationSec", new JsonObject
+        {
+            ["type"] = "integer", ["minimum"] = 1, ["maximum"] = HostTaskRules.MaxUsualDurationSec,
+            ["description"] = "How long a run usually takes, in seconds. Shown to people and used for progress. Optional.",
+        }, false));
+        parameters.Add(("resultsFile", "string", $"The file or glob, relative to the repository, the program writes its results to (at most {HostTaskRules.MaxResultsFileLength} characters, '/' between folders, never outside the repository). Optional.", false));
+        parameters.Add(("printsProgress", "boolean", "true when the program prints '::yawble ' progress lines. Optional.", false));
+        parameters.Add(("exitCodes", "string", $"What the exit codes mean, such as \"0 passed, 1 tests failed\" (at most {HostTaskRules.MaxExitCodesLength} characters). Optional.", false));
         return Tool(name,
             forConcierge
                 ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
@@ -670,10 +678,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
     public static ProgramRequest ReadRequest(JsonObject args, string tool)
     {
         var a = new RpcArgs(args, ArgErrors.Tool);
-        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf" or "maxRunsPerDeliverable")) is { } extra)
+        if (args.Select(kv => kv.Key).FirstOrDefault(k => k is not ("team" or "program" or "args" or "repo" or "folder" or "reason" or "name" or "timeout_s" or "secret" or "params" or "values" or "inputs" or "reusePassedOf" or "maxRunsPerDeliverable" or "usualDurationSec" or "resultsFile" or "printsProgress" or "exitCodes")) is { } extra)
             throw new ArgumentException(extra is "command" or "cmd" or "shell" or "line"
                 ? $"{tool} takes a program and its arguments as a list ('program', 'args'), never one command line"
-                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs, reusePassedOf and maxRunsPerDeliverable");
+                : $"{tool} has no '{extra}': it takes program, args, repo, folder, reason, name, timeout_s, secret, params, values, inputs, reusePassedOf, maxRunsPerDeliverable, usualDurationSec, resultsFile, printsProgress and exitCodes");
         if (args["args"] is not (null or JsonArray)) throw new ArgumentException("'args' is a list of strings, one per argument (not one line)");
         var list = a.Strings("args", "'args' is a list of strings, one per argument");
         (string, string, string)? secret = null;
@@ -699,6 +707,31 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 JsonValue v when v.TryGetValue<int>(out var n) => n,
                 JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue,
                 _ => throw new ArgumentException($"'maxRunsPerDeliverable' is a whole number from 1 to {HostTaskRules.MaxRunsPerDeliverableLimit}"),
+            },
+            UsualDurationSec = args["usualDurationSec"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<int>(out var n) => n,
+                JsonValue v when v.TryGetValue<long>(out var l) => l < 0 ? -1 : int.MaxValue,
+                _ => throw new ArgumentException($"'usualDurationSec' is a whole number of seconds from 1 to {HostTaskRules.MaxUsualDurationSec}"),
+            },
+            ResultsFile = args["resultsFile"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s.Trim(),
+                _ => throw new ArgumentException("'resultsFile' is a repository-relative file or glob"),
+            },
+            PrintsProgress = args["printsProgress"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<bool>(out var b) => b,
+                _ => throw new ArgumentException("'printsProgress' is true or false"),
+            },
+            ExitCodes = args["exitCodes"] switch
+            {
+                null => null,
+                JsonValue v when v.TryGetValue<string>(out var s) => s,
+                _ => throw new ArgumentException("'exitCodes' is text, such as \"0 passed, 1 tests failed\""),
             },
         };
     }

@@ -1,0 +1,288 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type { DataDiagnosticsAnswer, DataExportPart, DataExportProfile, ExportPartChoice, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import { errorText, resolveApi } from '../api';
+import { diagnosticsLine, estimateText, exportFilePath, parseDays, PART_LABELS, safePart, type ExportRow } from '../exportTeams';
+import Modal from './Modal.vue';
+
+// The one export dialog, for every Export entry (a team's card or row, the toolbar, the head's menu, the remote view): the
+// diagnostics of each team to export on top, the profile, the estimated size, then Continue. Continue starts each team's export in
+// the core (teams.exportStart, with the profile and the optional parts chosen) and the dialog closes: the work runs in the background and the title bar's indicator shows it. A
+// team whose export cannot start is listed with its reason, and Retry failed starts just those again.
+// Where the file goes: one team on the desktop opens the save-file picker, several ask for a folder; the remote view sends no path
+// and shows the one the core answered.
+const props = defineProps<{ teams: TeamSummary[]; selected?: TeamUid[]; api?: YawbleApi }>();
+const emit = defineEmits<{ close: []; exported: [] }>();
+const api = resolveApi(props.api);
+
+const ticked = ref<Set<TeamUid>>(new Set(props.selected ?? []));
+const folder = ref('');
+const rows = ref<ExportRow[]>([]);
+const running = ref(false);
+const finished = ref(false);
+const failure = ref('');
+let alive = true;
+onBeforeUnmount(() => { alive = false; });
+
+// What each team holds and what an export of it would carry, read when the dialog opens. A team without an answer shows no line.
+const diagnostics = ref<Record<TeamUid, DataDiagnosticsAnswer>>({});
+const estimates = ref<Record<TeamUid, number>>({});
+for (const t of props.teams) {
+  void (async () => {
+    try {
+      const d = await api.call('teams.dataDiagnostics', { teamId: t.id });
+      if (alive && Array.isArray(d?.groups) && Array.isArray(d.files)) diagnostics.value = { ...diagnostics.value, [t.id]: d };
+    } catch { /* no diagnostics shown */ }
+    await refreshEstimate(t.id);
+  })();
+}
+
+// The one profile that exists is Essentials: the core's own entry (with what it includes), or this one when the core says nothing.
+const ESSENTIALS: DataExportProfile = { key: 'essentials', label: 'Essentials', includes: [], estimateBytes: -1 };
+const profiles = computed<DataExportProfile[]>(() => {
+  const first = props.teams.map((t) => diagnostics.value[t.id]).find((d) => d?.profiles?.length);
+  return first ? first.profiles : [ESSENTIALS];
+});
+const profileKey = ref('');
+const chosen = computed(() => profiles.value.find((p) => p.key === profileKey.value) ?? profiles.value[0]);
+
+// The optional parts: one checkbox each (from the core's list), a "last N days" box where the part has days (empty = all), and the
+// large files in member homes, listed one by one per team, all unticked. (Secrets: an "Include secrets" choice with its passphrase
+// goes below when the sealed-secrets item lands; nothing is shown for it until then.)
+const partsList = computed<DataExportPart[]>(() => {
+  const first = props.teams.map((t) => diagnostics.value[t.id]).find((d) => d?.parts?.length);
+  return (first?.parts ?? []).filter((p) => p.key !== 'homeFiles');
+});
+const partOn = ref<Record<string, boolean>>({});
+const partDays = ref<Record<string, string>>({});
+const homeOn = ref<Set<string>>(new Set());
+const homeKey = (id: TeamUid, path: string) => `${id}|${path}`;
+const homeFilesOf = (id: TeamUid) => diagnostics.value[id]?.homeFiles ?? [];
+const homeTeams = computed(() => props.teams.filter((t) => homeFilesOf(t.id).length > 0));
+const partLabel = (p: DataExportPart) => p.label || PART_LABELS[p.key] || p.key;
+const sizeText = (b: number) => estimateText(b).replace(/^about /, '');
+function toggleHome(id: TeamUid, path: string) {
+  const next = new Set(homeOn.value);
+  const k = homeKey(id, path);
+  if (next.has(k)) next.delete(k); else next.add(k);
+  homeOn.value = next;
+}
+const daysBad = (p: DataExportPart) => !!partOn.value[p.key] && p.hasDays && parseDays(partDays.value[p.key] ?? '') === undefined;
+const anyDaysBad = computed(() => partsList.value.some(daysBad));
+/** The parts one team's export sends: the ticked parts (days null = all) and, when any of its files is ticked, homeFiles with them. */
+function partsFor(id: TeamUid): ExportPartChoice[] {
+  const out: ExportPartChoice[] = [];
+  for (const p of partsList.value) {
+    if (!partOn.value[p.key]) continue;
+    out.push({ key: p.key, days: p.hasDays ? (parseDays(partDays.value[p.key] ?? '') ?? null) : null, files: [] });
+  }
+  const files = homeFilesOf(id).filter((h) => homeOn.value.has(homeKey(id, h.path))).map((h) => h.path);
+  if (files.length) out.push({ key: 'homeFiles', days: null, files });
+  return out;
+}
+const paramsFor = (id: TeamUid) => {
+  const parts = partsFor(id);
+  return { teamId: id, profile: chosen.value.key, ...(parts.length ? { parts } : {}) };
+};
+
+// The estimate follows the choice: asked of the core with the profile and parts, the newest answer for a team wins.
+const asked: Record<TeamUid, number> = {};
+async function refreshEstimate(id: TeamUid) {
+  const mine = (asked[id] = (asked[id] ?? 0) + 1);
+  try {
+    const e = await api.call('teams.exportEstimate', paramsFor(id));
+    if (alive && mine === asked[id] && typeof e?.bytes === 'number') estimates.value = { ...estimates.value, [id]: e.bytes };
+  } catch {
+    if (alive && mine === asked[id] && partsFor(id).length) { const { [id]: _gone, ...rest } = estimates.value; estimates.value = rest; }
+  }
+}
+let estTimer: ReturnType<typeof setTimeout> | null = null;
+onBeforeUnmount(() => { if (estTimer) clearTimeout(estTimer); });
+watch(() => JSON.stringify([chosen.value.key, props.teams.map((t) => partsFor(t.id))]), () => {
+  if (anyDaysBad.value) return;
+  if (estTimer) clearTimeout(estTimer);
+  estTimer = setTimeout(() => { estTimer = null; for (const t of props.teams) void refreshEstimate(t.id); }, 250);
+});
+// The core's estimate for the choice; with no part chosen and no answer, the profile's own size from the diagnostics.
+const bytesOf = (id: TeamUid): number | undefined => {
+  if (typeof estimates.value[id] === 'number') return estimates.value[id];
+  const p = diagnostics.value[id]?.profiles?.find((x) => x.key === chosen.value.key);
+  return !partsFor(id).length && p && p.estimateBytes >= 0 ? p.estimateBytes : undefined;
+};
+const total = computed(() => {
+  const sizes = props.teams.filter((t) => ticked.value.has(t.id)).map((t) => bytesOf(t.id));
+  return sizes.length && sizes.every((s) => typeof s === 'number') ? estimateText((sizes as number[]).reduce((a, b) => a + b, 0)) : '';
+});
+const remote = !!api.remote;
+const ticks = computed(() => props.teams.filter((t) => ticked.value.has(t.id)));
+const several = computed(() => props.teams.length > 1);
+// One team on the desktop is saved where the picker says; several go to one folder. The remote view names nothing.
+const needsFolder = computed(() => !remote && ticks.value.length > 1);
+const canPick = typeof api.pickFolder === 'function' && !remote;
+const started = computed(() => rows.value.length > 0);
+const failed = computed(() => rows.value.filter((r) => r.state === 'failed'));
+const summary = computed(() => {
+  const ok = rows.value.filter((r) => r.state === 'done').length;
+  const bad = failed.value.length;
+  return bad ? `${ok} started, ${bad} could not start` : `${ok} started`;
+});
+const canStart = computed(() => !running.value && ticked.value.size > 0 && !anyDaysBad.value && (!needsFolder.value || !!folder.value.trim()));
+
+function toggle(id: TeamUid) {
+  const next = new Set(ticked.value);
+  if (next.has(id)) next.delete(id); else next.add(id);
+  ticked.value = next;
+}
+const allTicked = computed(() => props.teams.length > 0 && props.teams.every((t) => ticked.value.has(t.id)));
+function toggleAll() { ticked.value = allTicked.value ? new Set() : new Set(props.teams.map((t) => t.id)); }
+
+async function pick() {
+  failure.value = '';
+  try {
+    const picked = await api.pickFolder();
+    if (picked) folder.value = picked;
+  } catch (e) { failure.value = errorText(e); }
+}
+
+// The local date: late evening west of UTC is still today's file name.
+const day = () => {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+// The file for one team: none in the remote view (the core picks it), the save picker's answer for a single team (undefined when
+// the person cancelled it), a name in the chosen folder for several.
+async function targetFor(r: ExportRow, taken: Set<string>): Promise<string | null | undefined> {
+  if (remote) return undefined;
+  if (needsFolder.value) return exportFilePath(folder.value.trim(), r.name, day(), taken);
+  if (typeof api.pickSaveFile !== 'function') return undefined;
+  return api.pickSaveFile(`${safePart(r.name)}-${day()}.yawble-team`, 'yawble-team');
+}
+
+async function run(todo: ExportRow[], taken: Set<string>) {
+  running.value = true;
+  finished.value = false;
+  failure.value = '';
+  for (const r of todo) { r.state = 'waiting'; r.error = undefined; }
+  for (const r of todo) {
+    if (!alive) return;
+    try {
+      const path = await targetFor(r, taken);
+      if (path === null) { rows.value = []; running.value = false; return; } // the save picker was cancelled: back to the dialog
+      const a = await api.call('teams.exportStart', path === undefined ? paramsFor(r.id) : { ...paramsFor(r.id), path });
+      r.state = 'done';
+      r.path = a?.path ?? path;
+    } catch (e) { r.state = 'failed'; r.error = errorText(e); }
+  }
+  if (!alive) return;
+  running.value = false;
+  finished.value = true;
+  emit('exported');
+  // In the remote view the person reads the path the core chose, so the dialog stays until Close.
+  if (!rows.value.some((r) => r.state === 'failed') && !remote) emit('close');
+}
+
+function start() {
+  if (!canStart.value) return;
+  rows.value = ticks.value.map((t) => ({ id: t.id, name: t.name, state: 'waiting' as const }));
+  void run([...rows.value], new Set<string>());
+}
+function retry() {
+  if (running.value) return;
+  const taken = new Set(rows.value.filter((r) => r.path).map((r) => r.path!.split(/[\\/]/).pop()!.toLowerCase()));
+  void run(rows.value.filter((r) => r.state === 'failed'), taken);
+}
+const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing: 'Pausing…', exporting: 'Exporting…', done: 'Started · runs in the background', failed: 'Failed', skipped: 'Not started' };
+</script>
+
+<template>
+  <Modal :title="several ? 'Export teams' : 'Export team'" @close="emit('close')">
+    <div class="export-teams" data-test="export-teams">
+      <template v-if="!started">
+        <p class="muted small">Each team is paused and written to a file in the background: you can keep working, and the title bar shows how far it is. The team stays paused afterwards.</p>
+        <label v-if="several" class="pick-all small"><input type="checkbox" data-test="export-all" :checked="allTicked" @change="toggleAll" /> All teams</label>
+        <ul class="teams" data-test="export-diagnostics">
+          <li v-for="t in teams" :key="t.id">
+            <label v-if="several"><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
+            <strong v-else>{{ t.name }}</strong>
+            <span v-if="diagnostics[t.id]" class="small muted" :data-test="`export-diagnostics-${t.id}`"> {{ diagnosticsLine(diagnostics[t.id]) }}</span>
+            <span v-if="estimateText(bytesOf(t.id))" class="small muted" :data-test="`export-estimate-${t.id}`"> {{ estimateText(bytesOf(t.id)) }}</span>
+          </li>
+        </ul>
+        <fieldset class="profiles" data-test="export-profiles">
+          <legend class="small muted">What to export</legend>
+          <label v-for="p in profiles" :key="p.key" class="profile">
+            <input type="radio" name="export-profile" :value="p.key" :checked="p.key === chosen.key" :data-test="`export-profile-${p.key}`" @change="profileKey = p.key" />
+            {{ p.label }}
+            <span v-if="p.includes.length" class="small muted"> · {{ p.includes.join(', ') }}</span>
+          </label>
+        </fieldset>
+        <fieldset v-if="partsList.length" class="parts" data-test="export-parts">
+          <legend class="small muted">Also include</legend>
+          <div v-for="p in partsList" :key="p.key" class="part" :data-test="`export-part-row-${p.key}`">
+            <label><input type="checkbox" v-model="partOn[p.key]" :data-test="`export-part-${p.key}`" /> {{ partLabel(p) }}</label>
+            <span v-if="p.estimateBytes > 0" class="small muted"> · {{ sizeText(p.estimateBytes) }}</span>
+            <label v-if="p.hasDays" class="days small muted">last
+              <input v-model="partDays[p.key]" class="days-box" inputmode="numeric" placeholder="all" :disabled="!partOn[p.key]" :data-test="`export-days-${p.key}`" :aria-label="`${partLabel(p)}: last days`" :aria-invalid="daysBad(p)" />
+              days
+            </label>
+            <span v-if="daysBad(p)" class="error small" :data-test="`export-days-error-${p.key}`">Enter a whole number of days from 1 to 36500, or leave it empty for all.</span>
+          </div>
+        </fieldset>
+        <fieldset v-if="homeTeams.length" class="parts" data-test="export-home-files">
+          <legend class="small muted">Large files in member homes</legend>
+          <template v-for="t in homeTeams" :key="t.id">
+            <div v-if="several" class="small muted">{{ t.name }}</div>
+            <label v-for="h in homeFilesOf(t.id)" :key="h.path" class="part">
+              <input type="checkbox" :checked="homeOn.has(homeKey(t.id, h.path))" :data-test="`export-home-${t.id}-${h.path}`" @change="toggleHome(t.id, h.path)" />
+              {{ h.path }} <span class="small muted"> · {{ h.member }} · {{ sizeText(h.bytes) }}</span>
+            </label>
+          </template>
+        </fieldset>
+        
+        <p v-if="total" class="small" data-test="export-total">Estimated size: {{ total.replace(/^about /, '') }}</p>
+        <div v-if="needsFolder" class="row">
+          <input v-model="folder" class="grow" data-test="export-folder" placeholder="Folder for the files" aria-label="Folder for the files" />
+          <button v-if="canPick" type="button" data-test="export-pick" @click="pick">Choose folder…</button>
+        </div>
+        <p v-if="failure" class="error small" data-test="export-failure">{{ failure }}</p>
+        <div class="row">
+          <span class="grow" />
+          <button data-test="export-cancel" @click="emit('close')">Cancel</button>
+          <button class="primary" data-test="export-start" :disabled="!canStart" @click="start">Continue</button>
+        </div>
+      </template>
+      <template v-else>
+        <p class="small" data-test="export-summary">{{ summary }}</p>
+        <ul class="states">
+          <li v-for="r in rows" :key="r.id" :data-state="r.state" data-test="export-row">
+            <strong>{{ r.name }}</strong> <span class="muted">{{ label[r.state] }}</span>
+            <progress v-if="r.state === 'exporting' || r.state === 'pausing'" class="bar" max="100" :value="r.percent ?? 0" :data-state="r.state" data-test="export-bar" :aria-label="`${r.name}: ${label[r.state]}`" />
+            <span v-if="r.state === 'done' && r.path" class="small muted" data-test="export-path"> {{ r.path }}</span>
+            <span v-if="r.state === 'failed'" class="error small" data-test="export-error"> {{ r.error }}</span>
+          </li>
+        </ul>
+        <p v-if="failure" class="error small" data-test="export-failure">{{ failure }}</p>
+        <div class="row">
+          <span class="grow" />
+          <button v-if="finished && failed.length" data-test="export-retry" @click="retry">Retry failed</button>
+          <button v-if="finished" class="primary" data-test="export-close" @click="emit('close')">Close</button>
+        </div>
+      </template>
+    </div>
+  </Modal>
+</template>
+
+<style scoped>
+.export-teams { display: flex; flex-direction: column; gap: 10px; min-width: min(520px, 90vw); }
+.row { display: flex; gap: 8px; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+.teams, .states { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+.states li { word-break: break-word; }
+.profiles, .parts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.part { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; word-break: break-word; }
+.days { margin-left: auto; }
+.days-box { width: 5em; }
+.bar { width: 120px; height: 8px; vertical-align: middle; margin-left: 6px; }
+</style>

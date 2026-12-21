@@ -134,6 +134,27 @@ public sealed class ConciergeHostTaskTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task ProgramRequest_CarriesTheProgramFieldsAndInputsOntoTheEntry_AndRefusesABadOne()
+    {
+        var args = RequestArgs();
+        args["inputs"] = new JsonArray("core/**"); args["maxRunsPerDeliverable"] = 2;
+        args["usualDurationSec"] = 45; args["resultsFile"] = "out/r.trx"; args["printsProgress"] = false; args["exitCodes"] = "0 ok";
+        await Call(ConciergeHostTasks.RequestTool, args);
+        var def = Assert.Single(_f.Svc.Store.Tasks(_f.TeamId)).Def;
+        Assert.Equal(["core/**"], def.Inputs);
+        Assert.Equal(2, def.MaxRunsPerDeliverable);
+        Assert.Equal(45, def.UsualDurationSec);
+        Assert.Equal("out/r.trx", def.ResultsFile);
+        Assert.False(def.PrintsProgress);
+        Assert.Equal("0 ok", def.ExitCodes);
+
+        var bad = RequestArgs(); bad["name"] = "other"; bad["resultsFile"] = "../x";
+        var (text, isError) = await Tools().CallToolAsync(ConciergeHostTasks.RequestTool, bad, Ct);
+        Assert.True(isError, text);
+        Assert.Single(_f.Svc.Store.Tasks(_f.TeamId));
+    }
+
+    [Fact]
     public async Task ProgramRequest_NotAllowed_IsSaidInTheChat_AndLeavesNothing()
     {
         await Call(ConciergeHostTasks.RequestTool, RequestArgs());

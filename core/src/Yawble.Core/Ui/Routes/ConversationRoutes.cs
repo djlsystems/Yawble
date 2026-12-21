@@ -188,7 +188,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
             // An old question: refused before anything is saved or applied unless the person said yes to reopening it.
             var old = (await bus.OldDecisionsAsync(team.Name, ct)).SingleOrDefault(o => o.Question.Seq == seq)
                 ?? throw new RpcException("no_such_decision", BusEngine.AnsweredAlready);
-            if (!reopen) throw new RpcException(OldDecision.ReopenNeeded, old.ReopenQuestion);
+            if (!reopen) throw new RpcException(OldDecision.ReopenNeeded, old.ReopenQuestion(bus.UtcNow));
             question = old.Question;
         }
         var asker = question.Source[(question.Source.IndexOf('/') + 1)..];

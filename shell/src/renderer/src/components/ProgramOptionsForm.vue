@@ -31,6 +31,14 @@ interface Form {
   runsAtOnce: number | string;
   /** The cap on runs one deliverable may execute: 1 to 100, empty for no cap (the number box may hold anything while typed). */
   maxRuns: number | string | null;
+  /** The files it reads, one glob per line (`!` excludes); empty: the whole tree. */
+  inputs: string;
+  /** How long a run usually takes, in minutes (the number box may hold anything while typed); empty: unknown. */
+  usualMinutes: number | string | null;
+  resultsFile: string;
+  /** '' unknown, 'yes' or 'no'. */
+  printsProgress: '' | 'yes' | 'no';
+  exitCodes: string;
 }
 const NO_REPO = '';
 /** Ties each label to its field. */
@@ -52,6 +60,11 @@ const tips = {
   description: 'What this program is for, in a sentence, e.g. Deploys the site to staging. It is shown in the list. Left empty, the list shows the reason of the request that made it.',
   checkAfter: 'What to look at once it has run, to know it worked, e.g. a URL that must answer 200: https://example.org/health.',
   watch: 'Files of the repository whose change makes Always allow ask you again, one per line, e.g. scripts/** for every file under scripts.',
+  inputs: 'The files of the repository its result depends on, one glob per line, e.g. shell/** . Put ! in front to leave files out, e.g. !**/*.md. Empty means the whole tree. A pass on identical files can be reused.',
+  usual: 'How long a run usually takes, in minutes, e.g. 12. Shown to people and used for progress; it never limits the run.',
+  resultsFile: 'The file or glob, relative to the repository, the program writes its results to, e.g. results/junit.xml. Use / between folders.',
+  printsProgress: 'Whether it prints progress lines while it runs, so a person or agent can follow it.',
+  exitCodes: 'What its exit codes mean, in words, e.g. 0 passed, 1 tests failed.',
 } as const;
 
 /** Whether a command runs a script of a repository: the program, or its first argument that is not an option, is a relative path or a script file. */
@@ -106,8 +119,22 @@ const form = ref<Form>(kept
   ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
     timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
     bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '', description: kept.description ?? '',
-    runsAtOnce: keptRunsAtOnce ?? 1, maxRuns: kept.maxRunsPerDeliverable ?? null }
-  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', description: '', runsAtOnce: 1, maxRuns: null });
+    runsAtOnce: keptRunsAtOnce ?? 1, maxRuns: kept.maxRunsPerDeliverable ?? null,
+    inputs: (kept.inputs ?? []).join('\n'), usualMinutes: kept.usualDurationSec ? kept.usualDurationSec / 60 : null, resultsFile: kept.resultsFile ?? '',
+    printsProgress: kept.printsProgress === true ? 'yes' : kept.printsProgress === false ? 'no' : '', exitCodes: kept.exitCodes ?? '' }
+  : { name: '', repo: NO_REPO, program: '', args: '', workdir: '.', folder: '', timeoutSeconds: 600, watch: '', bindings: [], checkAfter: '', description: '', runsAtOnce: 1, maxRuns: null,
+    inputs: '', usualMinutes: null, resultsFile: '', printsProgress: '', exitCodes: '' });
+
+/** The most the core accepts: a usual duration of a day, a results file of 200 characters, exit codes of 500, 50 inputs of 200. */
+const MAX_USUAL_SEC = 86400, MAX_RESULTS_FILE = 200, MAX_EXIT_CODES = 500, MAX_INPUTS = 50, MAX_INPUT_LENGTH = 200;
+/** The usual duration in whole seconds: undefined when empty, null for a value the core refuses (not a number of minutes from 1 second to a day). */
+function usualSecOf(v: unknown): number | null | undefined {
+  if (v === null || v === undefined || (typeof v === 'string' && !v.trim())) return undefined;
+  const n = typeof v === 'string' ? Number(v) : v;
+  if (typeof n !== 'number' || !Number.isFinite(n)) return null;
+  const sec = Math.round(n * 60);
+  return sec >= 1 && sec <= MAX_USUAL_SEC ? sec : null;
+}
 /** The program's own command on some systems (windows, linux, macos), edited in the "Different command on…" dialog. */
 const osCommands = ref<Record<string, OsCommand>>(Object.fromEntries(Object.entries(kept?.osCommands ?? {}).map(([k, c]) => [k, { program: c.program, args: [...c.args] }])));
 const osDialog = ref(false);
@@ -157,7 +184,13 @@ function defOf(f: Form): HostTaskDef {
     // Sent when it is not the default, or to change an entry's back to 1.
     ...(runsAtOnce !== 1 || keptRunsAtOnce !== undefined ? { runsAtOnce } : {}),
     // What the form does not offer is kept; the cap is sent when set (left empty it is cleared by leaving it out).
-    ...(kept?.inputs?.length ? { inputs: kept.inputs } : {}), ...(kept?.reusePassedOf?.length ? { reusePassedOf: kept.reusePassedOf } : {}),
+    // The files it reads: what the box holds (empty clears them: the whole tree).
+    ...(!outside && lines(f.inputs).length ? { inputs: lines(f.inputs) } : outside && kept?.inputs?.length ? { inputs: kept.inputs } : {}),
+    ...(typeof usualSecOf(f.usualMinutes) === 'number' ? { usualDurationSec: usualSecOf(f.usualMinutes) as number } : {}),
+    ...(f.resultsFile.trim() ? { resultsFile: f.resultsFile.trim() } : {}),
+    ...(f.printsProgress ? { printsProgress: f.printsProgress === 'yes' } : {}),
+    ...(f.exitCodes.trim() ? { exitCodes: f.exitCodes.trim() } : {}),
+    ...(kept?.reusePassedOf?.length ? { reusePassedOf: kept.reusePassedOf } : {}),
     ...(typeof maxRunsOf(f.maxRuns) === 'number' ? { maxRunsPerDeliverable: maxRunsOf(f.maxRuns) as number } : {}),
     // Sent when there are some, or to clear an entry's.
     ...(hasOsCommands.value || Object.keys(kept?.osCommands ?? {}).length > 0 ? { osCommands: osCommands.value } : {}),
@@ -172,6 +205,23 @@ function plainDef(d: HostTaskDef): HostTaskDef {
 
 /** What is wrong with Runs at once, or null. */
 const maxRunsProblem = computed(() => (maxRunsOf(form.value.maxRuns) === null ? `The cap is a whole number from 1 to ${MAX_RUNS_CAP}, or empty for no cap.` : null));
+const usualProblem = computed(() => (usualSecOf(form.value.usualMinutes) === null ? `The usual duration is a number of minutes from 1 second (0.02) to ${MAX_USUAL_SEC / 60} (a day), or empty when unknown.` : null));
+const resultsFileProblem = computed(() => {
+  const f = form.value.resultsFile.trim();
+  if (!f) return null;
+  if (f.length > MAX_RESULTS_FILE) return `The results file is at most ${MAX_RESULTS_FILE} characters.`;
+  if (f.includes('\\')) return 'Use / between folders in the results file.';
+  if (/^([/]|[A-Za-z]:)/.test(f) || f.split('/').includes('..')) return 'The results file must be relative and inside the repository.';
+  return null;
+});
+const exitCodesProblem = computed(() => (form.value.exitCodes.trim().length > MAX_EXIT_CODES ? `The exit codes text is at most ${MAX_EXIT_CODES} characters.` : null));
+const inputsProblem = computed(() => {
+  const ls = lines(form.value.inputs);
+  if (ls.length > MAX_INPUTS) return `At most ${MAX_INPUTS} lines of files.`;
+  const bad = ls.find((l) => l.length > MAX_INPUT_LENGTH || l.includes('\\') || /^!?([/]|[A-Za-z]:)/.test(l) || l.replace(/^!/, '').split('/').includes('..') || !l.replace(/^!/, '').trim());
+  return bad ? `"${bad.slice(0, 40)}" is not a glob inside the repository: use / between folders, at most ${MAX_INPUT_LENGTH} characters.` : null;
+});
+const fieldsProblem = computed(() => !!usualProblem.value || !!resultsFileProblem.value || !!exitCodesProblem.value || (!noRepo.value && !!inputsProblem.value));
 const runsAtOnceProblem = computed(() => (runsAtOnceOf(form.value.runsAtOnce) === undefined ? `Runs at once is a whole number from 1 to ${MAX_RUNS_AT_ONCE}.` : null));
 
 /** The computer's own pickers: absent in a remote view (a browser cannot browse the computer), where the path is typed. */
@@ -348,6 +398,34 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
       <span class="head"><label :for="`${uid}-watch`">Ask me again if these files change (optional)</label><InfoTip :text="tips.watch" label="Ask me again if these files change" test="tip-watch" /></span>
       <textarea :id="`${uid}-watch`" v-model="form.watch" rows="2" class="mono" data-test="task-watch" placeholder="scripts/**" @input="refreshPreview"></textarea>
     </div>
+    <div v-if="!noRepo" class="field block">
+      <span class="head"><label :for="`${uid}-inputs`">Files it reads (inputs)</label><InfoTip :text="tips.inputs" label="Files it reads" test="tip-inputs" /></span>
+      <textarea :id="`${uid}-inputs`" v-model="form.inputs" rows="3" class="mono" data-test="task-inputs" placeholder="The whole tree. One glob per line, e.g. shell/**" :aria-invalid="!!inputsProblem" @input="refreshPreview"></textarea>
+      <p v-if="inputsProblem" class="error small" data-test="task-inputs-problem">{{ inputsProblem }}</p>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-usual`">Usual duration (minutes)</label><InfoTip :text="tips.usual" label="Usual duration" test="tip-usual" /></span>
+      <input :id="`${uid}-usual`" v-model.number="form.usualMinutes" type="number" min="0" :max="MAX_USUAL_SEC / 60" step="any" class="narrow" placeholder="Unknown" data-test="task-usual-minutes" :aria-invalid="!!usualProblem" />
+      <p v-if="usualProblem" class="error small" data-test="task-usual-problem">{{ usualProblem }}</p>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-results`">Results file (optional)</label><InfoTip :text="tips.resultsFile" label="Results file" test="tip-results-file" /></span>
+      <input :id="`${uid}-results`" v-model="form.resultsFile" class="mono" data-test="task-results-file" placeholder="results/junit.xml" :aria-invalid="!!resultsFileProblem" />
+      <p v-if="resultsFileProblem" class="error small" data-test="task-results-file-problem">{{ resultsFileProblem }}</p>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-progress`">Prints progress</label><InfoTip :text="tips.printsProgress" label="Prints progress" test="tip-prints-progress" /></span>
+      <select :id="`${uid}-progress`" v-model="form.printsProgress" class="narrow" data-test="task-prints-progress">
+        <option value="">Unknown</option>
+        <option value="yes">Yes</option>
+        <option value="no">No</option>
+      </select>
+    </div>
+    <div class="field block">
+      <span class="head"><label :for="`${uid}-exit`">Exit codes (optional)</label><InfoTip :text="tips.exitCodes" label="Exit codes" test="tip-exit-codes" /></span>
+      <input :id="`${uid}-exit`" v-model="form.exitCodes" data-test="task-exit-codes" placeholder="0 passed, 1 tests failed" :aria-invalid="!!exitCodesProblem" />
+      <p v-if="exitCodesProblem" class="error small" data-test="task-exit-codes-problem">{{ exitCodesProblem }}</p>
+    </div>
     <p v-if="kept?.envNames.length" class="small" data-test="task-kept-env">It also gets these variables of yours: <span class="mono">{{ kept.envNames.join(', ') }}</span>.</p>
     <p v-if="kept?.pinMode === 'commit' && !noRepo" class="small" data-test="task-kept-commit">You are asked again after every new commit on the base branch.</p>
     <div v-if="preview" class="live" data-test="task-preview">
@@ -363,7 +441,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <p v-if="saveError" class="error" data-test="task-form-save-error">{{ saveError }}</p>
     <div class="row foot">
-      <button class="primary" v-change :disabled="!maySave || busy || (!form.program.trim() && !hasOsCommands) || bindingsProblem || !!runsAtOnceProblem || !!maxRunsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
+      <button class="primary" v-change :disabled="!maySave || busy || (!form.program.trim() && !hasOsCommands) || bindingsProblem || !!runsAtOnceProblem || !!maxRunsProblem || fieldsProblem" data-test="task-save" :aria-busy="saving" @click="save"><BusyLabel :busy="!!saving" text="Saving…">Save</BusyLabel></button>
       <button :disabled="busy" data-test="task-cancel-edit" @click="emit('cancel')">Cancel</button>
       <button v-if="entry && entry.approval !== 'asks'" :disabled="busy" data-test="task-ask-each-time" title="Keep it on the list, and ask me before each run" @click="emit('ask-each-time')">Ask me each time</button>
     </div>

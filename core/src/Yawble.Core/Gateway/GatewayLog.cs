@@ -84,6 +84,16 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
 
     public static readonly TimeSpan RepeatWindow = TimeSpan.FromMinutes(1);
 
+    /// <summary>A span in words for the repeat summary: "1 min 5 s", "2 h 3 min", "3 d 4 h".</summary>
+    internal static string Before(TimeSpan t)
+    {
+        if (t < TimeSpan.Zero) t = TimeSpan.Zero;
+        if (t.TotalDays >= 1) return $"{(int)t.TotalDays} d {t.Hours} h";
+        if (t.TotalHours >= 1) return $"{(int)t.TotalHours} h {t.Minutes} min";
+        if (t.TotalMinutes >= 1) return $"{(int)t.TotalMinutes} min {t.Seconds} s";
+        return $"{t.Seconds} s";
+    }
+
     private static readonly HashSet<string> Repeating = [GatewayEventKinds.PathDenied];
     private readonly Dictionary<(long?, string, string?), (DateTimeOffset Start, int Count)> _repeats = [];
 
@@ -255,8 +265,10 @@ public sealed class GatewayLog(string connectionString, TimeProvider? clock = nu
                 }
                 else
                 {
+                    // No clock time in the words (a reader in another zone would misread it): the minute is placed
+                    // by how long before this row's own time it began.
                     if (seen.Count > RepeatLimit)
-                        summary = e with { Detail = $"{e.Detail} (and {seen.Count - RepeatLimit} more like it in the minute from {seen.Start:HH:mm:ss}, not logged one by one)" };
+                        summary = e with { Detail = $"{e.Detail} (and {seen.Count - RepeatLimit} more like it in the minute that began {Before(e.At - seen.Start)} before this row, not logged one by one)" };
                     _repeats[key] = (e.At, 1);
                     if (_repeats.Count > 10_000) _repeats.Clear();
                 }
