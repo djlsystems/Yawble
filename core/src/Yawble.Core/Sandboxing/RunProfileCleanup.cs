@@ -231,6 +231,48 @@ public sealed class RunProfileCleanup(IProfileFiles files, TimeProvider clock, F
         return new MemberCleanup(bytes, removed, skipped);
     }
 
+    /// <summary>
+    /// Removes the whole folder of a member who is gone, file by file. Null, removing nothing, while the member has anything
+    /// going. A link is not followed and not removed; a locked entry, and anything left after a launch starts meanwhile, is
+    /// skipped and listed. The folder itself goes when nothing is left in it.
+    /// </summary>
+    public MemberCleanup? RemoveFolder(string team, string member, string folder)
+    {
+        if (IsGoing(team, member)) return null;
+        long bytes = 0;
+        var removed = 0;
+        var skipped = new List<CleanupSkip>();
+
+        bool RemoveTree(ProfileEntry entry)
+        {
+            if (entry.IsLink) { skipped.Add(new CleanupSkip(entry.Path, "a link; links are not followed")); return false; }
+            if (IsGoing(team, member)) { skipped.Add(new CleanupSkip(entry.Path, $"{member} started running")); return false; }
+            var clear = true;
+            if (entry.IsDirectory)
+                foreach (var child in files.Children(entry.Path))
+                    if (!RemoveTree(child)) clear = false;
+            if (!clear) return false;
+            var size = entry.IsDirectory ? 0 : files.Size(entry);
+            try
+            {
+                files.Delete(entry);
+                bytes += size;
+                removed++;
+                return true;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                skipped.Add(new CleanupSkip(entry.Path, "locked or in use"));
+                return false;
+            }
+        }
+
+        RemoveTree(new ProfileEntry(System.IO.Path.GetFileName(folder), folder, true, false, default));
+        log?.Invoke($"{team}/{member}: removed the folder: {removed} entries, "
+            + $"{(bytes / 1048576.0).ToString("0.0", CultureInfo.InvariantCulture)} MB" + (skipped.Count > 0 ? $" ({skipped.Count} skipped)" : ""));
+        return new MemberCleanup(bytes, removed, skipped);
+    }
+
     private IEnumerable<ProfileEntry> EntriesOf(string kind, string home) => kind switch
     {
         KindTemp => files.Children(Path.Combine(home, TempFolder)),

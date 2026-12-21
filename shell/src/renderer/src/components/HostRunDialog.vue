@@ -7,8 +7,9 @@ import { confirmDialog } from '../confirm';
 import { readOnly } from '../remoteAccess';
 import { openHostRun } from '../hostRuns';
 import { coverRelationWords, runLabel, type HostRunId } from '../../../shared/hostTasks';
-import { runValuesText } from '../programAsks';
-import { askedByWords, runTone } from '../taskRuns';
+import { copyText } from '../markdown';
+import { shortSha } from '../monitor/codemap';
+import { askedByMemberWords, askedByWords, countText, runHeadTone } from '../taskRuns';
 import { formatDuration, useNow } from '../timeline/time';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -103,7 +104,31 @@ const elapsedMs = computed(() => {
 const elapsed = computed(() => (view.value ? formatDuration(elapsedMs.value) : ''));
 /** The log as text: the view's lines, else the report's own tail. */
 const logOrTail = computed(() => logText.value || report.value?.logTail || '');
-const values = computed(() => runValuesText(view.value?.values ?? null, []));
+/**
+ * The run's values, each "name value"; a commit sha (12 or more hex digits) shows its first 7 with the full sha in its
+ * title, and a click copies the full sha.
+ */
+const valueParts = computed(() => {
+  const vals = view.value?.values;
+  if (!vals || typeof vals !== 'object') return [];
+  return Object.keys(vals).map((name) => {
+    const value = String(vals[name]);
+    return { name, value, sha: /^[0-9a-f]{12,}$/i.test(value) };
+  });
+});
+/** The sha last copied, and whether the copy worked, shown a moment by its button. */
+const copied = ref<{ sha: string; ok: boolean } | null>(null);
+let copiedTimer: ReturnType<typeof setTimeout> | null = null;
+async function copySha(sha: string): Promise<void> {
+  const ok = await copyText(sha);
+  if (closed) return;
+  copied.value = { sha, ok };
+  if (copiedTimer !== null) clearTimeout(copiedTimer);
+  copiedTimer = setTimeout(() => { copiedTimer = null; copied.value = null; }, 1600);
+}
+onBeforeUnmount(() => { if (copiedTimer !== null) clearTimeout(copiedTimer); });
+/** "Manager" when the team is named just before it; the whole "Team/Member" key when it is not. */
+const askedBy = computed(() => (view.value?.team ? askedByMemberWords(view.value.requestedBy) : askedByWords(view.value?.requestedBy)));
 const title = computed(() => (view.value ? `Run ${runLabel(view.value.runId)} · ${view.value.task}` : `Run ${runLabel(props.runId)}`));
 const logText = computed(() => (view.value?.lines ?? []).join('\n'));
 
@@ -173,7 +198,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
             <span class="muted" data-test="host-run-cover-relation">{{ coverRelationWords(cover) }}</span>
           </template>
           <template v-else>
-            <span class="state" :class="runTone(view)" data-test="host-run-state">{{ view.text }}</span>
+            <span class="state" :class="runHeadTone(view)" data-test="host-run-state">{{ view.text }}</span>
             <span class="muted" data-test="host-run-elapsed">{{ view.state === 'queued' ? 'waiting' : live ? 'running for' : 'took' }} {{ elapsed }}</span>
           </template>
           <span class="grow" />
@@ -184,7 +209,9 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
             <BusyLabel :busy="stopping" :text="notStarted(view) ? 'Cancelling…' : 'Stopping…'">{{ notStarted(view) ? 'Cancel' : 'Stop' }}</BusyLabel></button>
         </div>
         <p class="small muted" data-test="host-run-about">
-          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedByWords(view.requestedBy) }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="values"> · {{ values }}</template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for {{ runLabel(view.waitsFor) }}</template>
+          <template v-if="view.team">{{ view.team }} · </template>asked by {{ askedBy }}<template v-if="view.deliverable"> in deliverable {{ view.deliverable }}</template><template v-if="valueParts.length"> · <template v-for="(p, i) in valueParts" :key="p.name">{{ i ? ', ' : '' }}{{ p.name }} <button v-if="p.sha" type="button" class="link mono sha" data-test="host-run-sha" :data-sha="p.value"
+            :title="`${p.value} (click to copy)`" :aria-label="`Copy commit ${p.value}`" @click="copySha(p.value)">{{ shortSha(p.value) }}</button><template v-else>{{ p.value }}</template><span
+            v-if="p.sha && copied && copied.sha === p.value" class="copied" role="status" data-test="host-run-sha-copied"> {{ copied.ok ? 'copied' : 'copy failed' }}</span></template></template><template v-if="view.state === 'queued' && view.waitsFor && !cover"> · waits for {{ runLabel(view.waitsFor) }}</template>
         </p>
         <p v-if="cover" class="small muted" data-test="host-run-cover-note">It gets the result of {{ runLabel(cover.runId) }}.<template v-if="cover.relation === 'ancestor'"> Should that run fail, it runs on its own for its own commit.</template></p>
       </template>
@@ -195,7 +222,7 @@ function close() { if (!stopping.value && !runningAnyway.value) emit('close'); }
       <template v-if="view">
         <HostRunReportPane v-if="report && !cover" :report="report" :live="live" :elapsed-ms="elapsedMs" :now="now" />
         <section v-else-if="view.failures.length" class="failures" data-test="host-run-failures">
-          <h3>Failures so far ({{ view.failures.length }})</h3>
+          <h3>Failures so far ({{ countText(view.failures.length) }})</h3>
           <ul><li v-for="(f, i) in view.failures" :key="i" class="mono" data-test="host-run-failure">{{ f }}</li></ul>
         </section>
         <!-- With a report the log is a collapsed section; without one it is open, as it always was. -->
@@ -228,7 +255,9 @@ h3 { font-size: 13px; margin: 8px 0 2px; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .muted { color: var(--muted); }
 .small { font-size: 12px; margin: 2px 0; }
-.ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
+.ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); } .bad { color: var(--bad); }
+.link.sha { white-space: nowrap; font-family: ui-monospace, Consolas, monospace; }
+.copied { color: var(--ok); }
 .danger { color: var(--bad); }
 .link { border: 0; background: none; padding: 0; color: var(--accent); font: inherit; cursor: pointer; text-decoration: underline; }
 @media (max-width: 759.98px) {

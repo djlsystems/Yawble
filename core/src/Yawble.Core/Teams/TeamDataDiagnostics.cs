@@ -15,7 +15,9 @@ public sealed record DataPathSize(string Path, long Bytes);
 public sealed record DataFileKind(string Kind, long Bytes, long Count, IReadOnlyList<DataPathSize> Largest);
 
 /// <summary>One member's folders, measured.</summary>
-public sealed record DataMemberSize(string Member, bool Running, long HomeBytes, long CloneBytes, long WorktreeBytes, long ProfileBytes, long TempBytes);
+/// <remarks>Deleted: the folder has no members row any more. FolderBytes: the whole members folder of the name.</remarks>
+public sealed record DataMemberSize(string Member, bool Running, long HomeBytes, long CloneBytes, long WorktreeBytes, long ProfileBytes, long TempBytes,
+    bool Deleted = false, long FolderBytes = 0);
 
 /// <summary>An export profile: what it includes and about how big its package is.</summary>
 public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<string> Includes, long EstimateBytes);
@@ -146,6 +148,7 @@ public static class TeamDataDiagnostics
         var walk = new Walk(ct);
         var names = new List<string>();
         foreach (var m in members) if (!names.Contains(m, StringComparer.OrdinalIgnoreCase)) names.Add(m);
+        var current = names.Count;
         foreach (var entry in Children(teamRoot))
         {
             if (entry.IsLink) continue;
@@ -157,7 +160,7 @@ public static class TeamDataDiagnostics
                     if (!names.Contains(m.Name, StringComparer.OrdinalIgnoreCase)) names.Add(m.Name);
         }
         var sizes = new List<DataMemberSize>();
-        foreach (var member in names)
+        foreach (var (member, index) in names.Select((n, i) => (n, i)))
         {
             var folder = Path.Combine(teamRoot, "members", member);
             var before = walk.Snapshot();
@@ -172,7 +175,8 @@ public static class TeamDataDiagnostics
             }
             var after = walk.Snapshot();
             long Delta(string kind) => after[kind] - before[kind];
-            sizes.Add(new DataMemberSize(member, running(member), home, Delta(Clones), Delta(Worktrees), Delta(Profiles), Delta(Temp)));
+            sizes.Add(new DataMemberSize(member, running(member), home, Delta(Clones), Delta(Worktrees), Delta(Profiles), Delta(Temp),
+                index >= current, Measure(folder).Bytes));
         }
         return new FolderMeasure(walk.Kinds(), sizes);
     }

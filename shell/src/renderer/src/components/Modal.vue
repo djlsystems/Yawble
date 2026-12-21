@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted } from 'vue';
+import { computed, onBeforeUnmount, onMounted } from 'vue';
 import { dimTitleBar } from '../titleBar';
 import { useEscapeClose } from '../escapeClose';
 import { usePhone } from '../phone';
+import { closeModalLayer, modalLayer, openModalLayer } from '../modalStack';
 
 // A dialog over the page. With `inline` the same content sits in a page instead (the Settings page's tabs): no
 // backdrop, no header, nothing dimmed. `fill` (inline only): the panel is a flex column that takes the page's
@@ -10,8 +11,12 @@ import { usePhone } from '../phone';
 // `full`: as wide and as tall as the window allows, its body a flex column whose content scrolls on its own (Logs).
 const props = defineProps<{ title: string; wide?: boolean; inline?: boolean; fill?: boolean; full?: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-onMounted(() => { if (!props.inline) dimTitleBar(true); });
-onBeforeUnmount(() => { if (!props.inline) dimTitleBar(false); });
+// Dialogs stack in the order they opened: a later one sits above the earlier ones (its z-index is one higher) and, as
+// it is not the first, dims twice, so the dialog under it reads as dimmed and not as part of this one.
+const token = Symbol('modal');
+const layer = computed(() => modalLayer(token));
+onMounted(() => { if (!props.inline) { openModalLayer(token); dimTitleBar(true); } });
+onBeforeUnmount(() => { if (!props.inline) { closeModalLayer(token); dimTitleBar(false); } });
 useEscapeClose(() => emit('close'), () => !props.inline);
 // A phone (phone.ts): every dialog is a full-screen sheet, its header (title and a tap-sized Close) kept at the top
 // and its body scrolling; there is no backdrop left to tap, so Close (or Escape) closes it.
@@ -20,7 +25,7 @@ const phone = usePhone();
 
 <template>
   <section v-if="inline" class="inline-panel" :class="{ fill }" :aria-label="title"><slot /></section>
-  <div v-else class="backdrop" :class="{ sheet: phone }" @mousedown.self="emit('close')">
+  <div v-else class="backdrop" :class="{ sheet: phone, stacked: layer > 0 }" :style="{ zIndex: 10 + Math.max(layer, 0) }" data-test="modal-backdrop" :data-layer="layer" @mousedown.self="emit('close')">
     <section class="modal" :class="{ wide, full, sheet: phone }" role="dialog" aria-modal="true" :aria-label="title" :data-sheet="phone ? 'true' : undefined">
       <header class="row">
         <h2 class="grow">{{ title }}</h2>
@@ -33,6 +38,7 @@ const phone = usePhone();
 
 <style scoped>
 .backdrop { position: fixed; inset: 0; background: var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding-top: var(--dialog-top); z-index: 10; }
+.backdrop.stacked { background: linear-gradient(var(--backdrop), var(--backdrop)), var(--backdrop); }
 .modal { background: var(--surface); border-radius: 8px; width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - var(--dialog-top) - 24px); max-height: calc(100dvh - var(--dialog-top) - 24px); display: flex; flex-direction: column; box-shadow: 0 10px 40px var(--shadow); }
 .modal.wide { width: min(980px, calc(100vw - 32px)); }
 .modal.full { width: min(1320px, calc(100vw - 32px)); height: calc(100vh - var(--dialog-top) - 24px); height: calc(100dvh - var(--dialog-top) - 24px); }

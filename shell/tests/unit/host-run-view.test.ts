@@ -63,9 +63,73 @@ describe('the live view of a host run', () => {
     expect(c.calls[0]).toEqual({ method: 'tasks.run', params: { runId: 59 } });
     expect(q('[data-test="host-run-state"]')!.textContent).toBe('running');
     expect(q('[data-test="host-run-elapsed"]')!.textContent).toBe('running for 6m 00s');
-    expect(q('[data-test="host-run-about"]')!.textContent).toContain('Yawble Ops · asked by Yawble Ops/Manager in deliverable ENG-D12 · commit 1a2b3c4');
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('Yawble Ops · asked by Manager in deliverable ENG-D12 · commit 1a2b3c4');
     expect(q('[data-test="host-run-log"]')!.textContent).toBe('building…\nrunning tests');
     expect(q('[data-test="host-run-log-path"]')!.textContent).toBe('C:\\docs\\task-runs\\test-ref-59.log');
+  });
+
+  it('asked by: the member only after the team, so the team is not named twice; the whole key when no team is named', async () => {
+    const c = fakeCore([view()]);
+    open(c.api);
+    await flushPromises();
+    const about = q('[data-test="host-run-about"]')!.textContent!;
+    expect(about).toContain('asked by Manager');
+    expect(about.split('Yawble Ops').length - 1).toBe(1);
+    w!.unmount(); w = null; document.body.innerHTML = '';
+    const d = fakeCore([view({ team: null })]);
+    open(d.api);
+    await flushPromises();
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('asked by Yawble Ops/Manager');
+    w!.unmount(); w = null; document.body.innerHTML = '';
+    const e = fakeCore([view({ requestedBy: null })]);
+    open(e.api);
+    await flushPromises();
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('asked by you');
+  });
+
+  it('a full commit sha shows its first 7, the full sha in its title, and a click copies the full sha', async () => {
+    const sha = '0123456789abcdef0123456789abcdef01234567';
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    const c = fakeCore([view({ values: { commit: sha, jobs: '4' } })]);
+    open(c.api);
+    await flushPromises();
+    const b = q('[data-test="host-run-sha"]') as HTMLButtonElement;
+    expect(b.tagName).toBe('BUTTON');
+    expect(b.textContent).toBe('0123456');
+    expect(b.getAttribute('title')).toContain(sha);
+    expect(q('[data-test="host-run-about"]')!.textContent).not.toContain(sha);
+    expect(q('[data-test="host-run-about"]')!.textContent).toContain('commit 0123456, jobs 4');
+    expect(document.body.querySelectorAll('[data-test="host-run-sha"]').length).toBe(1); // "4" is not a sha
+    b.click();
+    await flushPromises();
+    expect(writeText).toHaveBeenCalledWith(sha);
+    expect(q('[data-test="host-run-sha-copied"]')!.textContent!.trim()).toBe('copied');
+    vi.advanceTimersByTime(1_600);
+    await flushPromises();
+    expect(q('[data-test="host-run-sha-copied"]')).toBeNull();
+    delete (navigator as any).clipboard;
+  });
+
+  it('a failed run: its header in the bad (red) tone, as the report\'s "failed"; a run that ended well stays ok', async () => {
+    const c = fakeCore([view({ state: 'done', text: 'exit 1', exitCode: 1, endedAt: '2026-12-05T10:08:00Z' })]);
+    open(c.api);
+    await flushPromises();
+    const s = q('[data-test="host-run-state"]')!;
+    expect(s.classList.contains('bad')).toBe(true);
+    expect(s.classList.contains('warn')).toBe(false);
+    w!.unmount(); w = null; document.body.innerHTML = '';
+    const d = fakeCore([view({ state: 'done', text: 'exit 0', exitCode: 0, endedAt: '2026-12-05T10:08:00Z' })]);
+    open(d.api);
+    await flushPromises();
+    expect(q('[data-test="host-run-state"]')!.classList.contains('ok')).toBe(true);
+  });
+
+  it('the failures-so-far count has a thousands separator', async () => {
+    const c = fakeCore([view({ failures: Array.from({ length: 1412 }, (_, i) => `Failed T${i}`) })]);
+    open(c.api);
+    await flushPromises();
+    expect(q('[data-test="host-run-failures"] h3')!.textContent).toBe('Failures so far (1,412)');
   });
 
   it('the elapsed time ticks between reads while the run goes', async () => {
