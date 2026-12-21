@@ -8,8 +8,19 @@ namespace Yawble.Core.Teams;
 /// <summary>One data group of the database: its rows and about how many bytes they hold.</summary>
 public sealed record DataGroupSize(string Key, string Label, long Rows, long Bytes);
 
-/// <summary>A file under the team's folder or a folder measured whole.</summary>
-public sealed record DataPathSize(string Path, long Bytes);
+/// <summary>
+/// A file under the team's folder or a folder measured whole. In the largest list of other home files: Member is the folder
+/// name (null when the path is not under a member), Removable whether the person may delete it as one home entry (the route's
+/// check, except running), Kept "sign-in" for a protected entry, and TotalBytes everything deleting it would remove, which
+/// is more than Bytes when it holds profiles, tool caches or build output that other kinds count.
+/// </summary>
+public sealed record DataPathSize(string Path, long Bytes, string? Member = null, bool Removable = false, string? Kept = null, long? TotalBytes = null);
+
+/// <summary>A smaller part of a piece of an export estimate, such as one top-level folder of the documents.</summary>
+public sealed record EstimateDetail(string Label, long Bytes);
+
+/// <summary>One part of an export estimate that is counted by itself (the documents, one repository); the pieces add up to the estimate.</summary>
+public sealed record EstimatePiece(string Key, string Label, long Bytes, IReadOnlyList<EstimateDetail> Detail);
 
 /// <summary>One kind of file in the team's folder: its bytes, its file count and (other files in homes only) the largest folders.</summary>
 public sealed record DataFileKind(string Kind, long Bytes, long Count, IReadOnlyList<DataPathSize> Largest);
@@ -19,8 +30,12 @@ public sealed record DataFileKind(string Kind, long Bytes, long Count, IReadOnly
 public sealed record DataMemberSize(string Member, bool Running, long HomeBytes, long CloneBytes, long WorktreeBytes, long ProfileBytes, long TempBytes,
     bool Deleted = false, long FolderBytes = 0);
 
-/// <summary>An export profile: what it includes and about how big its package is.</summary>
-public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<string> Includes, long EstimateBytes);
+/// <summary>
+/// An export profile: what it includes and about how big its package is. Pieces add up to EstimateBytes, largest first;
+/// NotCounted names the includes that carry database rows only, which the estimate does not size.
+/// </summary>
+public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<string> Includes, long EstimateBytes,
+    IReadOnlyList<EstimatePiece>? Pieces = null, IReadOnlyList<string>? NotCounted = null);
 
 /// <summary>An optional export part: whether it takes a day limit and about how many bytes it adds with none.</summary>
 public sealed record DataExportPart(string Key, string Label, bool HasDays, long EstimateBytes);
@@ -185,19 +200,32 @@ public static class TeamDataDiagnostics
     {
         private readonly Dictionary<string, (long Bytes, long Count)> _kinds = FileKinds.ToDictionary(k => k, _ => (0L, 0L), StringComparer.Ordinal);
         private readonly Dictionary<string, long> _other = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, long> _totals = new(StringComparer.Ordinal);
 
         public Dictionary<string, long> Snapshot() => _kinds.ToDictionary(k => k.Key, k => k.Value.Bytes, StringComparer.Ordinal);
 
         public IReadOnlyList<DataFileKind> Kinds() => [.. FileKinds.Select(k => new DataFileKind(k, _kinds[k].Bytes, _kinds[k].Count,
-            k == OtherHome ? [.. _other.Where(o => o.Value > 0).OrderByDescending(o => o.Value).ThenBy(o => o.Key, StringComparer.Ordinal).Take(LargestCount).Select(o => new DataPathSize(o.Key, o.Value))] : []))];
+            k == OtherHome ? [.. _other.Where(o => o.Value > 0).OrderByDescending(o => o.Value).ThenBy(o => o.Key, StringComparer.Ordinal).Take(LargestCount).Select(o => Largest(o.Key, o.Value))] : []))];
 
-        /// <summary>Counts everything under <paramref name="path"/> (a file or a folder) for <paramref name="kind"/>; returns the bytes.</summary>
-        public long Add(string kind, string path, string? otherKey = null)
+        private DataPathSize Largest(string path, long bytes)
+        {
+            var home = HomeEntryRules.TryParse(path, out _, out var entry);
+            var kept = home && HomeEntryRules.IsProtected(entry);
+            return new DataPathSize(path, bytes, HomeEntryRules.MemberOf(path), home && !kept, kept ? "sign-in" : null, Math.Max(bytes, _totals.GetValueOrDefault(path)));
+        }
+
+        /// <summary>
+        /// Counts everything under <paramref name="path"/> (a file or a folder) for <paramref name="kind"/>; returns the bytes.
+        /// <paramref name="otherKey"/> lists it among the other home files; <paramref name="totalKey"/> (default the same) is the
+        /// entry whose total it adds to, so a folder counted under another kind still weighs in what deleting its entry removes.
+        /// </summary>
+        public long Add(string kind, string path, string? otherKey = null, string? totalKey = null)
         {
             var (bytes, count) = Measure(path);
             var (b, n) = _kinds[kind];
             _kinds[kind] = (b + bytes, n + count);
             if (otherKey is not null) _other[otherKey] = _other.GetValueOrDefault(otherKey) + bytes;
+            if ((totalKey ?? otherKey) is { } total) _totals[total] = _totals.GetValueOrDefault(total) + bytes;
             return bytes;
         }
 
@@ -224,7 +252,7 @@ public static class TeamDataDiagnostics
                             TeamPackage.RuleBuildOutput => BuildOutput,
                             _ => null,
                         };
-                    if (kind is not null) total += Add(kind, entry.Path);
+                    if (kind is not null) total += Add(kind, entry.Path, null, key);
                     else Visit(entry.Path, path);
                 }
             }

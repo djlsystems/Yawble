@@ -563,17 +563,44 @@ public static class TeamPackage
     }
 
     /// <summary>What an export would hold, worked out by the walk the export uses, without writing anything.</summary>
-    public static ExportEstimate Estimate(ExportSource source, CancellationToken ct = default, ExportOptions? options = null, TimeProvider? clock = null)
+    public static ExportEstimate Estimate(ExportSource source, CancellationToken ct = default, ExportOptions? options = null, TimeProvider? clock = null) =>
+        EstimateByPiece(source, ct, options, clock).Estimate;
+
+    /// <summary>How many of the documents' largest top-level entries an estimate piece lists.</summary>
+    public const int PieceDetailCount = 5;
+
+    private const string DocumentsPrefix = "team/documents/";
+
+    /// <summary>
+    /// <see cref="Estimate"/> and what it is made of, largest first, adding up to its bytes exactly: the documents (with the
+    /// largest of their top-level entries), one piece for each repository, and the other files an export carries (home files,
+    /// transcripts) when it has any. The database rows are not part of the estimate and not of any piece.
+    /// </summary>
+    public static (ExportEstimate Estimate, IReadOnlyList<EstimatePiece> Pieces) EstimateByPiece(ExportSource source, CancellationToken ct = default,
+        ExportOptions? options = null, TimeProvider? clock = null)
     {
         var walk = WalkFiles(source, options, clock, ct);
-        long bytes = 0;
-        foreach (var (_, absolute) in walk.Files)
+        long documents = 0, others = 0;
+        var top = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (relative, absolute) in walk.Files)
         {
             ct.ThrowIfCancellationRequested();
-            try { bytes += new FileInfo(absolute).Length; } catch (IOException) { }
+            long size = 0;
+            try { size = new FileInfo(absolute).Length; } catch (IOException) { }
+            if (!relative.StartsWith(DocumentsPrefix, StringComparison.Ordinal)) { others += size; continue; }
+            documents += size;
+            var name = relative[DocumentsPrefix.Length..].Split('/')[0];
+            top[name] = top.GetValueOrDefault(name) + size;
         }
-        foreach (var repo in source.Repos) bytes += FolderBytes(repo.Path, ct);
-        return new ExportEstimate(bytes, walk.Files.Count, walk.LeftOut);
+        var pieces = new List<EstimatePiece>
+        {
+            new("documents", "Documents", documents,
+                [.. top.Where(t => t.Value > 0).OrderByDescending(t => t.Value).ThenBy(t => t.Key, StringComparer.Ordinal).Take(PieceDetailCount).Select(t => new EstimateDetail(t.Key, t.Value))]),
+        };
+        if (others > 0) pieces.Add(new EstimatePiece("files", "Other files", others, []));
+        foreach (var repo in source.Repos) pieces.Add(new EstimatePiece("repo:" + repo.Name, "Repository " + repo.Name, FolderBytes(repo.Path, ct), []));
+        var ordered = pieces.OrderByDescending(p => p.Bytes).ThenBy(p => p.Key, StringComparer.Ordinal).ToList();
+        return (new ExportEstimate(ordered.Sum(p => p.Bytes), walk.Files.Count, walk.LeftOut), ordered);
     }
 
     private static long FolderBytes(string dir, CancellationToken ct)
