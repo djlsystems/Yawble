@@ -85,6 +85,9 @@ public sealed class LaunchWiring : IAsyncDisposable
     /// <summary>The person's own CLI settings (read only), whose model a member with none and no agent default is launched with.</summary>
     public Agents.ICliModelSettings? ModelSettings { get; private init; }
 
+    /// <summary>The sweep of members' sandbox profiles and temp folders, whose launch counts the launcher keeps; null without a launcher.</summary>
+    public Sandboxing.RunProfileCleanup? ProfileCleanup { get; private init; }
+
     public string? Problem { get; }
 
     public static LaunchWiring Create(string dataDir, string connectionString, ICliDetector clis, string? installDir,
@@ -191,6 +194,7 @@ public sealed class LaunchWiring : IAsyncDisposable
         return new LaunchWiring(new SandboxAgentRunner(launcher), launcher, gatewayHost, keeper, null)
         {
             _profileTimer = profileTimer,
+            ProfileCleanup = profileCleanup,
             AgentDefaults = agentDefaults,
             ModelSettings = modelSettings,
             Credentials = credentials,

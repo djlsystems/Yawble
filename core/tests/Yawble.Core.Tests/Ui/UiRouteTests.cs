@@ -144,6 +144,8 @@ public class UiRouteTests
         teams.checkBranchName: read
         teams.checkRepos: change
         teams.create: change
+        teams.dataCleanup: change
+        teams.dataDiagnostics: read
         teams.defaults: read
         teams.delete: change
         teams.deliverableExpiry: read, change with days
