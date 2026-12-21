@@ -203,6 +203,7 @@ public class AuditClassificationTests
         "teams.githubRepos",
         "teams.exportTeam",
         "teams.importPreview",
+        "teams.importCheckPassphrase",
         "teams.importApply",
         // The background export and import: starting one, cancelling it and dismissing its result.
         "teams.exportStart",

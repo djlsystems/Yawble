@@ -160,6 +160,7 @@ public class UiRouteTests
         teams.githubRepos: change
         teams.hireList: read
         teams.importApply: change
+        teams.importCheckPassphrase: change
         teams.importPreview: change
         teams.importStart: change
         teams.keyClashes: read

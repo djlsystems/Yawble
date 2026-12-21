@@ -268,7 +268,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     private static JsonObject EstimateJson(Teams.ExportEstimate e) => new() { ["bytes"] = e.Bytes, ["files"] = e.Files, ["leftOut"] = LeftOutJson(e.LeftOut) };
 
-    private static JsonObject ImportJson(Teams.ImportResult r) => new()
+    internal static JsonObject ImportJson(Teams.ImportResult r) => new()
     {
         ["teamId"] = r.TeamId, ["name"] = r.Name, ["key"] = r.Key,
         ["needs"] = new JsonArray([.. r.Needs.Select(n => (JsonNode?)n)]),
