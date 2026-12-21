@@ -7,7 +7,9 @@ using Yawble.Core.Bus;
 namespace Yawble.Core.Teams;
 
 /// <summary>What the target tells the cloud after it staged and checked the team (move.ready).</summary>
-public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList<string> Failed);
+/// <param name="SecretsCarried">How many secrets were restored here, when the move carried secrets (null: it did not).</param>
+/// <param name="SecretsSetAgain">How many the person must set again, when the move carried secrets (null: it did not).</param>
+public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList<string> Failed, int? SecretsCarried = null, int? SecretsSetAgain = null);
 
 /// <summary>The cloud as the target of a move sees it: the parts to download and the progress and result it pushes. Tests give it a fake.</summary>
 public interface ITeamMoveTargetCloud
@@ -42,6 +44,36 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Running> _running = [];
+
+    // The one-time key pair of each move that carries secrets, by move id: in memory only, never written to disk or logged. A key is
+    // dropped when its move ends (the import ends, finishes, fails or is cancelled), and a restart of the process loses them all.
+    private readonly Dictionary<string, (SecretRecipient Key, DateTimeOffset At)> _secretKeys = [];
+
+    /// <summary>How long a move's secrets key is kept when its move never reaches the import.</summary>
+    public TimeSpan SecretsKeyLife { get; set; } = TimeSpan.FromHours(6);
+
+    /// <summary>Whether this computer still holds the private key of the move's secrets (tests).</summary>
+    internal bool HoldsSecretsKey(string moveId) { lock (_lock) return _secretKeys.ContainsKey(moveId); }
+
+    private void DropSecretsKey(string moveId) { lock (_lock) _secretKeys.Remove(moveId); }
+
+    /// <summary>A new key pair for the move, kept in memory; the older ones that outlived <see cref="SecretsKeyLife"/> are dropped.</summary>
+    private SecretRecipient NewSecretsKey(string moveId)
+    {
+        var key = SecretSeal.NewRecipient();
+        lock (_lock)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var old in _secretKeys.Where(k => now - k.Value.At > SecretsKeyLife).Select(k => k.Key).ToList()) _secretKeys.Remove(old);
+            _secretKeys[moveId] = (key, now);
+        }
+        return key;
+    }
+
+    private SecretRecipient? SecretsKeyOf(string moveId)
+    {
+        lock (_lock) return _secretKeys.TryGetValue(moveId, out var held) ? held.Key : null;
+    }
 
     private sealed class Running(CancellationTokenSource cts)
     {
@@ -108,7 +140,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     }
 
     /// <summary>teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed here).</summary>
-    public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default)
+    public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
@@ -121,7 +153,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(stateDir))!).AvailableFreeSpace;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        return new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+        var answer = new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+        // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
+        // computer that cannot keep secrets sends none, and the cloud stops the move.
+        if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
+            answer["secretsKey"] = NewSecretsKey(moveId).PublicKey;
+        return answer;
     }
 
     /// <summary>
@@ -208,7 +245,11 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // Recorded before the import runs: a stop in the middle still finds the team to remove.
             rec = rec with { Team = name, Uid = teamUid };
             Save(rec);
-            var result = await engine.ImportTeamAsync(package, name, ct).ConfigureAwait(false);
+            // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
+            var held = SecretsKeyOf(rec.MoveId);
+            var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? "another computer");
+            var result = await engine.ImportTeamAsync(package, name, ct, secrets).ConfigureAwait(false);
+            DropSecretsKey(rec.MoveId);
             rec = rec with { Team = result.Name };
             Save(rec);
             cloud.Progress(rec.MoveId, "importing", 100, 100, null);
@@ -216,14 +257,14 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
             cloud.Progress(rec.MoveId, "verifying", 0, 2, null);
             var failed = new List<string>();
-            var held = Guid.TryParse(teamUid, out var uid) ? await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false) : null;
-            if (held is null) failed.Add("team");
-            var quiet = held is { } h && (await engine.TeamQuietAsync(h.Name, ct).ConfigureAwait(false)).Quiet;
+            var landed = Guid.TryParse(teamUid, out var uid) ? await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false) : null;
+            if (landed is null) failed.Add("team");
+            var quiet = landed is { } h && (await engine.TeamQuietAsync(h.Name, ct).ConfigureAwait(false)).Quiet;
             if (!quiet) failed.Add("paused");
             cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
             SetState(rec, Staged);
-            cloud.Ready(new MoveReady(rec.MoveId, true, 2, []));
+            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], secrets is null ? null : result.Secrets.Restored.Count, secrets is null ? null : result.Secrets.SetAgain.Count));
         }
         catch (OperationCanceledException)
         {
@@ -240,6 +281,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         finally
         {
             DeletePackage(rec.MoveId);
+            DropSecretsKey(rec.MoveId);
             lock (_lock) _running.Remove(rec.MoveId);
         }
     }
@@ -294,6 +336,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
     {
         CheckId(moveId);
+        // The move ends here whatever else happens: its secrets key is gone (an active team has no use for it either).
+        DropSecretsKey(moveId);
         if (Load(moveId)?.State == Active) throw new MoveRefusal("not_legal", "the team is already active here");
         Running? run;
         lock (_lock) _running.TryGetValue(moveId, out run);
@@ -318,6 +362,14 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     public async Task<IReadOnlyList<string>> RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
     {
         var dropped = new List<string>();
+        // A key kept for a move whose import never came goes once it is old (a move still waiting for its import after a reconnect keeps it).
+        var open = OpenMoveIds().ToHashSet(StringComparer.Ordinal);
+        lock (_lock)
+        {
+            var now = DateTimeOffset.UtcNow;
+            foreach (var id in _secretKeys.Where(k => !open.Contains(k.Key) && !_running.ContainsKey(k.Key) && now - k.Value.At > SecretsKeyLife).Select(k => k.Key).ToList())
+                _secretKeys.Remove(id);
+        }
         foreach (var id in OpenMoveIds())
         {
             bool running;

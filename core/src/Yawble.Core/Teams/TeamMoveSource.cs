@@ -183,9 +183,17 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
     /// after it ended uploaded, is accepted again and starts nothing.
     /// </summary>
-    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default)
+    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null)
     {
         CheckId(moveId);
+        // With the target's key the team's secrets are sealed to it into the package; with none, no secret leaves this computer.
+        ExportSecrets? secrets = null;
+        if (secretsKey is not null)
+        {
+            secrets = new ExportSecrets(null, secretsKey, moveId);
+            try { secrets.Check(); }
+            catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
+        }
         var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
         lock (_lock)
         {
@@ -195,7 +203,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             _running[moveId] = run;
             rec = SetState(rec, Exporting);
             var r = rec;
-            run.Task = Task.Run(() => RunAsync(r, run), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(r, run, secrets), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -208,7 +216,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         return t;
     }
 
-    private async Task RunAsync(Record rec, Running run)
+    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -216,7 +224,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             var package = PackageOf(rec.MoveId);
             cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
-            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options).ConfigureAwait(false);
+            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options, secrets).ConfigureAwait(false);
             // The export reports through the engine's own progress; this move reports only its start and end of the export.
             cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
             ct.ThrowIfCancellationRequested();

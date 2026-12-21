@@ -110,7 +110,17 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // key closedDeliverables, transcripts, scriptRuns, hostRuns, logs or homeFiles; days a whole number of days back, or null
         // for all (not for homeFiles); files, for homeFiles only, paths relative to the team folder (members/<m>/home/...).
         // Refused with bad_profile or bad_parts.
-        routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct, OptionsOf(p))));
+        // Secrets: { includeSecrets: true, passphrase } on exportTeam and exportStart seals the team's variables, Connection secrets and
+        // integration tokens into the file's secrets.sealed (at least 12 characters, else passphrase_too_short); without includeSecrets
+        // they are left out. importPreview adds secretsSealed (0: none). importCheckPassphrase { path, passphrase } -> { ok: true }, or
+        // secrets_wrong_key (also for a changed entry). importStart and importApply take passphrase? and withoutSecrets?: a package with
+        // secretsSealed > 0 and neither is refused as secrets_wrong_key; withoutSecrets lists every secret as to set again.
+        routes.Change("teams.exportTeam", async (p, ct) => ExportJson(await bus.ExportTeamAsync(await TeamIdAsync(p, ct), p.Str("path"), ct, OptionsOf(p), ExportSecretsOf(p))));
+        routes.Change("teams.importCheckPassphrase", async (p, ct) =>
+        {
+            await bus.ImportCheckPassphraseAsync(p.Str("path"), p.OptStr("passphrase"), ct);
+            return new JsonObject { ["ok"] = true };
+        });
         // exportEstimate: { teamId, profile?, parts? } -> { bytes, files, leftOut: [{rule, count, bytes}] }: what an export would hold,
         // from the same walk, nothing written.
         routes.Read("teams.exportEstimate", async (p, ct) => EstimateJson(await bus.ExportEstimateAsync(await TeamIdAsync(p, ct), ct, OptionsOf(p))));
@@ -124,7 +134,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.dataCleanup", async (p, ct) => CleanupJson(await bus.DataCleanupAsync(await TeamIdAsync(p, ct), p.Str("member"),
             [.. (p["kinds"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "")], ct)));
         routes.Change("teams.importPreview", async (p, ct) => PreviewJson(await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct)));
-        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct)));
+        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p))));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
@@ -136,10 +146,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // goes out on every change. exportStart is a full viewer's on the Cloud Link; import, cancel and dismiss are desktop only.
         routes.Change("teams.exportStart", async (p, ct) =>
         {
-            var (opId, path) = await bus.StartExportToAsync(await TeamIdAsync(p, ct), p.OptStr("path"), ct, OptionsOf(p));
+            var (opId, path) = await bus.StartExportToAsync(await TeamIdAsync(p, ct), p.OptStr("path"), ct, OptionsOf(p), ExportSecretsOf(p));
             return new JsonObject { ["opId"] = opId, ["path"] = path };
         });
-        routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name")) }));
+        routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name"), ImportSecretsOf(p)) }));
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
         routes.Change("teams.backgroundOp.dismiss", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = bus.BackgroundOps.Dismiss(p.Str("opId")) }));
@@ -213,6 +223,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["bytes"] = v.Bytes,
         ["leftOut"] = LeftOutJson(v.LeftOut),
         ["profile"] = v.Profile,
+        ["secretsSealed"] = v.SecretsSealed,
         ["parts"] = new JsonArray([.. v.Parts.Select(p => (JsonNode?)new JsonObject
         {
             ["key"] = p.Key, ["days"] = p.Days, ["files"] = new JsonArray([.. p.Files.Select(f => (JsonNode?)f)]),
@@ -261,7 +272,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     {
         ["teamId"] = r.TeamId, ["name"] = r.Name, ["key"] = r.Key,
         ["needs"] = new JsonArray([.. r.Needs.Select(n => (JsonNode?)n)]),
+        // Counts of what the file's secrets became, and the names (never a value) to set again or sign in again.
+        ["secretsRestored"] = r.Secrets.Restored.Count, ["secretsSetAgain"] = r.Secrets.SetAgain.Count,
+        ["setAgain"] = new JsonArray([.. r.Secrets.SetAgain.Select(n => (JsonNode?)n)]),
+        ["signInAgain"] = new JsonArray([.. r.Secrets.SignInAgain.Select(n => (JsonNode?)n)]),
     };
+
+    /// <summary>The secrets an export seals: <c>includeSecrets</c> with its <c>passphrase</c>; null when not asked for. A short or missing passphrase is refused when the export starts.</summary>
+    private static Teams.ExportSecrets? ExportSecretsOf(Ipc.RpcArgs p) =>
+        p.Flag("includeSecrets") ? new Teams.ExportSecrets(p.OptStr("passphrase")) : null;
+
+    /// <summary>What an import does with the sealed secrets: <c>passphrase</c> opens them, <c>withoutSecrets</c> leaves them out.</summary>
+    private static Teams.ImportSecrets? ImportSecretsOf(Ipc.RpcArgs p) =>
+        p.OptStr("passphrase") is { Length: > 0 } || p.Flag("withoutSecrets") ? new Teams.ImportSecrets(p.OptStr("passphrase"), p.Flag("withoutSecrets")) : null;
+
     private static JsonObject DrainJson(DrainStatus s) => new()
     {
         ["team"] = s.Team,

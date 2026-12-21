@@ -45,6 +45,15 @@ public sealed record ImportPreview(
 
     /// <summary>The optional parts the export chose (none for an "everything" package).</summary>
     public IReadOnlyList<PackagePart> Parts { get; init; } = [];
+
+    /// <summary>How many secrets the package carries sealed (secrets.sealed); 0 when it has none. They need the passphrase, or <c>withoutSecrets</c>.</summary>
+    public int SecretsSealed { get; init; }
+}
+
+/// <summary>One secret the manifest lists, by name only.</summary>
+internal sealed record SecretEntry(string Kind, string Name, string Ref, bool Carried)
+{
+    public string Label => Ref.Length == 0 ? Name : Name + "/" + Ref;
 }
 
 /// <summary>An optional part of an essentials package.</summary>
@@ -84,7 +93,11 @@ public sealed class GitMemberCloneMaker(string appRoot) : IMemberCloneMaker
 }
 
 /// <summary>What an import made.</summary>
-public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs);
+public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs)
+{
+    /// <summary>What happened to the package's secrets, by name: restored, to set again, to sign in again.</summary>
+    public ImportedSecrets Secrets { get; init; } = ImportedSecrets.None;
+}
 
 /// <summary>What the import needs from the computer it runs on.</summary>
 public sealed class ImportContext
@@ -132,6 +145,15 @@ public sealed class ImportContext
 
     /// <summary>Where the staging folder is made; null: the system's temp folder.</summary>
     public string? TempDir { get; init; }
+
+    /// <summary>What to do with the secrets the package carries sealed (the passphrase, or without them, or a move's key); null: none given.</summary>
+    public ImportSecrets? Secrets { get; init; }
+
+    /// <summary>
+    /// Writes the opened secrets into this computer's own stores once the team is here (<see cref="TeamSecrets.Restore"/>), by the
+    /// new team's id. Null: this computer cannot keep secrets, so they are all set again.
+    /// </summary>
+    public Func<long, IReadOnlyList<SecretItem>, SecretRestore>? RestoreSecrets { get; init; }
 }
 
 /// <summary>A package that cannot be imported, with the code of the first blocking issue.</summary>
@@ -203,9 +225,14 @@ public static class TeamPackageImport
             if (team.Key.Length > 0 && c.ScalarLong("SELECT count(*) FROM teams WHERE key = $k;", ("$k", team.Key)) > 0)
                 issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
 
-            var secrets = (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0).ToList();
-            if (secrets.Count > 0)
-                issues.Add(new PackageIssue("secrets", $"{secrets.Count} variable value(s) must be entered again: {string.Join(", ", secrets)}.", false));
+            var secretEntries = SecretEntriesOf(m);
+            var secrets = secretEntries.Select(s => s.Label).ToList();
+            var sealedCount = secretEntries.Count(s => s.Carried);
+            if (sealedCount > 0 && package.Zip.GetEntry(TeamPackage.SecretsEntry) is null)
+                issues.Add(new PackageIssue("bad_file", $"The file is damaged: it lacks {TeamPackage.SecretsEntry}.", true));
+            var notCarried = secretEntries.Where(s => !s.Carried).Select(s => s.Label).ToList();
+            if (notCarried.Count > 0)
+                issues.Add(new PackageIssue("secrets", $"{notCarried.Count} secret value(s) are not in the file and are set again here: {string.Join(", ", notCarried)}.", false));
             if ((m["bindings"] as JsonArray)?.Count > 0)
                 issues.Add(new PackageIssue("bindings", "Folders on the source computer must be chosen again here.", false));
 
@@ -216,10 +243,10 @@ public static class TeamPackageImport
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
-            var notCarried = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
-            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarried,
+            var notCarriedTables = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
+            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarriedTables,
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { Profile = ProfileOf(m), Parts = PartsOf(m) };
+            { Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount };
         }
     }
 
@@ -231,6 +258,13 @@ public static class TeamPackageImport
 
     /// <summary>The optional part that lists the member home files carried.</summary>
     public const string HomeFilesPart = "homeFiles";
+
+    private static List<SecretEntry> SecretEntriesOf(JsonObject m) =>
+        [.. (m["secrets"] as JsonArray ?? []).OfType<JsonObject>().Select(s => new SecretEntry(
+            s["kind"] is JsonValue k && k.TryGetValue<string>(out var kind) ? kind : SecretItem.TeamEnvKind,
+            s["name"] is JsonValue n && n.TryGetValue<string>(out var name) ? name : "",
+            s["ref"] is JsonValue r && r.TryGetValue<string>(out var field) ? field : "",
+            s["carried"] is JsonValue c && c.TryGetValue<bool>(out var carried) && carried)).Where(s => s.Name.Length > 0)];
 
     private static string ProfileOf(JsonObject m) =>
         m["profile"] is JsonValue v && v.TryGetValue<string>(out var s) && s.Length > 0 ? s : ProfileEverything;
@@ -297,6 +331,9 @@ public static class TeamPackageImport
         var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
         var finalName = preview.FinalName!;
+        // A package with sealed secrets goes on only with the passphrase (or the move's key), or by choosing to leave them out.
+        if (preview.SecretsSealed > 0 && ctx.Secrets is not { WithoutSecrets: true } and not { Passphrase.Length: > 0 } and not { RecipientPrivateKey.Length: > 0 })
+            throw new BusRefusal(SecretSeal.WrongKeyCode, "The file carries secrets: give its passphrase, or import without them.");
 
         var stagingDir = Path.Combine(ctx.TempDir ?? Path.GetTempPath(), "yawble-import-" + Guid.NewGuid().ToString("N"));
         string? teamRoot = null;
@@ -308,6 +345,8 @@ public static class TeamPackageImport
             Directory.CreateDirectory(stagingDir);
             using var package = PackageFile.Open(file);
             var manifest = package.Manifest;
+            // Opened first: a wrong passphrase or a changed entry refuses before anything is written. The values stay in memory only.
+            var openedSecrets = OpenSecrets(package, preview.SecretsSealed, ctx.Secrets);
             var sourceName = preview.Team!.Name;
             var sourceId = manifest["team"]?["id"]?.GetValue<long>() ?? throw new PackageRefusal("bad_file", "the file does not name the team's row");
 
@@ -358,11 +397,12 @@ public static class TeamPackageImport
             Step("merging", 88);
             var newId = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created);
             ctx.Progress?.Invoke("done", 100);
+            var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
             var needs = new List<string>();
-            foreach (var s in preview.Secrets) needs.Add($"Enter the value of {s} again");
+            foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
-            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs);
+            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
         }
         catch
         {
@@ -374,6 +414,48 @@ public static class TeamPackageImport
         {
             TryDeleteDirectory(stagingDir);
         }
+    }
+
+    /// <summary>
+    /// Checks the passphrase against the package's sealed secrets without importing anything or keeping what it opens. A package
+    /// with no sealed secrets passes. A wrong passphrase, or a changed entry, is refused with code secrets_wrong_key.
+    /// </summary>
+    public static void CheckPassphrase(string file, string? passphrase)
+    {
+        using var package = PackageFile.Open(file);
+        if (SecretEntriesOf(package.Manifest).All(s => !s.Carried)) return;
+        _ = OpenSecrets(package, 1, new ImportSecrets(passphrase ?? ""));
+    }
+
+    /// <summary>The secrets the package carries, opened in memory (never written anywhere); null when none are to be restored.</summary>
+    private static IReadOnlyList<SecretItem>? OpenSecrets(PackageFile package, int sealedCount, ImportSecrets? choice)
+    {
+        if (sealedCount == 0 || choice is null || choice.WithoutSecrets) return null;
+        var entry = package.Zip.GetEntry(TeamPackage.SecretsEntry) ?? throw new PackageRefusal("bad_file", $"The file is damaged: it lacks {TeamPackage.SecretsEntry}.");
+        string text;
+        using (var reader = new StreamReader(entry.Open(), System.Text.Encoding.UTF8)) text = reader.ReadToEnd();
+        return choice.Open(text);
+    }
+
+    /// <summary>
+    /// Restores the opened secrets into this computer's stores; what cannot be restored is listed to set again, and so is every
+    /// secret the package listed that was not carried (or was left out by choice). Then the integration tokens are test-called later by the caller.
+    /// </summary>
+    private static ImportedSecrets RestoreOpened(ImportContext ctx, long teamId, IReadOnlyList<SecretItem>? opened, IReadOnlyList<string> listed)
+    {
+        var restored = new List<string>();
+        var again = new List<string>();
+        if (opened is { Count: > 0 })
+        {
+            SecretRestore? done = null;
+            try { done = ctx.RestoreSecrets?.Invoke(teamId, opened); }
+            catch (Exception e) when (e is not OperationCanceledException) { /* every one is then set again; the team itself is imported */ }
+            if (done is null) again.AddRange(opened.Select(i => i.Label));
+            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); }
+        }
+        var handled = restored.Concat(again).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in listed) if (!handled.Contains(name)) again.Add(name);
+        return new ImportedSecrets(restored, again, []);
     }
 
     /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>

@@ -92,6 +92,9 @@ public static class TeamPackage
 
     internal const string ManifestEntry = "manifest.json";
 
+    /// <summary>The zip entry that holds the sealed secrets (<see cref="SecretSeal"/>, passphrase form); the manifest lists them by name.</summary>
+    public const string SecretsEntry = "secrets.sealed";
+
     /// <summary>The name a package is suggested to be saved as: <c>KEY-name-date.yawble-team</c>.</summary>
     public static string SuggestedFileName(string key, string teamName, DateTimeOffset now, TimeProvider? clock = null)
     {
@@ -106,7 +109,7 @@ public static class TeamPackage
     /// the whole file is written, so nothing half-written is ever left under the final name. The team must be paused and
     /// drained by the caller.
     /// </summary>
-    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null, ExportOptions? options = null)
+    public static ExportResult Export(string connectionString, long teamId, string destFile, ExportSource source, ITeamRepoBundler bundler, TimeProvider? clock = null, Action<string, int>? progress = null, CancellationToken ct = default, PackageHooks? hooks = null, ExportOptions? options = null, PackagedSecrets? packagedSecrets = null)
     {
         options ??= ExportOptions.Essentials;
         var partial = destFile + ".partial";
@@ -192,7 +195,18 @@ public static class TeamPackage
                 progress?.Invoke("manifest", 92);
                 hooks?.Step?.Invoke("zipping", null);
                 var secrets = new JsonArray();
-                foreach (var name in EnvNames(c, teamId)) secrets.Add(new JsonObject { ["name"] = name, ["kind"] = "teamEnv", ["carried"] = false });
+                // Names only; carried is true for each one sealed into secrets.sealed (the sealed entry holds the values, the manifest never).
+                var sealedNames = (packagedSecrets?.Names ?? []).ToHashSet();
+                foreach (var name in EnvNames(c, teamId))
+                    secrets.Add(new JsonObject { ["name"] = name, ["kind"] = SecretItem.TeamEnvKind, ["carried"] = sealedNames.Contains((SecretItem.TeamEnvKind, name, "")) });
+                foreach (var (kind, name, field) in sealedNames.Where(n => n.Kind != SecretItem.TeamEnvKind).OrderBy(n => n.Name, StringComparer.Ordinal).ThenBy(n => n.Ref, StringComparer.Ordinal))
+                    secrets.Add(new JsonObject { ["name"] = name, ["kind"] = kind, ["ref"] = field, ["carried"] = true });
+                if (packagedSecrets is not null)
+                {
+                    var sealedEntry = zip.CreateEntry(SecretsEntry, CompressionLevel.Optimal);
+                    using var ss = sealedEntry.Open();
+                    ss.Write(Encoding.UTF8.GetBytes(packagedSecrets.Entry));
+                }
 
                 var bindings = new JsonArray();
                 if (TableExists(c, "team_bindings"))

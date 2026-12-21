@@ -96,7 +96,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     answer["runsNow"] = runs;
                     break;
                 case ExportType:
-                    answer["accepted"] = await source.ExportAsync(moveId, ct);
+                    // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it, without it none go.
+                    answer["accepted"] = await source.ExportAsync(moveId, ct, message["secretsKey"] is JsonValue sk && sk.TryGetValue<string>(out var secretsKey) ? secretsKey : null);
                     break;
                 case CancelType:
                     var reason = message["reason"]?.GetValue<string>() ?? "";
@@ -119,7 +120,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     }
                     if (message["role"]?.GetValue<string>() != "target" || target is null)
                         throw new MoveRefusal("not_legal", "the role of a preview is source or target");
-                    foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct))
+                    foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
+                                 moveId, message["includeSecrets"] is JsonValue inc && inc.TryGetValue<bool>(out var includeSecrets) && includeSecrets))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:

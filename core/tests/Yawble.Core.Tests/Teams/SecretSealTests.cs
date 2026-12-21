@@ -17,7 +17,7 @@ public class SecretSealTests
     [
         new(SecretItem.TeamEnvKind, "DB_PASSWORD", "", "pw-Zx9!distinct-value-1"),
         new(SecretItem.ConnectionKind, "Stripe", "token", "sk_live_distinct_value_2"),
-        new(SecretItem.IntegrationTokenKind, "GitHub", "refresh_token", "gho_distinct_value_3 é€"),
+        new(SecretItem.IntegrationTokenKind, "GitHub", "refresh_token", "gho_distinct_value_3 Ã©â‚¬"),
     ];
 
     // Small Argon2id costs keep the many tamper cases fast; the default costs have their own test.
@@ -158,8 +158,8 @@ public class SecretSealTests
     public void Passphrase_Short_IsRefused(string pass)
     {
         var e = Assert.Throws<BusRefusal>(() => SecretSeal.SealWithPassphrase(Items, pass));
-        Assert.Equal("passphrase_short", e.Code);
-        Assert.Equal("passphrase_short", Assert.Throws<BusRefusal>(() => SecretSeal.SealWithPassphrase(Items, null)).Code);
+        Assert.Equal("passphrase_too_short", e.Code);
+        Assert.Equal("passphrase_too_short", Assert.Throws<BusRefusal>(() => SecretSeal.SealWithPassphrase(Items, null)).Code);
     }
 
     [Fact]

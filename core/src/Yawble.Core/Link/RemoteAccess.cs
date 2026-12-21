@@ -208,7 +208,7 @@ public static class RemoteAccess
             "teams.checkRepos",
             "teams.githubRepos",
             // Export team and Import team read and write a file the caller names: a full viewer's.
-            "teams.exportTeam", "teams.importPreview", "teams.importApply",
+            "teams.exportTeam", "teams.importPreview", "teams.importCheckPassphrase", "teams.importApply",
             // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
             "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
             // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.

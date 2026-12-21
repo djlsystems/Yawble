@@ -530,6 +530,8 @@ public sealed class CoreServices : IAsyncDisposable
             connections: Connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
             websites: WebsiteHost));
         BindIntegrationsToBus();
+        // A team's secrets in a file export or a move: read from and written to this computer's own variable vault and Connections.
+        Bus.UseSecretStores(TeamEnv, Connections, Integrations.TestOAuthTokenAsync);
         // A request a script run left waiting for the person when the app closed is withdrawn before any script calls: its run is gone.
         if (Integrations.WithdrawScriptAsks() is > 0 and var scriptAsksGone)
             _log($"integrations: {scriptAsksGone} request(s) of script runs that are gone were withdrawn");

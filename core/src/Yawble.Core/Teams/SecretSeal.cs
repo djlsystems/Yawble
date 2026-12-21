@@ -52,7 +52,7 @@ public sealed record SecretRecipient(string PublicKey, string PrivateKey)
 public static class SecretSeal
 {
     public const string WrongKeyCode = "secrets_wrong_key";
-    public const string PassphraseShortCode = "passphrase_short";
+    public const string PassphraseShortCode = "passphrase_too_short";
     public const string WrongKeyMessage = "The passphrase is wrong, or the secrets were changed.";
     public const int MinPassphraseLength = 12;
 
@@ -84,7 +84,15 @@ public static class SecretSeal
         finally { CryptographicOperations.ZeroMemory(priv); }
     }
 
-    /// <summary>Seals the items under a passphrase. A passphrase shorter than <see cref="MinPassphraseLength"/> (or none) is refused with code passphrase_short.</summary>
+    /// <summary>Whether the text is a base64 SubjectPublicKeyInfo of a P-256 key (a move's destination key).</summary>
+    public static bool IsRecipientKey(string? spkiBase64)
+    {
+        if (string.IsNullOrEmpty(spkiBase64)) return false;
+        try { using var k = ImportPublic(spkiBase64); return true; }
+        catch (Exception e) when (e is FormatException or CryptographicException or ArgumentException) { return false; }
+    }
+
+    /// <summary>Seals the items under a passphrase. A passphrase shorter than <see cref="MinPassphraseLength"/> (or none) is refused with code passphrase_too_short.</summary>
     public static string SealWithPassphrase(IReadOnlyList<SecretItem> items, string? passphrase) =>
         SealWithPassphrase(items, passphrase, DefaultMemoryKiB, DefaultIterations, DefaultParallelism);
 

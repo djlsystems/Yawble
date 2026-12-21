@@ -593,6 +593,9 @@ public sealed partial class IntegrationService : IAsyncDisposable
         }
     }
 
+    /// <summary>The test call of an OAuth Connection's stored token (refreshing an expired one); throws when it does not work. <see cref="Teams.TeamSecrets.TestTokens"/> uses it after an import.</summary>
+    public Task TestOAuthTokenAsync(long connectionId, CancellationToken ct) => Teams.TeamSecrets.OAuthTokenTest(OAuthFlow)(connectionId, ct);
+
     /// <summary>The MCP sign-in (protected-resource metadata, registration) on top of <see cref="OAuthFlow"/>.</summary>
     private McpOAuth OAuth
     {
