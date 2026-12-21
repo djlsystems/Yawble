@@ -9,7 +9,12 @@ import { hostCounts } from './hostRuns';
 /** A team's size in words: its agents, and its scripts when it has any (a script is a member, not an agent). */
 export function memberCounts(t: Pick<TeamSummary, 'members' | 'scripts'>): string {
   const scripts = t.scripts ?? 0;
-  return `${t.members} agent${t.members === 1 ? '' : 's'}${scripts ? ` · ${scripts} script${scripts === 1 ? '' : 's'}` : ''}`;
+  return `${t.members} ${memberNoun('agent', t.members)}${scripts ? ` · ${scripts} ${memberNoun('script', scripts)}` : ''}`;
+}
+
+/** The word after a count of agents or scripts: "agent" for one, "agents" for any other number. */
+export function memberNoun(kind: 'agent' | 'script', count: number): string {
+  return count === 1 ? kind : `${kind}s`;
 }
 
 export type TeamState = 'running' | 'waiting' | 'queued' | 'paused' | 'idle';

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import type { DataCleanupAnswer, DataCleanupKind, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import type { DataCleanupAnswer, DataCleanupKind, DataCleanupRunning, DataDiagnosticsAnswer, DataFileKind, DataMemberRow, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -8,7 +8,9 @@ import { useBusy } from '../busy';
 import { readOnly } from '../remoteAccess';
 import { estimateText } from '../exportTeams';
 import { usePhone } from '../phone';
+import { cleanupResult, refusedResult, removingText, type CleanupOp, type CleanupResult } from '../teamDataCleanup';
 import LoadingNote from './LoadingNote.vue';
+import TeamDataStatus from './TeamDataStatus.vue';
 
 /**
  * Team settings > Data: what the team holds, read-only (teams.dataDiagnostics): the database groups (rows, size), the files by
@@ -21,6 +23,11 @@ import LoadingNote from './LoadingNote.vue';
  * hover, the help line drops its "hover" words and each link's explanation is written out under it. Works the
  * same in the remote view. On a phone the members are a stacked card each (name, a label: value line per size, its clean-up
  * buttons) instead of the table.
+ *
+ * Clean-ups of different members can run at once: only the member's own row is held. While one runs its row shows what is being
+ * removed, the elapsed time and what is gone so far (teams.dataCleanupStatus, asked every second only while something runs; a
+ * core without it leaves the numbers out), also for one that was started elsewhere and is found when the tab opens. The result
+ * or the refusal stays on the row until that row is cleaned again; a member whose row is gone shows it under the list.
  */
 const props = defineProps<{ teamId: TeamUid; api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -28,17 +35,69 @@ const work = useBusy();
 
 const data = ref<DataDiagnosticsAnswer | null>(null);
 const error = ref<string | null>(null);
-const note = ref<string | null>(null);
 let alive = true;
-onBeforeUnmount(() => { alive = false; });
 
+// Two clean-ups that finish close together each read the diagnostics: an answer older than the one shown is dropped.
+let asked = 0;
+let shownRead = 0;
 async function load() {
+  const read = ++asked;
   try {
     const d = await api.call('teams.dataDiagnostics', { teamId: props.teamId });
-    if (alive) data.value = d;
-  } catch (e) { if (alive) error.value = errorText(e); }
+    if (!alive || read < shownRead) return;
+    shownRead = read;
+    data.value = d;
+    error.value = null;
+  } catch (e) { if (alive && read > shownRead) error.value = errorText(e); }
 }
-onMounted(() => { void load(); });
+
+/** The clean-ups this tab started and still waits for, by member; the start is this computer's own clock. */
+const mine = reactive(new Map<string, CleanupOp>());
+/** What the core last said is running, whoever started it. */
+const reported = ref<DataCleanupRunning[]>([]);
+const results = reactive(new Map<string, CleanupResult>());
+/** Said once to a screen reader when a clean-up starts and when it ends. */
+const announce = ref('');
+const now = ref(Date.now());
+
+/** The member's clean-up that runs now: this tab's own start time and kinds, with the core's numbers when it gave some. */
+function opOf(member: string): CleanupOp | undefined {
+  const own = mine.get(member);
+  const core = reported.value.find((r) => r.member === member);
+  return own ? { removedEntries: core?.removedEntries, removedBytes: core?.removedBytes, ...own } : core;
+}
+const held = (member: string) => work.is(member) || opOf(member) !== undefined;
+
+// One timer for the elapsed time and the status, alive only while something runs. A status answer counts only when no newer
+// question was asked and no clean-up of this tab ended since.
+let timer: ReturnType<typeof setInterval> | null = null;
+let question = 0;
+let waiting = false;
+function syncTimer() {
+  const need = alive && (mine.size > 0 || reported.value.length > 0);
+  if (need && timer === null) {
+    now.value = Date.now();
+    timer = setInterval(() => { now.value = Date.now(); if (!waiting) void poll(); }, 1000);
+  } else if (!need && timer !== null) { clearInterval(timer); timer = null; }
+}
+async function poll() {
+  const q = ++question;
+  waiting = true;
+  try {
+    const answer = await api.call('teams.dataCleanupStatus', { teamId: props.teamId });
+    if (!alive || q !== question) return;
+    const running = Array.isArray(answer?.running) ? answer.running : [];
+    const gone = reported.value.filter((r) => !running.some((x) => x.member === r.member));
+    // One of this tab's own keeps its last numbers until its answer comes.
+    reported.value = [...running, ...gone.filter((r) => mine.has(r.member))];
+    if (gone.some((r) => !mine.has(r.member))) void load();
+  } catch { /* An older core has no status: the spinner and the elapsed time stay. */
+  } finally {
+    if (q === question) { waiting = false; syncTimer(); }
+  }
+}
+onMounted(() => { void load(); void poll(); });
+onBeforeUnmount(() => { alive = false; syncTimer(); });
 
 /** "17.2 GB", "3 MB", "12 KB" (1 to 1023 bytes are "1 KB"); "0" for nothing, never "1 KB". */
 const size = (bytes: number): string =>
@@ -98,47 +157,65 @@ const folderLabel = (m: DataMemberRow) =>
 /** On a phone there is no hover: each link's title is written out under the help line instead. */
 const EXPLAIN = [...CLEANUP.map((c) => ({ key: c.kind, label: c.label, text: c.title })), { key: 'folder', label: 'Remove folder', text: FOLDER_TITLE }];
 
-function leftNote(r: DataCleanupAnswer | null | undefined) {
-  if (alive && r && Array.isArray(r.skipped) && r.skipped.length) note.value = `${r.skipped.length} ${r.skipped.length === 1 ? 'entry was' : 'entries were'} left: ${r.skipped.map((s) => `${s.path} (${s.reason})`).join('; ')}`;
-}
+/** Runs one confirmed clean-up: the row is held until its new sizes are read, and only that row. */
+const start = (member: string, kinds: CleanupOp['kinds'], call: () => Promise<DataCleanupAnswer>) => work.run(member, async () => {
+  const op: CleanupOp = { kinds, startedAt: new Date().toISOString() };
+  results.delete(member);
+  mine.set(member, op);
+  now.value = Date.now();
+  announce.value = `${member}: ${removingText(op)}`;
+  syncTimer();
+  void poll();
+  let result: CleanupResult;
+  try { result = cleanupResult(await call()); } catch (e) { result = refusedResult(errorText(e)); }
+  if (!alive) return;
+  mine.delete(member);
+  reported.value = reported.value.filter((r) => r.member !== member);
+  results.set(member, result);
+  announce.value = `${member}: ${result.text}`;
+  // Asked again at once: a refusal can mean another window is cleaning this member, and its progress belongs on the row.
+  void poll();
+  syncTimer();
+  await load();
+});
 
-const cleanup = (m: DataMemberRow, c: (typeof CLEANUP)[number]) => work.run(`${m.member}-${c.kind}`, async () => {
-  error.value = null;
-  note.value = null;
+async function cleanup(m: DataMemberRow, c: (typeof CLEANUP)[number]) {
   const ok = await confirmDialog({
     message: `Remove ${size(c.bytes(m))} of ${WHAT[c.kind]} for ${m.member}?`,
     okLabel: 'Continue',
     danger: true,
   });
-  if (!ok) return;
-  try {
-    leftNote(await api.call('teams.dataCleanup', { teamId: props.teamId, member: m.member, kinds: [c.kind] }));
-  } catch (e) { if (alive) error.value = errorText(e); }
-  await load();
-});
+  if (ok && alive) await start(m.member, [c.kind], () => api.call('teams.dataCleanup', { teamId: props.teamId, member: m.member, kinds: [c.kind] }));
+}
 
 /** A deleted member: one ask with the folder's size, then teams.dataRemoveMemberFolder; the core's refusal is shown as it is. */
-const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async () => {
-  error.value = null;
-  note.value = null;
+async function removeFolder(m: DataMemberRow) {
   const ok = await confirmDialog({
     message: `Remove the folder of deleted member ${m.member} (${size(m.folderBytes)})? Everything it left on this computer is removed.`,
     okLabel: 'Continue',
     danger: true,
   });
-  if (!ok) return;
-  try {
-    leftNote(await api.call('teams.dataRemoveMemberFolder', { teamId: props.teamId, member: m.member }));
-  } catch (e) { if (alive) error.value = errorText(e); }
-  await load();
+  if (ok && alive) await start(m.member, ['folder'], () => api.call('teams.dataRemoveMemberFolder', { teamId: props.teamId, member: m.member }));
+}
+
+const hasStatus = (member: string) => opOf(member) !== undefined || results.has(member);
+/** Members with something to show but no row (any more): a removed folder takes its row with it. */
+const rowless = computed(() => {
+  const names = new Set([...mine.keys(), ...reported.value.map((r) => r.member), ...results.keys()]);
+  for (const m of members.value) names.delete(m.member);
+  return [...names];
 });
+function toggleAll(member: string) {
+  const r = results.get(member);
+  if (r) r.all = !r.all;
+}
 </script>
 
 <template>
   <div class="team-data" data-test="team-data">
     <p class="muted small lead">What this team holds. Nothing here is changed except the clean-up buttons on a member that is not running and Remove folder on a deleted member.</p>
     <p v-if="error" class="error" role="alert" data-test="team-data-error">{{ error }}</p>
-    <p v-if="note" class="muted small" data-test="team-data-note">{{ note }}</p>
+    <p class="sr-only" role="status" aria-live="polite" data-test="team-data-announce">{{ announce }}</p>
     <LoadingNote v-if="!data && !error" text="Measuring…" />
     <template v-if="data">
       <h4>Database</h4>
@@ -183,36 +260,44 @@ const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async 
             <div v-for="s in SIZES" :key="s.key" class="card-size" :data-test="`data-member-${m.member}-${s.key}`"><dt>{{ s.label }}</dt><dd class="num">{{ size(s.bytes(m)) }}</dd></div>
           </dl>
           <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
-            <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
-            <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
+            <span v-if="m.running && !held(m.member)" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+            <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || held(m.member)"
               :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">{{ folderLabel(m) }}</button>
             <template v-else>
-              <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
+              <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || held(m.member) || c.bytes(m) <= 0"
                 :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
             </template>
           </div>
+          <TeamDataStatus v-if="hasStatus(m.member)" :member="m.member" :op="opOf(m.member)" :result="results.get(m.member)" :now="now" @toggle="toggleAll(m.member)" />
         </li>
       </ul>
       <div v-else class="scroll"><table data-test="data-members">
         <thead><tr><th>Member</th><th v-for="s in SIZES" :key="s.key" class="num">{{ s.label }}</th><th>Clean up</th></tr></thead>
         <tbody>
-          <tr v-for="m in members" :key="m.member" :data-test="`data-member-${m.member}`">
-            <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span><span v-if="m.deleted" class="chip deleted" :data-test="`data-member-${m.member}-deleted`">deleted</span></td>
-            <td v-for="s in SIZES" :key="s.key" class="num" :data-test="`data-member-${m.member}-${s.key}`">{{ size(s.bytes(m)) }}</td>
-            <td class="actions">
-              <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
-                <span v-if="m.running" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
-                <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || work.any()"
-                  :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">{{ folderLabel(m) }}</button>
-                <template v-else>
-                  <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || work.any() || c.bytes(m) <= 0"
-                    :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
-                </template>
-              </div>
-            </td>
-          </tr>
+          <template v-for="m in members" :key="m.member">
+            <tr :class="{ 'with-status': hasStatus(m.member) }" :data-test="`data-member-${m.member}`">
+              <td>{{ m.member }} <span v-if="m.running" class="chip on">running</span><span v-if="m.deleted" class="chip deleted" :data-test="`data-member-${m.member}-deleted`">deleted</span></td>
+              <td v-for="s in SIZES" :key="s.key" class="num" :data-test="`data-member-${m.member}-${s.key}`">{{ size(s.bytes(m)) }}</td>
+              <td class="actions">
+                <div class="cleanup" :data-test="`data-cleanup-${m.member}`">
+                  <span v-if="m.running && !held(m.member)" class="muted small" :data-test="`data-cleanup-${m.member}-running`">Running: clean up when it is idle.</span>
+                  <button v-else-if="m.deleted" type="button" class="ghost danger" :title="FOLDER_TITLE" :disabled="readOnly || held(m.member)"
+                    :data-test="`data-cleanup-${m.member}-folder`" @click="removeFolder(m)">{{ folderLabel(m) }}</button>
+                  <template v-else>
+                    <button v-for="c in CLEANUP" :key="c.kind" type="button" class="ghost" :title="c.title" :disabled="readOnly || held(m.member) || c.bytes(m) <= 0"
+                      :data-test="`data-cleanup-${m.member}-${c.kind}`" @click="cleanup(m, c)">{{ c.label }}</button>
+                  </template>
+                </div>
+              </td>
+            </tr>
+            <tr v-if="hasStatus(m.member)" :data-test="`data-status-row-${m.member}`"><td :colspan="SIZES.length + 2"><TeamDataStatus :member="m.member" :op="opOf(m.member)" :result="results.get(m.member)" :now="now" @toggle="toggleAll(m.member)" /></td></tr>
+          </template>
         </tbody>
       </table></div>
+
+      <div v-if="rowless.length" class="rowless" data-test="data-rowless">
+        <TeamDataStatus v-for="name in rowless" :key="name" :member="name" :op="opOf(name)" :result="results.get(name)" :now="now" named @toggle="toggleAll(name)" />
+      </div>
 
       <h4>Export profiles</h4>
       <ul class="profiles" data-test="data-profiles">
@@ -226,12 +311,15 @@ const removeFolder = (m: DataMemberRow) => work.run(`${m.member}-folder`, async 
 </template>
 
 <style scoped>
-.team-data { display: flex; flex-direction: column; gap: 8px; }
+.team-data { position: relative; display: flex; flex-direction: column; gap: 8px; }
 .lead { margin: 0; max-width: 72ch; }
 h4 { margin: 8px 0 0; }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 13px; }
 th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line-soft); white-space: nowrap; vertical-align: middle; }
+.with-status td { border-bottom: 0; }
+.rowless { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
 .num { text-align: right; font-variant-numeric: tabular-nums; }
 tfoot td { font-weight: 600; }
 .largest ul { margin: 2px 0 0; padding-left: 18px; }
