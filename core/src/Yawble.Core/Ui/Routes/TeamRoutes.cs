@@ -121,12 +121,17 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
-        // Export and import as background operations (the shell's progress dialog and the bell). exportStart { teamId, path } and
-        // importStart { path, name? } answer { opId } at once and refuse "busy" while an op of that team (or an import) runs;
+        // Export and import as background operations (the shell's progress dialog and the bell). exportStart { teamId, path? }
+        // answers { opId, path } at once (no path: the app's exports folder, see BusEngine.ExportsFolder); importStart { path, name? }
+        // answers { opId }; both refuse "busy" while an op of that team (or an import) runs;
         // backgroundOps {} -> { ops: [Op] } (the running ones and the finished ones not yet dismissed); backgroundOp.cancel
         // { opId } -> { cancelled }; backgroundOp.dismiss { opId } -> { ok } (false for a running op). The teams.backgroundOps event
-        // goes out on every change. The three that start, cancel and dismiss work on the person's files: desktop only.
-        routes.Change("teams.exportStart", async (p, ct) => new JsonObject { ["opId"] = await bus.StartExportAsync(await TeamIdAsync(p, ct), p.Str("path"), ct) });
+        // goes out on every change. exportStart is a full viewer's on the Cloud Link; import, cancel and dismiss are desktop only.
+        routes.Change("teams.exportStart", async (p, ct) =>
+        {
+            var (opId, path) = await bus.StartExportToAsync(await TeamIdAsync(p, ct), p.OptStr("path"), ct);
+            return new JsonObject { ["opId"] = opId, ["path"] = path };
+        });
         routes.Change("teams.importStart", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["opId"] = bus.StartImport(p.Str("path"), p.OptStr("name")) }));
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));

@@ -161,6 +161,61 @@ public class BackgroundPackageOpsTests : IDisposable
     }
 
     [Fact]
+    public async Task ExportStart_WithNoPath_MakesTheExportsFolder_WritesThere_AndAnswersThePath()
+    {
+        var (engine, _, root, id) = await Computer("a", true);
+        var folder = Path.Combine(root, "data", "exports");
+        Assert.False(Directory.Exists(folder));
+        var watcher = new Watcher(engine);
+
+        var (opId, path) = await engine.StartExportToAsync(id, null, Ct);
+        var end = await watcher.End();
+
+        Assert.Equal(folder, BusEngine.ExportsFolder(root));
+        Assert.Equal(folder, Path.GetDirectoryName(path));
+        Assert.Matches(@"^Alpha-\d{8}-\d{4}\.yawble-team$", Path.GetFileName(path));
+        Assert.Equal(opId, end.OpId);
+        Assert.Equal("done", end.State);
+        Assert.Equal(path, end.Path);
+        Assert.True(File.Exists(path));
+    }
+
+    [Fact]
+    public async Task ExportStart_WithAPath_AnswersThatPath()
+    {
+        var (engine, _, _, id) = await Computer("a", true);
+        var watcher = new Watcher(engine);
+        var file = Path.Combine(_dir, "chosen.yawble-team");
+
+        var (opId, path) = await engine.StartExportToAsync(id, file, Ct);
+        var end = await watcher.End();
+
+        Assert.Equal(file, path);
+        Assert.Equal(opId, end.OpId);
+        Assert.Equal("done", end.State);
+        Assert.True(File.Exists(file));
+    }
+
+    [Fact]
+    public void TheDefaultExportName_IsLocalTime_SafeForAFile_AndCountsUpWhenTaken()
+    {
+        var folder = Path.Combine(_dir, "exports");
+        Directory.CreateDirectory(folder);
+        var local = new DateTimeOffset(2026, 12, 20, 21, 5, 59, TimeSpan.FromHours(-8));
+
+        var first = BusEngine.DefaultExportFile(folder, "Alpha", local);
+        Assert.Equal(Path.Combine(folder, "Alpha-20261220-2105.yawble-team"), first);
+        File.WriteAllText(first, "x");
+        var second = BusEngine.DefaultExportFile(folder, "Alpha", local);
+        Assert.Equal(Path.Combine(folder, "Alpha-20261220-2105-2.yawble-team"), second);
+        File.WriteAllText(second + ".partial", "x");
+        Assert.Equal(Path.Combine(folder, "Alpha-20261220-2105-3.yawble-team"), BusEngine.DefaultExportFile(folder, "Alpha", local));
+
+        var odd = Path.GetFileName(BusEngine.DefaultExportFile(folder, "Web/Platform", local));
+        Assert.Equal("Web-Platform-20261220-2105.yawble-team", odd);
+    }
+
+    [Fact]
     public async Task ExportStart_ForAnUnknownTeam_IsRefusedAtOnce()
     {
         var (engine, _, _, _) = await Computer("a", false);

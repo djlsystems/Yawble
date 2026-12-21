@@ -181,14 +181,22 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
-    public void BackgroundExportAndImport_ListingIsARead_TheRestAreWindowOnlyChanges()
+    public void BackgroundExportAndImport_ListingIsARead_StartingAnExportIsAFullViewers_TheRestAreWindowOnlyChanges()
     {
         Assert.True(RemoteAccess.OnAllowList("teams.backgroundOps"));
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["teams.backgroundOps"]);
         Assert.Null(RemoteAccess.Refusal("teams.backgroundOps", new JsonObject(), RemoteAccess.Read));
         Assert.Null(RemoteAccess.Refusal("teams.backgroundOps", new JsonObject(), RemoteAccess.Full));
-        foreach (var change in new[] { "teams.exportStart", "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss" })
+        // Starting an export: a full viewer may (with or without a path), a read-only viewer may not.
+        Assert.True(RemoteAccess.OnAllowList("teams.exportStart"));
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds["teams.exportStart"]);
+        Assert.DoesNotContain("teams.exportStart", RemoteAccess.PackageWindowOnly);
+        Assert.Null(RemoteAccess.Refusal("teams.exportStart", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("teams.exportStart", new JsonObject { ["teamId"] = 1, ["path"] = "C:/x.yawble-team" }, RemoteAccess.Full));
+        Assert.Equal(Visitor, RemoteAccess.Refusal("teams.exportStart", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
+        foreach (var change in new[] { "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss" })
         {
+            Assert.Contains(change, RemoteAccess.PackageWindowOnly);
             Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[change]);
             Assert.Equal(Visitor, RemoteAccess.Refusal(change, new JsonObject(), RemoteAccess.Read));
             // Refused to a full viewer as well: the files are on the computer itself.
