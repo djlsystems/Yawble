@@ -8,8 +8,9 @@ import LinkFacts from './LinkFacts.vue';
  * One Connection or integration a team file uses, and what to link it to here: one of the candidates the core found, or
  * Later. Used by the import's "Connect this team" step and the "Ready on this computer" box (which puts its Link button in
  * the slot). Everything the file says is shown as plain text, each piece in a <bdi> so it cannot reorder what is around it.
+ * missingSaid: what is around the row already says that this is not on this computer and what to do about it.
  */
-const props = defineProps<{ link: ImportLink; pick: LinkPick; disabled?: boolean }>();
+const props = defineProps<{ link: ImportLink; pick: LinkPick; disabled?: boolean; missingSaid?: boolean }>();
 const emit = defineEmits<{ pick: [pick: LinkPick] }>();
 
 const group = `link-choice-${useId()}`;
@@ -34,10 +35,10 @@ const setRules = (e: Event) => emit('pick', { targetId: props.pick.targetId, wit
     <LinkFacts :entry="link" :name-id="`${group}-name`" />
     <div v-if="link.differs" class="small warn" data-test="link-differs"><bdi>{{ link.differs }}</bdi></div>
 
-    <p v-if="link.state === 'ready'" class="small" data-test="link-ready">Nothing to do: the team can already use this service and account here.</p>
+    <p v-if="link.state === 'ready'" class="small" data-test="link-ready">Nothing to do: {{ link.type === 'cli' ? 'this command is on for every team here.' : 'the team can already use this service and account here.' }}</p>
     <p v-else-if="link.state === 'viaIntegration'" class="small" data-test="link-via">Nothing to choose: the integration that uses it brings its own Connection on this computer.</p>
     <template v-else-if="missing">
-      <p class="small warn" data-test="link-missing">Not on this computer. Set it up in Settings &gt; Integrations, then link it.</p>
+      <p v-if="!missingSaid" class="small warn" data-test="link-missing">Not on this computer. Set it up in Settings &gt; Integrations, then link it.</p>
       <div v-if="link.fields.length" class="small" data-test="link-fields"><span class="muted">Its sign-in asks for:</span> <bdi>{{ link.fields.map((f) => f.label || f.key).join(', ') }}</bdi></div>
       <div v-if="link.scopes.length" class="small" data-test="link-scopes"><span class="muted">Scopes:</span> <bdi>{{ link.scopes.join(', ') }}</bdi></div>
     </template>

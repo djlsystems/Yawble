@@ -89,6 +89,13 @@ describe('the link row', () => {
     }
   });
 
+  it('ready: a CLI says that the command is on for every team, not that the account is the same; the other types keep theirs', () => {
+    expect(text(row(importLink({ type: 'cli', state: 'ready' })), 'link-ready')).toBe('Nothing to do: this command is on for every team here.');
+    for (const type of ['connection', 'mcp', 'api', 'website', 'email'] as const) {
+      expect(text(row(importLink({ type, state: 'ready' })), 'link-ready'), type).toBe('Nothing to do: the team can already use this service and account here.');
+    }
+  });
+
   it('the rules have their own box, unticked; it needs a link, and Later unticks it', async () => {
     const link = importLink({ rules: ['list_*', 'get_*'] });
     const w = row(link);

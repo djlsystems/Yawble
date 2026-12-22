@@ -70,6 +70,10 @@ can leave the page, or even close the window's page, while the work goes on.
 - **When it ends.** A finished export reads **Exported to <path> (<size>). The team stays paused.** with **Open folder**
   (shows the file in your file manager) and **Resume team**. A failed task shows the reason, and a cancelled one says so.
   **Dismiss** removes an entry; the core also drops a finished entry after 30 minutes.
+- **Things to know about an import.** When a finished import left something for you to know, its entry has a folded line
+  such as **2 things to know about this import**. Open it for the list: what was not restored, what was kept as it is here,
+  and what will ask you again. The list holds at most 100 lines; with more, the last one says how many are left out. It
+  stays until you dismiss the entry, or for 30 minutes; the app's log keeps the lines.
 - **The watchdog.** If a git step (for example the bundle of a repository) makes no progress for 2 minutes, git is
   stopped and the task fails with: *git bundle for repository <name> stopped responding (no progress for 2 minutes); the
   export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way:
@@ -169,12 +173,14 @@ has no field of its own: its description uses the note of its Connection.
   Work a member has not committed is not in the file.
 - No read-only reference repositories.
 - Nothing that belongs to the computer itself, such as its settings, its Connections or its policy. Of a Connection or an
-  integration the file has only the description.
+  integration the file has the description. A key, password or token is in the file only with **Include secrets**, and then
+  sealed.
 - The import preview lists what the file leaves out, under **Not carried**: one line per group, written as
   *label (count): why*. A group appears only when the team has rows in it, and the count is how many. No table name is
   shown. The groups are:
-  - **Connections and integrations**: their descriptions are in the file, but they and their sign-ins stay on this
-    computer, so each is connected again on the computer the team lands on (see [Connect this team](#connect-this-team));
+  - **Connections and integrations**: their descriptions are in the file, but they stay on this computer, so each is
+    linked or set up on the computer the team lands on (see [Connect this team](#connect-this-team)). A key, password or
+    token is in the file only with **Include secrets**, and then sealed;
   - **What scripts reported and told in their runs**: it belongs to runs that happened on this computer;
   - **Script debugging and code chat**: breakpoints, explanations and the chat about a script's code stay with the
     original script;
@@ -221,7 +227,8 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    (`teams.importStart`) and the dialog closes; the title bar's indicator shows how far it is (see
    [The background run](#the-background-run)). If another import is already running (one import at a time, not one per team), the dialog stays open and says *an import is already running*. An export is busy per team: a second export of the same team is refused as busy.
 
-When it is done, the indicator's entry says **Imported <name>. It is paused: resume it when you are ready.** What
+When it is done, the indicator's entry says **Imported <name>. It is paused: resume it when you are ready.** It also
+lists what there is to know about the import, when there is something (see [The background run](#the-background-run)). What
 still needs you (the Team page lists it, see [Ready on this computer](#ready-on-this-computer)):
 - set each team variable that has no value here, and add each Connection or sign-in that is missing here; one that was
   restored from the file, or that this computer already had, needs nothing;
@@ -250,7 +257,7 @@ not named under **Will be linked** beside the Import button.
 | One or more CLIs | the same command is set up here. A CLI signs in by itself, so its account is not known | **Later** |
 | One or more Connections whose service is not known | the file does not know the service either. Only a mailbox's Connection has a known one | **Later** |
 | *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
-| *Not on this computer* | nothing here fits | nothing to choose |
+| *Not on this computer* | nothing here fits | nothing to choose now: it is left for later, in [Ready on this computer](#ready-on-this-computer) |
 | *Nothing to do* | the same service and account is on for every team here. For a CLI, the same command is enough | nothing to choose |
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
@@ -265,9 +272,8 @@ not named under **Will be linked** beside the Import button.
   same for this team**, and only for this team.
 - **Allowed actions that were not restored.** While a row waits in
   [Ready on this computer](#ready-on-this-computer), its allowed actions wait with it. One that no waiting or linked row
-  holds (from an older file, of a row with nothing to do, or left out of the file) is named in the import's list of what
-  still needs you. That list is in the core's answer to `teams.importApply` (`needs`); the app does not show it after an
-  import from the dialog.
+  holds (from an older file, of a row with nothing to do, or left out of the file) is named in the list of things to know
+  about the import, which stands with the finished import in the title bar (see [The background run](#the-background-run)).
 - **A Connection that is missing** holds the import, as anything else the team needs and this computer lacks. When a row
   can link that Connection to one here under another name, choose it there: it no longer counts as missing, and **Import**
   is enabled when nothing else is missing. If you go back to **Later**, it is missing again. **Go ahead anyway** imports the
@@ -298,7 +304,8 @@ until you link it, also when a Connection here has the same name or number: it c
 same name still runs exactly the same thing with the same Connection: the same program, arguments and commands for each
 system, repository, folders, parameters, watched files and variables. Any difference, and it has no Connection until you
 link it. A program that keeps its Connection asks you at its first run, even if the original had **Always allow**, because
-the files it runs came with the team file. The original keeps its own **Always allow**.
+the files it runs came with the team file. The list of things to know about the import names such a program only when the
+file carried an **Always allow** for it. The original keeps its own **Always allow**.
 
 ### Ready on this computer
 
@@ -313,10 +320,11 @@ is not listed. The team can work while items are open.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
 - A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
-- A Connection has a row when a program of the team reads it and has none yet, also when nothing here fits: set it up
-  first, then link it. While the box says that a Connection of that name does not work here, only that item is shown.
-- An integration that was *Not on this computer* at the import or the move has no row. Set it up in **Settings >
-  Integrations** and offer it to the team there.
+- One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
+  it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
+  you link it here.
+- A Connection has a row when a program of the team reads it and has none yet. While the box says that a Connection of that
+  name does not work here, only that item is shown.
 - From an older file, each Connection the team's programs read is listed, matched by its name. Its integrations are listed
   only for a copy whose original is here: each one the original is offered to and the copy is not is **Not linked** (a CLI,
   an MCP server, an API, a website or a mailbox). The fix is to offer it to the copy in **Settings > Integrations**:

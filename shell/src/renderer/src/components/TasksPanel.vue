@@ -5,7 +5,7 @@ import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, Task
 import type { YawbleApi } from '../../../shared/ipc';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
-import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
+import { agoWords, entryAskerWords, paramKindWords, paramsOf, repeatsOpenReason, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
 import { dateTime } from '../time';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
@@ -285,7 +285,7 @@ onMounted(load);
             <span class="muted"> It keeps its approval and runs once this is on the computer.</span>
           </div>
           <div v-if="t.approvalCarriedFrom != null" class="small muted" data-test="task-carried">{{ carriedText(t.approvalCarriedFrom) }}</div>
-          <div v-if="t.problem" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
+          <div v-if="t.problem && !repeatsOpenReason(t.problem, (t.def.envFromConnections ?? []).filter((b) => b.open))" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
           <div v-for="q in queuedOf(t)" :key="q.id" class="small row" :data-test="`task-queued-${q.id}`">
             <span data-test="task-queued-text">{{ queuedText(q.run) }}</span>
             <button :disabled="busy" data-test="task-cancel" @click="cancelQueued(q.id)"><BusyLabel :busy="doing === `cancel:${q.id}`" text="Cancelling…">Cancel</BusyLabel></button>
