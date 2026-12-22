@@ -185,7 +185,7 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    (`teams.importStart`) and the dialog closes; the title bar's indicator shows how far it is (see
    [The background run](#the-background-run)). If another import is already running (one import at a time, not one per team), the dialog stays open and says *an import is already running*. An export is busy per team: a second export of the same team is refused as busy.
 
-When it is done, the indicator's entry says **Imported <name>.** The team is paused: resume it when you are ready. What
+When it is done, the indicator's entry says **Imported <name>. It is paused: resume it when you are ready.** What
 still needs you:
 - enter each environment variable's value again, unless it came sealed in the file;
 - choose the team's folders on this computer again;
@@ -222,6 +222,10 @@ If the team in the file is already on this computer (for example, you exported i
 here), the import is blocked with **This team is already on this computer.** Choosing a new name does not change this,
 because it is the same team.
 
+Until you choose **Import as a copy**, the dialog shows no name or key field and lists no name or key problem: there is
+nothing to settle, because the file cannot be imported as it is. Any other problem that blocks the import is still
+listed. After **Import as a copy** the fields appear, filled in; **Don't import as a copy** hides them again.
+
 The import never merges a file into a team that is already here.
 
 ### Import as a copy
@@ -234,7 +238,10 @@ Connections are the same before and after, and deleting the copy leaves it whole
 - A new identity, so the two teams are never taken for one.
 - A new **team key**. The dialog's *Team key* field holds a free suggestion, which you can keep or type over. A key is 2
   to 10 letters and digits starting with a letter, in any letter case, and it must not be the key of a team here or an
-  old key of one. The check runs as you type.
+  old key of one. The check runs as you type: from the first change of the key, the old error is gone and **Checking
+  the key…** stands under the field until the answer for the text now in it arrives. A key that is refused is explained
+  in red directly under the field, in a normal import as well as in a copy. A copy always gets its own key, so the note
+  that a taken key will be replaced is not shown for a copy.
 - A new name (the same name rules as in the name step), its own folder under the app's data, its own copy of each
   repository with its branches renamed to the new name's branch part, and its own transcripts folder. A folder that
   already holds files is never written into.
