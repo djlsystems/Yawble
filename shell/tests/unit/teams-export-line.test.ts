@@ -9,6 +9,7 @@ import { teamsViewMode } from '../../src/renderer/src/teamsViewMode';
 import type { TeamSummary } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 import type { BackgroundOp } from '../../src/shared/methods';
+import { scopedCss } from './scoped-css';
 
 // The Teams page's line of a team's export, with the export dialog closed: on the team's tile and under its Details row,
 // from the same list the title bar's indicator reads.
@@ -131,6 +132,71 @@ for (const mode of ['tiles', 'details'] as const) {
     });
   });
 }
+
+describe('the layout of the export block', () => {
+  const css = scopedCss('BackgroundOpStatus.vue');
+  const page = scopedCss('TeamsList.vue');
+
+  for (const mode of ['tiles', 'details'] as const) {
+    it(`${mode}: everything in it starts at the left; Cancel is centred on the running line's height`, async () => {
+      const { line, show, publish } = mountPage([op()], { mode });
+      await show();
+      const leftAligned = () => {
+        const root = line('tm1').element;
+        expect(css(root, 'flex-direction')).toBe('column');
+        expect(css(root, 'align-items')).toBeUndefined(); // stretch: "center" here would centre each line of the block
+        expect(css(root, 'flex-wrap')).toBeUndefined();
+      };
+      leftAligned();
+      const cancel = line('tm1').get('[data-test=bg-op-cancel]').element;
+      expect(css(cancel.parentElement!, 'display')).toBe('flex');
+      expect(css(cancel.parentElement!, 'align-items')).toBe('center');
+      expect(css(cancel, 'align-self')).toBe('center');
+      expect(css(cancel, 'font-size')).toBe('12px'); // the variant's own rules still apply
+      for (const o of [ended({ state: 'done' }), ended({ state: 'failed', error: 'no' })]) {
+        await publish([o]);
+        leftAligned();
+        const acts = line('tm1').get('[data-test=bg-op-dismiss]').element.parentElement!;
+        expect(css(acts, 'display')).toBe('flex');
+        expect(css(acts, 'justify-content')).toBeUndefined();
+      }
+    });
+  }
+
+  it('a short tile: the deliverables give way first, then the error text, which scrolls; never the buttons', async () => {
+    const { line, show } = mountPage([ended({ state: 'failed', error: 'long '.repeat(200) })]);
+    await show();
+    const block = line('tm1').element;
+    const card = block.parentElement!;
+    expect(page(card, 'overflow')).toBe('hidden');
+    // The block may shrink below its content; its error is the one part of it that does.
+    expect(page(block, 'flex')).toBe('0 1 auto');
+    expect(page(block, 'min-height')).toBe('0');
+    const error = line('tm1').get('[data-test=bg-op-failed]').element;
+    expect(css(error, 'flex')).toBe('0 1 auto');
+    expect(css(error, 'min-height')).toBe('0');
+    expect(css(error, 'overflow-y')).toBe('auto');
+    expect(css(error, 'max-height')).toBe('6em');
+    const acts = line('tm1').get('[data-test=bg-op-dismiss]').element.parentElement!;
+    expect(css(acts, 'flex')).toBe('none');
+    expect(error.nextElementSibling).toBe(acts); // Dismiss is under the error, not in what scrolls
+    // The deliverables shrink a thousand times as readily, to nothing.
+    const work = card.querySelector('[data-test=team-deliverables]')!.parentElement!;
+    expect(block.nextElementSibling).toBe(work);
+    expect(page(work, 'flex')).toBe('1 1000 auto');
+    expect(page(work, 'min-height')).toBe('0');
+    expect(page(work, 'overflow')).toBe('hidden');
+    for (const part of ['.card-open', '.card-actions']) expect(page(card.querySelector(part)!, 'flex')).toBe('none');
+  });
+
+  it('an archived tile\'s export block shrinks the same way', async () => {
+    const { w, line, show } = mountPage([ended({ teamId: 'tm9', state: 'failed', error: 'no' })], { archived: [team('tm9', 'Old', true)] });
+    await show();
+    await w.get('[data-test=show-archived]').trigger('click');
+    expect(page(line('tm9').element, 'flex')).toBe('0 1 auto');
+    expect(page(line('tm9').element, 'min-height')).toBe('0');
+  });
+});
 
 describe('one source', () => {
   it('the indicator, the page and its lines read the core once, and once more per event', async () => {

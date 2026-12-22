@@ -9,6 +9,7 @@ import { backlogRequest, deliverablesRequest, type BacklogRequest, type Delivera
 import { TILE_MIN_W, availableWidth, reloadTileSize, resetTileSize, setTileSize, tileSize } from '../../src/renderer/src/teamTileSize';
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { TeamSummary } from '../../src/shared/coreTypes';
+import { scopedCss } from './scoped-css';
 
 const mk = (id: number, name: string, over: Partial<TeamSummary> = {}) =>
   ({ id, name, repoPath: null, members: 2, running: 0, queued: 0, paused: false, archived: false, ...over }) as TeamSummary;
@@ -25,6 +26,38 @@ function mountList(teams: TeamSummary[], archived: TeamSummary[] = [], api = fak
 const tiles = (w: ReturnType<typeof mountList>) => w.findAll('[data-test=team-card]');
 const move = (x: number, y: number) => window.dispatchEvent(new PointerEvent('pointermove', { clientX: x, clientY: y, pointerId: 1 }));
 const up = () => window.dispatchEvent(new PointerEvent('pointerup', { pointerId: 1 }));
+
+describe('the page head on a narrow page', () => {
+  const css = scopedCss('TeamsList.vue');
+  const buttons = ['teams-import-team', 'teams-export', 'teams-export-menu', 'teams-new-team', 'teams-view-tiles', 'teams-view-details'];
+  // The desktop window has Import team; a remote view has not, so Export stands first in its row.
+  for (const remote of [false, true]) {
+    it(`${remote ? 'a remote view' : 'the window'}: the buttons wrap and stay in the page, and so does the export menu`, async () => {
+      const w = mountList([mk(1, 'a')], [], { ...fakeApi(), pickFile: async () => null, remote } as unknown as YawbleApi);
+      const head = w.get('.teams-head').element;
+      const actions = w.get('.head-actions').element;
+      expect(css(head, 'flex-wrap')).toBe('wrap');
+      expect(css(actions, 'flex-wrap')).toBe('wrap');
+      expect(css(actions, 'flex')).toBe('0 1 auto'); // no wider than the page: "none" keeps every button on one row
+      expect(css(actions, 'min-width')).toBe('0');
+      for (const b of remote ? buttons.slice(1) : buttons) expect(actions.contains(w.get(`[data-test=${b}]`).element)).toBe(true);
+      await w.get('[data-test=teams-export-menu]').trigger('click');
+      const menu = w.get('[data-test=teams-export-menu-list]').element;
+      const split = menu.parentElement!;
+      // A phone: placed from the button group's left edge and no wider than it, wherever Export stands.
+      expect(css(split, 'position', true)).toBe('static');
+      expect(css(actions, 'position', true)).toBe('relative');
+      expect(css(menu, 'left', true)).toBe('0');
+      expect(css(menu, 'right', true)).toBe('auto');
+      expect(css(menu, 'max-width', true)).toBe('100%');
+      // Wider: under Export, right edges together, as before.
+      expect(css(split, 'position')).toBe('relative');
+      expect(css(menu, 'right')).toBe('0');
+      expect(css(menu, 'left')).toBeUndefined();
+      w.unmount();
+    });
+  }
+});
 
 describe('Teams list tiles: one shared size', () => {
   beforeEach(() => { localStorage.clear(); resetTileSize(); document.body.innerHTML = ''; });
@@ -244,7 +277,8 @@ describe('Teams list tiles: the button row', () => {
     const card = w.get('[data-test=team-card]');
     const kids = [...card.element.children].map((c) => c.getAttribute('data-test') ?? c.className);
     expect(kids.indexOf('team-open-a')).toBeLessThan(kids.indexOf('card-actions'));
-    expect(kids.indexOf('card-actions')).toBeLessThan(kids.indexOf('team-deliverables'));
+    expect(kids.indexOf('card-actions')).toBeLessThan(kids.indexOf('card-work'));
+    expect(card.find('.card-work > [data-test=team-deliverables]').exists()).toBe(true);
     for (const id of ['card-settings', 'card-pause', 'card-archive', 'card-delete']) {
       const b = card.get(`[data-test=${id}]`);
       expect(b.find('svg').exists()).toBe(true);
