@@ -30,6 +30,29 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
+    /// The Connections and integrations an export of the team would describe (<see cref="TeamLinks"/>), read from the database only: no
+    /// credential store, no command, no address.
+    /// </summary>
+    public Task<IReadOnlyList<LinkEntryData>> ExportLinksAsync(long teamId, CancellationToken ct = default) =>
+        Task.Run(() =>
+        {
+            using var c = Storage.Db.OpenReadOnly(_store.ConnectionString);
+            return TeamLinks.Collect(c, teamId);
+        }, ct);
+
+    /// <summary>
+    /// What the file's entries are against what this computer has (<see cref="TeamLinkMatch"/>). Read from the database only: no command is
+    /// started, no address is called and no credential store is read.
+    /// </summary>
+    public Task<IReadOnlyList<LinkMatchResult>> ImportLinkMatchesAsync(ImportPreview preview, CancellationToken ct = default) =>
+        Task.Run<IReadOnlyList<LinkMatchResult>>(() =>
+        {
+            if (preview.Links.Count == 0) return [];
+            using var c = Storage.Db.OpenReadOnly(_store.ConnectionString);
+            return TeamLinkMatch.Match(preview.Links, TeamLinks.Candidates(c), preview.LinksOld);
+        }, ct);
+
+    /// <summary>
     /// The team's open checklist items, each checked again now; empty when there is nothing to do. A team variable counts as
     /// set when this computer can read a value for it. No value leaves this method.
     /// </summary>
@@ -59,14 +82,15 @@ public sealed partial class BusEngine
     /// Unless <paramref name="goAheadAnyway"/>, refuses with <see cref="TeamDependencyCheck.MissingCode"/> while anything
     /// is missing. A file that is not a package passes here: the import itself says what is wrong with it.
     /// </summary>
-    private PackageNeeds? CheckArrival(string file, bool goAheadAnyway)
+    private PackageNeeds? CheckArrival(string file, bool goAheadAnyway, ImportLinking? linking = null)
     {
+        ValidateLinks(file, linking);
         if (DependencyProbe is not { } probe) return null;
         PackageNeeds needs;
         try { needs = TeamPackageImport.NeedsOfFile(file); }
         catch (PackageRefusal) { return null; }
         if (goAheadAnyway) return needs;
-        var result = TeamDependencyCheck.ForArrival(needs.Needs, probe, needs.Repos);
+        var result = WithoutLinkedConnections(TeamDependencyCheck.ForArrival(needs.Needs, probe, needs.Repos), file, linking);
         if (!result.Ready) throw new BusRefusal(TeamDependencyCheck.MissingCode, TeamDependencyCheck.MissingText(result));
         return needs;
     }
@@ -75,20 +99,44 @@ public sealed partial class BusEngine
     /// Writes the "Ready on this computer" checklist of a team that just arrived here: from the package's needs, and the
     /// secrets the import reports to set again (with their kind), and only while they are not working here. A failure is logged; the import stands.
     /// </summary>
-    private void WriteArrivalChecklist(ImportResult result, PackageNeeds? needs, bool asCopy = false)
+    private IReadOnlyList<string> WriteArrivalChecklist(ImportResult result, PackageNeeds? needs, bool asCopy = false, string? file = null, ImportLinking? linking = null)
     {
-        if (needs is null || DependencyProbe is not { } probe) return;
+        var probe = DependencyProbe;
+        var checks = needs is not null && probe is not null;
+        var notes = new List<string>();
+        if (!checks && linking is null && file is null) return notes;
         try
         {
-            var items = TeamReadyChecklist.Items(needs.Needs, probe, result.TeamId, result.Secrets.SetAgainItems).ToList();
-            // A copy does not share the original's links: each integration the original is offered to and the copy is not is listed.
-            if (asCopy && needs.TeamUid is { } original)
-                items.AddRange(TeamReadyChecklist.NotLinkedItems(_store.ConnectionString, original, result.TeamId));
-            ReadyChecklist.Write(result.TeamId, items);
+            var items = new List<ReadyItem>();
+            IReadOnlyList<LinkEntryData> entries = [];
+            var old = true;
+            (IReadOnlyList<LinkEntryData> Entries, bool Old) fileLinks = file is null ? ([], true) : TeamPackageImport.LinksOfFile(file);
+            if (linking is not null && file is not null) (entries, old) = fileLinks;
+            var states = new Dictionary<string, string>(StringComparer.Ordinal);
+            if (checks)
+            {
+                items.AddRange(TeamReadyChecklist.Items(needs!.Needs, probe!, result.TeamId, result.Secrets.SetAgainItems));
+                // A copy does not share the original's links: each integration the original is offered to and the copy is not is listed. A file
+                // with links lists each entry once (below), so this comparison is for an older file.
+                if (asCopy && (linking is null || old) && needs.TeamUid is { } original)
+                    items.AddRange(TeamReadyChecklist.NotLinkedItems(_store.ConnectionString, original, result.TeamId));
+            }
+            // The choices are linked now that the team is committed; what is left for later or fails is listed with its entry.
+            if (linking is not null)
+            {
+                var outcome = LinkAfterImport(result, entries, old, linking);
+                items.AddRange(outcome.Items);
+                notes.AddRange(outcome.Notes);
+                states = outcome.States;
+            }
+            // The import restored no allowed action: each one that no open item holds and no link took is said to be not restored.
+            if (file is not null) notes.AddRange(RulesNotRestored(TeamPackageImport.ApprovalsOfFile(file), fileLinks.Entries, states));
+            if (checks || items.Count > 0) ReadyChecklist.Write(result.TeamId, items);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
             Log($"team {result.Name}: the Ready on this computer checklist was not written: {e.Message}");
         }
+        return notes;
     }
 }

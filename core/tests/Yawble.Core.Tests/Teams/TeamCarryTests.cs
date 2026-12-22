@@ -139,7 +139,7 @@ public class TeamCarryTests : IDisposable
     }
 
     [Fact]
-    public void AnActionAllow_IsRestoredForAnIntegrationThisComputerHas_AndListedWhenItHasNot()
+    public void AnActionAllow_IsCarriedInTheFile_AndTheImportAddsNone()
     {
         foreach (var db in new[] { _source, _target })
             Exec(db, "INSERT INTO integrations (kind, name, created_at, updated_at) VALUES ('cli', 'gh', 't', 't');");
@@ -158,13 +158,11 @@ public class TeamCarryTests : IDisposable
         Assert.Equal(2, actions.Count); // allows only
         Assert.Contains(actions, a => a!["kind"]!.GetValue<string>() == "integration" && a["name"]!.GetValue<string>() == "gh" && a["pattern"]!.GetValue<string>() == "pr view *");
 
+        // The import itself adds no action allow, not even for an integration of the same name: they are added only after the person links
+        // what they belong to, with its rules (the engine; TeamImportRulesTests).
         var result = Import(file);
-        Assert.Equal(1, Scalar(_target, """
-            SELECT count(*) FROM integration_rules r JOIN integrations i ON i.id = r.integration_id
-            WHERE r.team_id = $t AND i.name = 'gh' AND r.pattern = 'pr view *' AND r.decision = 'allow';
-            """, ("$t", result.TeamId)));
-        Assert.Equal(1, Scalar(_target, "SELECT count(*) FROM integration_rules WHERE team_id = $t;", ("$t", result.TeamId)));
-        Assert.Contains("Add az on this computer; its allowed action 'group list' was not restored", result.Needs);
+        Assert.Equal(0, Scalar(_target, "SELECT count(*) FROM integration_rules WHERE team_id = $t;", ("$t", result.TeamId)));
+        Assert.DoesNotContain(result.Needs, n => n.Contains("allowed action", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -195,6 +193,20 @@ public class TeamCarryTests : IDisposable
             Assert.Null(TeamBindings.HostPath(c, result.TeamId, TeamBindings.TeamFolder, Other));
         }
         Assert.Contains($"Map the folder {Other} to a folder on this computer; until then the members cannot use it", result.Needs);
+    }
+
+    [Fact]
+    public void AFolderNeedLine_NeverHoldsASecretOfTheFilesBinding()
+    {
+        var secret = "hunter" + "2";
+        var odd = $"https://user:{secret}@example.test/x";
+        Exec(_source, "INSERT INTO team_folders (team_id, path, access, added_by, added_at) VALUES ($t, $p, 'read', 'person', 't');", ("$t", _alpha), ("$p", odd));
+        using (var c = Db.Open(_source.ConnectionString)) TeamBindings.Bind(c, null, _alpha, TeamBindings.TeamFolder, odd, odd);
+
+        var result = Import(Export(), _ => null);
+
+        Assert.DoesNotContain(result.Needs, n => n.Contains(secret, StringComparison.Ordinal));
+        Assert.Contains(result.Needs, n => n.StartsWith("Map the folder ", StringComparison.Ordinal) && n.Contains("example.test", StringComparison.Ordinal));
     }
 
     [Fact]

@@ -534,6 +534,7 @@ public class CloudLinkTests
     [InlineData("agents.detect", null, true)]
     [InlineData("agents.test", null, true)]
     [InlineData("agents.stopTest", null, true)]
+    [InlineData("agents.signIn", null, true)]
     [InlineData("credentials.status", null, true)]
     [InlineData("credentials.setAnthropicApiKey", null, true)]
     [InlineData("credentials.remove", null, true)]

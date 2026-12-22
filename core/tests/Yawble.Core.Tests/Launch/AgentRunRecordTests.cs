@@ -220,7 +220,7 @@ public class AgentRunRecordTests
             Assert.True(opened!["opened"]!.GetValue<bool>());
             var grok = Assert.Single(terminal.Opened);
             Assert.Equal(["powershell", "-NoExit", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command"], grok.Take(6));
-            Assert.StartsWith("irm https://x.ai/cli/install.ps1 | iex;", grok[^1]);
+            Assert.StartsWith("$env:GROK_SIGN_IN_CHOOSER='1'; irm https://x.ai/cli/install.ps1 | iex;", grok[^1]);
             Assert.Contains("already installed", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "claude" }, Ct))).Message);
             Assert.Contains("maker's site", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "antigravity" }, Ct))).Message);
         }

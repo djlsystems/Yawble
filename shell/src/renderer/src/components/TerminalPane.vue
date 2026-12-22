@@ -3,8 +3,9 @@ import { computed, onBeforeUnmount, onMounted, provide, reactive, ref, useId, wa
 import type { YawbleApi } from '../../../shared/ipc';
 import type { TerminalSessionInfo } from '../../../shared/coreTypes';
 import BusyLabel from './BusyLabel.vue';
-import { resolveApi } from '../api';
-import { signInDetailText } from '../agentClis';
+import CliSignInAction from './CliSignInAction.vue';
+import { errorText, resolveApi } from '../api';
+import { signInDetailText, signInOffer, type SignInOffer } from '../agentClis';
 import { usePhone } from '../phone';
 import { AGENT_SESSION_PREFIX, closeTerminalPane, isAgentSession, PaneHeaderKey, setTerminalPaneWidth, terminalPane } from '../terminalPane';
 import TerminalScreen from './TerminalScreen.vue';
@@ -43,13 +44,11 @@ watch(() => terminalPane.target, () => { moreOpen.value = false; });
 // signed in shows why above the screen, so grok's own "No models are available" is not the only clue. The status is
 // the Settings > Agents tile's (agents.detect, DetectedCli.signIn); it is asked again when the target changes, when the
 // window gets focus and every few seconds while it reads not signed in, and the line goes away as soon as it reads
-// anything else. A failed ask shows nothing. Each CLI's banner heading is the start of its own core detail: legacy
-// Grok says run `grok`, the unified CLI says sign in with `grok login` and pick the xAI/Grok account.
+// anything else. A failed ask shows nothing. Legacy Grok's banner has a heading of its own, the start of its core detail
+// (run `grok`); Grok (unified)'s is the core's detail itself, with Sign in under it as on its tile.
 type SignInHeading = { before: string; command: string; after: string };
-const SIGN_IN_CLIS: ReadonlyMap<string, SignInHeading> = new Map([
-  ['grok', { before: 'Not signed in: run ', command: 'grok', after: ' in your own terminal and sign in' }],
-  ['grok-unified', { before: 'Not signed in: sign in with ', command: 'grok login', after: ' in your own terminal and choose your xAI/Grok account' }],
-]);
+const GROK_HEADING: SignInHeading = { before: 'Not signed in: run ', command: 'grok', after: ' in your own terminal and sign in' };
+const SIGN_IN_CLIS: ReadonlyMap<string, SignInHeading | null> = new Map([['grok', GROK_HEADING], ['grok-unified', null]]);
 const SIGN_IN_POLL_MS = 5000;
 const signInCli = computed(() => {
   const t = terminalPane.target;
@@ -58,22 +57,24 @@ const signInCli = computed(() => {
   return SIGN_IN_CLIS.has(cli) ? cli : null;
 });
 const signInHeading = computed(() => (signInCli.value ? SIGN_IN_CLIS.get(signInCli.value) ?? null : null));
-// The core's detail (SignInCatalog) already begins with a heading and may end "; then reopen this dialog" (for the
-// Settings > Agents tile). The pane re-checks by itself, so both are dropped here; the tile keeps them. Either wording
-// is dropped for either CLI: the core's "last request was refused" detail uses the legacy wording for both.
+// The core's detail (SignInCatalog) may end "; then reopen this dialog" (for the Settings > Agents tile): the pane
+// re-checks by itself, so that is dropped here; the tile keeps it. Legacy Grok's detail also begins with the heading the
+// banner shows, which is dropped too.
 const SIGN_IN_HEADING = new RegExp(
-  `^\\s*(?:${[...SIGN_IN_CLIS.values()].map((h) => `${escapeRegExp(h.before)}\`?${escapeRegExp(h.command)}\`?${escapeRegExp(h.after)}`).join('|')})\\b\\s*\\.?\\s*`,
+  `^\\s*${escapeRegExp(GROK_HEADING.before)}\`?${escapeRegExp(GROK_HEADING.command)}\`?${escapeRegExp(GROK_HEADING.after)}\\b\\s*\\.?\\s*`,
   'i',
 );
 function escapeRegExp(s: string): string { return s.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&'); }
-function paneDetail(detail: string | null | undefined): string | null {
+function paneDetail(detail: string | null | undefined, heading: boolean): string | null {
   if (!detail) return null;
-  let d = detail.replace(SIGN_IN_HEADING, '').trim();
+  let d = (heading ? detail.replace(SIGN_IN_HEADING, '') : detail).trim();
   d = d.replace(/[;,]?\s*then reopen this dialog\s*\.?\s*$/i, '').trim();
   if (!d) return null;
   return /[.!?]$/.test(d) ? d : `${d}.`;
 }
-const notSignedIn = ref<{ detail: string | null } | null>(null);
+/** A sentence in pieces, what stands between backticks being code. */
+const codeParts = (text: string) => text.split('`').map((t, i) => ({ text: t, code: i % 2 === 1 })).filter((p) => p.text);
+const notSignedIn = ref<{ detail: string | null; reason: string | null; offer: SignInOffer | null } | null>(null);
 let signInAsked = 0;
 let signInTimer: ReturnType<typeof setTimeout> | undefined;
 async function checkSignIn() {
@@ -85,14 +86,40 @@ async function checkSignIn() {
   try {
     const found = (await api.call('agents.detect')).find((c) => c.cliId === cli);
     if (asked !== signInAsked) return;
-    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in' ? { detail: paneDetail(signInDetailText(found.signIn)) } : null;
+    const before = notSignedIn.value?.reason;
+    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in'
+      ? { detail: paneDetail(signInDetailText(found.signIn), !!signInHeading.value), reason: found.signIn.reason ?? null, offer: signInOffer(found) } : null;
+    // Signed in with a Cursor account meanwhile: the banner's sentence now says what is missing, not "a terminal opened".
+    if (notSignedIn.value?.reason === 'cursor-only' && before !== 'cursor-only') signInOpened.value = false;
   } catch {
     if (asked !== signInAsked) return;
     notSignedIn.value = null;
   }
   if (notSignedIn.value) signInTimer = setTimeout(() => { void checkSignIn(); }, SIGN_IN_POLL_MS);
 }
-watch(signInCli, () => { notSignedIn.value = null; void checkSignIn(); }, { immediate: true });
+// Sign in: the core opens a terminal on this computer with the CLI's own sign-in. What came of it stands in the banner,
+// which goes away by itself once the check above reads signed in.
+const signingIn = ref(false);
+const signInOpened = ref(false);
+const signInError = ref<string | null>(null);
+const remote = computed(() => !!resolveApi(props.api)?.remote);
+async function signIn() {
+  const cli = signInCli.value;
+  const api = resolveApi(props.api);
+  if (cli !== 'grok-unified' || !api || signingIn.value) return;
+  signingIn.value = true;
+  signInOpened.value = false;
+  signInError.value = null;
+  try {
+    await api.call('agents.signIn', { cli });
+    if (signInCli.value === cli) signInOpened.value = true;
+  } catch (e) {
+    if (signInCli.value === cli) signInError.value = errorText(e);
+  } finally {
+    signingIn.value = false;
+  }
+}
+watch(signInCli, () => { notSignedIn.value = null; signInOpened.value = false; signInError.value = null; void checkSignIn(); }, { immediate: true });
 function onFocus() { if (signInCli.value) void checkSignIn(); }
 onMounted(() => window.addEventListener('focus', onFocus));
 onBeforeUnmount(() => { signInAsked++; clearTimeout(signInTimer); window.removeEventListener('focus', onFocus); });
@@ -147,6 +174,12 @@ async function close() {
     <div v-if="notSignedIn && signInHeading" class="signin" role="status" data-test="terminal-pane-signin">
       <b>{{ signInHeading.before }}<code>{{ signInHeading.command }}</code>{{ signInHeading.after }}</b>
       <span v-if="notSignedIn.detail" class="detail" data-test="terminal-pane-signin-detail">{{ notSignedIn.detail }}</span>
+    </div>
+    <div v-else-if="notSignedIn" class="signin" role="status" data-test="terminal-pane-signin">
+      <span data-test="terminal-pane-signin-detail"><template v-for="(p, i) in codeParts(notSignedIn.detail ?? 'Not signed in.')" :key="i"><code v-if="p.code">{{ p.text }}</code><template v-else>{{ p.text }}</template></template></span>
+      <CliSignInAction v-if="notSignedIn.offer" :offer="notSignedIn.offer" :remote="remote" :busy="signingIn" @sign-in="signIn" />
+      <span v-if="signInError" class="error" data-test="terminal-pane-signin-error">{{ signInError }}</span>
+      <span v-else-if="signInOpened" data-test="terminal-pane-signin-opened">A terminal opened to sign in. Choose Grok there; this message goes away by itself.</span>
     </div>
     <div class="body">
       <TerminalScreen v-if="terminalPane.target" :key="terminalPane.target.channel"

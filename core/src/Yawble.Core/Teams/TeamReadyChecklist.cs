@@ -12,13 +12,20 @@ namespace Yawble.Core.Teams;
 /// <param name="Fix">What the person does.</param>
 /// <param name="Subject">For a secret: <see cref="TeamReadyChecklist.EnvSubject"/> (a team variable), <see cref="TeamReadyChecklist.ConnectionSubject"/> or <see cref="TeamReadyChecklist.TokenSubject"/> (an oauth Connection); empty otherwise.</param>
 /// <param name="Fields">For a Connection: the secret fields the import named; none named: any one secret stored is enough.</param>
-public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null)
+/// <param name="LinkEntry">For a notLinked item of subject <see cref="TeamReadyChecklist.LinkSubject"/>: the entry of the team file it is about, as the file wrote it (JSON).</param>
+/// <param name="Link">The same entry matched against this computer now (the contract's ImportLink), set when the checklist is read; never stored.</param>
+public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null, string LinkEntry = "", JsonObject? Link = null)
 {
     /// <summary>The named fields, never null.</summary>
     public IReadOnlyList<string> NamedFields => Fields ?? [];
 
-    /// <summary>One item of <c>teams.readyChecklist</c>: <c>{kind, name, fails, fix}</c>.</summary>
-    public JsonObject ToJson() => new() { ["kind"] = Kind, ["name"] = Name, ["fails"] = Fails, ["fix"] = Fix };
+    /// <summary>One item of <c>teams.readyChecklist</c>: <c>{kind, name, fails, fix}</c>, and <c>link</c> for an item about a file's entry.</summary>
+    public JsonObject ToJson()
+    {
+        var o = new JsonObject { ["kind"] = Kind, ["name"] = Name, ["fails"] = Fails, ["fix"] = Fix };
+        if (Link is not null) o["link"] = Link.DeepClone();
+        return o;
+    }
 }
 
 /// <summary>
@@ -32,6 +39,12 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
 
     /// <summary>Every kind an item can have.</summary>
     public static IReadOnlyList<string> Kinds { get; } = [Secret, SignIn, PathToMap, ProgramWaitingKind, CliMissing, NotLinked];
+
+    /// <summary>
+    /// The subject of a notLinked item about an entry of the team file (a Connection or integration the person left for later, or whose link
+    /// failed). Its name column holds the entry's key, so there is one item for each key; the entry itself is in the item's link entry.
+    /// </summary>
+    public const string LinkSubject = "link";
 
     /// <summary>A notLinked item's subject (the sort of integration); its one field is the integration's id.</summary>
     public const string CliSort = "cli", McpSort = "mcp", ApiSort = "api", WebsiteSort = "website", EmailSort = "email";
@@ -75,9 +88,9 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             c.Exec(tx, "DELETE FROM team_ready_items WHERE team_id = $t;", ("$t", teamId));
             foreach (var i in items)
                 c.Exec(tx, """
-                    INSERT INTO team_ready_items (team_id, kind, name, subject, fails, fix, created_at) VALUES ($t, $k, $n, $s, $f, $x, $at)
-                    ON CONFLICT (team_id, kind, name, subject) DO UPDATE SET fails = excluded.fails, fix = excluded.fix;
-                    """, ("$t", teamId), ("$k", i.Kind), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now));
+                    INSERT INTO team_ready_items (team_id, kind, name, subject, fails, fix, created_at, link_entry) VALUES ($t, $k, $n, $s, $f, $x, $at, $e)
+                    ON CONFLICT (team_id, kind, name, subject) DO UPDATE SET fails = excluded.fails, fix = excluded.fix, link_entry = excluded.link_entry;
+                    """, ("$t", teamId), ("$k", i.Kind), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now), ("$e", i.LinkEntry));
         });
     }
 
@@ -85,10 +98,23 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     public IReadOnlyList<ReadyItem> Stored(long teamId)
     {
         using var c = Db.Open(connectionString);
-        return c.Query("SELECT kind, name, fails, fix, subject FROM team_ready_items WHERE team_id = $t ORDER BY created_at, kind, name, subject;",
-            r => WithStoredSubject(new ReadyItem(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3)), r.GetString(4)), ("$t", teamId));
+        return c.Query("SELECT kind, name, fails, fix, subject, link_entry FROM team_ready_items WHERE team_id = $t ORDER BY created_at, kind, name, subject;",
+            r => WithStoredSubject(new ReadyItem(r.GetString(0), r.GetString(1), r.GetString(2), r.GetString(3), LinkEntry: r.GetString(5)), r.GetString(4)), ("$t", teamId));
     }
 
+    /// <summary>
+    /// Takes the item about the file's entry <paramref name="key"/> off the stored list (it was linked by <c>teams.readyLink</c>); false when there is none.
+    /// </summary>
+    public bool RemoveLink(long teamId, string key)
+    {
+        using var c = Db.Open(connectionString);
+        return c.Exec("DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND subject = $s AND name = $n;",
+            ("$t", teamId), ("$k", NotLinked), ("$s", LinkSubject), ("$n", key)) > 0;
+    }
+
+    /// <summary>The stored item about the file's entry <paramref name="key"/>, or null.</summary>
+    public ReadyItem? StoredLink(long teamId, string key) =>
+        Stored(teamId).FirstOrDefault(i => i.Kind == NotLinked && i.Subject == LinkSubject && string.Equals(i.Name, key, StringComparison.Ordinal));
     /// <summary>
     /// The items that are still open, each checked again now. <paramref name="envSet"/> says whether a team variable has a
     /// value here; without it a variable's item stays open. <paramref name="envKnown"/> says whether the name is one of the
@@ -100,6 +126,9 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         var open = new List<ReadyItem>();
         foreach (var item in Stored(teamId))
             if (StillOpen(teamId, item, envSet, envKnown) is { } still) open.Add(still);
+        // A Connection the box lists as not working is listed once: its link item waits until that one clears.
+        open.RemoveAll(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection
+            && open.Any(o => o.Kind == Secret && o.Subject is ConnectionSubject or TokenSubject && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
         return open;
     }
 
@@ -164,6 +193,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     /// <summary>The item as it stands now: null once the integration is linked to the team, offered to every team or gone.</summary>
     private ReadyItem? NotLinkedItem(long teamId, ReadyItem item)
     {
+        if (item.Subject == LinkSubject) return LinkItem(teamId, item);
         if (NotLinkedTable(item.Subject) is not { } table || NotLinkedLinks(item.Subject) is not { } links
             || item.NamedFields.Count != 1 || !long.TryParse(item.NamedFields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id))
             return null;
@@ -173,6 +203,128 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         if (c.ScalarLong($"SELECT count(*) FROM {links} = $i AND team_id = $t;", ("$i", id), ("$t", teamId)) > 0) return null;
         var team = c.Query("SELECT name FROM teams WHERE id = $t;", r => r.GetString(0), ("$t", teamId)).FirstOrDefault() ?? "";
         return NotLinkedText(item, row[0].Name, team);
+    }
+
+    /// <summary>The entry a link item holds, or null when it cannot be read.</summary>
+    public static LinkEntryData? EntryOf(string json)
+    {
+        try { return JsonNode.Parse(json) is JsonObject o ? TeamLinkMatch.Parse(new JsonArray(o), out _).FirstOrDefault() : null; }
+        catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    /// <summary>
+    /// The item about a file's entry as it stands now: matched again against this computer, with the choices it has. Null once the entry is
+    /// on for every team here, is linked to the team (by hand, or from here), or is gone from this computer's reach (nothing it could be linked to is asked of it).
+    /// </summary>
+    private ReadyItem? LinkItem(long teamId, ReadyItem item)
+    {
+        if (EntryOf(item.LinkEntry) is not { } entry) return null;
+        var (old, taken) = ExtrasOf(item.LinkEntry);
+        using var c = Db.OpenReadOnly(connectionString);
+        var result = TeamLinkMatch.Match([entry], TeamLinks.Candidates(c), old).Single();
+        if (result.State is TeamLinkMatch.Ready or TeamLinkMatch.ViaIntegration) return null;
+        if (entry.Type == TeamLinks.Connection)
+        {
+            if (!ProgramsReadUnlinked(c, teamId, entry.Name)) return null;
+        }
+        // Linked to the team: a candidate that fits THIS entry. With two entries of one service (two accounts), the account of the other
+        // entry (otherAccount) being linked does not answer this one, and neither does a target that was linked for another entry (taken).
+        else if (result.Candidates.Any(cand => cand.Match != TeamLinkMatch.OtherAccount && !taken.Contains(TakenKey(entry.Type, cand.Id)) && LinkedToTeam(c, entry.Type, cand.Id, teamId))) return null;
+        var link = TeamLinkMatch.ToJson(result, [entry]);
+        link["connection"] = entry.Connection;
+        var shown = item with { Name = entry.Name, Link = link };
+        // Nothing here fits it yet: there is nothing to choose, so the text says what to set up first. It changes again once a candidate exists.
+        return result.State == TeamLinkMatch.Missing && result.Candidates.Count == 0 ? MissingText(shown, entry) : shown;
+    }
+
+    /// <summary>The item of an entry that is not on this computer: it says so and what to do first.</summary>
+    public static ReadyItem MissingText(ReadyItem item, LinkEntryData entry)
+    {
+        var what = entry.Type == TeamLinks.Connection ? $"the Connection {entry.Name}" : entry.Name;
+        return item with
+        {
+            Fails = $"{what} is not on this computer: programs and members of this team cannot use it yet",
+            Fix = $"set up {entry.Name} in Settings > Integrations, then link it here",
+        };
+    }
+
+    private const string TakenField = "linkedFor", OldField = "olderFile";
+
+    /// <summary>The marker of a target in an item's linked-for list: the entry's type and the target's id.</summary>
+    public static string TakenKey(string type, long id) => type + ":" + id.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// What a stored link item remembers besides its entry: whether the file was an older one (matched by name, as it was at the import) and
+    /// the targets that were linked for other entries (<see cref="TakenKey"/>), which never answer this one.
+    /// </summary>
+    public static (bool Old, HashSet<string> Taken) ExtrasOf(string json)
+    {
+        var taken = new HashSet<string>(StringComparer.Ordinal);
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o) return (false, taken);
+            foreach (var t in o[TakenField] as JsonArray ?? []) if (t is JsonValue v && v.TryGetValue<string>(out var s)) taken.Add(s);
+            return (o[OldField] is JsonValue ov && ov.TryGetValue<bool>(out var old) && old, taken);
+        }
+        catch (System.Text.Json.JsonException) { return (false, taken); }
+    }
+
+    /// <summary>The entry's JSON with the extras of <see cref="ExtrasOf"/> added.</summary>
+    public static string WithExtras(string json, bool old, IEnumerable<string> taken)
+    {
+        var o = JsonNode.Parse(json) as JsonObject ?? new JsonObject();
+        if (old) o[OldField] = true;
+        var list = taken.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        if (list.Count > 0) o[TakenField] = new JsonArray([.. list.Select(t => (JsonNode?)t)]);
+        return o.ToJsonString();
+    }
+
+    /// <summary>
+    /// Records on the team's other link items that the target <paramref name="id"/> was linked to the team for the entry <paramref name="exceptKey"/>:
+    /// it does not clear them. A link by hand records nothing, so it still clears an item.
+    /// </summary>
+    public void NoteLinked(long teamId, string exceptKey, string type, long id)
+    {
+        using var c = Db.Open(connectionString);
+        foreach (var (name, entry) in c.Query("SELECT name, link_entry FROM team_ready_items WHERE team_id = $t AND kind = $k AND subject = $s AND name <> $n;",
+                     r => (r.GetString(0), r.GetString(1)), ("$t", teamId), ("$k", NotLinked), ("$s", LinkSubject), ("$n", exceptKey)))
+        {
+            if (EntryOf(entry) is not { } other || other.Type != type) continue;
+            var (old, taken) = ExtrasOf(entry);
+            if (!taken.Add(TakenKey(type, id))) continue;
+            c.Exec("UPDATE team_ready_items SET link_entry = $e WHERE team_id = $t AND kind = $k AND subject = $s AND name = $n;",
+                ("$e", WithExtras(entry, old, taken)), ("$t", teamId), ("$k", NotLinked), ("$s", LinkSubject), ("$n", name));
+        }
+    }
+
+    private static bool LinkedToTeam(Microsoft.Data.Sqlite.SqliteConnection c, string type, long id, long teamId)
+    {
+        if (NotLinkedLinks(type) is not { } links) return false;
+        return c.ScalarLong($"SELECT count(*) FROM {links} = $i AND team_id = $t;", ("$i", id), ("$t", teamId)) > 0;
+    }
+
+    /// <summary>
+    /// Whether a program of the team has a binding that reads a Connection called <paramref name="name"/> (as an entry of a file names it) and
+    /// is still open (no Connection chosen), or points at nothing of that name here.
+    /// </summary>
+    private static bool ProgramsReadUnlinked(Microsoft.Data.Sqlite.SqliteConnection c, long teamId, string name)
+    {
+        var connections = c.Query("SELECT id, name FROM connections;", r => (Id: r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Name: r.GetString(1)));
+        foreach (var env in c.Query("SELECT env_from_connections FROM host_tasks WHERE team_id = $t;", r => r.GetString(0), ("$t", teamId)))
+            foreach (var b in ParseBindings(env))
+                if (string.Equals(TeamLinks.EntryName(b.Name), name, StringComparison.OrdinalIgnoreCase)
+                    && (b.Id.Length == 0 || !connections.Any(x => x.Id == b.Id && string.Equals(x.Name, b.Name, StringComparison.OrdinalIgnoreCase))))
+                    return true;
+        return false;
+    }
+
+    private static IEnumerable<(string Id, string Name)> ParseBindings(string json)
+    {
+        JsonArray? array;
+        try { array = JsonNode.Parse(json) as JsonArray; }
+        catch (System.Text.Json.JsonException) { yield break; }
+        foreach (var o in (array ?? []).OfType<JsonObject>())
+            yield return (o["connectionId"]?.ToString() ?? "", o["connectionName"]?.ToString() ?? "");
     }
 
     /// <summary>
