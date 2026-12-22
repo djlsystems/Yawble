@@ -45,11 +45,23 @@ public class TeamSecretsPackageTests : IDisposable
         public void Dispose() => dispose();
     }
 
+    /// <summary>A credential store that can say whether a key exists, as the real ones do (Ops.ICredentialIndex); it never lists or returns a value for that.</summary>
+    private sealed class IndexedStore : Yawble.Core.Credentials.ICredentialStore, Yawble.Core.Ops.ICredentialIndex
+    {
+        private readonly Dictionary<string, string> _items = new(StringComparer.Ordinal);
+        public string Kind => "memory";
+        public string? Get(string key) => _items.GetValueOrDefault(key);
+        public void Set(string key, string value) => _items[key] = value;
+        public bool Delete(string key) => _items.Remove(key);
+        public bool Has(string key) => _items.ContainsKey(key);
+        public IReadOnlyList<string> KeysWithPrefix(string prefix) => [.. _items.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))];
+    }
+
     private sealed class Pc
     {
         public required string Root { get; init; }
         public required TempDb Db { get; init; }
-        public required MemoryCredentialStore Creds { get; init; }
+        public required IndexedStore Creds { get; init; }
         public required TeamEnvVault Vault { get; init; }
         public required ConnectionService Conns { get; init; }
         public required BusStore Store { get; init; }
@@ -88,12 +100,12 @@ public class TeamSecretsPackageTests : IDisposable
         Directory.CreateDirectory(root);
         var db = new TempDb();
         var log = new List<string>();
-        var creds = new MemoryCredentialStore();
+        var creds = new IndexedStore();
         var vault = new TeamEnvVault(creds);
         var conns = new ConnectionService(creds, db.ConnectionString);
         var store = new BusStore(db.ConnectionString) { AppDataRoot = root };
         var engine = new BusEngine(store, new ScriptedRunner(),
-            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = line => { lock (log) log.Add(line); } })
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = line => { lock (log) log.Add(line); } })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);
         var pc = new Pc { Root = root, Db = db, Creds = creds, Vault = vault, Conns = conns, Store = new BusStore(db.ConnectionString), Engine = engine, Log = log };
@@ -666,8 +678,8 @@ public class TeamSecretsPackageTests : IDisposable
         return file;
     }
 
-    private static Task<bool> StartImport(Move m) =>
-        m.TargetMove.ImportAsync(MoveId, m.SourceCloud.Told!.ContentKey, m.SourceCloud.Parts.Values.Sum(p => (long)p.Length), m.SourceCloud.Told.Parts, m.SourceCloud.Told.ManifestHash, "Source PC");
+    private static Task<bool> StartImport(Move m, bool goAheadAnyway = false) =>
+        m.TargetMove.ImportAsync(MoveId, m.SourceCloud.Told!.ContentKey, m.SourceCloud.Parts.Values.Sum(p => (long)p.Length), m.SourceCloud.Told.Parts, m.SourceCloud.Told.ManifestHash, "Source PC", goAheadAnyway);
 
     [Fact]
     public async Task AMoveWithSecrets_TheTargetMakesAKey_TheSourceSealsToIt_TheTargetOpensAndRestores_AndTheKeyIsGoneAfterwards()
@@ -708,6 +720,299 @@ public class TeamSecretsPackageTests : IDisposable
         AssertNoValueInLog(m.Target);
         Assert.Equal("active", m.TargetMove.Activate(MoveId));
         AssertNoValueInTree(m.Target.Root);
+    }
+
+    // ------------------------------------------------------------------ the "Ready on this computer" checklist after an import
+
+    private const string AddStripe = "add the Connection Stripe in Settings > Integrations > Connections";
+    private const string EnterStripe = "enter the secret of the Connection Stripe in Settings > Integrations > Connections";
+    private const string SetPassword = "set DB_PASSWORD in Team settings > Environment";
+
+    /// <summary>The checklist's connection to this computer's real Connections (as the host wires it), with no CLI or folder ever found.</summary>
+    private static void UseRealProbe(Pc pc) =>
+        pc.Engine.DependencyProbe = new DependencyProbe(
+            connectionExists: (_, n) => pc.Conns.Index().Any(c => string.Equals(c.Name, n, StringComparison.OrdinalIgnoreCase)),
+            connectionState: (_, n, f) => ConnectionReadiness.Of(pc.Conns, n, f));
+
+    /// <summary>What the team's checklist says about secrets now: (name, fix).</summary>
+    private static async Task<List<(string Name, string Fix)>> OpenSecrets(Pc pc, long teamId) =>
+        [.. (await pc.Engine.ReadyChecklistAsync(teamId, Ct)).Where(i => i.Kind == TeamReadyChecklist.Secret).Select(i => (i.Name, i.Fix)).OrderBy(i => i.Fix, StringComparer.Ordinal)];
+
+    /// <summary>Adds the Connection (or updates it) with its secret; with <c>null</c> it is here with no secret stored, as when the credential store lost it.</summary>
+    private static void SetConnectionSecret(Pc pc, string name, string field, string? value)
+    {
+        var view = pc.Conns.List().SingleOrDefault(c => c.Name == name);
+        var fields = new List<ConnectionField> { new(field, field, true, null) };
+        var kind = field == "access_token" ? "oauth" : "secret";
+        if (view is null) pc.Conns.Save(null, name, fields, new Dictionary<string, string> { [field] = value ?? "placeholder" }, kind);
+        else if (value is not null) pc.Conns.Save(view.Id, name, fields, new Dictionary<string, string> { [field] = value }, keepStatus: true);
+        if (value is null) pc.Creds.Delete(ConnectionService.Key(pc.Conns.Index().Single(c => c.Name == name).StoreKey, field));
+    }
+
+    [Fact]
+    public async Task AfterAnImportWithItsSecretsRestored_NoSecretIsListed()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await Destination();
+        UseRealProbe(target);
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass), goAheadAnyway: true);
+
+        Assert.Empty(result.Secrets.SetAgain);
+        Assert.Empty(await OpenSecrets(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task ACopyOnTheComputerOfItsOriginal_ThatKeepsTheConnectionSecretsHere_ListsNoSecret()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        UseRealProbe(source);
+
+        var result = await source.Engine.ImportTeamAsync(file, "Alpha copy", Ct, new ImportSecrets(Pass), goAheadAnyway: true, asCopy: true);
+
+        Assert.Equal(["GitHub/access_token", "Stripe/token"], result.Secrets.Kept.Order(StringComparer.Ordinal).ToList());
+        Assert.Empty(await OpenSecrets(source, result.TeamId));
+    }
+
+    [Fact]
+    public async Task WithoutThePassphrase_TheVariableIsListed_AConnectionWorkingHereIsNot_AndOneHereWithoutASecretIs()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await NewPc("t3");
+        UseRealProbe(target);
+        SetConnectionSecret(target, "Stripe", "token", null); // here, without its secret
+        SetConnectionSecret(target, "GitHub", "access_token", "gh-token-here"); // here and working
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(WithoutSecrets: true), goAheadAnyway: true);
+
+        Assert.Equal([("Stripe", EnterStripe), ("DB_PASSWORD", SetPassword)], await OpenSecrets(target, result.TeamId));
+
+        SetConnectionSecret(target, "Stripe", "token", "new-key-typed-here");
+        target.SetEnv(result.TeamId, "DB_PASSWORD", "typed-here-too");
+        Assert.Empty(await OpenSecrets(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task AConnectionNotHere_GetsTheAddText_ThenTheEnterSecretText_AndClearsOnlyWithItsSecret()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithSecrets(source, id);
+        var target = await NewPc("bare"); // no Connection at all
+        UseRealProbe(target);
+
+        // With the passphrase: the Connections are not here, so their secrets cannot be restored and are set again.
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass), goAheadAnyway: true);
+
+        Assert.Equal(EnvValue, target.Env(result.TeamId)["DB_PASSWORD"]);
+        Assert.Equal(
+            [("Stripe", AddStripe), ("GitHub", "sign in to GitHub in Settings > Integrations > Connections")],
+            await OpenSecrets(target, result.TeamId));
+
+        SetConnectionSecret(target, "Stripe", "token", null); // added without its secret: still open, with the other text
+        SetConnectionSecret(target, "GitHub", "access_token", null);
+        Assert.Equal(
+            [("Stripe", EnterStripe), ("GitHub", "sign in to GitHub again in Settings > Integrations > Connections")],
+            await OpenSecrets(target, result.TeamId));
+
+        SetConnectionSecret(target, "Stripe", "token", "k1");
+        SetConnectionSecret(target, "GitHub", "access_token", "t1");
+        Assert.Empty(await OpenSecrets(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task AVariableAndAConnectionWithTheSameName_AreTwoItemsEachWithItsOwnFix()
+    {
+        var (source, id) = await SourceWithSecrets();
+        source.SetEnv(id, "Stripe", "variable-named-like-a-connection");
+        var file = await ExportWithSecrets(source, id);
+        var target = await NewPc("bare2");
+        UseRealProbe(target);
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(WithoutSecrets: true), goAheadAnyway: true);
+
+        var open = await OpenSecrets(target, result.TeamId);
+        Assert.Contains(("Stripe", "set Stripe in Team settings > Environment"), open);
+        Assert.Contains(("Stripe", AddStripe), open);
+
+        target.SetEnv(result.TeamId, "Stripe", "now set");
+        Assert.DoesNotContain(("Stripe", "set Stripe in Team settings > Environment"), await OpenSecrets(target, result.TeamId));
+        Assert.Contains(("Stripe", AddStripe), await OpenSecrets(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task ARowWrittenBeforeTheFix_ForAConnectionStoredAsAVariable_IsReadAsThatConnection()
+    {
+        var target = await NewPc("old");
+        UseRealProbe(target);
+        var teamId = await target.Engine.CreateTeamAsync("Old", ct: Ct);
+        SetConnectionSecret(target, "Stripe", "token", null);
+        target.Engine.ReadyChecklist.Write(teamId,
+        [
+            new ReadyItem(TeamReadyChecklist.Secret, "Stripe", "programs and members that use Stripe get no value for it", "set Stripe in Team settings > Variables", TeamReadyChecklist.EnvSubject),
+            new ReadyItem(TeamReadyChecklist.Secret, "OTHER_VAR", "programs and members that use OTHER_VAR get no value for it", "set OTHER_VAR in Team settings > Variables", TeamReadyChecklist.EnvSubject),
+        ]);
+
+        // Stripe is no variable of the team but a Connection here without a secret; OTHER_VAR is no Connection here and stays a variable.
+        Assert.Equal([("Stripe", EnterStripe), ("OTHER_VAR", "set OTHER_VAR in Team settings > Variables")], await OpenSecrets(target, teamId));
+
+        SetConnectionSecret(target, "Stripe", "token", "k");
+        Assert.Equal([("OTHER_VAR", "set OTHER_VAR in Team settings > Variables")], await OpenSecrets(target, teamId));
+    }
+
+    [Fact]
+    public void TheConnectionRule_IgnoresANamedFieldItDoesNotHave_NeedsOneSecret_AndReadsUnknownAsStored()
+    {
+        string[] none = [];
+        Assert.Equal(ConnectionState.Missing, ConnectionReadiness.Evaluate(null, ["token"], ["token"], none, none));
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("needs_reconnect", ["token"], ["token"], none, none));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("untested", none, none, none, ["token"])); // no secret field (a website)
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("works", ["a", "b"], ["a"], none, ["a", "b"]));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["a", "b"], ["a"], none, ["a"]));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["a", "b"], ["a"], none, ["a", "gone"])); // "gone" is no secret field here
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("works", ["a", "b"], none, none, ["gone"])); // none left to name: one must be stored
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["a", "b"], ["b"], none, none));
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("works", ["a", "b"], none, none, none));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["a"], none, ["a"], ["a"])); // the store cannot say: counts as stored
+    }
+
+    private const string SignInGitHubAgain = "sign in to GitHub again in Settings > Integrations > Connections";
+
+    /// <summary>An export with no secrets at all: the Connections are named only by what the team needs.</summary>
+    private async Task<string> ExportWithoutSecrets(Pc source, long teamId)
+    {
+        // A program bound to both Connections: the only place an export without secrets names them.
+        var ids = source.Conns.List().ToDictionary(c => c.Name, c => c.Id);
+        using (var c = new SqliteConnection(source.Db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, created_at, updated_at, env_from_connections) VALUES ({teamId}, 'sync', 'r', 'p', '[]', '.', 60, '[]', '[]', 'files', 'x', 'x', "
+                + $"'[{{\"name\":\"K\",\"connectionId\":{ids["Stripe"]},\"field\":\"token\",\"connectionName\":\"Stripe\"}},{{\"name\":\"G\",\"connectionId\":{ids["GitHub"]},\"field\":\"access_token\",\"connectionName\":\"GitHub\"}}]');";
+            cmd.ExecuteNonQuery();
+        }
+        var file = Path.Combine(_dir, "plain.yawble-team");
+        await source.Engine.ExportTeamAsync(teamId, file, Ct, ExportOptions.Essentials);
+        return file;
+    }
+
+    private static async Task<List<(string Name, string Fix)>> OpenConnections(Pc pc, long teamId) =>
+        [.. (await OpenSecrets(pc, teamId)).Where(i => i.Name is "Stripe" or "GitHub")];
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsAConnectionHereWithoutItsSecret_OnceAndClearsWhenItIsStored()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var target = await NewPc("plain1");
+        UseRealProbe(target);
+        SetConnectionSecret(target, "Stripe", "token", null);
+        SetConnectionSecret(target, "GitHub", "access_token", "gh-here");
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+
+        Assert.Equal([("Stripe", EnterStripe)], await OpenConnections(target, result.TeamId));
+        SetConnectionSecret(target, "Stripe", "token", "typed");
+        Assert.Empty(await OpenConnections(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsNoConnectionHereAndWorking_AndTheAddTextForOneNotHere()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var working = await NewPc("plain2");
+        UseRealProbe(working);
+        SetConnectionSecret(working, "Stripe", "token", "k");
+        SetConnectionSecret(working, "GitHub", "access_token", "t");
+        var r1 = await working.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+        Assert.Empty(await OpenConnections(working, r1.TeamId));
+
+        var bare = await NewPc("plain3");
+        UseRealProbe(bare);
+        SetConnectionSecret(bare, "GitHub", "access_token", "t");
+        var r2 = await bare.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+        Assert.Equal([("Stripe", AddStripe)], await OpenConnections(bare, r2.TeamId));
+    }
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsAnOAuthConnectionThatNeedsReconnect_AsASignIn_AndClearsAfterIt()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var target = await NewPc("plain4");
+        UseRealProbe(target);
+        SetConnectionSecret(target, "Stripe", "token", "k");
+        SetConnectionSecret(target, "GitHub", "access_token", "t");
+        var gh = target.Conns.List().Single(c => c.Name == "GitHub");
+        target.Conns.MarkStatus(gh.Id, "needs_reconnect", null);
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+
+        Assert.Equal([("GitHub", SignInGitHubAgain)], await OpenConnections(target, result.TeamId));
+        SetConnectionSecret(target, "GitHub", "access_token", "fresh"); // the sign-in: the token is stored again and the status is back
+        target.Conns.MarkStatus(gh.Id, "works", null);
+        Assert.Empty(await OpenConnections(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task ATokenItemWhoseConnectionHereIsASecretOne_AsksForTheSecret()
+    {
+        var target = await NewPc("tok");
+        UseRealProbe(target);
+        var teamId = await target.Engine.CreateTeamAsync("Tok", ct: Ct);
+        SetConnectionSecret(target, "Stripe", "token", null);
+        target.Engine.ReadyChecklist.Write(teamId, [new ReadyItem(TeamReadyChecklist.Secret, "Stripe", "", "", TeamReadyChecklist.TokenSubject)]);
+
+        Assert.Equal([("Stripe", EnterStripe)], await OpenSecrets(target, teamId));
+    }
+
+    [Fact]
+    public void TheOAuthRule_NeedsAStoredAccessToken_AndAWebsiteThatNeedsReconnectIsSignedOut()
+    {
+        string[] none = [];
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("works", ["client_secret"], ["client_secret"], none, none, "oauth"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("works", none, none, none, none, "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["access_token", "client_secret"], ["access_token"], none, ["refresh_token"], "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["access_token"], none, ["access_token"], none, "oauth"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("needs_reconnect", ["access_token"], ["access_token"], none, none, "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("untested", none, none, none, none, "website"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("needs_reconnect", none, none, none, none, "website"));
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("needs_reconnect", ["token"], ["token"], none, none, "secret"));
+    }
+
+    [Fact]
+    public async Task AMoveThatCarriesItsSecrets_ListsNoSecret_AndOneWithoutAKeyListsOnlyWhatIsNotWorkingHere()
+    {
+        var m = await NewMove();
+        UseRealProbe(m.Target);
+        var preview = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        await Freeze(m);
+        Assert.True(await m.SourceMove.ExportAsync(MoveId, Ct, preview["secretsKey"]!.GetValue<string>()));
+        await m.SourceMove.WaitAsync(MoveId);
+        await StartImport(m, goAheadAnyway: true);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var team = Assert.Single(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.Empty(await OpenSecrets(m.Target, team.Id));
+    }
+
+    [Fact]
+    public async Task AMoveWithoutAKey_ListsTheVariable_ButNotAConnectionWorkingHere()
+    {
+        var m = await NewMove();
+        UseRealProbe(m.Target);
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId);
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct);
+        await m.SourceMove.WaitAsync(MoveId);
+        await StartImport(m, goAheadAnyway: true);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var team = Assert.Single(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.Equal([("DB_PASSWORD", SetPassword)], await OpenSecrets(m.Target, team.Id));
     }
 
     [Fact]
