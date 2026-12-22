@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { ImportPreviewAnswer } from '../../../shared/coreTypes';
+import type { ImportPreviewAnswer, NotCarriedGroup } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { leftOutLine, packageLine } from '../exportTeams';
@@ -11,7 +11,8 @@ import DependencyList from './DependencyList.vue';
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
 // the import: the name field is then offered with a free suggestion ("Name (2)"), and every change of it is checked again
-// by the core as the person types. The import runs in the background (the title bar's indicator shows it); the team lands paused.
+// by the core as the person types. The key field works the same way. A team that is already here can be imported as a copy:
+// a new team with its own name and key, beside the one here. The import runs in the background (the title bar's indicator shows it); the team lands paused.
 const props = defineProps<{ api?: YawbleApi }>();
 const emit = defineEmits<{ close: []; started: [] }>();
 const api = resolveApi(props.api);
@@ -29,6 +30,15 @@ const blocking = computed(() => preview.value?.issues.filter((i) => i.blocking) 
 const notes = computed(() => preview.value?.issues.filter((i) => !i.blocking) ?? []);
 // The name step is needed while the name blocks; it stays once it has been shown so the person can keep editing it.
 const nameStep = ref(false);
+// Why the name step came up, kept to show once the suggestion has settled it.
+const nameWhy = ref('');
+// The key step works like the name step: shown when the file's key is taken, and always for a copy. The core is sent only a
+// key the person typed; an untouched field follows the core's suggestion.
+const key = ref('');
+const keyEdited = ref(false);
+const keyStep = ref(false);
+const copy = ref(false);
+const copyOffered = computed(() => !copy.value && !!preview.value?.copyAvailable && blocking.value.some((i) => i.code === 'already_here'));
 // What this computer lacks for the team (null from an older core: nothing is shown and Import works as before). While
 // something is missing, Import is held and the list offers Check again (the preview asked again) and Go ahead anyway
 // (the start with goAheadAnyway). Once shown, the list stays, so Check again can say that all is there now.
@@ -52,29 +62,71 @@ async function pick() {
   } catch (e) { failure.value = errorText(e); }
 }
 
+function clearName() { nameEdited.value = false; name.value = ''; nameStep.value = false; nameWhy.value = ''; }
+function clearCopyAndKey() { copy.value = false; keyEdited.value = false; key.value = ''; keyStep.value = false; }
+
 function fileChanged() {
-  nameEdited.value = false; name.value = ''; nameStep.value = false; dependenciesShown.value = false; refused.value = '';
+  clearName(); clearCopyAndKey(); dependenciesShown.value = false; refused.value = '';
 }
 
 // A typed path keeps the name the person chose, as before; only the dependency state belongs to the old file.
 function typedPath() { dependenciesShown.value = false; refused.value = ''; void read(); }
 
-async function read() {
+function setCopy(on: boolean) {
+  if (importing.value) return;
+  if (!on) { clearName(); clearCopyAndKey(); }
+  copy.value = on;
+  checkAgain();
+}
+
+const NAME_CODES = ['name_taken', 'branch_part_taken', 'bad_name'];
+const KEY_CODES = ['key_taken', 'bad_key'];
+
+// Puts the core's suggestions in the fields the person has not edited.
+function fillIn(r: ImportPreviewAnswer) {
+  const nameIssue = r.issues.find((i) => i.blocking && NAME_CODES.includes(i.code));
+  if (nameIssue || copy.value) {
+    nameStep.value = true;
+    if (!nameEdited.value) {
+      if (nameIssue) nameWhy.value = nameIssue.message;
+      if (nameIssue || !name.value) name.value = r.suggestedName ?? (name.value || r.finalName || '');
+    }
+  }
+  if (copy.value || r.issues.some((i) => KEY_CODES.includes(i.code))) {
+    keyStep.value = true;
+    if (!keyEdited.value) key.value = r.suggestedKey ?? (key.value || r.finalKey || '');
+  }
+}
+
+// repeats: how often a filled-in name has been asked about; it stops a core that never settles on one.
+async function read(repeats = 0) {
   const mine = ++seq;
+  if (timer) { clearTimeout(timer); timer = null; }
   failure.value = '';
-  if (!path.value.trim()) { preview.value = null; return; }
+  if (!path.value.trim()) { preview.value = null; checking.value = false; return; }
   checking.value = true;
   try {
     const prior = path.value.trim();
-    if (prior !== readPath) { clearPassphrase(); readPath = prior; }
-    const r = await api.call('teams.importPreview', { path: path.value.trim(), ...(name.value.trim() ? { name: name.value.trim() } : {}) });
+    if (prior !== readPath) {
+      clearPassphrase(); clearCopyAndKey();
+      if (!nameEdited.value) clearName();
+      readPath = prior;
+    }
+    const asked = name.value.trim();
+    const askedKey = keyEdited.value ? key.value.trim() : '';
+    const r = await api.call('teams.importPreview', {
+      path: prior,
+      ...(asked ? { name: asked } : {}),
+      ...(askedKey ? { key: askedKey } : {}),
+      ...(copy.value ? { asCopy: true } : {}),
+    });
     if (mine !== seq) return;
+    fillIn(r);
+    // The answer is for the name that was asked: a name just filled in needs an answer of its own.
+    const filled = name.value.trim();
+    if (filled !== asked && filled !== r.finalName && repeats < 3) { await read(repeats + 1); return; }
     preview.value = r;
     if (r.dependencies && !r.dependencies.ready) dependenciesShown.value = true;
-    if (r.issues.some((i) => i.blocking && (i.code === 'name_taken' || i.code === 'branch_part_taken' || i.code === 'bad_name'))) {
-      nameStep.value = true;
-      if (!nameEdited.value && r.suggestedName) name.value = r.suggestedName;
-    }
   } catch (e) {
     if (mine === seq) { preview.value = null; failure.value = errorText(e); }
   } finally {
@@ -82,8 +134,13 @@ async function read() {
   }
 }
 
-function nameTyped() {
-  nameEdited.value = true;
+function nameTyped() { nameEdited.value = true; checkSoon(); }
+function keyTyped() { keyEdited.value = true; checkSoon(); }
+
+// Import is held from the first letter typed, and an answer still on its way for the older text is dropped.
+function checkSoon() {
+  seq++;
+  checking.value = true;
   if (timer) clearTimeout(timer);
   timer = setTimeout(() => { timer = null; void read(); }, 250);
 }
@@ -138,6 +195,8 @@ async function start(withoutSecrets: boolean) {
     await api.call('teams.importStart', {
       path: path.value.trim(),
       ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}),
+      ...(key.value.trim() && keyStep.value ? { key: key.value.trim() } : {}),
+      ...(copy.value ? { asCopy: true } : {}),
       ...(goAhead.value ? { goAheadAnyway: true } : {}),
       ...secrets,
     });
@@ -162,6 +221,10 @@ const counts = computed(() => {
   const c = preview.value?.counts ?? {};
   return [`${c.cards ?? 0} cards`, `${c.deliverables ?? 0} deliverables`, `${c.runs ?? 0} runs`, `${c.documents ?? 0} documents`].join(', ');
 });
+
+function notCarriedLine(g: NotCarriedGroup): string {
+  return `${g.label}${g.count === null ? '' : ` (${g.count.toLocaleString('en-US')})`}: ${g.why}`;
+}
 </script>
 
 <template>
@@ -173,6 +236,10 @@ const counts = computed(() => {
         </div>
         <p v-if="failure" class="error small" data-test="import-failure">{{ failure }}</p>
         <p v-if="checking" class="muted small">Reading the file…</p>
+        <div v-if="copy" class="copy-step" data-test="import-copy-mode">
+          <p class="small"><strong>Importing as a copy.</strong> The copy is a new team and starts paused. The team already here is not changed.</p>
+          <button type="button" data-test="import-copy-back" :disabled="importing" @click="setCopy(false)">Don't import as a copy</button>
+        </div>
         <template v-if="preview">
           <div v-if="preview.team" class="summary" data-test="import-summary">
             <strong>{{ preview.team.name }}</strong> <span class="muted">({{ preview.team.key }})</span>
@@ -183,8 +250,15 @@ const counts = computed(() => {
           <ul v-if="blocking.length" class="blocking" data-test="import-blocking">
             <li v-for="i in blocking" :key="i.code" class="error small" :data-code="i.code">{{ i.message }}</li>
           </ul>
+          <div v-if="copyOffered" class="copy-step">
+            <button type="button" data-test="import-as-copy" :disabled="checking || importing" @click="setCopy(true)">Import as a copy</button>
+          </div>
           <label v-if="nameStep" class="name-step">New name for the imported team
             <input v-model="name" data-test="import-name" aria-label="New team name" @input="nameTyped" />
+            <span v-if="nameWhy && !copy && !blocking.some((i) => NAME_CODES.includes(i.code))" class="muted" data-test="import-name-why">{{ nameWhy }}</span>
+          </label>
+          <label v-if="keyStep" class="name-step">New key for the imported team
+            <input v-model="key" data-test="import-key" aria-label="New team key" :placeholder="preview.suggestedKey ?? ''" autocomplete="off" spellcheck="false" @input="keyTyped" />
           </label>
           <ul v-if="notes.length" class="notes" data-test="import-notes">
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
@@ -203,7 +277,11 @@ const counts = computed(() => {
               <p class="small muted">They will be listed as "set again": you enter them on this computer afterwards.</p>
             </div>
           </div>
-          <p v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried: {{ preview.notCarried.join(', ') }}.</p>
+          <div v-if="preview.notCarried.length" class="small muted" data-test="import-not-carried">Not carried:
+            <ul class="not-carried">
+              <li v-for="g in preview.notCarried" :key="g.key" data-test="import-not-carried-line">{{ notCarriedLine(g) }}</li>
+            </ul>
+          </div>
           <p v-for="l in preview.leftOut ?? []" :key="l.rule" class="small muted" data-test="import-left-out">{{ leftOutLine(l) }}</p>
         </template>
         <div class="row">
@@ -223,5 +301,7 @@ const counts = computed(() => {
 .name-step { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
 .secrets-step, .wrong-key { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .secrets-step input { align-self: stretch; }
-.blocking, .notes { margin: 0; padding-left: 18px; }
+.copy-step { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.copy-step p { margin: 0; }
+.blocking, .notes, .not-carried { margin: 0; padding-left: 18px; }
 </style>
