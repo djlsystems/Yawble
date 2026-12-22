@@ -72,39 +72,60 @@ public sealed class NodeProgram : INodeProgram
         return null;
     }
 
+    /// <summary>The one limit for a <c>node --version</c> answer: the exit and the reading of its output together.</summary>
+    internal static readonly TimeSpan AskLimit = TimeSpan.FromSeconds(10);
+
     /// <summary>
     /// The version a node program reports (<c>node --version</c>), remembered until the file changes; null when it is
     /// not there or answers nothing a version (Linux's host tool detection, <see cref="HostTools.DetectLinuxTools"/>, asks it too).
+    /// An answer that did not come in time is not remembered: the next ask starts node again.
     /// </summary>
-    public static Version? VersionOf(string path)
+    public static Version? VersionOf(string path) => VersionOf(path, AskLimit, p => new ProcessStartInfo(p, "--version"));
+
+    /// <summary>Tests: a stand-in program and a short limit. <paramref name="start"/> gives what to start for <paramref name="path"/>.</summary>
+    internal static Version? VersionOf(string path, TimeSpan limit, Func<string, ProcessStartInfo> start)
     {
         DateTime stamp;
         try { stamp = File.GetLastWriteTimeUtc(path); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { return null; }
         if (Versions.TryGetValue(path, out var known) && known.Stamp == stamp) return known.Version;
-        var version = Ask(path);
-        Versions[path] = (stamp, version);
+        var (version, answered) = Ask(start(path), limit);
+        if (answered) Versions[path] = (stamp, version);
         return version;
     }
 
-    private static Version? Ask(string path)
+    /// <summary>The version, and whether node answered at all (false: it did not finish within <paramref name="limit"/>).</summary>
+    private static (Version? Version, bool Answered) Ask(ProcessStartInfo start, TimeSpan limit)
     {
         try
         {
-            using var p = Process.Start(new ProcessStartInfo(path, "--version")
+            start.UseShellExecute = false;
+            start.RedirectStandardInput = true;
+            start.RedirectStandardOutput = true;
+            start.RedirectStandardError = true;
+            start.CreateNoWindow = true;
+            var clock = Stopwatch.StartNew();
+            using var p = Process.Start(start);
+            if (p is null) return (null, true);
+            // node gets an input of its own that is already closed, never the core's.
+            try { p.StandardInput.Close(); } catch (IOException) { }
+            var output = p.StandardOutput.ReadToEndAsync();
+            var error = p.StandardError.ReadToEndAsync();
+            var done = p.WaitForExit(limit) && Task.WaitAll([output, error], Remaining(limit, clock));
+            if (!done)
             {
-                UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true,
-            });
-            if (p is null) return null;
-            var text = p.StandardOutput.ReadToEnd();
-            if (!p.WaitForExit(10_000)) { try { p.Kill(true); } catch (InvalidOperationException) { } return null; }
-            return Parse(text);
+                try { p.Kill(entireProcessTree: true); } catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                return (null, false);
+            }
+            return (Parse(output.Result), true);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {
-            return null;
+            return (null, true);
         }
     }
+
+    private static TimeSpan Remaining(TimeSpan limit, Stopwatch clock) => limit > clock.Elapsed ? limit - clock.Elapsed : TimeSpan.Zero;
 
     /// <summary>"v22.11.0" gives 22.11.0; null for anything else.</summary>
     public static Version? Parse(string text) => Version.TryParse(text.Trim().TrimStart('v', 'V'), out var v) ? v : null;

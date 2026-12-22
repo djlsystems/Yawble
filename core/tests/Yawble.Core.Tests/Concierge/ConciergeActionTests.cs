@@ -233,6 +233,20 @@ public class ConciergeActionTests : IDisposable
     }
 
     [Fact]
+    public async Task AlertDismiss_OfAFinishedExportOrImport_SaysItWasRemovedForGood_NotHiddenUntilItChanges()
+    {
+        var rig = await MakeRigAsync();
+
+        var said = Call("alert_dismiss", rig.Actions(), new() { ["kind"] = "package", ["id"] = "op1-abcd" });
+
+        Assert.StartsWith("ok:", said);
+        Assert.Contains("removed", said);
+        Assert.Contains("Teams page", said);
+        Assert.DoesNotContain("hidden until it changes", said);
+        Assert.Equal("op1-abcd", Assert.Single(rig.Ui, u => u.Method == "alerts.dismiss").P!["id"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task BlockedReplyAndAlertDismiss_AreRefusedWithoutThePersonsMessage_AndAllowedOverTheCloudLinkLikeTheWindow()
     {
         var rig = await MakeRigAsync();

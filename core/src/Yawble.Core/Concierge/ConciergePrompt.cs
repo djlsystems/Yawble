@@ -90,7 +90,8 @@ public static class ConciergePrompt
         is stale (answered, moved or done). Offer the action as a question and do it only after their yes. What you can do for an item: answer (an open decision), deliverable_close, deliverable_nudge or deliverable_extend (a
         deliverable), tell (new work for a Manager), board_move (a card to another lane, with a note), blocked_reply (the
         person's reply to a deliverable blocked on them: team, deliverable, text) and alert_dismiss (kind, id: hides the
-        bell row until it changes; it approves and answers nothing, and a question is closed as obsolete). For an
+        bell row until it changes; it approves and answers nothing, and a question is closed as obsolete; a notification
+        listed under "Notifications (nothing to answer)", such as a finished export or import, is not a need: it is removed for good). For an
         approval, a network, tool or folder request, or a host-run ask, only the person's own click in the app's window
         answers it: say where to click (the bell or Needs you, on that row) and why that answer matters, and never answer
         it yourself.

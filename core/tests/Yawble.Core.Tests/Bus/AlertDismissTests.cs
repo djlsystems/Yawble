@@ -285,6 +285,185 @@ public sealed class AlertDismissTests
         await Assert.ThrowsAnyAsync<Exception>(() => rig.Rpc("alerts.dismiss", new { kind = "blocked", id = "1", fingerprint = "f" }));
     }
 
+    // ------------------------------------------------------------------ a finished export or import is a notification
+
+    [Theory]
+    [InlineData("export", "done")]
+    [InlineData("export", "failed")]
+    [InlineData("import", "done")]
+    public async Task AFinishedExportOrImport_IsANotification_NotANeed(string op, string state)
+    {
+        await using var rig = await Rig.Make();
+        var opId = rig.FinishedOp(op, state, state == "failed" ? "the disk is full" : null);
+
+        var overview = await rig.Overview();
+
+        Assert.Equal(0, overview["needsYou"]!.GetValue<int>());
+        Assert.Equal(1, overview["notifications"]!.GetValue<int>());
+        Assert.Null(overview["newest"]);
+        var row = Assert.Single(rig.Notices(overview));
+        Assert.Equal("package", row["kind"]!.GetValue<string>());
+        Assert.Equal(opId, row["id"]!.GetValue<string>());
+        Assert.Equal(state, row["outcome"]!.GetValue<string>());
+        Assert.True(row["info"]!.GetValue<bool>());
+        Assert.True(DateTimeOffset.TryParse(row["fingerprint"]!.GetValue<string>(), System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out _));
+    }
+
+    [Fact]
+    public async Task AnAsksRowsSayInfoFalseAndNoOutcome()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Raise("approval");
+
+        var row = Assert.Single((await rig.Overview())["alerts"]!.AsArray())!.AsObject();
+
+        Assert.False(row["info"]!.GetValue<bool>());
+        Assert.True(row.ContainsKey("outcome"));
+        Assert.Null(row["outcome"]);
+        Assert.Equal(0, (await rig.Overview())["notifications"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task AQuestionAndAnExport_CountOneAsk_OneNotification_AndTheAskIsTheNewest()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Raise("approval");
+        rig.FinishedOp("export", "done"); // finished after the ask: still not the newest
+
+        var overview = await rig.Overview();
+
+        Assert.Equal(1, overview["needsYou"]!.GetValue<int>());
+        Assert.Equal(1, overview["notifications"]!.GetValue<int>());
+        Assert.Equal("approval", overview["newest"]!["kind"]!.GetValue<string>());
+
+        // Dismissing the notification leaves the ask; dismissing the ask leaves the notification.
+        var n = Assert.Single(rig.Notices(overview));
+        await rig.Rpc("alerts.dismiss", new { kind = "package", id = n["id"]!.GetValue<string>(), fingerprint = n["fingerprint"]!.GetValue<string>() });
+        overview = await rig.Overview();
+        Assert.Equal((1, 0), (overview["needsYou"]!.GetValue<int>(), overview["notifications"]!.GetValue<int>()));
+
+        rig.FinishedOp("import", "done");
+        var ask = rig.Alert(await rig.Overview(), "approval");
+        await rig.Rpc("alerts.dismiss", new { kind = "approval", id = ask.Id, fingerprint = ask.Fingerprint });
+        overview = await rig.Overview();
+        Assert.Equal((0, 1), (overview["needsYou"]!.GetValue<int>(), overview["notifications"]!.GetValue<int>()));
+        Assert.Null(overview["newest"]);
+    }
+
+    [Fact]
+    public async Task TheX_TakesAFinishedOpOffTheBellAndTheTeamsPage_KeepsNothing_AndASecondCallIsOk()
+    {
+        await using var rig = await Rig.Make();
+        var opId = rig.FinishedOp("export", "done");
+        var n = Assert.Single(rig.Notices(await rig.Overview()));
+
+        var first = await rig.Rpc("alerts.dismiss", new { kind = "package", id = opId, fingerprint = n["fingerprint"]!.GetValue<string>() });
+        var second = await rig.Rpc("alerts.dismiss", new { kind = "package", id = opId, fingerprint = n["fingerprint"]!.GetValue<string>() });
+
+        Assert.Equal(first!.ToJsonString(), second!.ToJsonString());
+        var overview = await rig.Overview();
+        Assert.Empty(rig.Notices(overview));
+        Assert.Equal(0, overview["notifications"]!.GetValue<int>());
+        Assert.DoesNotContain(opId, await rig.OpIds());
+        Assert.Empty((await rig.Rpc("alerts.dismissed"))!.AsArray());
+    }
+
+    [Fact]
+    public async Task Opened_RemovesItFromTheBellForGood_ButTheTeamsPageRowStays_AndItsOwnDismissStillWorks()
+    {
+        await using var rig = await Rig.Make();
+        var opId = rig.FinishedOp("import", "failed", "bad file");
+        var n = Assert.Single(rig.Notices(await rig.Overview()));
+
+        await rig.Rpc("alerts.dismiss", new { kind = "package", id = opId, fingerprint = n["fingerprint"]!.GetValue<string>(), opened = true });
+
+        var overview = await rig.Overview();
+        Assert.Empty(rig.Notices(overview));
+        Assert.Equal(0, overview["notifications"]!.GetValue<int>());
+        Assert.Contains(opId, await rig.OpIds());
+        Assert.Equal(opId, Assert.Single((await rig.Rpc("alerts.dismissed"))!.AsArray())!["id"]!.GetValue<string>());
+
+        Assert.True((await rig.Rpc("teams.backgroundOp.dismiss", new { opId }))!["ok"]!.GetValue<bool>());
+        Assert.DoesNotContain(opId, await rig.OpIds());
+        Assert.Empty(rig.Notices(await rig.Overview()));
+    }
+
+    [Fact]
+    public async Task TheTeamsPageDismiss_RemovesTheBellItem()
+    {
+        await using var rig = await Rig.Make();
+        var opId = rig.FinishedOp("export", "failed", "no space");
+        Assert.Single(rig.Notices(await rig.Overview()));
+
+        await rig.Rpc("teams.backgroundOp.dismiss", new { opId });
+
+        var overview = await rig.Overview();
+        Assert.Empty(rig.Notices(overview));
+        Assert.Equal(0, overview["notifications"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task ARunningOp_IsRefused_AndStays()
+    {
+        await using var rig = await Rig.Make();
+        var running = rig.Engine.BackgroundOps.Start("export", rig.F.TeamId, "Alpha", @"C:\x\a.yawble-team");
+
+        var refused = await Assert.ThrowsAnyAsync<Exception>(() => rig.Rpc("alerts.dismiss", new { kind = "package", id = running.Id, fingerprint = "" }));
+
+        Assert.Contains(refused.GetType().Name, new[] { nameof(RpcException), nameof(BusRefusal) });
+        Assert.Contains(running.Id, await rig.OpIds());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASecondImportOfTheSameTeam_ShowsAgain_AfterTheFirstWasDismissed(bool opened)
+    {
+        await using var rig = await Rig.Make();
+        var first = rig.FinishedOp("import", "done");
+        var n = Assert.Single(rig.Notices(await rig.Overview()));
+        await rig.Rpc("alerts.dismiss", new { kind = "package", id = first, fingerprint = n["fingerprint"]!.GetValue<string>(), opened });
+        Assert.Empty(rig.Notices(await rig.Overview()));
+
+        var second = rig.FinishedOp("import", "done");
+
+        var again = Assert.Single(rig.Notices(await rig.Overview()));
+        Assert.Equal(second, again["id"]!.GetValue<string>());
+        Assert.NotEqual(first, second);
+    }
+
+    [Fact]
+    public async Task Notifications_NeverPushAnAskOutOfTheFiftyRows_AndAFailedOnesReasonIsNotCutAt120()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Raise("approval");
+        for (var i = 0; i < 60; i++) rig.FinishedOp("export", "done");
+        var reason = new string('r', 300);
+        rig.FinishedOp("import", "failed", reason);
+
+        var overview = await rig.Overview();
+
+        Assert.Equal(61, overview["notifications"]!.GetValue<int>());
+        Assert.Equal(1, overview["needsYou"]!.GetValue<int>());
+        Assert.Single(rig.Alerts(overview, "approval"));
+        Assert.Equal(50, rig.Notices(overview).Length);
+        var failed = rig.Notices(overview).Single(a => a["outcome"]!.GetValue<string>() == "failed");
+        Assert.EndsWith(reason, failed["title"]!.GetValue<string>(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AnAskStillHidesOnlyUntilItsFingerprintChanges_WhileANotificationNeverComesBack()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Raise("approval");
+        var ask = rig.Alert(await rig.Overview(), "approval");
+        await rig.Rpc("alerts.dismiss", new { kind = "approval", id = ask.Id, fingerprint = ask.Fingerprint, opened = true }); // opened changes nothing for an ask
+        Assert.Empty(rig.Alerts(await rig.Overview(), "approval"));
+        Assert.Single((await rig.Rpc("alerts.dismissed"))!.AsArray());
+        await rig.ChangeIt("approval");
+        Assert.Single(rig.Alerts(await rig.Overview(), "approval"));
+    }
+
     private const string SyncNote = "Alpha: the team branch could not be brought up to main (conflict in a.txt)";
 
     // ------------------------------------------------------------------ the rig
@@ -383,9 +562,24 @@ public sealed class AlertDismissTests
             var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
             var ui = new UiRpc(r.Engine, new PolicyStore(db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
                 new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, r.Engine), terminals, 16_384);
+            ui.ExtraNotices = () => r.Engine.PackageBellEntries().Select(Yawble.Core.Hosting.CoreServices.PackageNotice);
             r._rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
             return r;
         }
+
+        /// <summary>A background export or import that ended in <paramref name="state"/>; its op id.</summary>
+        public string FinishedOp(string op, string state, string? error = null)
+        {
+            var e = Engine.BackgroundOps.Start(op, op == "import" ? null : F.TeamId, "Alpha", @"C:\x\alpha.yawble-team");
+            Engine.BackgroundOps.End(e, state, error, state == "done" ? 10 : null, state == "done");
+            return e.Id;
+        }
+
+        public JsonObject[] Notices(JsonObject overview) =>
+            [.. overview["alerts"]!.AsArray().OfType<JsonObject>().Where(a => a["info"]!.GetValue<bool>())];
+
+        public async Task<string[]> OpIds() =>
+            [.. (await Rpc("teams.backgroundOps"))!["ops"]!.AsArray().Select(o => o!["opId"]!.GetValue<string>())];
 
         public async Task<JsonNode?> Rpc(string method, object? args = null) =>
             await _rpc.DispatchAsync(method, args is null ? null : JsonSerializer.SerializeToNode(args)!.AsObject(), Ct);
