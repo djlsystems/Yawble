@@ -23,6 +23,7 @@ public class AuditClassificationTests
         "agentProfiles.update",
         "agents.install",
         "agents.setDefaultModel",
+        "agents.signIn",
         "agents.stopTest",
         "agents.test",
         "agents.update",

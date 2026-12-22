@@ -247,7 +247,7 @@ public static class RemoteAccess
             "triggers.save", "triggers.delete", "triggers.runNow",
             "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.install",
             "guardrail.start", "guardrail.stop",
-            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update",
+            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update", "agents.signIn",
             "runs.stop",
             "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
             "concierge.notesRestore",

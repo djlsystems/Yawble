@@ -38,7 +38,10 @@ public sealed record CliSignIn(
     string Detail,                                    // plain words for the Agents dialog
     IReadOnlyList<CliSignInFile> Files,               // what the sandbox is granted (empty when Pending)
     IReadOnlyDictionary<string, string> Environment, // how the CLI inside finds the host's files
-    DateTimeOffset? RefusedAt = null);                // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
+    DateTimeOffset? RefusedAt = null,                 // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
+    string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
+    string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
+    string? SignInNote = null);                       // grok-unified only: what to know before signing in; null when nothing
 
 public static class SignInStatus
 {
@@ -151,22 +154,47 @@ public static class SignInCatalog
     {
         var legacy = Grok(h, now);
         var file = legacy.Files[0].Path;
-        return legacy.Status == SignInStatus.SignedIn
-            ? legacy with
+        var text = legacy.Files[0].Present ? GrokAuthText(h, file) : null;
+        var state = text is null ? Credentials.GrokAuthState.Missing : Credentials.GrokHome.Inspect(text, now);
+        var cursor = Credentials.GrokHome.HoldsCursorEntry(text);
+        var note = GrokUnifiedNote(h, file, cursor);
+        if (state == Credentials.GrokAuthState.Usable)
+            return legacy with
             {
                 Detail = $"Signed in on this computer ({file}). Yawble uses the xAI/Grok session in it through the app's gateway, which adds it to each "
                          + "model request: agents never see it, and the app has your own grok renew it.",
-            }
-            : legacy with { Detail = $"Not signed in: {GrokUnifiedSignInHow}. {legacy.Detail[(GrokNotSignedIn.Length + 2)..]}" };
+                SignInNote = note,
+            };
+        var (reason, detail) = state switch
+        {
+            Credentials.GrokAuthState.Unreadable => (GrokSignInReason.Unreadable, GrokSignIn.UnreadableText),
+            Credentials.GrokAuthState.Expired => (GrokSignInReason.Expired, GrokSignIn.ExpiredText),
+            _ when cursor => (GrokSignInReason.CursorOnly, GrokSignIn.CursorOnlyText),
+            _ => (GrokSignInReason.None, GrokSignIn.NoneText),
+        };
+        return legacy with { Detail = detail, Reason = reason, SignInNote = note };
+    }
+
+    /// <summary>What to know before signing in: the force_cursor_sign_in setting, then the Cursor session's fate. Null when neither applies.</summary>
+    private static string? GrokUnifiedNote(DetectionHost h, string authFile, bool cursor)
+    {
+        var parts = new List<string>();
+        var config = h.Combine(h.Parent(authFile) ?? h.Home, "config.toml");
+        if (h.Fs.FileExists(config) && h.Fs.ReadHead(config, GrokAuthReadLimit) is { } bytes
+            && GrokSignIn.ForcesCursor(System.Text.Encoding.UTF8.GetString(bytes)))
+            parts.Add(GrokSignIn.ForceCursorNote(config));
+        if (cursor) parts.Add(GrokSignIn.CursorNote);
+        return parts.Count == 0 ? null : string.Join(' ', parts);
     }
 
     /// <summary>The gateway's last Grok request was refused (<see cref="Gateway.GrokSignInWatch"/>): the tile says so, with the same fix.</summary>
-    public static CliSignIn GrokRefused(CliSignIn signIn, Gateway.GrokRefusal refusal) =>
+    public static CliSignIn GrokRefused(CliSignIn signIn, Gateway.GrokRefusal refusal, bool unified = false) =>
         signIn with
         {
             Status = SignInStatus.NotSignedIn,
-            Detail = $"{GrokNotSignedIn}. The app's last Grok request was refused: {refusal.Reason}.",
+            Detail = unified ? GrokSignIn.RefusedText(refusal.Reason) : $"{GrokNotSignedIn}. The app's last Grok request was refused: {refusal.Reason}.",
             RefusedAt = refusal.At.ToUniversalTime(),
+            Reason = unified ? GrokSignInReason.Refused : signIn.Reason,
         };
 
     private static string? GrokAuthText(DetectionHost h, string file) =>
