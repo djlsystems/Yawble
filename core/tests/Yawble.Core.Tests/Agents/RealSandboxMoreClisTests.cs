@@ -40,6 +40,7 @@ public class RealSandboxMoreClisTests(ITestOutputHelper output)
         var detector = CliDetectorRegistry.ForThisHost();
         var cli = (await detector.DetectAllAsync(Ct)).Single(c => c.CliId == id);
         if (!cli.Found) Assert.Skip($"{id} is not installed on this host");
+        if (cli.WrongAgent is { } wrongAgent) Assert.Skip(wrongAgent);
         if (cli.SignIn is not { Status: SignInStatus.SignedIn }) Assert.Skip($"{id} is not signed in on this host: {cli.SignIn?.Detail}");
         if (Launch.RealSandboxHost.Refusal is { } why) Assert.Skip(why);
 
@@ -84,6 +85,7 @@ public class RealSandboxMoreClisTests(ITestOutputHelper output)
             Assert.Skip($"YAWBLE_REAL_ONLY={only}");
         var detector = CliDetectorRegistry.ForThisHost();
         var cli = (await detector.DetectAllAsync(Ct)).Single(c => c.CliId == id);
+        if (cli.Found && cli.WrongAgent is { } wrongAgent) Assert.Skip(wrongAgent);
         if (!cli.Found || cli.SignIn is not { Status: SignInStatus.SignedIn }) Assert.Skip($"{id} is not installed and signed in");
         if (Launch.RealSandboxHost.Refusal is { } why) Assert.Skip(why);
 

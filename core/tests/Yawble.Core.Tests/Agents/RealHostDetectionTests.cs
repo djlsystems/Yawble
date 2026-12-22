@@ -1,4 +1,5 @@
 using Yawble.Core.Agents;
+using Yawble.Core.Policy;
 using Xunit;
 
 namespace Yawble.Core.Tests.Agents;
@@ -8,8 +9,11 @@ namespace Yawble.Core.Tests.Agents;
 /// throwaway HOME and auto-update off).
 /// <para>Trait Category=HostCli: run with the HostCli filter (scripts/test-all.sh's
 /// header shows it) on each machine whose CLI layout is being checked. Set YAWBLE_HOSTCLI_EXPECT ("&lt;cliId&gt;:&lt;InstallKind&gt; ..." e.g. "claude:native grok:native"): each listed
-/// CLI MUST be found with that install kind. A CLI not listed there (or every CLI, when the variable is unset, as on
+/// CLI MUST be found with that install kind ("grok:native" alone is enough). A CLI not listed there (or every CLI, when the variable is unset, as on
 /// a developer machine) is skipped, with the reason, when it is not installed.</para>
+/// <para>"grok" and "grok-unified" are the two agents for the one grok command: 1.0.x runs as "grok", 2.x as "grok-unified".
+/// Both find the same program; the agent that cannot run the installed build has WrongAgent set and that one text as its
+/// only problem, the other has no problem.</para>
 /// </summary>
 [Trait("Category", "HostCli")]
 public class RealHostDetectionTests
@@ -28,6 +32,7 @@ public class RealHostDetectionTests
     [Theory]
     [InlineData("claude")]
     [InlineData("grok")]
+    [InlineData("grok-unified")]
     public async Task TheCliInstalledOnThisHostIsDetectedWithItsRealFolders(string cliId)
     {
         var all = await CliDetectorRegistry.ForThisHost().DetectAllAsync(Ct);
@@ -56,9 +61,11 @@ public class RealHostDetectionTests
         Assert.Contains(cli.ReadOnlyFolders, f => Paths.Under(cli.ExecutablePath!, f));
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         Assert.DoesNotContain(cli.ReadOnlyFolders, f => Paths.Same(home, f) || Paths.Under(home, f));
-        Assert.Contains(Path.Combine(home, "." + cliId), cli.ConfigFolders);
+        Assert.Contains(Path.Combine(home, "." + (IsGrok(cliId) ? "grok" : cliId)), cli.ConfigFolders);
         Assert.Empty(ConfigInsideGrants(cli));
-        Assert.Empty(cli.Problems);
+        Assert.Empty(ProblemFaults(cli));
+        if (IsGrok(cliId) && !string.IsNullOrWhiteSpace(cli.Version))
+            Assert.Empty(BuildFaults(all.Single(d => d.CliId == AgentClis.Grok), all.Single(d => d.CliId == AgentClis.GrokUnified)));
     }
 
     /// <summary>Every CLI YAWBLE_HOSTCLI_EXPECT names is one the app detects (a typo there would otherwise test nothing).</summary>
@@ -98,11 +105,64 @@ public class RealHostDetectionTests
         Assert.Empty(ConfigInsideGrants(Cli("grok", [grokProgram], [P(".grok")])));
         Assert.Single(ConfigInsideGrants(Cli("grok", [P(".grok", "sessions")], [P(".grok")])));
         Assert.Single(ConfigInsideGrants(Cli("grok", [P(".grok")], [P(".grok")])));
+        Assert.Empty(ConfigInsideGrants(Cli("grok-unified", [grokProgram], [P(".grok")])));
+        Assert.Single(ConfigInsideGrants(Cli("grok-unified", [P(".grok", "sessions")], [P(".grok")])));
+        Assert.Single(ConfigInsideGrants(Cli("grok-unified", [P(".grok")], [P(".grok")])));
         Assert.Single(ConfigInsideGrants(Cli("claude", [P(".claude", "local")], [P(".claude"), P(".claude.json")])));
         Assert.Equal(2, ConfigInsideGrants(Cli("claude", [home], [P(".claude"), P(".claude.json")])).Count);
         Assert.Empty(ConfigInsideGrants(Cli("claude", [P(".local", "share", "claude", "versions")], [P(".claude"), P(".claude.json")])));
     }
 
+    private static async Task<(DetectedCli Grok, DetectedCli Unified)> DetectFake(string? versionOutput)
+    {
+        var host = new FakeHost(TargetOs.Windows, @"C:\Users\u");
+        if (versionOutput is not null)
+        {
+            host.File(@"C:\Users\u\.grok\bin\grok.exe", FakeHost.Pe).OnPath(@"C:\Users\u\.grok\bin");
+            host.VersionOutput = versionOutput;
+        }
+        host.Vars["LOCALAPPDATA"] = @"C:\Users\u\AppData\Local";
+        return (await new GrokDetector().DetectAsync(host.Host(), Ct), await new GrokUnifiedDetector().DetectAsync(host.Host(), Ct));
+    }
+
+    [Fact]
+    public async Task Grok1x_OnlyTheUnifiedAgentIsWrong_AndTheRuleHolds()
+    {
+        var (grok, unified) = await DetectFake(GrokUnifiedTests.LegacyVersion);
+        Assert.Null(grok.WrongAgent);
+        Assert.NotNull(unified.WrongAgent);
+        Assert.Empty(BuildFaults(grok, unified));
+    }
+
+    [Fact]
+    public async Task Grok2x_OnlyTheLegacyAgentIsWrong_AndTheRuleHolds()
+    {
+        var (grok, unified) = await DetectFake(GrokUnifiedTests.UnifiedVersion);
+        Assert.NotNull(grok.WrongAgent);
+        Assert.Null(unified.WrongAgent);
+        Assert.Empty(BuildFaults(grok, unified));
+    }
+
+    [Fact]
+    public async Task NoGrok_BothAgentsHaveNoWrongAgent_AndTheRuleHolds()
+    {
+        var (grok, unified) = await DetectFake(null);
+        Assert.False(grok.Found);
+        Assert.Null(grok.WrongAgent);
+        Assert.Null(unified.WrongAgent);
+        Assert.Empty(BuildFaults(grok, unified));
+    }
+
+    [Fact]
+    public async Task TheRuleFails_OnAnExtraProblemBesideWrongAgent_OnAProblemWithNoWrongAgent_AndWhenBothOrNeitherAreWrong()
+    {
+        var (grok, unified) = await DetectFake(GrokUnifiedTests.UnifiedVersion);
+        Assert.NotEmpty(ProblemFaults(grok with { Problems = [.. grok.Problems, "something else"] }));
+        Assert.NotEmpty(ProblemFaults(grok with { Problems = [] }));
+        Assert.NotEmpty(ProblemFaults(unified with { Problems = ["a problem"] }));
+        Assert.NotEmpty(BuildFaults(grok, unified with { WrongAgent = grok.WrongAgent, Problems = grok.Problems }));
+        Assert.NotEmpty(BuildFaults(grok with { WrongAgent = null, Problems = [] }, unified));
+    }
     /// <summary>
     /// Grants that reach a config/credential folder: a grant that is, or lies inside, a config folder, or one that
     /// contains a config folder. The one allowed case is Grok's own program folder inside ~/.grok: ~/.grok/downloads
@@ -122,8 +182,32 @@ public class RealHostDetectionTests
         return bad;
     }
 
+    private static bool IsGrok(string cliId) => cliId is AgentClis.Grok or AgentClis.GrokUnified;
+
+    /// <summary>
+    /// What is wrong with a CLI's Problems: when the other Grok build is installed (WrongAgent set), Problems is exactly
+    /// that one text; otherwise Problems is empty. Empty list = fine.
+    /// </summary>
+    internal static IReadOnlyList<string> ProblemFaults(DetectedCli cli) =>
+        cli.WrongAgent is { } wrong
+            ? (cli.Problems.Count == 1 && cli.Problems[0] == wrong ? [] : [$"{cli.CliId}: WrongAgent is set, so Problems must be exactly that text, but it is: {string.Join("; ", cli.Problems)}"])
+            : cli.Problems.Select(p => $"{cli.CliId}: problem with no WrongAgent: {p}").ToList();
+
+    /// <summary>
+    /// When grok was found and its version read, exactly one of the two Grok agents has no WrongAgent and the other has
+    /// one; each one's Problems follow <see cref="ProblemFaults"/>.
+    /// </summary>
+    internal static IReadOnlyList<string> BuildFaults(DetectedCli grok, DetectedCli unified)
+    {
+        var faults = ProblemFaults(grok).Concat(ProblemFaults(unified)).ToList();
+        if (grok.Found && unified.Found && !string.IsNullOrWhiteSpace(grok.Version) && !string.IsNullOrWhiteSpace(unified.Version)
+            && (grok.WrongAgent is null) == (unified.WrongAgent is null))
+            faults.Add($"exactly one agent must have WrongAgent set, but grok has {(grok.WrongAgent is null ? "none" : "one")} and grok-unified has {(unified.WrongAgent is null ? "none" : "one")}");
+        return faults;
+    }
+
     private static bool AllowedInside(string cliId, string grant, string config) =>
-        cliId == "grok"
+        IsGrok(cliId)
         && Path.GetFileName(config.TrimEnd(Path.DirectorySeparatorChar)) == ".grok"
         && Paths.Same(grant, Path.Combine(config, OperatingSystem.IsWindows() ? "bin" : "downloads"));
 
