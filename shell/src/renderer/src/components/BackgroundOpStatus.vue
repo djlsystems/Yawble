@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import type { BackgroundOp } from '../../../shared/methods';
 import { errorText } from '../api';
 import { elapsedText, endText, isRunning, progressText, runningLine, stepText, useBackgroundOps, useOpsClock, type OpAction } from '../backgroundOps';
+import Modal from './Modal.vue';
 
 // One background export or import as it is now, the same in the three places that show one: the title bar's list (`list`),
 // the export dialog (`dialog`: no Dismiss, the dialog keeps the end on screen) and a team on the Teams page (`line`: one
 // line while it runs). A remote view only looks: no Cancel, Resume, Open folder or Dismiss.
-const props = withDefaults(defineProps<{ op: BackgroundOp; api: YawbleApi; variant?: 'list' | 'dialog' | 'line' }>(), { variant: 'list' });
+// `clip` (a tile, whose height is fixed): the text shows as many whole lines as there is room for, and when some are hidden
+// "Show all" opens the whole text in a dialog, in a remote view too. Without it the whole text is shown.
+const props = withDefaults(defineProps<{ op: BackgroundOp; api: YawbleApi; variant?: 'list' | 'dialog' | 'line'; clip?: boolean }>(), { variant: 'list' });
 const source = useBackgroundOps(props.api);
 const { now, busy } = source;
 const running = computed(() => isRunning(props.op));
@@ -27,6 +30,35 @@ async function openFolder() {
   failure.value = '';
   try { await props.api.showInFolder!(props.op.path); } catch (e) { failure.value = errorText(e); }
 }
+
+// The clipped text is one column of text as high as the room there is; lines that do not fit go to further columns at its
+// right, out of sight (see the styles). So text is hidden when the box's content is wider than the box, or higher: then not
+// even one line fits, and `squeezed` hides the cut line too. "Show all" only ever takes room from the text, so a text that
+// fits beside it also fits without it: the button does not flicker.
+const box = ref<HTMLElement | null>(null);
+const cut = ref(false);
+const squeezed = ref(false);
+function measure() {
+  const el = box.value;
+  squeezed.value = !!el && el.scrollHeight > el.clientHeight + 1;
+  cut.value = squeezed.value || (!!el && el.scrollWidth > el.clientWidth + 1);
+}
+let observer: ResizeObserver | null = null;
+watch(box, (el) => {
+  observer?.disconnect();
+  observer = null;
+  if (el && typeof ResizeObserver !== 'undefined') { observer = new ResizeObserver(measure); observer.observe(el); }
+}, { flush: 'post' });
+onMounted(measure);
+onUpdated(measure);
+onBeforeUnmount(() => observer?.disconnect());
+
+const showingAll = ref(false);
+const allButton = ref<HTMLElement | null>(null);
+const allText = ref<HTMLElement | null>(null);
+// The focus goes to the text, so the arrow keys scroll it, and back to the button afterwards.
+async function showAll() { showingAll.value = true; await nextTick(); allText.value?.focus(); }
+async function closeAll() { showingAll.value = false; await nextTick(); allButton.value?.focus(); }
 </script>
 
 <template>
@@ -46,15 +78,30 @@ async function openFolder() {
         </template>
       </template>
     </template>
-    <template v-else>
-      <p class="small end" :class="{ bad: op.state === 'failed' }" :data-test="`bg-op-${op.state}`">{{ endText(op) }}</p>
-      <div v-if="!remote" class="acts">
+    <p v-else-if="!clip" class="small end" :class="{ bad: op.state === 'failed' }" :data-test="`bg-op-${op.state}`">{{ endText(op) }}</p>
+    <!-- Clipped: a refused click comes first, so it is never among the hidden lines. -->
+    <div v-if="clip && (!running || failure)" ref="box" class="clipped small" :class="{ squeezed }" data-test="bg-op-clipped">
+      <p v-if="failure" class="bad" role="alert" data-test="bg-op-failure">{{ failure }}</p>
+      <p v-if="!running" class="end" :class="{ bad: op.state === 'failed' }" :data-test="`bg-op-${op.state}`">{{ endText(op) }}</p>
+    </div>
+    <div v-if="cut || (!running && !remote)" class="acts">
+      <button v-if="cut" ref="allButton" type="button" class="act" data-test="bg-op-show-all" aria-haspopup="dialog" :aria-label="`Show all of the export message of ${op.teamName}`" @click.stop="showAll">Show all</button>
+      <template v-if="!running && !remote">
         <button v-if="op.state === 'done' && op.op === 'export' && canOpenFolder" type="button" class="act" data-test="bg-op-open" @click.stop="openFolder">Open folder</button>
         <button v-if="variant === 'list' && op.teamPaused && op.teamId !== null" type="button" class="act" data-test="bg-op-resume" :disabled="waiting" @click="act('teams.resume')">Resume team</button>
         <button v-if="variant !== 'dialog'" type="button" class="act" data-test="bg-op-dismiss" :disabled="waiting" @click.stop="act('teams.backgroundOp.dismiss')">Dismiss</button>
-      </div>
-    </template>
-    <p v-if="failure" class="small bad" role="alert" data-test="bg-op-failure">{{ failure }}</p>
+      </template>
+    </div>
+    <p v-if="failure && !clip" class="small bad" role="alert" data-test="bg-op-failure">{{ failure }}</p>
+    <!-- In the page's body: the tile clips what is in it. -->
+    <Teleport v-if="showingAll" to="body">
+      <Modal :title="`Export of ${op.teamName}`" @close="closeAll">
+        <div ref="allText" class="all" tabindex="-1" data-test="bg-op-all-text">
+          <p v-if="failure" class="bad">{{ failure }}</p>
+          <p v-if="!running" :class="{ bad: op.state === 'failed' }">{{ endText(op) }}</p>
+        </div>
+      </Modal>
+    </Teleport>
   </div>
 </template>
 
@@ -73,7 +120,15 @@ async function openFolder() {
 .bad { color: var(--bad); }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
-/* On a team's tile a long error scrolls by itself, and only it gives way when the tile is short: the buttons keep their size. */
-.op.line > p { flex: 0 1 auto; min-height: 0; max-height: 6em; overflow-y: auto; }
+/* On a team's tile only the text gives way when the tile is short: the buttons keep their size. It is one column of a
+   multi-column box: a line is never split between columns, so whatever height the box is left with, it shows whole lines and
+   the rest is in columns outside it. 6em is four lines at this line-height. */
+.clipped { flex: 0 1 auto; min-height: 0; max-height: 6em; line-height: 1.5; column-count: 1; column-gap: 1em; column-fill: auto; overflow: hidden; }
+/* Orphans and widows would hold back a line that fits. */
+.clipped p { orphans: 1; widows: 1; }
+.clipped.squeezed { visibility: hidden; }
+.all { overflow-wrap: anywhere; white-space: pre-wrap; outline: none; }
+.all p { margin: 0; }
+.all p + p { margin-top: 8px; }
 @media (max-width: 759.98px) { .act, .op.line .act { min-height: 44px; } }
 </style>

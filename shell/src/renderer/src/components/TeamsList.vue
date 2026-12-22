@@ -221,7 +221,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
             <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
           </template>
         </div>
-        <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" :data-team-export="t.id" />
+        <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" clip :data-team-export="t.id" />
         <div class="card-work"><TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" /></div>
         <TileGrip v-if="!phone" />
       </div>
@@ -248,7 +248,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
               <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
             </template>
           </div>
-          <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" :data-team-export="t.id" />
+          <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" clip :data-team-export="t.id" />
           <TileGrip v-if="!phone" />
         </div>
         <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
@@ -302,7 +302,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .card-open:hover strong { color: var(--accent); }
 .card-actions { flex: none; display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; margin-top: 6px; min-width: 0; }
 /* Too little room for both: the deliverables shrink away first (to nothing, with their heading), then the export's error text,
-   which scrolls above its buttons (BackgroundOpStatus.vue). */
+   which shows the whole lines that fit and offers the rest in a dialog (BackgroundOpStatus.vue, `clip`). */
 .card-export { flex: 0 1 auto; min-height: 0; margin-top: 6px; }
 .card-work { flex: 1 1000 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .tile-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 7px; box-sizing: border-box;

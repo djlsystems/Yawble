@@ -23,6 +23,11 @@ const name = ref('');
 const nameEdited = ref(false);
 const failure = ref('');
 const checking = ref(false);
+// A new file was chosen or typed and its own answer is still to come (the preview shown, if any, is the old file's).
+const newFile = ref(false);
+// "Reading the file…" is for a file being read, not for a check of the name, the key or the copy on the file already shown:
+// the line coming and going at each letter would move the whole dialog.
+const reading = computed(() => checking.value && (newFile.value || !preview.value));
 const importing = ref(false);
 
 const canPick = typeof api.pickFile === 'function' && !api.remote;
@@ -68,7 +73,7 @@ async function pick() {
   failure.value = '';
   try {
     const picked = await api.pickFile?.(['yawble-team']);
-    if (picked) { path.value = picked; fileChanged(); await read(); }
+    if (picked) { path.value = picked; newFile.value = true; fileChanged(); await read(); }
   } catch (e) { failure.value = errorText(e); }
 }
 
@@ -113,11 +118,12 @@ async function read(repeats = 0) {
   const mine = ++seq;
   if (timer) { clearTimeout(timer); timer = null; }
   failure.value = '';
-  if (!path.value.trim()) { preview.value = null; checking.value = false; keyChecking.value = false; return; }
+  if (!path.value.trim()) { preview.value = null; checking.value = false; keyChecking.value = false; newFile.value = false; return; }
   checking.value = true;
   try {
     const prior = path.value.trim();
     if (prior !== readPath) {
+      newFile.value = true;
       clearPassphrase(); clearCopyAndKey();
       if (!nameEdited.value) clearName();
       readPath = prior;
@@ -140,7 +146,7 @@ async function read(repeats = 0) {
   } catch (e) {
     if (mine === seq) { preview.value = null; failure.value = errorText(e); }
   } finally {
-    if (mine === seq) { checking.value = false; keyChecking.value = false; }
+    if (mine === seq) { checking.value = false; keyChecking.value = false; newFile.value = false; }
   }
 }
 
@@ -245,7 +251,7 @@ function notCarriedLine(g: NotCarriedGroup): string {
           <button v-if="canPick" type="button" data-test="import-pick" @click="pick">Choose file…</button>
         </div>
         <p v-if="failure" class="error small" data-test="import-failure">{{ failure }}</p>
-        <p v-if="checking" class="muted small">Reading the file…</p>
+        <p v-if="reading" class="muted small" data-test="import-reading">Reading the file…</p>
         <div v-if="copy" class="copy-step" data-test="import-copy-mode">
           <p class="small"><strong>Importing as a copy.</strong> The copy is a new team and starts paused. The team already here is not changed.</p>
           <button type="button" data-test="import-copy-back" :disabled="importing" @click="setCopy(false)">Don't import as a copy</button>
@@ -269,8 +275,10 @@ function notCarriedLine(g: NotCarriedGroup): string {
           </label>
           <label v-if="showKeyStep" class="name-step">New key for the imported team
             <input v-model="key" data-test="import-key" aria-label="New team key" :aria-invalid="keyIssue && !keyChecking ? 'true' : undefined" :aria-describedby="keyChecking || keyIssue ? 'import-key-error' : undefined" :placeholder="preview.suggestedKey ?? ''" autocomplete="off" spellcheck="false" @input="keyTyped" />
-            <span v-if="keyChecking" id="import-key-error" class="muted small" data-test="import-key-checking">Checking the key…</span>
-            <span v-else-if="keyIssue" id="import-key-error" class="error small" data-test="import-key-error" :data-code="keyIssue.code">{{ keyIssue.message }}</span>
+            <span class="key-note" data-test="import-key-note">
+              <span v-if="keyChecking" id="import-key-error" class="muted small" data-test="import-key-checking">Checking the key…</span>
+              <span v-else-if="keyIssue" id="import-key-error" class="error small" data-test="import-key-error" :data-code="keyIssue.code">{{ keyIssue.message }}</span>
+            </span>
           </label>
           <ul v-if="notes.length" class="notes" data-test="import-notes">
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
@@ -312,6 +320,8 @@ function notCarriedLine(g: NotCarriedGroup): string {
 .grow { flex: 1; min-width: 0; }
 .summary { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .name-step { display: flex; flex-direction: column; gap: 4px; font-size: 12.5px; }
+/* One line's room under the key field, also when it says nothing: "Checking the key…" moves nothing below it. */
+.key-note { display: block; line-height: 1.4; min-height: 1.4em; }
 .secrets-step, .wrong-key { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .secrets-step input { align-self: stretch; }
 .copy-step { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
