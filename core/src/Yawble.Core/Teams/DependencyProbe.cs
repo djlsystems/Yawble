@@ -55,6 +55,15 @@ public static class ConnectionReadiness
     /// a secret field is ignored); with none left to name, at least one secret must be stored. A secret the store cannot
     /// answer for (<paramref name="unknown"/>) counts as stored: a checklist item the person cannot clear is worse than one that reads ready.
     /// </summary>
+    public static ConnectionState Of(Connections.ConnectionService connections, string name, IReadOnlyCollection<string> named)
+    {
+        // Names, status and whether each secret is stored (the store's existence check): no secret value is read.
+        var entry = connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (entry is null) return ConnectionState.Missing;
+        var keys = connections.SecretKeys().FirstOrDefault(k => k.Id == entry.Id);
+        return Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], named);
+    }
+
     public static ConnectionState Evaluate(string? status, IReadOnlyCollection<string> secretFields,
         IReadOnlyCollection<string> set, IReadOnlyCollection<string> unknown, IReadOnlyCollection<string> named)
     {
