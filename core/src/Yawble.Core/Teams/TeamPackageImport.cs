@@ -10,7 +10,7 @@ using Yawble.Core.Storage;
 namespace Yawble.Core.Teams;
 
 /// <summary>One thing the import preview found. A blocking one disables Import until it is settled.</summary>
-/// <param name="Code">name_taken, branch_part_taken, bad_name, already_here, newer_schema, bad_file, key_taken, secrets, bindings, repos.</param>
+/// <param name="Code">name_taken, branch_part_taken, bad_name, already_here, newer_schema, bad_file, key_taken, bad_key, copy, secrets, bindings, repos.</param>
 /// <param name="Message">One plain sentence for the person.</param>
 /// <param name="Blocking">Whether the import cannot go on until it is settled.</param>
 public sealed record PackageIssue(string Code, string Message, bool Blocking);
@@ -40,6 +40,18 @@ public sealed record ImportPreview(
     long Bytes,
     IReadOnlyList<LeftOutRule> LeftOut)
 {
+    /// <summary>Whether the file's team is already here and the file is otherwise readable: it can be imported as a copy.</summary>
+    public bool CopyAvailable { get; init; }
+
+    /// <summary>The import was asked as a copy (echoed).</summary>
+    public bool AsCopy { get; init; }
+
+    /// <summary>The key the team would get; null while the typed key is refused or the file is not readable.</summary>
+    public string? FinalKey { get; init; }
+
+    /// <summary>A free key: set when the file's key is taken, when the typed key is refused, and always for a copy.</summary>
+    public string? SuggestedKey { get; init; }
+
     /// <summary>The manifest's profile: "essentials", or "everything" for a package from before profiles.</summary>
     public string Profile { get; init; } = TeamPackageImport.ProfileEverything;
 
@@ -198,18 +210,19 @@ public static class TeamPackageImport
     /// Reads the package at <paramref name="file"/> and says what it holds and what blocks it. <paramref name="chosenName"/>
     /// is the name the person typed in the name step (null: the team's own name).
     /// </summary>
-    public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal)
+    public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal,
+        string? chosenKey = null, bool asCopy = false)
     {
         PackageFile package;
         try { package = PackageFile.Open(file); }
         catch (PackageRefusal e)
         {
-            return Empty([new PackageIssue(e.Code, e.Message, true)]);
+            return Empty([new PackageIssue(e.Code, e.Message, true)], asCopy);
         }
         using (package)
         {
             try { package.Verify(); }
-            catch (PackageRefusal e) { return Empty([new PackageIssue(e.Code, e.Message, true)]); }
+            catch (PackageRefusal e) { return Empty([new PackageIssue(e.Code, e.Message, true)], asCopy); }
 
             var m = package.Manifest;
             var team = new PackageTeam(Str(m, "team", "uid") ?? "", Str(m, "team", "key") ?? "", Str(m, "team", "name") ?? "");
@@ -230,8 +243,12 @@ public static class TeamPackageImport
                 issues.Add(new PackageIssue("bad_file", "This team file does not name its team's id; it cannot be imported.", true));
             var uidHere = uidValid
                 && c.ScalarLong("SELECT count(*) FROM teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0;
-            if (uidHere)
+            // A copy is offered when the team is here and nothing else is wrong with the file.
+            var copyAvailable = uidHere && !issues.Any(i => i.Blocking);
+            if (uidHere && !asCopy)
                 issues.Add(new PackageIssue("already_here", "This team is already on this computer.", true));
+            if (asCopy)
+                issues.Add(new PackageIssue("copy", "This is imported as a new team: it starts paused, and the team already here is not changed.", false));
 
             var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
             var nameIssue = NameIssue(finalName, names, branchPartRefusal);
@@ -242,8 +259,37 @@ public static class TeamPackageImport
                 suggestion = Suggest(string.IsNullOrWhiteSpace(chosenName) ? team.Name : TeamNames.Normalize(chosenName), names, branchPartRefusal);
             }
 
-            if (team.Key.Length > 0 && c.ScalarLong("SELECT count(*) FROM teams WHERE key = $k;", ("$k", team.Key)) > 0)
-                issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
+            // Taken as a team's key or as a team's old key, in any letter case.
+            bool KeyHere(string k) => c.ScalarLong("""
+                SELECT (SELECT count(*) FROM teams WHERE key = $k COLLATE NOCASE) + (SELECT count(*) FROM team_key_aliases WHERE key = $k COLLATE NOCASE);
+                """, ("$k", k)) > 0;
+            string? finalKey = null, suggestedKey = null;
+            if (!string.IsNullOrWhiteSpace(chosenKey))
+            {
+                var typed = TeamKeys.Normalize(chosenKey, out var problem);
+                if (typed is null)
+                {
+                    issues.Add(new PackageIssue("bad_key", problem!, true));
+                    suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
+                else if (KeyHere(typed))
+                {
+                    issues.Add(new PackageIssue("key_taken", $"The key {typed} is used by a team here, as its key or as an old key. Choose another key.", true));
+                    suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
+                else finalKey = typed;
+            }
+            else if (team.Key.Length > 0 && !KeyHere(team.Key))
+            {
+                finalKey = team.Key;
+                if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+            }
+            else
+            {
+                if (team.Key.Length > 0)
+                    issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
+                finalKey = suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+            }
 
             var secretEntries = SecretEntriesOf(m);
             var secrets = secretEntries.Select(s => s.Label).ToList();
@@ -266,7 +312,7 @@ public static class TeamPackageImport
             var notCarriedTables = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarriedTables,
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
         }
     }
 
@@ -319,8 +365,8 @@ public static class TeamPackageImport
         catch (JsonException) { return new TeamNeeds(); }
     }
 
-    private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
-        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []);
+    private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues, bool asCopy) =>
+        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []) { AsCopy = asCopy };
 
     /// <summary>What the manifest says the export left out per rule; a package from before the rules has none.</summary>
     private static IReadOnlyList<LeftOutRule> LeftOutOf(JsonObject m) =>
@@ -347,7 +393,9 @@ public static class TeamPackageImport
     /// <summary>"name (2)", "name (3)" ...: the first that has no clash.</summary>
     internal static string Suggest(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
     {
-        var stem = name.Length == 0 ? "Imported team" : name;
+        // A '/' is never accepted in a name, so a stem that has one would never find a free candidate.
+        var stem = name.Replace('/', '-').Trim();
+        if (stem.Length == 0) stem = "Imported team";
         for (var n = 2; ; n++)
         {
             var candidate = NumberedName(stem, n);
@@ -360,7 +408,7 @@ public static class TeamPackageImport
     /// Refuses with a <see cref="PackageRefusal"/> while any blocking issue stands, before anything is written. A failure
     /// after that leaves no team, no row and no folder behind.
     /// </summary>
-    public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx)
+    public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx, string? newKey = null, bool asCopy = false)
     {
         void Step(string step, int percent)
         {
@@ -369,8 +417,12 @@ public static class TeamPackageImport
         }
 
         Step("checking", 2);
-        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
+        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
+        // Asked again through the context's own check: the key may have been taken since the preview.
+        if (preview.FinalKey is not { } chosenKey) throw new PackageRefusal("bad_key", "the file's team has no usable key");
+        if (!string.IsNullOrWhiteSpace(newKey) && ctx.KeyTaken(chosenKey))
+            throw new PackageRefusal("key_taken", $"The key {chosenKey} is used by a team here, as its key or as an old key. Choose another key.");
         var finalName = preview.FinalName!;
         // A package with sealed secrets goes on only with the passphrase (or the move's key), or by choosing to leave them out.
         if (preview.SecretsSealed > 0 && ctx.Secrets is not { WithoutSecrets: true } and not { Passphrase.Length: > 0 } and not { RecipientPrivateKey.Length: > 0 })
@@ -398,8 +450,8 @@ public static class TeamPackageImport
             Step("preparing", 35);
 
             // Key and folder: free ones, picked now.
-            var key = preview.Team.Key.Length > 0 && !ctx.KeyTaken(preview.Team.Key)
-                ? preview.Team.Key
+            var key = !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
+                ? chosenKey
                 : TeamKeys.Suggest(finalName, ctx.KeyTaken);
             var folder = TeamFolderNames.Pick(key, ctx.FolderTaken);
             teamRoot = Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams", TeamRepos.Segment(folder));
