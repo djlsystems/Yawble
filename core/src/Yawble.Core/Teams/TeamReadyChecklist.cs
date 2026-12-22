@@ -137,7 +137,9 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     {
         var name = item.Name;
         const string where = "in Settings > Integrations > Connections";
-        if (item.Subject == TokenSubject)
+        // The text follows the Connection that is here: a sign-in for one signed out, a secret for one that has none stored.
+        var signIn = state == ConnectionState.SignedOut || (state == ConnectionState.Missing && item.Subject == TokenSubject);
+        if (signIn)
             return item with
             {
                 Fails = $"calls through the integration {name} fail: it is not signed in",
@@ -185,7 +187,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         foreach (var c in needs.Connections.Where(c => !c.CarriedSealed))
         {
             var name = c.Name.Length > 0 ? c.Name : c.Id;
-            if (!connections.ContainsKey(name) && probe.ConnectionStateOf(teamId, name, []) == ConnectionState.Missing) Connection(name, false, "");
+            if (!connections.ContainsKey(name)) Connection(name, false, "");
         }
         foreach (var (name, token, fields) in connections.Values)
         {
