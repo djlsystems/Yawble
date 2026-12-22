@@ -360,7 +360,7 @@ public sealed partial class BusEngine
                 Secrets = secrets,
                 RestoreSecrets = secrets is null || SecretsService is not { } service ? null
                     : (teamId, items) => service.Restore(teamId, items, secrets.Via == TeamSecrets.ViaMove ? "the move" : Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser,
-                        secrets.From ?? "an exported file", secrets.Via),
+                        secrets.From ?? "an exported file", secrets.Via, keepExisting: asCopy),
             };
             ReportPackage("import", "checking", 0);
             try

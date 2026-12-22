@@ -58,4 +58,7 @@ public sealed record PackagedSecrets(string Entry, IReadOnlyList<(string Kind, s
 public sealed record ImportedSecrets(IReadOnlyList<string> Restored, IReadOnlyList<string> SetAgain, IReadOnlyList<string> SignInAgain)
 {
     public static readonly ImportedSecrets None = new([], [], []);
+
+    /// <summary>Names this computer already had a value for, left as they were: a copy never overwrites a Connection or sign-in.</summary>
+    public IReadOnlyList<string> Kept { get; init; } = [];
 }
