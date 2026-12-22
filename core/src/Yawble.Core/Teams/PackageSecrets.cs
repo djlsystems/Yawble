@@ -61,4 +61,13 @@ public sealed record ImportedSecrets(IReadOnlyList<string> Restored, IReadOnlyLi
 
     /// <summary>Names this computer already had a value for, left as they were: a copy never overwrites a Connection or sign-in.</summary>
     public IReadOnlyList<string> Kept { get; init; } = [];
+
+    /// <summary><see cref="SetAgain"/> with each one's kind, name and field, for the "Ready on this computer" checklist.</summary>
+    public IReadOnlyList<SecretToSet> SetAgainItems { get; init; } = [];
+}
+
+/// <summary>One secret by name only: its <see cref="SecretItem"/> kind, the variable or Connection it belongs to, and the Connection field (empty for a variable).</summary>
+public sealed record SecretToSet(string Kind, string Name, string Ref)
+{
+    public string Label => Ref.Length == 0 ? Name : Name + "/" + Ref;
 }
