@@ -4,7 +4,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
-import type { ImportLink, ImportPreviewAnswer } from '../../src/shared/coreTypes';
+import type { ImportLink, ImportPreviewAnswer, MissingDependency } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { candidate, chooseLink, importLink } from './link-fixtures';
 
@@ -152,6 +152,73 @@ describe('Import team: Connect this team', () => {
     await click(copy.w, 'import-as-copy');
     await click(copy.w, 'import-apply');
     expect(copy.starts).toEqual([{ path: PATH, name: 'Alpha', key: 'ALP', asCopy: true, links: [linked] }]);
+  });
+
+  describe('a missing Connection that a row can link (linkKey)', () => {
+    const conn = { kind: 'connection' as const, name: 'Tickets login', fix: 'Add the Connection.', linkKey: 'mcp:1' };
+    const git = missingGit.missing[0];
+    const deps = (...missing: MissingDependency[]) => ({ dependencies: { ready: false, missing } });
+    const listed = (w: VueWrapper) => w.findAll('[data-test=dependency-name]').map((n) => n.text());
+    const held = (w: VueWrapper) => (w.get('[data-test=import-apply]').element as HTMLButtonElement).disabled;
+
+    it('a candidate alone changes nothing; once chosen it is not missing and plain Import links it; on Later it is missing again', async () => {
+      const { w, starts } = await open(() => answer([chooseLink()], deps(conn)));
+      expect(listed(w)).toEqual(['Tickets login']);
+      expect(held(w)).toBe(true);
+      await radio(w, 11).trigger('change');
+      expect(listed(w)).toEqual([]);
+      expect(w.find('[data-test=dependency-go-ahead]').exists()).toBe(false);
+      expect(held(w)).toBe(false);
+      await later(w, 0).trigger('change');
+      expect(listed(w)).toEqual(['Tickets login']);
+      expect(held(w)).toBe(true);
+      await radio(w, 11).trigger('change');
+      expect(button(w)).toBe('Import and link 1');
+      await click(w, 'import-apply');
+      expect(starts).toEqual([{ path: PATH, links: [{ key: 'mcp:1', targetId: 11, withRules: false }] }]);
+    });
+
+    it('something else still missing holds Import; the list names only that, and Go ahead anyway links too', async () => {
+      const { w, starts } = await open(() => answer([chooseLink()], deps(conn, git)));
+      await radio(w, 11).trigger('change');
+      expect(listed(w)).toEqual(['git']);
+      expect(held(w)).toBe(true);
+      await click(w, 'dependency-go-ahead');
+      expect(starts).toEqual([{ path: PATH, goAheadAnyway: true, links: [{ key: 'mcp:1', targetId: 11, withRules: false }] }]);
+    });
+
+    it('no linkKey, or one of another row: the Connection stays missing whatever is chosen', async () => {
+      for (const linkKey of [undefined, 'connection:9']) {
+        const { w } = await open(() => answer([chooseLink()], deps({ kind: 'connection', name: 'Tickets login', fix: 'Add it.', ...(linkKey ? { linkKey } : {}) })));
+        await radio(w, 11).trigger('change');
+        expect(listed(w), String(linkKey)).toEqual(['Tickets login']);
+        expect(held(w), String(linkKey)).toBe(true);
+      }
+    });
+
+    it('Go ahead anyway, a wrong passphrase, then the row is linked: nothing is missing, so the start does not go ahead of anything', async () => {
+      const { w, starts } = await open(() => answer([chooseLink()], { ...deps(conn), secretsSealed: 1 }));
+      await w.get('[data-test=import-passphrase]').setValue('nope');
+      await click(w, 'dependency-go-ahead');
+      expect(starts).toEqual([]);
+      await radio(w, 11).trigger('change');
+      await w.get('[data-test=import-passphrase]').setValue('right');
+      await click(w, 'import-apply');
+      expect(starts).toEqual([{ path: PATH, passphrase: 'right', links: [{ key: 'mcp:1', targetId: 11, withRules: false }] }]);
+    });
+
+    it('a refused start names what is missing; choosing a link clears those words', async () => {
+      let refuse = true;
+      const { w } = await open(() => answer([chooseLink()], refuse ? {} : deps(conn)), () => {
+        refuse = false;
+        throw Object.assign(new Error('Tickets login is missing.'), { code: 'dependencies_missing' });
+      });
+      await click(w, 'import-apply');
+      expect(w.get('[data-test=import-dependencies-refused]').text()).toBe('Tickets login is missing.');
+      await radio(w, 11).trigger('change');
+      expect(w.find('[data-test=import-dependencies-refused]').exists()).toBe(false);
+      expect(held(w)).toBe(false);
+    });
   });
 
   it('a start that was refused keeps the choices', async () => {

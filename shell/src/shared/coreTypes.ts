@@ -1035,8 +1035,11 @@ export interface HostTaskInfo {
 export interface TaskAskCarried { from?: string | null; reasons: string[] }
 /** What one missing dependency is about. */
 export type DependencyKind = 'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding';
-/** One thing a team needs that this computer does not have, with its plain fix. */
-export interface MissingDependency { kind: DependencyKind; name: string; fix: string }
+/**
+ * One thing a team needs that this computer does not have, with its plain fix. linkKey: for a Connection, the key of the
+ * preview's `links` entry that describes it; it is not missing once the person links that entry (absent when no single entry does).
+ */
+export interface MissingDependency { kind: DependencyKind; name: string; fix: string; linkKey?: string }
 /** The dependency check of an import or move preview: ready when nothing is missing. */
 export interface Dependencies { ready: boolean; missing: MissingDependency[] }
 /** What one open item of the "Ready on this computer" checklist is about. */

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { ImportPreviewAnswer, NotCarriedGroup } from '../../../shared/coreTypes';
+import type { ImportLink, ImportPreviewAnswer, NotCarriedGroup } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { leftOutLine, packageLine } from '../exportTeams';
@@ -8,7 +8,7 @@ import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import DependencyList from './DependencyList.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
-import { candidateName, linkSuffix, toChoices, useLinkChoices } from '../linkChoices';
+import { candidateName, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
@@ -59,8 +59,16 @@ const copyOffered = computed(() => !copy.value && !!preview.value?.copyAvailable
 // What this computer lacks for the team (null from an older core: nothing is shown and Import works as before). While
 // something is missing, Import is held and the list offers Check again (the preview asked again) and Go ahead anyway
 // (the start with goAheadAnyway). Once shown, the list stays, so Check again can say that all is there now.
-const dependencies = computed(() => preview.value?.dependencies ?? null);
-const missing = computed(() => !!dependencies.value && !dependencies.value.ready);
+// A Connection the file knows by another name is not missing while the person links it to one here (its linkKey is the
+// entry's key); on Later it is missing again.
+const dependencies = computed(() => {
+  const d = preview.value?.dependencies ?? null;
+  if (!d || d.ready) return d;
+  const linked = new Set(willLink.value.map((c) => c.link.key));
+  const left = d.missing.filter((m) => m.kind !== 'connection' || !m.linkKey || !linked.has(m.linkKey));
+  return left.length === d.missing.length ? d : { ready: !left.length, missing: left };
+});
+const missing =computed(() => !!dependencies.value && !dependencies.value.ready);
 const dependenciesShown = ref(false);
 // The core's dependencies_missing refusal of a start, in its own plain words; Check again clears it.
 const refused = ref('');
@@ -74,6 +82,8 @@ const linkStep = computed(() => !!links.value?.length && !fieldsHidden.value);
 const willLink = computed(() => (linkStep.value ? linkChoices.chosen.value : []));
 // Every button that starts the import says how many it links.
 const andLink = computed(() => linkSuffix(willLink.value.length));
+/** A new choice can settle what a refused start named, so its words go; the list still says what is missing. */
+function picked(link: ImportLink, pick: LinkPick) { linkChoices.setPick(link, pick); refused.value = ''; }
 
 let seq = 0;
 let readPath = '';
@@ -224,7 +234,7 @@ async function start(withoutSecrets: boolean) {
       ...(name.value.trim() && showNameStep.value ? { name: name.value.trim() } : {}),
       ...(key.value.trim() && showKeyStep.value ? { key: key.value.trim() } : {}),
       ...(copy.value ? { asCopy: true } : {}),
-      ...(goAhead.value ? { goAheadAnyway: true } : {}),
+      ...(goAhead.value && missing.value ? { goAheadAnyway: true } : {}),
       ...secrets,
       ...(willLink.value.length ? { links: toChoices(willLink.value) } : {}),
     });
@@ -301,7 +311,7 @@ function notCarriedLine(g: NotCarriedGroup): string {
             <p v-if="preview.linksOld" class="small warn" data-test="import-links-old">This file is from an older version and gives only their names. Check that each one is the same service.</p>
             <ul class="links">
               <li v-for="l in links" :key="l.key">
-                <LinkChoiceRow :link="l" :pick="linkChoices.pickOf(l)" :disabled="importing || newFile" @pick="linkChoices.setPick(l, $event)" />
+                <LinkChoiceRow :link="l" :pick="linkChoices.pickOf(l)" :disabled="importing || newFile" @pick="picked(l, $event)" />
               </li>
             </ul>
           </section>
