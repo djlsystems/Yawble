@@ -7,15 +7,18 @@ type SignIn = NonNullable<DetectedCli['signIn']>;
 
 export const COMMAND = "& 'C:\\Users\\alice\\.grok\\bin\\grok.exe' login";
 export const NOTE = 'Grok is signed in with a Cursor account on this computer; signing in here may replace it.';
-export const CURSOR_ONLY = 'You are signed in to Grok with a Cursor account. Yawble needs your Grok (xAI) account: press Sign in and choose Grok.';
 
-/** Every reason the core gives, with a detail for it. Only the Cursor one is the core's exact sentence. */
+const CANNOT_HELP = 'Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.';
+export const CURSOR_ONLY = 'You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.';
+export const REFUSED = `The app's last Grok request was refused: xAI refused it. ${CANNOT_HELP}`;
+
+/** Every reason the core gives, with the core's words for it while the app's sign-in cannot help (core: Agents/GrokSignIn.cs). */
 export const REASONS: [NonNullable<SignIn['reason']>, string][] = [
-  ['none', 'You are not signed in to Grok: press Sign in and choose Grok.'],
+  ['none', `You are not signed in to Grok. ${CANNOT_HELP}`],
   ['cursor-only', CURSOR_ONLY],
-  ['expired', 'Your Grok sign-in has expired: press Sign in and choose Grok.'],
-  ['unreadable', 'Your Grok sign-in could not be read: press Sign in and choose Grok.'],
-  ['refused', "The app's last Grok request was refused: press Sign in and choose Grok."],
+  ['expired', `Your Grok (xAI) sign-in has expired and cannot be renewed. ${CANNOT_HELP}`],
+  ['unreadable', `Grok's sign-in file is empty or is not a sign-in grok can read. ${CANNOT_HELP}`],
+  ['refused', REFUSED],
 ];
 
 const installed: DetectedCli = {
@@ -23,18 +26,24 @@ const installed: DetectedCli = {
   installKind: 'native', readOnlyFolders: [], configFolders: [], problems: [], installHelp: 'install it', variant: 'unified', wrongAgent: null,
 };
 
+/** Not signed in, and the app's sign-in cannot help: the core names no command. */
 export const notSignedIn = (signIn: Partial<SignIn> = {}, cli: Partial<DetectedCli> = {}): DetectedCli => ({
   ...installed,
-  signIn: { status: 'not-signed-in', detail: REASONS[0][1], reason: 'none', signInCommand: COMMAND, signInNote: null, ...signIn },
+  signIn: { status: 'not-signed-in', detail: REASONS[0][1], reason: 'none', signInCommand: null, signInNote: null, ...signIn },
   ...cli,
 });
-export const signedIn = (): DetectedCli => notSignedIn({ status: 'signed-in', detail: 'Signed in on this computer.', reason: null, signInCommand: null });
+
+/** Not signed in, from a core that names the command of a sign-in the app can start. */
+export const offered = (signIn: Partial<SignIn> = {}, cli: Partial<DetectedCli> = {}): DetectedCli => notSignedIn({ signInCommand: COMMAND, ...signIn }, cli);
+
+export const signedIn = (signIn: Partial<SignIn> = {}): DetectedCli =>
+  notSignedIn({ status: 'signed-in', detail: 'Signed in on this computer.', reason: null, ...signIn });
 
 /** An older core: the detail only, with none of the three fields. */
 export const olderCore = (detail: string): DetectedCli => ({ ...installed, signIn: { status: 'not-signed-in', detail } });
 
 /** Legacy Grok, even if a core sent it the unified agent's fields. */
-export const legacy = (detail: string): DetectedCli => notSignedIn({ detail }, { cliId: 'grok', variant: 'legacy' });
+export const legacy = (detail: string): DetectedCli => offered({ detail }, { cliId: 'grok', variant: 'legacy' });
 
 /** A scripted core: what each method answers. `remote`: a cloud viewer. */
 export function signInApi(answers: Record<string, (params: any) => unknown>, remote = false) {

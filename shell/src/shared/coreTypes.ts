@@ -343,9 +343,9 @@ export interface DetectedCli {
     status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null;
     /** Grok (unified) only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
     reason?: 'none' | 'cursor-only' | 'expired' | 'unreadable' | 'refused' | null;
-    /** The exact command agents.signIn runs, for that computer's shell. */
+    /** The exact command agents.signIn runs, for that computer's shell. Null while the app's sign-in cannot help: no Sign in then, the detail says what to do. */
     signInCommand?: string | null;
-    /** What to know before starting: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
+    /** What to know before starting, shown only beside a command: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
     signInNote?: string | null;
   } | null;
   /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
