@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
+import SetupNoteField from './SetupNoteField.vue';
 import { useEscapeClose } from '../escapeClose';
 import type { Connection } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -47,6 +48,9 @@ const busy = ref(false);
 /** What is running while busy (find, save, oauth, signin, done): that button shows the spinner. */
 const doing = ref<string | null>(null);
 watch(busy, (b) => { if (!b) doing.value = null; });
+/** The setup note of a saved Connection. Every save stores it first: one that could not be stored keeps the dialog open. */
+const noteField = ref<InstanceType<typeof SetupNoteField> | null>(null);
+const noteSaved = async () => (noteField.value ? noteField.value.save() : true);
 
 function slug(label: string) { return label.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, ''); }
 function addField() {
@@ -65,6 +69,7 @@ async function saveWebsite() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
+    if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', {
       kind: 'website', site: site.value.trim(),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
@@ -141,8 +146,10 @@ async function oauthSignIn() {
   if (!clientId.value.trim()) { error.value = "Give your app's client ID."; return; }
   const scopes = [...new Set([...ticked.value, ...scopesText.value.split(/[\s,]+/).filter(Boolean)])];
   if (busy.value) return;
-  busy.value = true; doing.value = 'oauth'; oauthProgress.value = true;
+  busy.value = true; doing.value = 'oauth';
   try {
+    if (!(await noteSaved())) return;
+    oauthProgress.value = true;
     const r = await api.call('integrations.oauthSignIn', {
       ...(editing ? { connectionId: editing.id } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
@@ -169,6 +176,7 @@ async function saveOAuth() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
+    if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', {
       id: editing.id, name: name.value.trim(), secrets: clientSecret.value ? { client_secret: clientSecret.value } : {},
     });
@@ -208,6 +216,7 @@ async function saveEmail() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
+    if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', {
       kind: 'email',
       ...(editing ? { id: editing.id } : {}),
@@ -245,6 +254,7 @@ async function save() {
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
+    if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', params);
     emit('saved', c);
     emit('close');
@@ -268,6 +278,7 @@ async function save() {
       <label class="small block">Name
         <input v-model="name" :placeholder="kind === 'website' ? 'optional, e.g. Intranet login' : kind === 'email' ? 'optional; the address when empty' : 'e.g. Stripe key'" data-test="connection-name" />
       </label>
+      <SetupNoteField v-if="editing && editing.setupNote !== undefined" ref="noteField" :api="api" type="connection" :id="editing.id" :note="editing.setupNote" :disabled="remote" />
       <template v-if="kind === 'email'">
         <label class="small block">Email address
           <input v-model="mail.address" type="email" autocomplete="off" placeholder="name@example.com" data-test="email-address" />

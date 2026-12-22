@@ -204,7 +204,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
                 ["programResolved"] = preview.ProgramResolved, ["commit"] = preview.Commit,
                 ["pinned"] = new JsonArray((preview.Pins?.Files ?? []).Select(f => (JsonNode?)f.Path).ToArray()),
                 ["warnings"] = new JsonArray((preview.Pins?.Warnings ?? []).Select(w => (JsonNode?)w).ToArray()),
-                ["problem"] = preview.Refusal?.Message,
+                ["problem"] = ProblemOf(t.Def, preview.Refusal?.Message),
                 // "waiting: <what is missing>" (as the last check found it), and the computer a carried approval was given on until it matched here.
                 ["waiting"] = store.Waiting(t.Id), ["approvalCarriedFrom"] = approval?.CarriedJson is null ? null : approval.Carried?.From ?? "",
                 ["runningRunId"] = store.RunningRun(t.Id)?.Id, ["pendingAskId"] = store.PendingAsk(t.Id)?.Id,
@@ -219,6 +219,10 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         return new JsonObject { ["tasks"] = list, ["repos"] = new JsonArray(repoNames(teamId).Select(n => (JsonNode?)n).ToArray()) };
     }
 
+    /// <summary>Why the entry cannot run as it is: the refusal of its preview, else the first binding that has no Connection yet.</summary>
+    private static string? ProblemOf(HostTaskDef d, string? refusal) =>
+        refusal ?? (d.EnvFromConnections.FirstOrDefault(b => b.IsOpen) is { } open ? $"{open.Name}: {open.OpenText}" : null);
+
     public static string CommandLine(HostTaskDef d) => string.Join(' ', new[] { d.Program }.Concat(d.Args).Select(a => a.Contains(' ') ? $"\"{a}\"" : a));
 
     private static JsonObject DefJson(HostTaskDef d) => new()
@@ -231,6 +235,8 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         ["envFromConnections"] = new JsonArray(d.EnvFromConnections.Select(b => (JsonNode?)new JsonObject
         {
             ["name"] = b.Name, ["connectionId"] = b.ConnectionId, ["field"] = b.Field, ["connectionName"] = b.ConnectionName,
+            // An open binding came from another computer and has no Connection yet: it reads nothing until it is linked.
+            ["open"] = b.IsOpen, ["openReason"] = b.IsOpen ? b.OpenText : null,
         }).ToArray()),
     };
 

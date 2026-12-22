@@ -132,6 +132,7 @@ public class AuditClassificationTests
         "integrations.saveChecklist",
         "integrations.saveRule",
         "integrations.saveWatch",
+        "integrations.setupNote",
         "integrations.websiteSignIn",
         "integrations.websiteSignInDone",
         "link.cancel",
@@ -230,6 +231,7 @@ public class AuditClassificationTests
         "teams.keyClashes.recheck",
         "teams.dismissKeyNotice",
         // A team renamed (its key, folder and branches stay).
+        "teams.readyLink",
         "teams.rename",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
         "teams.releaseCheckAgain",

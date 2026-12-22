@@ -8,7 +8,15 @@ namespace Yawble.Core.Teams;
 /// <param name="Fix">What the person does about it, in their words ("install Node.js 20 or newer").</param>
 public sealed record DependencyMissing(string Kind, string Name, string Fix)
 {
-    public JsonObject ToJson() => new() { ["kind"] = Kind, ["name"] = Name, ["fix"] = Fix };
+    /// <summary>For a Connection: the key of the file's entry that describes it (<see cref="TeamLinkMatch.LinkKeyFor"/>); null when none does or more than one could.</summary>
+    public string? LinkKey { get; init; }
+
+    public JsonObject ToJson()
+    {
+        var json = new JsonObject { ["kind"] = Kind, ["name"] = Name, ["fix"] = Fix };
+        if (LinkKey is not null) json["linkKey"] = LinkKey;
+        return json;
+    }
 }
 
 /// <summary>The answer of a dependency check: ready when nothing is missing.</summary>

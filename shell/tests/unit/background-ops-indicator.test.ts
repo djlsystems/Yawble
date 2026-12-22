@@ -213,6 +213,69 @@ describe('a finished import', () => {
       expect(w.find('[data-test=bg-op-resume]').exists()).toBe(teamPaused);
     }
   });
+
+  async function openWith(o: Partial<BackgroundOp>, extra: Partial<YawbleApi> = {}) {
+    const m = mountIt([op({ ...done, ...o })], extra);
+    await flushPromises();
+    await openIt(m.w);
+    return m;
+  }
+  const lines = (w: VueWrapper) => w.findAll('[data-test=bg-op-need]').map((x) => x.text());
+  const title = (w: VueWrapper) => w.get('[data-test=bg-op-needs-title]').text();
+
+  it('nothing to know: no line, also from an older core that does not send it', async () => {
+    for (const needs of [[], undefined]) expect((await openWith({ needs })).w.find('[data-test=bg-op-needs]').exists()).toBe(false);
+  });
+
+  it('one and many: folded under a line with the count, then a list in the order sent; in a remote view too', async () => {
+    const one = (await openWith({ needs: ['Set AZURE_TOKEN.'] })).w;
+    expect(title(one)).toBe('1 thing to know about this import');
+    expect(lines(one)).toEqual(['Set AZURE_TOKEN.']);
+    for (const remote of [false, true]) {
+      const { w } = await openWith({ needs: ['b', 'a', 'a'] }, { remote });
+      expect(title(w)).toBe('3 things to know about this import');
+      expect(lines(w)).toEqual(['b', 'a', 'a']);
+      // The browser's own fold: Tab reaches its line, Enter and Space open it.
+      const fold = w.get('[data-test=bg-op-needs]').element;
+      expect(fold.tagName).toBe('DETAILS');
+      expect(fold.hasAttribute('open')).toBe(false);
+      expect(fold.firstElementChild!.tagName).toBe('SUMMARY');
+    }
+  });
+
+  it('stays unfolded when the list is read again', async () => {
+    const { w, emit } = await openWith({ needs: ['a'] });
+    w.get('[data-test=bg-op-needs]').element.setAttribute('open', '');
+    await emit([op({ ...done, needs: ['a'] }), op({ opId: 'op2' })]);
+    expect(w.get('[data-test=bg-op-needs]').element.hasAttribute('open')).toBe(true);
+  });
+
+  it('a cut list counts the ones its last line stands for; the same words in a short list are a line like any other', async () => {
+    const cut = [...Array.from({ length: 99 }, (_, i) => `line ${i}`), 'and 23 more'];
+    const { w } = await openWith({ needs: cut });
+    expect(title(w)).toBe('122 things to know about this import');
+    expect(lines(w)).toEqual(cut);
+    expect(title((await openWith({ needs: ['a', 'and 23 more'] })).w)).toBe('2 things to know about this import');
+  });
+
+  it('markup from the file is text, each line in its own bdi', async () => {
+    const evil = '<img src=x onerror="alert(1)"><a href="javascript:alert(1)">x</a>';
+    const { w } = await openWith({ needs: [evil] });
+    expect(w.get('[data-test=bg-op-need] > bdi').text()).toBe(evil);
+    expect(w.get('[data-test=bg-op-needs]').find('img, a').exists()).toBe(false);
+  });
+
+  it('an export, a running import and one that failed or was cancelled show none', async () => {
+    for (const o of [{ op: 'export' }, { state: 'running' }, { state: 'failed', error: 'x' }, { state: 'cancelled' }] as Partial<BackgroundOp>[]) {
+      expect((await openWith({ needs: ['a'], ...o })).w.find('[data-test=bg-op-needs]').exists(), JSON.stringify(o)).toBe(false);
+    }
+  });
+
+  it('a long list scrolls in the panel, not in a box of its own', () => {
+    const read = (f: string) => readFileSync(resolve(__dirname, `../../src/renderer/src/components/${f}`), 'utf8');
+    expect(read('BackgroundOpsIndicator.vue')).toMatch(/\.bg-list \{[^}]*max-height: [^}]*overflow-y: auto/);
+    for (const rule of read('BackgroundOpStatus.vue').match(/\.needs[^{]*\{[^}]*\}/g)!) expect(rule).not.toMatch(/overflow|height/);
+  });
 });
 
 // The test DOM has no layout: the mark's box and the window's width are given, the panel's box is read from its style.

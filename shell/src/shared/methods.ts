@@ -47,6 +47,9 @@ export interface BackgroundOp {
   sizeBytes: number | null;
   error: string | null;
   teamPaused: boolean;
+  /** What the person should know about a finished import, at most 100 lines; empty for any other op, absent from an older
+   * core. A line can hold text from the team file: plain text only. */
+  needs?: string[];
 }
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
@@ -457,6 +460,8 @@ export const CORE_METHODS = {
   'integrations.runWatch': m<{ id: number }, { events: number }>(),
   'integrations.saveChecklist': m<SaveChecklistParams, SaveChecklistResult>(),
   'integrations.saveWatch': m<WatchSaveParams, IntegrationOk>(),
+  // The note for whoever imports a team that uses it: at most SETUP_NOTE_MAX characters, '' clears it. id: the row's own id.
+  'integrations.setupNote': m<{ type: import('./coreTypes').LinkType; id: number; note: string }, { ok: true }>(),
   'integrations.watches': m<{ teamId?: TeamUid }, WatchInfo[]>(),
   'integrations.websiteSignIn': m<{ connectionId: number }, IntegrationOk>(),
   'integrations.websiteSignInDone': m<{ connectionId: number }, IntegrationOk>(),
@@ -674,6 +679,8 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean }, import('./coreTypes').ExportEstimateAnswer>(),
+  // What an export would write about the team's Connections and integrations: descriptions, no sign-ins. A read.
+  'teams.exportLinks': m<{ teamId: TeamUid }, { links: import('./coreTypes').LinkEntry[] }>(),
   // path is optional: the core picks a default file when it is absent (the remote view sends none).
   'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean; passphrase?: string }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),
@@ -686,7 +693,8 @@ export const CORE_METHODS = {
   'teams.dataRemoveHomeEntry': m<{ teamId: TeamUid; member: string; path: string }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key. key is the imported team's key; asCopy imports the file as a new team.
-  'teams.importStart': m<{ path: string; name?: string; key?: string; asCopy?: boolean; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
+  // links: what the person chose to link; an entry not in it is left for later, and none chosen sends no links key.
+  'teams.importStart': m<{ path: string; name?: string; key?: string; asCopy?: boolean; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean; links?: import('./coreTypes').LinkChoice[] }, { opId: string }>(),
   // Checks a sealed-secrets passphrase against the file without importing: { ok: true }, or the refusal secrets_wrong_key.
   'teams.importCheckPassphrase': m<{ path: string; passphrase: string }, { ok: true }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
@@ -702,6 +710,8 @@ export const CORE_METHODS = {
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
   // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
   'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
+  // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
+  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

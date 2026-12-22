@@ -691,7 +691,7 @@ export interface DocFile {
   kind: 'markdown' | 'text' | 'image' | 'binary' | 'large'; text?: string; dataUrl?: string;
 }
 /** An integration (integrations.list): one of the person's CLIs, where it is enabled, and its rules. */
-export interface IntegrationInfo {
+export interface IntegrationInfo extends SetupNoteRow {
   name: string; label: string; description: string; known: boolean; enabled: boolean; all: boolean; teams: TeamUid[];
   path: string | null; version: string | null; status: string | null; floors: string[];
   /** The command that signs this CLI in (shown for a terminal login), or null. */
@@ -735,7 +735,7 @@ export interface DiscoverJobData {
 /** An environment variable of a local MCP server: a secret one never carries its value (`set` and a masked `shown` instead). */
 export interface McpEnvView { name: string; secret: boolean; value?: string; set?: boolean; shown?: string | null }
 /** An MCP server added as an integration, local or remote (integrations.mcpList). */
-export interface McpServerInfo {
+export interface McpServerInfo extends SetupNoteRow {
   name: string; command: string; args: string[]; status: string | null; all: boolean; teams: TeamUid[];
   transport: 'stdio' | 'http'; url: string | null;
   auth: McpAuthView | null;
@@ -762,11 +762,13 @@ export interface Connection {
   signedInUntil?: string | null;
   /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
+  /** The note its exports carry (integrations.setupNote). Absent from an older core. */
+  setupNote?: string;
 }
 /** A program agents may run that takes a secret from a Connection: its team and its name. */
 export interface ConnectionTaskUse { teamId: TeamUid; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
-export interface ApiRow {
+export interface ApiRow extends SetupNoteRow {
   /** 'website': a site the agents use in a browser window on this computer (six fixed actions); its sign-in is its Connection, never fields. */
   kind: 'http' | 'website';
   name: string; baseUrl: string; docsUrl: string | null; specUrl: string | null; title: string | null;
@@ -785,7 +787,7 @@ export interface ApiRow {
   status: string | null; all: boolean; teams: TeamUid[]; counts: DiscoverChecklistData['counts'] | null;
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
-export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: TeamUid[] }
+export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: TeamUid[]; setupNote?: string }
 /** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
  * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
  * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
@@ -923,7 +925,13 @@ export interface HostTaskDef {
 export interface OsCommand { program: string; args: string[] }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
-export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
+export interface EnvFromConnection {
+  name: string; connectionId: number | string; field: string; connectionName: string;
+  /** True after an import or a move while no Connection is chosen: connectionId is "" and connectionName is the name the file gave. Absent from an older core. */
+  open?: boolean;
+  /** Why an open binding reads nothing, and what to do about it; null when it is not open. It can hold a name from the file: plain text only. */
+  openReason?: string | null;
+}
 /**
  * A host run's state. stopped: the person stopped it while it ran (killedBy 'person'; older cores recorded such a run
  * 'done'). interrupted: the app or the computer stopped while it ran (notRunReason says so).
@@ -1043,14 +1051,20 @@ export interface HostTaskInfo {
 export interface TaskAskCarried { from?: string | null; reasons: string[] }
 /** What one missing dependency is about. */
 export type DependencyKind = 'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding';
-/** One thing a team needs that this computer does not have, with its plain fix. */
-export interface MissingDependency { kind: DependencyKind; name: string; fix: string }
+/**
+ * One thing a team needs that this computer does not have, with its plain fix. linkKey: for a Connection, the key of the
+ * preview's `links` entry that describes it; it is not missing once the person links that entry (absent when no single entry does).
+ */
+export interface MissingDependency { kind: DependencyKind; name: string; fix: string; linkKey?: string }
 /** The dependency check of an import or move preview: ready when nothing is missing. */
 export interface Dependencies { ready: boolean; missing: MissingDependency[] }
 /** What one open item of the "Ready on this computer" checklist is about. */
 export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked';
-/** One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. */
-export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string }
+/**
+ * One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. link: the
+ * Connection or integration it is about, matched again now (absent for another item, and from an older core).
+ */
+export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null }
 /** teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. */
 export interface ReadyChecklistAnswer { items: ReadyItem[] }
 /**
@@ -2796,6 +2810,47 @@ export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
 /** One group of things a team file does not carry: what it is, why, and how many (null when they are not counted). */
 export interface NotCarriedGroup { key: string; label: string; why: string; count: number | null }
 
+/** What a team file's link entry is: a Connection, or one of the sorts of integration. */
+export type LinkType = 'connection' | 'cli' | 'mcp' | 'api' | 'website' | 'email';
+/** The longest setup note integrations.setupNote takes. */
+export const SETUP_NOTE_MAX = 500;
+/**
+ * What a row of integrations.list, mcpList and apiList carries for its setup note. id: null for a CLI of the catalog that is
+ * not configured, which has no note. Both are absent from an older core.
+ */
+export interface SetupNoteRow { id?: number | null; setupNote?: string }
+/**
+ * How an entry matches what is on this computer. suggested: one candidate, preselected. choose: candidates the person must
+ * pick from. missing: none. checkByName: an older file, matched by name only. ready: usable by the team already.
+ * viaIntegration: a Connection only integrations use, which bring their own here. The last two have nothing to choose.
+ */
+export type ImportLinkState = 'suggested' | 'choose' | 'missing' | 'checkByName' | 'ready' | 'viaIntegration';
+export interface LinkField { key: string; label: string; secret: boolean }
+/** One Connection or integration the exported team uses, as the file describes it: text from the file, never trusted. */
+export interface LinkEntry {
+  key: string; type: LinkType; name: string;
+  /** One display line; '' when unknown. */
+  service: string;
+  /** Null when it is not known. */
+  account: string | null; fields: LinkField[]; scopes: string[];
+  /** The name of the Connection it uses. */
+  connection: string | null;
+  neededBy: string[]; note: string;
+  /** What was left out because it looked like a secret (address, args, account, note, label). */
+  hidden: string[];
+  /** The original team's own "allow" patterns for it. */
+  rules: string[];
+}
+/** A Connection or integration on this computer an entry could be linked to. works: it works here now. */
+export interface LinkCandidate {
+  id: number; name: string; service: string; account: string | null;
+  match: 'same' | 'otherAccount' | 'unconfirmed' | 'nameOnly'; works: boolean;
+}
+/** An entry with its match. differs: same name and sort but another address, in the core's words. */
+export interface ImportLink extends LinkEntry { state: ImportLinkState; candidates: LinkCandidate[]; suggestedId: number | null; differs: string | null }
+/** The person's choice for one entry; an entry with none is left for later. withRules: take over the original's rules too. */
+export interface LinkChoice { key: string; targetId: number; withRules: boolean }
+
 /**
  * What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a
  * new name, a new key or importing as a copy settles it.
@@ -2828,6 +2883,10 @@ export interface ImportPreviewAnswer {
   /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
   profile?: string;
   parts?: ExportPartChoice[];
+  /** The Connections and integrations the team uses, matched with this computer's (absent on an older core). */
+  links?: ImportLink[];
+  /** The file is from before links: its entries carry names only. */
+  linksOld?: boolean;
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
