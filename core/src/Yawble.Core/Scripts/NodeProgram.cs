@@ -126,6 +126,7 @@ public sealed class NodeProgram : INodeProgram
     }
 
     private static TimeSpan Remaining(TimeSpan limit, Stopwatch clock) => limit > clock.Elapsed ? limit - clock.Elapsed : TimeSpan.Zero;
+
     /// <summary>"v22.11.0" gives 22.11.0; null for anything else.</summary>
     public static Version? Parse(string text) => Version.TryParse(text.Trim().TrimStart('v', 'V'), out var v) ? v : null;
 }
