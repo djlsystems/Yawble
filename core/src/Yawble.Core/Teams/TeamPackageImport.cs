@@ -248,7 +248,7 @@ public static class TeamPackageImport
             if (uidHere && !asCopy)
                 issues.Add(new PackageIssue("already_here", "This team is already on this computer.", true));
             if (asCopy)
-                issues.Add(new PackageIssue("copy", "This is imported as a new team: it starts paused, and the team already here is not changed.", false));
+                issues.Add(new PackageIssue("copy", "The copy gets its own key, folder, repositories and branches.", false));
 
             var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
             var nameIssue = NameIssue(finalName, names, branchPartRefusal);
@@ -463,10 +463,15 @@ public static class TeamPackageImport
                 throw new PackageRefusal("folder_taken", $"the folder {folder} is already in use");
 
             var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
-            var transcriptsRoot = Path.Combine(ctx.DataDir, "transcripts", TeamRepos.Segment(finalName));
+            // A folder that already holds files is never written into: a team renamed after the export leaves its old transcripts
+            // under the old name, which is the name this team can have again.
+            var transcriptsRoot = FreeTranscriptsRoot(ctx.DataDir, finalName);
             // A copy is a new team: its own uid, and its own value for every text key the original holds here.
             var copyUid = asCopy ? TeamKeys.NewUid(ctx.Clock.GetUtcNow()) : (Guid?)null;
-            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid);
+            // A copy never shares a branch part with the original: the part a rename kept in the file is not the copy's.
+            var sourcePart = SourceBranchPart(manifest);
+            var freshPart = renamed || (asCopy && !string.Equals(sourcePart, TeamRepos.SlugOf(finalName), StringComparison.Ordinal));
+            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid, freshPart);
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
@@ -481,7 +486,7 @@ public static class TeamPackageImport
             }
             Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
             Step("repositories", 65);
-            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
+            RestoreRepos(package, teamRoot, ctx.Bundler, freshPart ? (sourcePart, branchPart) : (null, null),
                 (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
             if (essentials)
             {
@@ -622,6 +627,18 @@ public static class TeamPackageImport
         }
     }
 
+    /// <summary>The team's transcripts folder under <c>transcripts/</c>: its name's own, or "name (2)", "name (3)" ... while one holds files.</summary>
+    private static string FreeTranscriptsRoot(string dataDir, string teamName)
+    {
+        var parent = Path.Combine(dataDir, "transcripts");
+        var segment = TeamRepos.Segment(teamName);
+        for (var n = 1; ; n++)
+        {
+            var root = Path.Combine(parent, n == 1 ? segment : NumberedName(segment, n));
+            if (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories).Any()) return root;
+        }
+    }
+
     private static string? SourceBranchPart(JsonObject m) => m["team"]?["branchName"]?.GetValue<string>() ?? TeamRepos.SlugOf(m["team"]?["name"]?.GetValue<string>() ?? "");
 
     private static void TryDeleteDirectory(string path)
@@ -695,7 +712,7 @@ public static class TeamPackageImport
     /// or one of its members follows, as a rename does, and the team's branches take the new name's part), given a free
     /// key and folder, paused, with no variable values. Returns the team's branch part after the rename.
     /// </summary>
-    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null)
+    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null, bool freshPart = false)
     {
         if (renamed)
         {
@@ -707,9 +724,9 @@ public static class TeamPackageImport
         c.Exec("""
             UPDATE teams SET key = $k, folder = $f, key_confirmed = 0, paused_at = coalesce(paused_at, $now), archived_at = NULL,
                 drain_state = NULL, drain_prior = NULL, drain_started_at = NULL, env = '{}',
-                branch_name = CASE WHEN $renamed = 1 THEN NULL ELSE branch_name END
+                branch_name = CASE WHEN $fresh = 1 THEN NULL ELSE branch_name END
             WHERE id = $id;
-            """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$renamed", renamed ? 1L : 0L), ("$id", teamId));
+            """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$fresh", renamed || freshPart ? 1L : 0L), ("$id", teamId));
         if (newUid is { } uid)
         {
             c.Exec("UPDATE teams SET uid = $u WHERE id = $id;", ("$u", TeamKeys.UidBytes(uid)), ("$id", teamId));

@@ -109,7 +109,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // key is a typed team key: bad_key (the key rule, blocking) or key_taken (held as a key or an old key by a team here, blocking);
         // with no typed key a taken file key stays a non-blocking key_taken and the team gets suggestedKey. asCopy imports the file as
         // a new team (own uid, key, folder, repositories) even when its team is already here: already_here is then absent and a
-        // non-blocking "copy" issue says the team starts paused and the one already here is not changed. copyAvailable: the file's team
+        // non-blocking "copy" issue says the copy gets its own key, folder, repositories and branches. copyAvailable: the file's team
         // is here and the file is otherwise readable. suggestedKey: a free key, set when the file's key is taken, when the typed key is
         // refused and always for a copy. importStart takes key? and asCopy? too. All three touch files the caller names: full viewers only.
         // Every export takes { profile?, parts? }: profile "essentials" (the default when missing), parts [{ key, days?, files? }] with
