@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { defineComponent, h } from 'vue';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import BackgroundOpStatus from '../../src/renderer/src/components/BackgroundOpStatus.vue';
 import BackgroundOpsIndicator from '../../src/renderer/src/components/BackgroundOpsIndicator.vue';
 import TeamsList from '../../src/renderer/src/components/TeamsList.vue';
 import { exportsByTeam, runningLine } from '../../src/renderer/src/backgroundOps';
@@ -163,7 +164,7 @@ describe('the layout of the export block', () => {
     });
   }
 
-  it('a short tile: the deliverables give way first, then the error text, which scrolls; never the buttons', async () => {
+  it('a short tile: the deliverables give way first, then the error text; never the buttons', async () => {
     const { line, show } = mountPage([ended({ state: 'failed', error: 'long '.repeat(200) })]);
     await show();
     const block = line('tm1').element;
@@ -172,14 +173,12 @@ describe('the layout of the export block', () => {
     // The block may shrink below its content; its error is the one part of it that does.
     expect(page(block, 'flex')).toBe('0 1 auto');
     expect(page(block, 'min-height')).toBe('0');
-    const error = line('tm1').get('[data-test=bg-op-failed]').element;
+    const error = line('tm1').get('[data-test=bg-op-clipped]').element;
     expect(css(error, 'flex')).toBe('0 1 auto');
     expect(css(error, 'min-height')).toBe('0');
-    expect(css(error, 'overflow-y')).toBe('auto');
-    expect(css(error, 'max-height')).toBe('6em');
     const acts = line('tm1').get('[data-test=bg-op-dismiss]').element.parentElement!;
     expect(css(acts, 'flex')).toBe('none');
-    expect(error.nextElementSibling).toBe(acts); // Dismiss is under the error, not in what scrolls
+    expect(error.nextElementSibling).toBe(acts); // Dismiss is under the error, not in what is clipped
     // The deliverables shrink a thousand times as readily, to nothing.
     const work = card.querySelector('[data-test=team-deliverables]')!.parentElement!;
     expect(block.nextElementSibling).toBe(work);
@@ -195,6 +194,130 @@ describe('the layout of the export block', () => {
     await w.get('[data-test=show-archived]').trigger('click');
     expect(page(line('tm9').element, 'flex')).toBe('0 1 auto');
     expect(page(line('tm9').element, 'min-height')).toBe('0');
+    expect(line('tm9').find('[data-test=bg-op-clipped]').exists()).toBe(true);
+  });
+
+  it('tiles: the text is one column of whole lines, four at most, and does not scroll', async () => {
+    const { line, show } = mountPage([ended({ state: 'failed', error: 'long '.repeat(200) })]);
+    await show();
+    const box = line('tm1').get('[data-test=bg-op-clipped]').element;
+    // A line is never split between columns: at any height the box shows whole lines, the rest is outside it.
+    expect(css(box, 'column-count')).toBe('1');
+    expect(css(box, 'column-fill')).toBe('auto');
+    expect(css(box, 'overflow')).toBe('hidden');
+    expect(css(box, 'overflow-y')).toBeUndefined();
+    expect(parseFloat(css(box, 'max-height')!) / Number(css(box, 'line-height'))).toBe(4);
+    const text = box.querySelector('[data-test=bg-op-failed]')!;
+    for (const p of ['max-height', 'overflow-y', 'overflow']) expect(css(text, p), p).toBeUndefined();
+    expect(css(text, 'orphans')).toBe('1');
+    expect(css(text, 'widows')).toBe('1');
+  });
+
+  it('Details: the whole text, with no height cap, no scroll of its own and no Show all', async () => {
+    const { line, show } = mountPage([ended({ state: 'failed', error: 'long '.repeat(200) })], { mode: 'details' });
+    await show();
+    expect(line('tm1').find('[data-test=bg-op-clipped]').exists()).toBe(false);
+    expect(line('tm1').find('[data-test=bg-op-show-all]').exists()).toBe(false);
+    const text = line('tm1').get('[data-test=bg-op-failed]').element;
+    expect(text.parentElement).toBe(line('tm1').element);
+    for (const p of ['max-height', 'height', 'overflow', 'overflow-y', 'column-count']) expect(css(text, p), p).toBeUndefined();
+  });
+});
+
+describe('Show all, on a tile', () => {
+  // The test DOM does no layout: the clipped box is given its sizes. Columns beside the box make its content wider than it.
+  const NAMES = ['clientWidth', 'scrollWidth', 'clientHeight', 'scrollHeight'] as const;
+  let size: Record<(typeof NAMES)[number], number>;
+  let resized: Map<Element, () => void>;
+  const kept = NAMES.map((n) => [n, Object.getOwnPropertyDescriptor(HTMLElement.prototype, n)] as const);
+  const fits = () => { size = { clientWidth: 250, scrollWidth: 250, clientHeight: 36, scrollHeight: 36 }; };
+  beforeEach(() => {
+    fits();
+    resized = new Map();
+    for (const n of NAMES) Object.defineProperty(HTMLElement.prototype, n, { configurable: true, get(this: HTMLElement) { return this.classList.contains('clipped') ? size[n] : 0; } });
+    vi.stubGlobal('ResizeObserver', class {
+      constructor(private readonly cb: () => void) {}
+      observe(el: Element) { resized.set(el, this.cb); }
+      unobserve() {}
+      disconnect() {}
+    });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    for (const [n, d] of kept) { if (d) Object.defineProperty(HTMLElement.prototype, n, d); else delete (HTMLElement.prototype as unknown as Record<string, unknown>)[n]; }
+  });
+  const ERROR = `git bundle stopped. ${'long '.repeat(200)}the end`;
+  const failed = () => ended({ state: 'failed', error: ERROR });
+  const all = (l: { find(s: string): any }) => l.find('[data-test=bg-op-show-all]');
+  const dialogText = () => document.querySelector('[data-test=bg-op-all-text]');
+
+  it('is there only while text is hidden, and follows the tile\'s size', async () => {
+    const { line, show } = mountPage([failed()]);
+    await show();
+    expect(all(line('tm1')).exists()).toBe(false);
+    const box = line('tm1').get('[data-test=bg-op-clipped]');
+    const resize = async () => { resized.get(box.element)!(); await flushPromises(); };
+    size.scrollWidth = 800;
+    await resize();
+    expect(all(line('tm1')).text()).toBe('Show all');
+    expect(line('tm1').find('[data-test=bg-op-dismiss]').exists()).toBe(true);
+    expect(box.classes()).not.toContain('squeezed');
+    // Room for less than one line: no cut line shows, only the button.
+    size = { clientWidth: 250, scrollWidth: 250, clientHeight: 7, scrollHeight: 18 };
+    await resize();
+    expect(all(line('tm1')).exists()).toBe(true);
+    expect(box.classes()).toContain('squeezed');
+    expect(scopedCss('BackgroundOpStatus.vue')(box.element, 'visibility')).toBe('hidden');
+    fits();
+    await resize();
+    expect(all(line('tm1')).exists()).toBe(false);
+    expect(box.classes()).not.toContain('squeezed');
+  });
+
+  for (const remote of [false, true]) {
+    it(`opens the whole text in a dialog outside the tile, and gives the focus back${remote ? ' (a remote view too)' : ''}`, async () => {
+      size.scrollWidth = 800;
+      const { line, show } = mountPage([failed()], { remote });
+      await show();
+      const button = all(line('tm1'));
+      expect(button.element.tagName).toBe('BUTTON'); // mouse, touch and keyboard alike
+      expect(line('tm1').findAll('button')).toHaveLength(remote ? 1 : 2);
+      await button.trigger('click');
+      await flushPromises();
+      expect(dialogText()!.textContent).toBe(ERROR);
+      expect(dialogText()!.closest('[role=dialog]')!.getAttribute('aria-label')).toBe('Export of Alpha');
+      expect(dialogText()!.closest('[data-test=team-card]')).toBeNull();
+      expect(document.activeElement).toBe(dialogText());
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true }));
+      await flushPromises();
+      expect(dialogText()).toBeNull();
+      expect(document.activeElement).toBe(button.element);
+    });
+  }
+
+  it('is 44 px high on a phone, like the other buttons', async () => {
+    size.scrollWidth = 800;
+    const { line, show } = mountPage([failed()]);
+    await show();
+    const css = scopedCss('BackgroundOpStatus.vue');
+    for (const id of ['bg-op-show-all', 'bg-op-dismiss']) expect(css(line('tm1').get(`[data-test=${id}]`).element, 'min-height', true), id).toBe('44px');
+  });
+
+  it('a refused Cancel comes with it too while the export runs', async () => {
+    size.scrollWidth = 800;
+    const { w, line, show } = mountPage([op()]);
+    await show();
+    expect(all(line('tm1')).exists()).toBe(false); // no text to clip
+    const status = w.findAllComponents(BackgroundOpStatus).find((c) => c.props('clip'))!;
+    const api = status.props('api') as any;
+    const call = api.call;
+    api.call = async (m: string, p: any) => { if (m === 'teams.backgroundOp.cancel') throw new Error('It has just ended.'); return call(m, p); };
+    await line('tm1').get('[data-test=bg-op-cancel]').trigger('click');
+    await flushPromises();
+    expect(line('tm1').get('[data-test=bg-op-clipped] [data-test=bg-op-failure]').text()).toBe('It has just ended.');
+    await all(line('tm1')).trigger('click');
+    await flushPromises();
+    expect(dialogText()!.textContent).toBe('It has just ended.');
   });
 });
 
