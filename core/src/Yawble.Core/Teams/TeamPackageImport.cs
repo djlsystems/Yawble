@@ -704,7 +704,8 @@ public static class TeamPackageImport
     /// <summary>
     /// Gives every script of the staging database a key that is free here and a folder of its own under <c>data/scripts</c> holding the
     /// files the package carries for it, so a script is never shared with another team's: editing or deleting it touches no other.
-    /// The first saved version is made only for a script that had one. What it makes is removed again when the import fails.
+    /// A script that had a saved version gets it back as its saved version, and the working files that differed from it are put in place
+    /// unsaved; one that never had one is only its working files. What it makes is removed again when the import fails.
     /// </summary>
     private static void RestoreScripts(PackageFile package, string stagingCs, string connectionString, ImportContext ctx, Created created)
     {
@@ -734,23 +735,41 @@ public static class TeamPackageImport
             created.Folder(folder);
             Directory.CreateDirectory(folder);
             listed.TryGetValue(oldKey, out var item);
-            foreach (var file in (item?["files"] as JsonArray ?? []).OfType<JsonObject>())
-            {
-                ctx.Cancel.ThrowIfCancellationRequested();
-                var path = file["path"]?.GetValue<string>() ?? "";
-                if (path.Split('/', '\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase)))
-                    throw new PackageRefusal("bad_file", $"the file holds a script file inside a .git folder: {path}");
-                var dest = SafeJoin(folder, path);
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                var entry = package.Zip.GetEntry("scripts/" + oldKey + "/" + path) ?? throw new PackageRefusal("bad_file", $"the file lacks scripts/{oldKey}/{path}");
-                using var input = entry.Open();
-                using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
-                input.CopyTo(output);
-                ctx.Bytes?.Invoke(output.Length);
-            }
+            WriteScriptFiles(package, folder, item?["files"] as JsonArray, "scripts/", oldKey, ctx);
+            // The saved version is committed as it was saved; the working files that differed from it then replace the files of the
+            // folder (a file deleted since the save is gone) and stay unsaved, as on the source.
             var commit = maker.Make(folder, item?["saved"]?.GetValue<bool>() == true, ctx.Cancel);
+            if (item?["working"] is JsonArray working)
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+                {
+                    if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                    else File.Delete(entry);
+                }
+                WriteScriptFiles(package, folder, working, TeamPackage.ScriptWorkingPrefix, oldKey, ctx);
+            }
             // The commit it had on the source is not in this folder: the new script has its own first version, or none.
             staging.Exec("UPDATE scripts SET key = $k, folder = NULL, saved_commit = $c WHERE id = $id;", ("$k", key), ("$c", commit), ("$id", id));
+        }
+    }
+
+    /// <summary>Writes the files <paramref name="list"/> names, from the zip's <paramref name="prefix"/> + key folder, into the script's folder.</summary>
+    private static void WriteScriptFiles(PackageFile package, string folder, JsonArray? list, string prefix, string oldKey, ImportContext ctx)
+    {
+        foreach (var file in (list ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var path = file["path"]?.GetValue<string>() ?? "";
+            if (path.Split('/', '\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+                throw new PackageRefusal("bad_file", $"the file holds a script file inside a .git folder: {path}");
+            var dest = SafeJoin(folder, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var entry = package.Zip.GetEntry(prefix + oldKey + "/" + path) ?? throw new PackageRefusal("bad_file", $"the file lacks {prefix}{oldKey}/{path}");
+            using var input = entry.Open();
+            using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+            ctx.Bytes?.Invoke(output.Length);
         }
     }
 
@@ -1199,6 +1218,14 @@ public static class TeamPackageImport
                 var key = script?["key"]?.GetValue<string>() ?? "";
                 foreach (var item in script?["files"] as JsonArray ?? [])
                     Check("scripts/" + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+                foreach (var item in script?["working"] as JsonArray ?? [])
+                    Check(TeamPackage.ScriptWorkingPrefix + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+            }
+            foreach (var group in Manifest["backlogFiles"] as JsonArray ?? [])
+            {
+                var label = group?["label"]?.GetValue<string>() ?? "";
+                foreach (var item in group?["files"] as JsonArray ?? [])
+                    Check(TeamPackage.BacklogFilesPrefix + label + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
             }
             foreach (var item in Manifest["repos"] as JsonArray ?? [])
                 Check(item?["bundle"]?.GetValue<string>() ?? "", item?["sha256"]?.GetValue<string>());
