@@ -9,7 +9,17 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { compileStyle, parse } from '@vue/compiler-sfc';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import App from '../../src/renderer/src/App.vue';
+import AlertBell from '../../src/renderer/src/components/AlertBell.vue';
+import BackgroundOpsIndicator from '../../src/renderer/src/components/BackgroundOpsIndicator.vue';
+import HostRunsIndicator from '../../src/renderer/src/components/HostRunsIndicator.vue';
+import MenuBar from '../../src/renderer/src/components/MenuBar.vue';
+import Sidebar from '../../src/renderer/src/components/Sidebar.vue';
+import ThemeToggle from '../../src/renderer/src/components/ThemeToggle.vue';
+import { setHostRuns } from '../../src/renderer/src/hostRuns';
+import { PHONE_QUERY } from '../../src/renderer/src/phone';
 import Modal from '../../src/renderer/src/components/Modal.vue';
 import ScriptExplainDialog from '../../src/renderer/src/scripts/ScriptExplainDialog.vue';
 import type { ScriptDetail, ScriptExplainAnswer } from '../../src/renderer/src/scripts/scripts';
@@ -280,6 +290,90 @@ describe('the Explain dialog in a narrow window without the phone class (its @me
       expect(pxOnScreen(backdrop, paddingTopOf(media, backdrop))).toBe(top);
       expect(pxOnScreen(box, declOf(media, box, 'height')!)).toBe(Screen - top);
     }
+  });
+});
+
+// ---- the menu drawer of a narrow window, over the bar. The drag area is added up in page order (drag adds, no-drag takes
+// away), whatever is drawn on top, and the bar comes after the drawer. The rules are the components' own, compiled with
+// their scope ids and matched on the mounted App, the most specific one winning.
+const barParts = { App, Sidebar, MenuBar, ThemeToggle, AlertBell, HostRunsIndicator, BackgroundOpsIndicator };
+const compiled = Object.entries(barParts).flatMap(([name, c]) => {
+  const file = join(renderer, name === 'App' ? 'App.vue' : `components/${name}.vue`);
+  const id = (c as unknown as { __scopeId: string }).__scopeId;
+  return parse(read(file), { filename: file }).descriptor.styles.flatMap((s) => rules(compileStyle({ source: s.content, filename: file, id, scoped: !!s.scoped }).code));
+});
+/** Classes, attributes and pseudo-classes count 100, element names 1 (no ids in these rules). */
+const weight = (sel: string) => (sel.match(/\.[\w-]+|\[[^\]]*\]|(?<!:):[\w-]+/g)?.length ?? 0) * 100
+  + (sel.replace(/\[[^\]]*\]/g, '').match(/(?:^|[\s>+~])[a-z][\w-]*/gi)?.length ?? 0);
+function cascaded(el: Element, prop: string): string | undefined {
+  let best = -1; let v: string | undefined;
+  for (const r of compiled) {
+    if (r.decls[prop] === undefined) continue;
+    for (const s of r.sels) if (weight(s) >= best && matches(el, s)) { best = weight(s); v = r.decls[prop]; }
+  }
+  return v;
+}
+/** The area an element adds: 'drag', 'no-drag', or null for none. */
+const area = (el: Element) => { const v = cascaded(el, '-webkit-app-region'); return v === undefined || v === 'initial' ? null : v; };
+
+describe('the menu drawer over the app\'s own bar', () => {
+  const run = { runId: 'T-1', task: 'build', team: 'payments', teamId: 'tm1', state: 'running', startedAt: '2026-01-01T00:00:00Z', member: 'Ann', values: null, coveredBy: null };
+  const op = { opId: 'op1', op: 'export', teamId: 'tm1', teamName: 'payments', state: 'running', step: 'database', stepDetail: null, bytesWritten: 0, totalBytes: null,
+    totalIsEstimate: false, percent: null, startedAt: '2026-01-01T00:00:00Z', endedAt: null, path: 'p', sizeBytes: null, error: null, teamPaused: true };
+  const answers: Record<string, unknown> = {
+    'app.overview': { slots: { running: 0, limit: 4, queued: 0 }, teams: [{ id: 'tm1', name: 'payments', repoPath: null, members: 2, running: 0, queued: 0 }],
+      alerts: [{ kind: 'question', team: 'payments', teamId: 'tm1', at: null, title: 'A question' }], hostTasks: [run] },
+    'link.status': { state: 'off', viewers: [] }, 'agents.detect': [], 'concierge.list': [], 'alerts.dismissed': [], 'teams.backgroundOps': { ops: [op] },
+  };
+  async function openApp(platform: string) {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === PHONE_QUERY, media: query, addEventListener: () => {}, removeEventListener: () => {} })));
+    const own = { platform, onEvent: () => () => {}, getInfo: async () => ({}), call: async (m: string) => { if (m in answers) return answers[m]; throw new Error(`no ${m}`); } } as unknown as YawbleApi;
+    const w = mount(App, { props: { api: own, pollMs: 60_000 }, attachTo: document.body });
+    wrappers.push(w);
+    await flushPromises();
+    await flushPromises();
+    const bar = w.get('.main > header.bar').element;
+    return { w, bar, inBar: [...bar.querySelectorAll('*')], brand: w.get('[data-test=sidebar] .brand').element };
+  }
+  afterEach(() => setHostRuns([]));
+
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    it(`${platform}: closed, the bar drags and its buttons, menus and marks do not`, async () => {
+      const { w, bar, brand } = await openApp(platform);
+      expect(w.get('.app').classes()).not.toContain('drawer-open');
+      expect(area(bar)).toBe('drag');
+      for (const sel of ['[data-test=drawer-toggle]', '.menubar', '.alert-bell', '.host-runs-ind', '.bg-ops', '[data-test=theme-toggle]', '[data-test=cloud-link-indicator]', '[data-test=settings-gear]']) {
+        expect(area(bar.querySelector(sel)!), sel).toBe('no-drag');
+      }
+      expect(area(brand)).toBe('drag');
+    });
+
+    it(`${platform}: open, the bar and everything in it add no area; the drawer's top row drags, its button does not`, async () => {
+      const { w, bar, inBar, brand } = await openApp(platform);
+      await w.get('[data-test=drawer-toggle]').trigger('click');
+      expect(w.get('.app').classes()).toContain('drawer-open');
+      // Neither drag (it takes the drawer's clicks) nor no-drag (it cuts holes in the drawer's top row).
+      for (const el of [bar, ...inBar]) expect(area(el), el.outerHTML.slice(0, 80)).toBeNull();
+      expect(area(brand)).toBe('drag');
+      expect(area(brand.querySelector('button')!)).toBe('no-drag');
+    });
+  }
+
+  /** Where the drawer's close button ends, in CSS px, in a window this wide whose controls start at `controls` (no controls: null). */
+  function closeEnds(brand: Element, width: number, controls: number | null) {
+    const row = Math.min(320, width * 0.86) - 1 - 16; // the drawer less its border and its 8 px paddings
+    const value = cascaded(brand, 'padding-right')!.replace(/100%/g, `${row}px`).replace(/env\(titlebar-area-width, ?100vw\)/g, `${controls ?? width}px`);
+    return { pad: px(brand, value), right: 8 + row - px(brand, value) };
+  }
+  it('the drawer\'s top row ends 6 px before the window controls, also zoomed in; elsewhere it keeps its own 6 px', async () => {
+    const { brand } = await openApp('win32');
+    for (const [width, zoom] of [[440, 1], [400, 1], [480, 1.2], [480, 1.44], [480, 2.0736], [480, 2.488]] as const) {
+      const controls = (width - 138) / zoom;
+      expect(closeEnds(brand, width / zoom, controls).right, `${width} px at ${zoom}`).toBeCloseTo(controls - 6, 5);
+    }
+    for (const width of [480, 600, 759]) expect(closeEnds(brand, width, width - 138).pad, `${width} px`).toBe(6);
+    const mac = await openApp('darwin');
+    for (const width of [193, 480, 759]) expect(closeEnds(mac.brand, width, null).pad, `Mac ${width} px`).toBe(6);
   });
 });
 

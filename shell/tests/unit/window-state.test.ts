@@ -1,8 +1,8 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { placeWindow, WindowStateFile, type Display, type SavedWindow } from '../../src/main/window-state';
+import { MIN_SIZE, minimumSize, placeWindow, WindowStateFile, type Display, type SavedWindow } from '../../src/main/window-state';
 
 // Two monitors side by side: the main one (1920x1080, taskbar 40 px) and a second to its right (2560x1440).
 const main: Display = { id: 1, workArea: { x: 0, y: 0, width: 1920, height: 1040 } };
@@ -61,6 +61,51 @@ describe('the main window opens where it was', () => {
   it('never opens larger than 90% of a small main screen', () => {
     const small: Display = { id: 1, workArea: { x: 0, y: 0, width: 1280, height: 680 } };
     expect(placeWindow(null, [small], small, defaults).bounds).toEqual({ x: 64, y: 34, width: 1152, height: 612 });
+  });
+});
+
+describe('the main window\'s smallest size', () => {
+  const at = (width: number, height: number): SavedWindow => ({ bounds: { x: 100, y: 100, width, height }, maximized: false, displayId: 1, displayWorkArea: main.workArea });
+  const screenOf = (width: number, height: number): Display => ({ id: 1, workArea: { x: 0, y: 0, width, height } });
+
+  it('is 480 x 480', () => {
+    expect(MIN_SIZE).toEqual({ width: 480, height: 480 });
+  });
+
+  it('a saved size below it opens at it', () => {
+    expect(placeWindow(at(300, 200), [main], main, defaults)).toEqual({ bounds: { x: 100, y: 100, width: 480, height: 480 }, maximized: false, how: 'fitted' });
+  });
+
+  it.each([[480, 480], [481, 500], [600, 700], [719, 480]])('a saved %i x %i opens as saved', (width, height) => {
+    expect(placeWindow(at(width, height), [main], main, defaults)).toEqual({ bounds: { x: 100, y: 100, width, height }, maximized: false, how: 'saved' });
+  });
+
+  it('a screen smaller than it: the window opens as large as the screen, saved or not, and its minimum is no larger', () => {
+    const tiny = screenOf(400, 300);
+    for (const saved of [null, at(600, 500)]) {
+      const { bounds } = placeWindow(saved, [tiny], tiny, defaults);
+      expect(bounds).toEqual({ x: 0, y: 0, width: 400, height: 300 });
+      expect(minimumSize(bounds)).toEqual({ minWidth: 400, minHeight: 300 });
+    }
+  });
+
+  it('a screen a little larger than it: the default size is the minimum, inside the screen', () => {
+    const small = screenOf(1000, 500);
+    expect(placeWindow(null, [small], small, defaults).bounds).toEqual({ x: 50, y: 10, width: 900, height: 480 });
+  });
+
+  it('the live window has the same minimum as the placement', () => {
+    expect(minimumSize(defaults)).toEqual({ minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height });
+    expect(minimumSize(placeWindow(at(300, 200), [main], main, defaults).bounds)).toEqual({ minWidth: MIN_SIZE.width, minHeight: MIN_SIZE.height });
+  });
+
+  it('index.ts gives it to the main window, not to a terminal window (the one with a hash)', () => {
+    const index = readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'index.ts'), 'utf8');
+    expect(index).toContain('...(opts.hash ? {} : { ...ownTitleBar(), ...minimumSize(opts) })');
+    expect(index.match(/minimumSize\(/g)).toHaveLength(1);
+    expect(index).not.toMatch(/minWidth|minHeight|setMinimumSize/); // no second number of its own
+    expect(index).toMatch(/newWindow\(\{ \.\.\.place\.bounds, maximized: place\.maximized, title: 'Yawble' \}\)/);
+    expect(index).toMatch(/newWindow\(\{[^}]*hash: `terminal\//);
   });
 });
 
