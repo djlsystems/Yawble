@@ -228,10 +228,9 @@ public class NameDefaultsTests
         var beta = await rig.Members("beta");
         Assert.Equal(["Boss", "Developer" + (dev.Name == "DeveloperPriya" ? "Amara" : "Priya")], beta.Select(m => m.Name));
 
-        // No free name left: refused before anything is made, with the message the window shows.
-        var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "gamma", members = new object[] { new { name = "Tester", cli = "claude" } } }));
-        Assert.Equal("No free name on your member-name list for 'Tester'; type a full name or add names in Settings > Teams.", refused.Message);
-        Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "gamma");
+        // No free name left: the team is made, and the member is named for its job.
+        await rig.Call("teams.create", new { noRepo = true, name = "gamma", members = new object[] { new { name = "Tester", cli = "claude" } } });
+        Assert.Equal(["Lead", "Tester"], (await rig.Members("gamma")).Select(m => m.Name));
         // Names typed in full are used as typed.
         await rig.Call("teams.create", new { noRepo = true, name = "delta", members = new object[] { new { name = "Tester Priya", cli = "claude" } } });
         Assert.Contains(await rig.Members("delta"), m => m.Name == "TesterPriya");
@@ -272,12 +271,176 @@ public class NameDefaultsTests
         var billing = await rig.Members("billing");
         Assert.Equal([("Lead", "codex"), ("DeveloperPriya", "claude")], billing.Select(m => (m.Name, m.Cli)));
 
-        // The list is used up: the next dispatch to a new team is refused before the team is made.
+        // The list is used up: the next new team is still made, its member named for the job.
         var id2 = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "Another", ["type"] = "Other" }, Ct))!["id"]!.GetValue<long>();
         await rig.Board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id2, ["state"] = "ready" }, Ct);
-        var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id2, ["name"] = "ledger", ["managerCli"] = "claude" }, Ct));
-        Assert.Contains("No free name on your member-name list for 'Developer'", refused.Message);
-        Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "ledger");
+        await rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id2, ["name"] = "ledger", ["managerCli"] = "claude" }, Ct);
+        Assert.Equal(["Lead", "Developer"], (await rig.Members("ledger")).Select(m => m.Name));
+    }
+
+    // ---------------------------------------------------------------- the names of a new team
+
+    private static object Row(string name, string? role = null, string? model = null) => new { name, cli = "claude", role, model };
+
+    /// <summary>Makes a team of these rows and returns its members' names (the Manager left out), in the order of the rows.</summary>
+    private static async Task<string[]> NamesOf(Rig rig, string team, params object[] rows)
+    {
+        await rig.Call("teams.create", new { noRepo = true, name = team, managerName = "Manager", members = rows });
+        return (await rig.Members(team)).Where(m => m.Role == "member").Select(m => m.Name).ToArray();
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("Priya\nAmara")]
+    public async Task NewTeam_ANameThatIsNoJobWordIsUsedAsTyped_WithOrWithoutFreeNames(string list)
+    {
+        await using var rig = await Rig.StartAsync();
+        await rig.Call("teams.setDefaults", new { memberNamesText = list });
+        Assert.Equal(["challengerx", "Reviewers", "DeveloperZed"], await NamesOf(rig, "alpha", Row(" challengerx "), Row("Reviewers", role: "Reviewer"), Row("Developer Zed")));
+        // Checked only against its own team: another team may use the same names.
+        Assert.Equal(["challengerx"], await NamesOf(rig, "beta", Row("challengerx")));
+    }
+
+    [Fact]
+    public async Task NewTeam_AJobWordWithNoFreeName_IsTheJobWord_ThenNumbered()
+    {
+        await using var rig = await Rig.StartAsync();
+        Assert.Equal(["Reviewer"], await NamesOf(rig, "empty", Row("Reviewer")));
+        Assert.Equal(["Reviewer", "Reviewer2", "reviewer3"], await NamesOf(rig, "three", Row("Reviewer"), Row("Reviewer"), Row("reviewer")));
+        // A number typed on another row is stepped over.
+        Assert.Equal(["Tester", "Tester3", "Tester2"], await NamesOf(rig, "typed", Row("Tester"), Row("Tester"), Row("Tester 2")));
+
+        // Every list name used by a member of some team.
+        await rig.Call("teams.setDefaults", new { memberNamesText = "Priya\nAmara" });
+        await NamesOf(rig, "users", Row("Developer Priya"), Row("Amara"));
+        Assert.Equal(["Reviewer"], await NamesOf(rig, "used", Row("Reviewer")));
+    }
+
+    [Fact]
+    public async Task NewTeam_TheLastFreeNameOfALongListIsFound()
+    {
+        await using var rig = await Rig.StartAsync();
+        var list = Enumerable.Range(0, 60).Select(i => "Nm" + (char)('a' + i % 26) + (char)('a' + i / 26)).ToArray();
+        await rig.Call("teams.setDefaults", new { memberNamesText = string.Join('\n', list) });
+        await NamesOf(rig, "users", list[1..].Select(n => Row("Developer " + n)).ToArray());
+        Assert.Equal(["Reviewer" + list[0]], await NamesOf(rig, "alpha", Row("Reviewer")));
+    }
+
+    [Fact]
+    public async Task NewTeam_AnAutomaticNameAvoidsNamesTypedOnAnyRow_AndTheManagers()
+    {
+        await using var rig = await Rig.StartAsync();
+        await rig.Call("teams.setDefaults", new { memberNamesText = "Priya\nAmara\nWren" });
+        // Typed on a later row, on an earlier one, and as the Manager's name: only Wren is left.
+        var plan = await rig.Bus.PlanNewTeamAsync("Amara", "claude", [("Developer", "claude"), ("Developer Priya", "claude")], Ct);
+        Assert.Equal(["Developer Wren", "Developer Priya"], plan.Members.Select(m => m.Name));
+        plan = await rig.Bus.PlanNewTeamAsync("Amara", "claude", [("Priya", "claude"), ("Developer", "claude")], Ct);
+        Assert.Equal(["Priya", "Developer Wren"], plan.Members.Select(m => m.Name));
+
+        // With no free name the job word steps past the Manager and the later row too.
+        await rig.Call("teams.setDefaults", new { memberNamesText = "" });
+        plan = await rig.Bus.PlanNewTeamAsync("reviewer", "claude", [("Reviewer", "claude"), ("Reviewer2", "claude")], Ct);
+        Assert.Equal(["Reviewer 3", "Reviewer2"], plan.Members.Select(m => m.Name));
+    }
+
+    [Fact]
+    public async Task NewTeam_ARowWithARoleAndNoName_IsNamedForTheRole_ByTheSameRule()
+    {
+        await using var rig = await Rig.StartAsync();
+        Assert.Equal(["Architect", "Architect2"], await NamesOf(rig, "empty", Row("", role: "Architect"), Row("  ", role: "architect")));
+        await rig.Call("teams.setDefaults", new { memberNamesText = "Priya" });
+        Assert.Equal(["ArchitectPriya"], await NamesOf(rig, "named", Row("", role: "Architect")));
+    }
+
+    [Fact]
+    public async Task NewTeam_ACustomRolesNameIsAJobWord_IgnoringCase_AndTheThreeJobsStayOnesWithoutTheirRole()
+    {
+        await using var rig = await Rig.StartAsync();
+        await rig.Call("teams.setDefaults", new { memberNamesText = "Priya\nAmara" });
+        Assert.Equal(["designer"], await NamesOf(rig, "before", Row("designer"))); // no such role yet: a name
+        await rig.Call("roles.save", new { name = "Designer", job = "Draws the screens.", agent = "codex" });
+        await rig.Call("roles.remove", new { name = "Reviewer" });
+        var names = await NamesOf(rig, "after", Row(" designer "), Row("REVIEWER"));
+        Assert.StartsWith("designer", names[0]);
+        Assert.StartsWith("REVIEWER", names[1]);
+        Assert.Equal(["Amara", "Priya"], names.Select(n => n["designer".Length..]).Order(StringComparer.Ordinal)); // (both words have 8 letters)
+    }
+
+    [Fact]
+    public async Task NewTeam_SavedDefaultMembersFollowTheSameRule_InTeamsCreateAndDispatchNew()
+    {
+        await using var rig = await Rig.StartAsync();
+        await rig.Call("teams.setDefaults", new
+        {
+            members = new object[] { new { name = "challengerx", cli = "claude", onNewTeams = true }, new { name = "Reviewer", cli = "grok", onNewTeams = true },
+                new { name = "Reviewer", cli = "claude", onNewTeams = true } },
+        });
+        await rig.Call("teams.create", new { noRepo = true, name = "alpha" });
+        Assert.Equal(["Manager", "challengerx", "Reviewer", "Reviewer2"], (await rig.Members("alpha")).Select(m => m.Name));
+
+        var id = (await rig.Board.DispatchAsync("backlog.add", new JsonObject { ["title"] = "x", ["type"] = "Other" }, Ct))!["id"]!.GetValue<long>();
+        await rig.Board.DispatchAsync("backlog.edit", new JsonObject { ["id"] = id, ["state"] = "ready" }, Ct);
+        await rig.Board.DispatchAsync("backlog.dispatchNew", new JsonObject { ["id"] = id, ["name"] = "beta" }, Ct);
+        Assert.Equal(["Manager", "challengerx", "Reviewer", "Reviewer2"], (await rig.Members("beta")).Select(m => m.Name));
+
+        // Two rows of one typed name cannot be saved.
+        var twice = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.setDefaults", new
+        {
+            members = new object[] { new { name = "challengerx", cli = "claude", onNewTeams = true }, new { name = "ChallengerX", cli = "grok", onNewTeams = false } },
+        }));
+        Assert.Equal("exists", twice.Code);
+
+        // A saved member that cannot be added names itself and where to change it, in place of a row number.
+        var refused = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "gamma", managerName = "challengerx" }));
+        Assert.Equal("exists", refused.Code);
+        Assert.StartsWith("the default member 'challengerx'", refused.Message);
+        Assert.Contains("Settings > Teams", refused.Message);
+        Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "gamma");
+    }
+
+    [Fact]
+    public async Task NewTeam_EveryBuiltInAgentWithEveryRoleIsPlanned_NamedOrNot()
+    {
+        await using var rig = await Rig.StartAsync();
+        var roles = (await rig.Bus.RolesAsync(Ct)).Select(r => r.Name).ToList();
+        Assert.True(roles.Count >= 6);
+        foreach (var cli in AgentClis.Ids)
+            foreach (var role in roles)
+            {
+                var plan = await rig.Bus.PlanNewTeamAsync(null, "claude", [("challengerx", cli), ("", cli), (role, cli)], Ct, [role, role, null]);
+                Assert.Equal([("challengerx", cli), (role, cli), ($"{role} 2", cli)], plan.Members);
+                Assert.Equal([role, role, null], plan.MemberRoles);
+            }
+    }
+
+    [Fact]
+    public async Task NewTeam_ARefusedRowIsNamedByItsPosition_AndNoTeamIsMade()
+    {
+        await using var rig = await Rig.StartAsync();
+        async Task Refused(string code, string message, string manager, params object[] rows)
+        {
+            var e = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "alpha", managerName = manager, members = rows }));
+            Assert.Equal(code, e.Code);
+            Assert.StartsWith(message, e.Message);
+            Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "alpha");
+        }
+        // The later of the two rows, with the repeated name; a job word above it does not move the count.
+        await Refused("exists", "Member 3: another agent of the new team is already named 'ChallengerX'", "Manager", Row("challengerx"), Row("Tester"), Row("ChallengerX"));
+        await Refused("exists", "Member 2: another agent of the new team is already named 'Boss'", "boss", Row("Tester"), Row("Boss"));
+        await Refused("bad_name", "Member 2: ", "Manager", Row("Tester"), Row("con"));
+        await Refused("bad_name", "Member 1: ", "Manager", Row("!! ??"));
+        await Refused("bad_name", "Member 1: a member's name is at most 60 characters", "Manager", Row("Developer " + new string('x', 60)));
+        await Refused("bad_name", "Member 2: a member needs a name", "Manager", Row("Tester"), Row(" "));
+        await Refused("no_such_role", "Member 2: 'Sculptor' is not a role", "Manager", Row("Tester"), Row("Ann", role: "Sculptor"));
+    }
+
+    [Fact]
+    public async Task NewTeam_EachMemberGetsItsOwnModel_WhateverNameItWasGiven()
+    {
+        await using var rig = await Rig.StartAsync();
+        await NamesOf(rig, "alpha", Row("Reviewer", model: "m-one"), Row("challengerx", model: "m-two"), Row("", role: "Reviewer", model: "m-three"), Row("Tester"));
+        Assert.Equal([("Reviewer", "m-one"), ("challengerx", "m-two"), ("Reviewer2", "m-three"), ("Tester", "")],
+            (await rig.Members("alpha")).Where(m => m.Role == "member").Select(m => (m.Name, m.Model)));
     }
 
     [Fact]
@@ -413,10 +576,9 @@ public class NameDefaultsTests
             Assert.Contains("No free name on the person's name list", results[0].Text);
             Assert.False(results[1].Error, results[1].Text);
             Assert.Contains("hired DeveloperPriya", results[1].Text);
-            // Team creation with a job word is refused cleanly too, nothing made.
-            var e = await Assert.ThrowsAsync<RpcException>(() => rig.Call("teams.create", new { noRepo = true, name = "beta", members = new object[] { new { name = "Tester", cli = "claude" } } }));
-            Assert.Equal("no_free_name", e.Code);
-            Assert.DoesNotContain(await rig.Bus.TeamsAsync(Ct), t => t.Name == "beta");
+            // A new team is made all the same, its member named for the job.
+            await rig.Call("teams.create", new { noRepo = true, name = "beta", members = new object[] { new { name = "Tester", cli = "claude" } } });
+            Assert.Equal(["Manager", "Tester"], (await rig.Members("beta")).Select(m => m.Name));
         }
     }
 

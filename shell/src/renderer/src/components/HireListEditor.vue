@@ -252,6 +252,10 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
 <style scoped>
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .hire { margin-bottom: 6px; }
+/* No field is wider than its row, however long an option or a model name is: the row wraps (above), never scrolls. */
+.hire select, .hire input, .hire .model, .hire .model :deep(select), .hire .model :deep(input) { box-sizing: border-box; min-width: 0; max-width: 100%; }
+.hire .model :deep(select) { min-width: min(140px, 100%); }
+.hire .num { width: 70px; } /* its border and padding are inside */
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
 .model :deep(select) { min-width: 140px; }

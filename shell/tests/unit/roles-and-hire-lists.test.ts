@@ -239,6 +239,85 @@ describe('New team: role picker and who the Manager may hire', () => {
     expect(of('teams.create')[0].params.members).toEqual([{ name: 'Tester', cli: 'claude', model: 'haiku', role: 'Tester' }]);
   });
 
+  it('a row with a role and no name is sent (the core names it); one with neither is left out', async () => {
+    const { w, of } = await dialog();
+    await w.get('[data-test=add-member-row]').trigger('click');
+    await w.get('[data-test=add-member-row]').trigger('click');
+    await w.get('[data-test=member-role-1]').setValue('Reviewer');
+    await w.get('[data-test=member-name-1]').setValue('  ');
+    await w.get('[data-test=team-name]').setValue('alpha');
+    await w.get('[data-test=team-no-repo]').setValue(true);
+    await w.get('[data-test=create-team]').trigger('click');
+    await flushPromises();
+    expect(of('teams.create')[0].params.members).toEqual([{ cli: 'claude', model: 'sonnet', role: 'Reviewer' }]);
+  });
+
+  describe('a refused member row', () => {
+    const TOP = 'Fix or remove the member marked below, then create the team.';
+    /** Rows: 0 blank (never sent), 1 "Tester", 2 "challengerx"; Create is refused with `message`. */
+    async function refused(message: string) {
+      let answer = message;
+      const d = await dialog({ 'teams.create': () => { if (answer) throw new Error(answer); return { teamId: 'tm9' }; } });
+      for (let i = 0; i < 3; i++) await d.w.get('[data-test=add-member-row]').trigger('click');
+      await d.w.get('[data-test=member-name-1]').setValue('Tester');
+      await d.w.get('[data-test=member-name-2]').setValue('challengerx');
+      await d.w.get('[data-test=team-name]').setValue('alpha');
+      await d.w.get('[data-test=team-no-repo]').setValue(true);
+      const create = async () => { await d.w.get('[data-test=create-team]').trigger('click'); await flushPromises(); };
+      await create();
+      return { ...d, create, setAnswer: (m: string) => { answer = m; } };
+    }
+    const errors = (w: VueWrapper) => w.findAll('[data-test^=member-error-]').map((e) => [e.attributes('data-test'), e.text()]);
+    const top = (w: VueWrapper) => w.find('[data-test=team-error]');
+
+    it('shows at its own row (blank rows above are not counted), tied to the name field, with a line at the top', async () => {
+      const { w } = await refused("CoreRpcError[exists]: Member 2: another agent of the new team is already named 'challengerx'");
+      expect(errors(w)).toEqual([['member-error-2', "another agent of the new team is already named 'challengerx'"]]);
+      expect(top(w).text()).toBe(TOP);
+      const field = w.get('[data-test=member-name-2]');
+      expect(field.attributes('aria-invalid')).toBe('true');
+      expect(field.attributes('aria-describedby')).toBe(w.get('[data-test=member-error-2]').attributes('id'));
+      expect(w.get('[data-test=member-name-1]').attributes('aria-invalid')).toBe('false');
+      expect(w.get('[data-test=member-name-1]').attributes('aria-describedby')).toBeUndefined();
+      expect(w.emitted('created')).toBeUndefined();
+    });
+
+    it.each([
+      ['its name', 'member-name-2', 'Sam'], ['its role', 'member-role-2', 'Tester'], ['its agent', 'member-cli-2', 'codex'], ['its model', 'member-model-2', 'haiku'],
+    ])('goes when %s changes, and the line at the top with it; an edit in another row leaves it', async (_, field, value) => {
+      const { w } = await refused('Member 2: no');
+      await w.get('[data-test=member-name-1]').setValue('Developer');
+      expect(errors(w)).toHaveLength(1);
+      await w.get(`[data-test=${field}]`).setValue(value);
+      expect(errors(w)).toEqual([]);
+      expect(top(w).exists()).toBe(false);
+      expect(w.get('[data-test=member-name-2]').attributes('aria-invalid')).toBe('false');
+    });
+
+    it('moves with its row, and goes with it when the row is removed', async () => {
+      const { w } = await refused('Member 2: no');
+      await w.get('[data-test=member-remove-0]').trigger('click');
+      expect(errors(w)).toEqual([['member-error-1', 'no']]);
+      await w.get('[data-test=member-remove-1]').trigger('click');
+      expect(errors(w)).toEqual([]);
+      expect(top(w).exists()).toBe(false);
+    });
+
+    it('goes on the next Create, also one refused for something else; any other error stays at the top', async () => {
+      const { w, create, setAnswer } = await refused('Member 2: no');
+      for (const other of ['a team named alpha already exists', 'Member 9: no such row', "the default member 'Sam' cannot be added: no. Change it in Settings > Teams."]) {
+        setAnswer(other);
+        await create();
+        expect(errors(w)).toEqual([]);
+        expect(top(w).text()).toBe(other);
+      }
+      setAnswer('');
+      await create();
+      expect(top(w).exists()).toBe(false);
+      expect(w.emitted('created')).toEqual([['tm9']]);
+    });
+  });
+
   it('"Who the Manager may hire" starts from the defaults, can change, and is sent with teams.create', async () => {
     const { w, of } = await dialog();
     expect(w.text()).toContain('Who the Manager may hire');
