@@ -29,8 +29,16 @@ export interface Placement {
   how: 'saved' | 'fitted' | 'default';
 }
 
-/** The window's smallest useful size; below this the app's layout does not work. */
-export const MIN_SIZE = { width: 720, height: 480 };
+/**
+ * The main window's smallest size, both while it is resized (minimumSize, index.ts) and where a saved one is placed (fit).
+ * Below 760 px the page has its narrow layout (phone.ts), whose top bar needs about this width beside the window controls.
+ */
+export const MIN_SIZE = { width: 480, height: 480 };
+
+/** The live window's minimum when it opens at this size: MIN_SIZE, or less on a screen too small for it (so it stays on it). */
+export function minimumSize(opened: { width: number; height: number }): { minWidth: number; minHeight: number } {
+  return { minWidth: Math.min(MIN_SIZE.width, opened.width), minHeight: Math.min(MIN_SIZE.height, opened.height) };
+}
 /** How much of the window's top strip (its title bar) must be on a monitor for the saved place to count as visible. */
 const GRAB = { width: 160, height: 40 };
 
@@ -64,9 +72,9 @@ export function fit(r: Rect, area: Rect): Rect {
 }
 
 function centred(area: Rect, size: { width: number; height: number }): Rect {
-  // The default size, but never larger than 90% of a small screen.
-  const width = Math.min(size.width, Math.floor(area.width * 0.9));
-  const height = Math.min(size.height, Math.floor(area.height * 0.9));
+  // The default size, but never larger than 90% of a small screen (nor under MIN_SIZE where the screen has room for it).
+  const width = Math.max(Math.min(size.width, Math.floor(area.width * 0.9)), Math.min(MIN_SIZE.width, area.width));
+  const height = Math.max(Math.min(size.height, Math.floor(area.height * 0.9)), Math.min(MIN_SIZE.height, area.height));
   return { x: Math.round(area.x + (area.width - width) / 2), y: Math.round(area.y + (area.height - height) / 2), width, height };
 }
 
