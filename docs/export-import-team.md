@@ -26,22 +26,32 @@ When you click Export:
 1. In the desktop app, a save dialog asks where to put the file. It suggests a name with today's date, and the file
    type is `.yawble-team`. If you close the dialog without saving, nothing happens and the team is not paused. When
    you reach the app remotely there is no save dialog: the file goes to `data\exports` on the computer running the
-   app, and the Export dialog stays open and shows the path until you close it.
-2. The export starts in the background and the Teams page says it has started. The team is paused, and the export waits
+   app, and the Export dialog shows the path.
+2. The export starts in the background. The team is paused, and the export waits
    until its runs have finished or stopped. New work does not start. An archived team is already quiet, so it is
    exported straight away.
-3. The title bar's indicator shows the task (see [The background run](#the-background-run)).
-4. When the file is written, the entry says **Exported to <path>**. The team **stays paused** because you may be about
+3. The Export dialog stays open and shows how far the export is: the step, the bytes written, the time it has taken and
+   **Cancel**. **Close** leaves the export running in the background. The team's tile (or its row in the Details view) and
+   the title bar's indicator show it too (see [The background run](#the-background-run)).
+4. When the file is written, the dialog says **Exported to <path>**. The team **stays paused** because you may be about
    to import it on another computer. Resume it when you are ready.
 
 **Several teams:** each team is exported on its own, and each one gets its own file. The **Export teams** dialog ticks
-several teams, takes one folder (on the desktop; remotely there is no folder to pick) and starts one background export per team (`teams.exportStart`), then closes. A team
-that already has an export running is listed in the dialog with the reason, and **Retry failed** starts just those again.
+several teams, takes one folder (on the desktop; remotely there is no folder to pick) and starts one background export per team (`teams.exportStart`). Each team then has its own row
+with its progress, its own **Cancel** and its result. A team that already has an export running is listed with the reason, and
+**Retry failed** starts just the exports that could not start again.
 
 ### The background run
 
-The Export teams dialog and the Import team dialog only start the work. The core does it in the background and the
-dialog closes at once, so the page stays usable and you can leave it, or even close the window's page, while it goes on.
+The Export teams dialog and the Import team dialog only start the work; the core does it in the background. The Import team
+dialog closes at once. The Export dialog stays open to show the progress, and you can close it at any time. Either way you
+can leave the page, or even close the window's page, while the work goes on.
+
+- **The Export dialog.** One row per team: the step, the bytes written, the percent when it is known, the time it has taken
+  and **Cancel**, then the result: the file's path and size with **Open folder**, the whole error, or that it was cancelled.
+  An export that has left the list before its end was seen is shown as no longer listed, with the path of its file.
+- **The Teams page.** A team being exported shows one line on its tile, or under its row in the Details view: the step, the
+  percent when it is known, the time and **Cancel**. Afterwards it shows the result or the error until you **Dismiss** it.
 
 - **The indicator.** The title bar shows a small turning ring beside the Cloud Link indicator while a background export
   or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
@@ -60,16 +70,16 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   stopped and the task fails with: *git bundle for repository <name> stopped responding (no progress for 2 minutes); the
   export was stopped and nothing was kept. Try again.* The verb changes with the step (`git verify`, `git clone`, ...), and
   an import says "the import was stopped". The `.partial` file is deleted.
-- **A remote view** shows the indicator read-only: no Cancel, Resume team, Open folder or Dismiss.
+- **A remote view** shows the progress in all three places read-only: no Cancel, Resume team, Open folder or Dismiss.
 - **The log.** The core logs the start of a task, each repository it works on, and its end: done (with the size and the
   time it took), failed or cancelled (with the time). A log line names the team, not the task id, and the other steps
   (documents, database and so on) are not logged.
 - **One at a time.** An export is busy per team: a second export of a team that is already being exported is refused as
   *busy*. An import is one at a time on the whole computer, not per team: a second import is refused as *busy* with
   *an import is already running; wait for it to end or cancel it*.
-- The Teams tile's **Export** button asks for the file in a save dialog, starts the same background export
-  (`teams.exportStart`) and returns at once; the indicator shows the task. If the team already has a task running, the
-  page shows the *busy* reason.
+- The Teams tile's **Export** button opens the same Export dialog for that one team. **Continue** asks for the file in a
+  save dialog and starts the background export (`teams.exportStart`). If the team is already being exported, the dialog
+  shows the *busy* reason.
 
 ### What the file holds
 
