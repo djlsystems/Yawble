@@ -557,13 +557,18 @@ public static class TeamPackageImport
 
             Step("merging", 88);
             var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
-            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals);
+            // The items' new ids are known only when the merge has moved them, so their files are put in place inside the merge,
+            // before it commits: a file that cannot be written rolls the whole import back.
+            var attachmentNotes = new List<string>();
+            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
+                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
             var needs = new List<string>();
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             needs.AddRange(restore.NotRestored);
+            needs.AddRange(attachmentNotes);
             // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
             if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
@@ -751,6 +756,45 @@ public static class TeamPackageImport
             }
             // The commit it had on the source is not in this folder: the new script has its own first version, or none.
             staging.Exec("UPDATE scripts SET key = $k, folder = NULL, saved_commit = $c WHERE id = $id;", ("$k", key), ("$c", commit), ("$id", id));
+        }
+    }
+
+    /// <summary>
+    /// Puts the files attached to the package's backlog items in <c>data/backlog/&lt;label&gt;/</c> under each item's new label (its id
+    /// moved by <paramref name="offset"/>), the order file with them. A folder that already holds files, or that is a link or on one, is never
+    /// written into: that item's files are left out and named in <paramref name="notes"/>. What it makes is removed again when the import fails.
+    /// </summary>
+    private static void PlaceBacklogFiles(PackageFile package, ImportContext ctx, Created created, long offset, List<string> notes)
+    {
+        var parent = Path.Combine(ctx.DataDir, Board.BacklogFiles.Folder);
+        foreach (var group in (package.Manifest["backlogFiles"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var label = group["label"]?.GetValue<string>() ?? "";
+            var id = Board.BacklogFiles.LabelId(label) ?? throw new PackageRefusal("bad_file", $"the file holds attachments for an item it does not name: {label}");
+            var newLabel = Board.BoardStore.Label(id + offset);
+            var dest = Path.Combine(parent, newLabel);
+            if (Ops.PathLinks.FirstLink(ctx.DataDir, Path.Combine(Board.BacklogFiles.Folder, newLabel)) is not null
+                || (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any()) || File.Exists(dest))
+            {
+                notes.Add($"The files attached to item {newLabel} were not restored: a folder for it is already there");
+                continue;
+            }
+            if (!Directory.Exists(parent)) created.EmptyFolder(parent);
+            created.Folder(dest);
+            Directory.CreateDirectory(dest);
+            foreach (var file in (group["files"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                ctx.Cancel.ThrowIfCancellationRequested();
+                var name = file["path"]?.GetValue<string>() ?? "";
+                if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(['/', '\\']) >= 0 || Path.GetFileName(name) != name)
+                    throw new PackageRefusal("bad_file", $"the file holds an attachment with a name that is not a file name: {name}");
+                var entry = package.Zip.GetEntry(TeamPackage.BacklogFilesPrefix + label + "/" + name) ?? throw new PackageRefusal("bad_file", $"the file lacks {TeamPackage.BacklogFilesPrefix}{label}/{name}");
+                using var input = entry.Open();
+                using var output = new FileStream(Path.Combine(dest, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                input.CopyTo(output);
+                ctx.Bytes?.Invoke(output.Length);
+            }
         }
     }
 
@@ -1095,7 +1139,8 @@ public static class TeamPackageImport
     /// Moves the staged team into the real database in one transaction, with its carried approvals restored in it; returns
     /// the team's new id and what was not restored.
     /// </summary>
-    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals)
+    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
+        Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1142,6 +1187,7 @@ public static class TeamPackageImport
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            beforeCommit?.Invoke(offsets);
             tx.Commit();
             return (newTeamId, restore);
         }

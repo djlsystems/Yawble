@@ -180,6 +180,7 @@ public static class TeamPackage
                 progress?.Invoke("rows", 0);
                 hooks?.Step?.Invoke("database", null);
                 var done = 0;
+                var carriedItems = new List<long>();
                 var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
                 var left = TeamExportProfile.LeftOutDeliverables(options, startedAt) is { } deliverables ? TeamPackageSchema.LeftOut(tables, deliverables) : PackageLeftOut.None;
                 foreach (var t in tables)
@@ -194,6 +195,9 @@ public static class TeamPackage
                         if (count.ExecuteScalar() is null) continue;
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
+                    if (t.Name == "backlog_items")
+                        carriedItems = c.Query($"SELECT id FROM \"backlog_items\" WHERE {where} ORDER BY id;", r => r.GetInt64(0),
+                            ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name)));
                 }
 
                 progress?.Invoke("files", 30);
@@ -270,6 +274,25 @@ public static class TeamPackage
                     }
                 }
 
+                // The files attached to each carried item, with the order they were added in (.order), under the item's label.
+                var backlogFiles = new JsonArray();
+                if (source.BacklogRoot is { } backlogRoot && Directory.Exists(backlogRoot) && !PathLinks.IsLink(backlogRoot))
+                    foreach (var id in carriedItems)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var label = Board.BoardStore.Label(id);
+                        var dir = System.IO.Path.Combine(backlogRoot, label);
+                        if (!Directory.Exists(dir) || PathLinks.IsLink(dir)) continue;
+                        var entries = new JsonArray();
+                        foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).Where(f => !PathLinks.IsLink(f)))
+                        {
+                            var name = System.IO.Path.GetFileName(file);
+                            var (sha, size) = CopyEntry(zip, BacklogFilesPrefix + label + "/" + name, file, hooks?.Bytes);
+                            entries.Add(new JsonObject { ["path"] = name, ["size"] = size, ["sha256"] = sha });
+                        }
+                        if (entries.Count > 0) backlogFiles.Add(new JsonObject { ["label"] = label, ["files"] = entries });
+                    }
+
                 progress?.Invoke("repositories", 70);
                 Directory.CreateDirectory(bundleDir);
                 var repoNo = 0;
@@ -334,6 +357,7 @@ public static class TeamPackage
                     ["tables"] = tableList,
                     ["files"] = fileList,
                     ["scripts"] = scriptList,
+                    ["backlogFiles"] = backlogFiles,
                     ["repos"] = repoList,
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
