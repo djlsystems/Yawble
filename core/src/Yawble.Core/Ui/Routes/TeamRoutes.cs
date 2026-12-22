@@ -508,9 +508,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// (<see cref="Teams.NewTeamRepos.NoneGiven"/>); noRepo makes the app's own empty repository at the first run. Every
     /// repository is checked first (teams.checkRepos) and any refusal makes nothing; a failure after that takes back what
     /// was made. What is not given comes from Settings > Teams (the saved Manager, the member rows ticked "On new
-    /// teams", the default hire list); a member name that is a job word alone gets a first name from the member-name list,
-    /// or the team is refused before anything is made. A member row's role names it (when it has no name), gives its agent
-    /// (when it has none) and its standing job.
+    /// teams", the default hire list). A member name that is a job word alone (a role's name, or Developer, Tester or
+    /// Reviewer) gets a free first name from the member-name list, or with none free is "Reviewer", then "Reviewer 2"; any
+    /// other name is used as typed. A member row's role names it (when it has no name), gives its agent (when it has none)
+    /// and its standing job. A refused member row (bad_name, exists, no_such_role) makes nothing, and its message starts
+    /// "Member &lt;n&gt;: ", n being its position in members from 1.
     /// </summary>
     private async Task<JsonNode?> CreateTeamAsync(RpcArgs p, CancellationToken ct)
     {

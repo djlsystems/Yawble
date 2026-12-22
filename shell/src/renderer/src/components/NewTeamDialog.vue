@@ -83,8 +83,19 @@ onMounted(async () => {
     suggestions.value = all.filter((s) => s.value && !seen.has(s.value) && seen.add(s.value));
   } catch { /* gh missing or an older core: no suggestions */ }
 });
-/** model '' = the agent's default model (Settings > Agents); role '' = none. */
-const members = reactive<{ name: string; cli: AgentCliId; model: string; role: string }[]>([]);
+/** model '' = the agent's default model (Settings > Agents); role '' = none; error = why the core refused this row. */
+type Member = { name: string; cli: AgentCliId; model: string; role: string; error: string | null };
+const members = reactive<Member[]>([]);
+function addMember(name: string, cli: AgentCliId) {
+  members.push({ name, cli, model: '', role: '', error: null });
+  void loadModels(cli);
+}
+/** The core's refusal of one member row ("Member 2: ..."): 2 = its place, from 1, among the rows sent. Null: any other error. */
+function memberRefusal(text: string, sent: Member[]): { row: Member; why: string } | null {
+  const m = /^Member (\d+): ([\s\S]+)$/.exec(text);
+  const row = m && sent[Number(m[1]) - 1];
+  return row && members.includes(row) ? { row, why: m[2]! } : null; // (removed while Create ran: the error stays at the top)
+}
 
 // ---- models: each row picks one of its agent's models (each with its "from" hint), its default, or types one (Custom…)
 const models = useAgentModels(api);
@@ -140,18 +151,19 @@ onMounted(async () => {
   if (d.manager?.name && form.managerName === 'Manager') form.managerName = d.manager.name;
   if (d.manager?.cli) { if (form.managerCli === 'claude') form.managerCli = d.manager.cli as AgentCliId; memberCli.value = d.manager.cli as AgentCliId; }
   const rows = (d.members ?? []).filter((m) => m.name?.trim());
-  members.push(...rows.filter((m) => m.onNewTeams).map((m) => ({ name: m.name, cli: m.cli as AgentCliId, model: '', role: '' })));
+  members.push(...rows.filter((m) => m.onNewTeams).map((m) => ({ name: m.name, cli: m.cli as AgentCliId, model: '', role: '', error: null })));
   hireList.push(...(d.hireList ?? []).map(hireRowOf));
   for (const c of new Set([form.managerCli, ...members.map((m) => m.cli)])) void loadModels(c);
   offered.value = rows.filter((m) => !m.onNewTeams);
 });
 
 function offer(m: TeamDefaultMember & { i: number }) {
-  members.push({ name: m.name, cli: m.cli as AgentCliId, model: '', role: '' });
-  void loadModels(m.cli);
+  addMember(m.name, m.cli as AgentCliId);
   added.value = new Set([...added.value, m.i]);
 }
 const error = ref<string | null>(null);
+/** The line at the top: an error of the whole form, or that a member below has one (it goes with that row's error). */
+const topError = computed(() => error.value ?? (members.some((m) => m.error) ? 'Fix or remove the member marked below, then create the team.' : null));
 const busy = ref(false);
 // The name's branch part is checked against the other teams as it is typed; a taken one blocks Create.
 const nameRef = computed({ get: () => form.name, set: (v: string) => { form.name = v; } });
@@ -165,10 +177,12 @@ async function pick() {
 async function create() {
   if (busy.value) return;
   error.value = null;
+  for (const m of members) m.error = null;
   if (!noRepo.value) addEntry(); // an address typed but not yet added counts
   if (!noRepo.value && repos.length === 0) { error.value = 'Add a repository or choose No repository.'; return; }
   if (keyProblem.value) { error.value = `Team key: ${keyProblem.value}`; return; }
   busy.value = true;
+  let sent: Member[] = [];
   try {
     if (!noRepo.value) {
       for (const r of repos) r.reason = null;
@@ -176,17 +190,22 @@ async function create() {
       results.forEach((c, i) => { if (repos[i]) repos[i].reason = c.ok ? null : (c.reason ?? 'refused'); });
       if (results.some((c) => !c.ok)) { error.value = 'Fix or remove the repositories marked below, then create the team.'; return; }
     }
+    // A row with a role and no name is named for the role by the core; one with neither is left out.
+    sent = members.filter((m) => m.name.trim() || m.role);
     const r = await api.call('teams.create', {
       name: form.name.trim(), managerName: form.managerName.trim() || 'Manager',
       ...(noRepo.value ? { noRepo: true } : { repos: repoPayload() }),
       managerCli: form.managerCli, ...(form.managerModel ? { managerModel: form.managerModel } : {}),
-      members: members.filter((m) => m.name.trim()).map((m) => ({ name: m.name.trim(), cli: m.cli, ...(m.model ? { model: m.model } : {}), ...(m.role ? { role: m.role } : {}) })),
+      members: sent.map((m) => ({ ...(m.name.trim() ? { name: m.name.trim() } : {}), cli: m.cli, ...(m.model ? { model: m.model } : {}), ...(m.role ? { role: m.role } : {}) })),
       hireList: hireList.map(hireRowOf),
       ...(key.value.trim() ? { key: teamKeyOf(key.value) } : {}),
     });
     emit('created', r.teamId);
   } catch (e) {
-    error.value = errorText(e);
+    const text = errorText(e);
+    const refused = memberRefusal(text, sent);
+    if (refused) refused.row.error = refused.why;
+    else error.value = text;
   } finally {
     busy.value = false;
   }
@@ -195,7 +214,7 @@ async function create() {
 
 <template>
   <Modal title="New team" @close="emit('close')">
-    <p v-if="error" class="error" data-test="team-error">{{ error }}</p>
+    <p v-if="topError" class="error" data-test="team-error">{{ topError }}</p>
     <label>Team name <input v-model="form.name" data-test="team-name" placeholder="payments-refactor"
       :aria-invalid="branch.taken.value ? 'true' : 'false'" /></label>
     <p v-if="branch.taken.value" class="error small key-note" role="alert" data-test="team-name-taken">{{ branch.taken.value.message }}
@@ -242,8 +261,10 @@ async function create() {
       <AgentModelPicker :key="`manager-${form.managerCli}`" v-model="form.managerModel" class="model" test-id="manager-model" :models="modelsOf(form.managerCli)"
         :default-label="defaultLabel(form.managerCli)" :note="false" />
     </div>
-    <div v-for="(m, i) in members" :key="i" class="agent row">
-      <input v-model="m.name" placeholder="member name" :data-test="`member-name-${i}`" />
+    <!-- Any edit in the row (they all bubble) takes its error away. -->
+    <div v-for="(m, i) in members" :key="i" class="agent row" :data-test="`member-row-${i}`" @input="m.error = null" @change="m.error = null">
+      <input v-model="m.name" placeholder="member name" :aria-label="`Member ${i + 1} name`" :aria-invalid="m.error ? 'true' : 'false'"
+        :aria-describedby="m.error ? `new-team-member-error-${i}` : undefined" :data-test="`member-name-${i}`" />
       <span class="chip">member</span>
       <select v-if="roles.length" v-model="m.role" :aria-label="`Member ${i + 1} role`" :data-test="`member-role-${i}`" @change="roleChanged(m)">
         <option value="">no role</option>
@@ -252,13 +273,14 @@ async function create() {
       <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
       <AgentModelPicker :key="`member-${i}-${m.cli}`" v-model="m.model" class="model" :test-id="`member-model-${i}`" :models="modelsOf(m.cli)"
         :default-label="defaultLabel(m.cli)" :note="false" />
-      <button class="icon danger" title="Remove" @click="members.splice(i, 1)">✕</button>
+      <button type="button" class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`member-remove-${i}`" @click="members.splice(i, 1)">✕</button>
+      <p v-if="m.error" :id="`new-team-member-error-${i}`" class="error small row-error" role="alert" :data-test="`member-error-${i}`">{{ m.error }}</p>
     </div>
     <p v-if="members.length === 0" class="muted small" data-test="hire-hint">No members yet: the Manager hires its own team when you give it work. You can also add some now.</p>
     <div v-if="offers.length" class="row offers" data-test="member-offers">
       <button v-for="m in offers" :key="m.i" type="button" class="offer" :data-test="`member-offer-${m.i}`" @click="offer(m)">+ {{ m.name }}</button>
     </div>
-    <button data-test="add-member-row" @click="members.push({ name: '', cli: memberCli, model: '', role: '' }); void loadModels(memberCli)">+ Add member</button>
+    <button data-test="add-member-row" @click="addMember('', memberCli)">+ Add member</button>
     <h3>Who the Manager may hire</h3>
     <p class="muted small">The roles the Manager may hire, each on its agent and model. It starts from Settings &gt; Teams; the team's
       Settings have it too, on the Hiring tab.</p>
@@ -272,10 +294,15 @@ async function create() {
 .small { font-size: 12px; }
 label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--muted); margin-bottom: 10px; }
 h3 { font-size: 13px; margin: 8px 0 6px; }
-.agent { margin-bottom: 6px; }
+/* An agent's fields wrap onto more lines and none is wider than the row, so a long option or model name never makes the
+   dialog scroll sideways. */
+.agent { margin-bottom: 6px; flex-wrap: wrap; }
+.agent input, .agent select, .agent .model :deep(select), .agent .model :deep(input) { box-sizing: border-box; min-width: 0; max-width: 100%; }
 .agent input { width: 200px; }
-.agent .model :deep(select) { min-width: 150px; }
+.agent .model { min-width: 0; max-width: 100%; }
+.agent .model :deep(select) { min-width: min(150px, 100%); }
 .agent .model :deep(input) { width: 150px; }
+.row-error { flex: 0 0 100%; margin: 0; overflow-wrap: anywhere; }
 .actions { margin-top: 14px; }
 .check { flex-direction: row; align-items: center; gap: 6px; margin: 6px 0 0; color: var(--ink); }
 .repos { list-style: none; margin: 0 0 6px; padding: 0; }
