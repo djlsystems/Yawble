@@ -24,8 +24,12 @@ public class GrokUnifiedSignInTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    private const string Need = "To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
+
+    private const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
+
     private const string CursorOnlySentence =
-        "You are signed in to Grok with a Cursor account. Yawble needs your Grok (xAI) account: press Sign in and choose Grok.";
+        "You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. " + Need;
 
     private const string Auth = "/home/alice/.grok/auth.json";
 
@@ -53,25 +57,29 @@ public class GrokUnifiedSignInTests
 
     public static TheoryData<string?, string, string> States => new()
     {
-        { null, GrokSignInReason.None, "You are not signed in to Grok. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
-        { "{}", GrokSignInReason.None, "You are not signed in to Grok. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
-        { "", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
-        { "{not json", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
-        { "[]", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
+        { null, GrokSignInReason.None, "You are not signed in to Grok. " + Middle + " " + Need },
+        { "{}", GrokSignInReason.None, "You are not signed in to Grok. " + Middle + " " + Need },
+        { "", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
+        { "{not json", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
+        { "[]", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
         { "{" + "\"cursor::session\":{\"key\":\"FAKE-cursor\",\"refresh_token\":\"FAKE-cr\"}}", GrokSignInReason.CursorOnly, CursorOnlySentence },
-        { "{" + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
-        { "{" + Cursor() + "," + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. Yawble needs your Grok (xAI) account: press Sign in and choose Grok." },
+        { "{" + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need },
+        { "{" + Cursor() + "," + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need },
     };
 
     [Theory]
     [MemberData(nameof(States))]
-    public void AuthJsonThatHoldsNoGrokSignIn_SaysWhy_AndAlwaysEndsWithPressSignInAndChooseGrok(string? auth, string reason, string words)
+    public void AuthJsonThatHoldsNoGrokSignIn_SaysWhy_AndAlwaysEndsWithTheNeed_AndOffersNoSignIn(string? auth, string reason, string words)
     {
         var s = Unified(auth);
         Assert.Equal(SignInStatus.NotSignedIn, s.Status);
         Assert.Equal(reason, s.Reason);
         Assert.Equal(words, s.Detail);
-        Assert.EndsWith("press Sign in and choose Grok.", s.Detail);
+        Assert.EndsWith(Need, s.Detail);
+        Assert.Null(s.SignInCommand);
+        Assert.DoesNotContain("press Sign in", s.Detail);
+        Assert.DoesNotContain("choose Grok", s.Detail);
+        Assert.DoesNotContain("grok login", s.Detail);
         Assert.DoesNotContain("FAKE-", s.Detail);
         Assert.DoesNotContain("/home/alice", s.Detail); // no path, no value from the file
     }
@@ -88,7 +96,9 @@ public class GrokUnifiedSignInTests
     {
         var texts = new[] { GrokSignIn.NoneText, GrokSignIn.CursorOnlyText, GrokSignIn.ExpiredText, GrokSignIn.UnreadableText, GrokSignIn.RefusedText("x") };
         Assert.Equal(5, texts.Distinct().Count());
-        Assert.All(texts, t => Assert.EndsWith("press Sign in and choose Grok.", t));
+        Assert.All(texts, t => Assert.EndsWith(Need, t));
+        Assert.All(texts.Where(t => t != GrokSignIn.CursorOnlyText), t => Assert.Contains(Middle, t));
+        Assert.Equal("The app's last Grok request was refused: why. " + Middle + " " + Need, GrokSignIn.RefusedText("why"));
         Assert.Equal(["none", "cursor-only", "expired", "unreadable", "refused"],
             [GrokSignInReason.None, GrokSignInReason.CursorOnly, GrokSignInReason.Expired, GrokSignInReason.Unreadable, GrokSignInReason.Refused]);
     }
@@ -113,12 +123,11 @@ public class GrokUnifiedSignInTests
     }
 
     [Fact]
-    public void ANoteAboutTheCursorSession_SaysMayReplace_NeverAsFact()
+    public void ANoteAboutTheCursorSession_SaysWhatGrok2025Did_AsItHappened()
     {
         var s = Unified("{\"cursor::session\":{\"key\":\"FAKE\"}}");
         Assert.Equal(GrokSignIn.CursorNote, s.SignInNote);
-        Assert.Contains("may replace it", s.SignInNote);
-        Assert.Contains("not confirmed", s.SignInNote);
+        Assert.Equal("Your Cursor sign-in is kept in the same file. On grok 2.0.25 a new sign-in replaced it with another Cursor sign-in, even with Grok chosen.", s.SignInNote);
         Assert.Null(Unified("{}").SignInNote);
         Assert.Null(Unified(null).SignInNote);
     }
@@ -144,7 +153,7 @@ public class GrokUnifiedSignInTests
         Assert.Equal(GrokSignIn.ForceCursorNote(Config), note);
         Assert.Contains("force_cursor_sign_in", note);
         Assert.Contains(Config, note);
-        Assert.Contains("Grok is not offered at sign-in until you turn it off", note);
+        Assert.Equal($"Grok's setting force_cursor_sign_in is on in {Config}: grok's sign-in opens Cursor's page.", note);
     }
 
     [Theory]
@@ -255,8 +264,24 @@ public class GrokUnifiedSignInTests
     }
 
     [Fact]
+    public async Task Detected_WhileTheSwitchIsOff_NoCommandIsOffered_InAnyState()
+    {
+        Assert.False(GrokSignIn.SignInAvailable);
+        foreach (var auth in new string?[] { null, "{}", "", "{not json", "{\"cursor::session\":{\"key\":\"FAKE\"}}", "{" + XaiExpired + "}", "{" + Cursor() + "," + XaiExpired + "}" })
+        {
+            var f = LinuxInstall("/home/u", true);
+            if (auth is not null) f.File("/home/u/.grok/auth.json", auth);
+            var found = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
+            Assert.NotEqual(SignInStatus.SignedIn, found.SignIn!.Status);
+            Assert.Null(found.SignIn.SignInCommand);
+            Assert.DoesNotContain("grok login", found.SignIn.Detail);
+        }
+    }
+
+    [Fact]
     public async Task Detected_OnLinux_TheCommandNamesGrokOnPath_OrItsQuotedFullPath()
     {
+        GrokSignIn.SignInAvailable = true;
         var onPath = await new GrokUnifiedDetector().DetectAsync(LinuxInstall("/home/u", true).Host(), Ct);
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 grok login", onPath.SignIn!.SignInCommand);
 
@@ -270,6 +295,7 @@ public class GrokUnifiedSignInTests
     [Fact]
     public async Task Detected_OnWindows_TheCommandIsPowerShells()
     {
+        GrokSignIn.SignInAvailable = true;
         FakeHost Win(bool onPath)
         {
             var f = new FakeHost(TargetOs.Windows, @"C:\Users\u")
@@ -360,7 +386,7 @@ public class GrokUnifiedSignInTests
         var refused = await Tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
         Assert.Equal(GrokSignInReason.Refused, refused.Reason);
-        Assert.Equal("The app's last Grok request was refused: xAI refused the session. Yawble needs your Grok (xAI) account: press Sign in and choose Grok.", refused.Detail);
+        Assert.Equal("The app's last Grok request was refused: xAI refused the session. " + Middle + " " + Need, refused.Detail);
         Assert.DoesNotContain(SignInCatalog.GrokNotSignedIn, refused.Detail); // not the legacy words
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 grok login", refused.SignInCommand);
         Assert.Equal(Now.ToUniversalTime(), refused.RefusedAt);
@@ -517,8 +543,22 @@ public class GrokUnifiedSignInTests
     private static JsonObject Cli(string? cli = "grok-unified") => cli is null ? new JsonObject() : new JsonObject { ["cli"] = cli };
 
     [Fact]
+    public async Task SignIn_WhileTheSwitchIsOff_IsUnavailable_WithAPlainSentence_AndOpensNothing()
+    {
+        await using var rig = await StartAsync(Installed());
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAsync<RpcException>(() => rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct));
+            Assert.Equal(("unavailable", GrokSignIn.SignInUnavailable), (e.Code, e.Message));
+            Assert.Equal("Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use. " + Need, e.Message);
+        }
+        Assert.Empty(rig.Started);
+    }
+
+    [Fact]
     public async Task SignIn_InTheWindow_OpensTheTerminalWithTheCommand_AndTheEnvironment()
     {
+        GrokSignIn.SignInAvailable = true;
         await using var rig = await StartAsync(Installed(), env: n => n == "GROK_HOME" ? "/srv/gh" : "FAKE-" + n);
         JsonNode? answer;
         using (Actor.Use(Actor.Window)) answer = await rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct);
@@ -536,6 +576,7 @@ public class GrokUnifiedSignInTests
     [Fact]
     public async Task SignIn_WithoutADetectedCommand_BuildsTheFullPathOne()
     {
+        GrokSignIn.SignInAvailable = true;
         await using var rig = await StartAsync(TestClis.Found("grok-unified", "/opt/g x/grok", [], []));
         JsonNode? answer;
         using (Actor.Use(Actor.Window)) answer = await rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct);
@@ -572,6 +613,7 @@ public class GrokUnifiedSignInTests
     [Fact]
     public async Task SignIn_NotInstalled_OrTheOtherBuild_IsUnavailable_AndOpensNothing()
     {
+        GrokSignIn.SignInAvailable = true;
         await using (var rig = await StartAsync(TestClis.Missing("grok-unified")))
         using (Actor.Use(Actor.Window))
         {
@@ -592,6 +634,7 @@ public class GrokUnifiedSignInTests
     [Fact]
     public async Task SignIn_NoTerminalProgram_OrAFailedStart_IsUnavailable_WithTheCommandInTheMessage()
     {
+        GrokSignIn.SignInAvailable = true;
         await using (var rig = await StartAsync(Installed(), find: _ => null))
         using (Actor.Use(Actor.Window))
         {
@@ -629,20 +672,28 @@ public class GrokUnifiedSignInTests
     // ------------------------------------------------------------------ the shared words
 
     [Fact]
-    public void EveryTextThatSendsThePersonToGrokLogin_UsesTheSameWords()
+    public void TheInstallTexts_UseTheLoginWordsForGrokOnePointZero_AndSendNobodyRoundTheUnifiedSignIn()
     {
         var words = GrokSignIn.LoginWords;
-        Assert.Contains("GROK_SIGN_IN_CHOOSER=1", words);
-        Assert.Contains("$env:GROK_SIGN_IN_CHOOSER='1'; grok login", words);
-        Assert.Contains("GROK_SIGN_IN_CHOOSER=1 grok login", words);
-        Assert.Contains(words, new GrokUnifiedDetector().InstallHelp(TargetOs.Windows));
-        Assert.Contains(words, new GrokUnifiedDetector().InstallHelp(TargetOs.Linux));
+        Assert.Equal("run 'grok login' and sign in with your Grok (xAI) account", words);
+        Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", words);
         Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.Windows));
         Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.MacOS));
-        Assert.Contains(Yawble.Core.Sandboxing.AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([], ["login"], [])),
-            p => p.Reason.Contains(words, StringComparison.Ordinal));
+        Assert.Contains("needs Grok 1.0.x", new GrokDetector().InstallHelp(TargetOs.Linux));
+        foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux })
+        {
+            var help = new GrokUnifiedDetector().InstallHelp(os);
+            Assert.Contains("Yawble uses only a Grok (xAI) session", help);
+            Assert.Contains(Middle + " " + Need, help);
+            Assert.DoesNotContain("press Sign in", help);
+            Assert.DoesNotContain("grok login", help);
+            Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", help);
+        }
+        var login = Assert.Single(Yawble.Core.Sandboxing.AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([], ["login"], [])));
+        Assert.DoesNotContain("grok login", login.Reason);
+        Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", login.Reason);
         var install = InstallCommands.For(AgentCli.Grok)!;
-        Assert.StartsWith("$env:GROK_SIGN_IN_CHOOSER='1'; irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
+        Assert.StartsWith("irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
         Assert.Contains(words.Replace("'", "''"), install[^1]);
         Assert.DoesNotContain('"', install[^1]); // the install window drops a double quote
     }

@@ -236,7 +236,7 @@ public class LauncherOnGatewayTests
         Assert.Equal(401, status);
         Assert.Equal(MessageTypes.Failed, outcome.Type);
         Assert.Equal(FailureClasses.Credential, Payload.Field(outcome, "failureClass"));
-        Assert.Equal("Grok is not signed in on this computer, or its sign-in could not be renewed: run 'grok' in your own terminal and sign in", Payload.Field(outcome, "reason"));
+        Assert.Equal("Grok is not signed in on this computer, or its sign-in could not be renewed", Payload.Field(outcome, "reason"));
         Assert.Equal(0, Run(outcome).GetProperty("exitCode").GetInt32());
         Assert.Empty(kit.Gateway.Upstream.Requests); // nothing reached xAI
     }
