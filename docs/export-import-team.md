@@ -124,12 +124,14 @@ The file describes each Connection, CLI, MCP server, API, website and mailbox th
 every team. A Connection that only an integration uses has a description of its own. A description says:
 
 - the type and the name;
-- the service: an address, a mailbox's servers, or a program's file name without its folder;
-- the account, when it is known. It is never guessed;
+- the service: an address, the host an API signs in at, a mailbox's servers, or a program's file name (without its folder)
+  and its arguments. Of a Connection the service is known only when it is a mailbox's;
+- the account, when it is known. It is never guessed, and a CLI's is never known, because a CLI signs in by itself;
 - what its sign-in asks for (the names of the fields, never a value) and its scopes;
 - the Connection it uses, and what in the team needs it;
 - its setup note;
-- what the team may do with it without asking (the team's own "allow" rules);
+- the team's allowed actions: what the team may do with it without asking. One that is too long, or that may hold a
+  secret, is left out of the file whole, because a shortened one could allow more;
 - which parts were left out because they looked like a secret.
 
 A description never holds a sign-in, also when you tick **Include secrets**: those go into the file separately, sealed.
@@ -141,7 +143,8 @@ you can still export.
 **The setup note.** Write how to set a Connection or an integration up, for whoever imports the team: up to 500
 characters. The field is in **Settings > Integrations**, in the dialog that **Edit** opens for a Connection, a CLI, an MCP
 server, an API or a website. The note goes into every export of a team that uses it, so never put a password, a key or
-another secret in it. A Connection has the field once it has been saved, and a CLI once it has been set up here.
+another secret in it. A Connection has the field once it has been saved, and a CLI once it has been set up here. A mailbox
+has no field of its own: its description uses the note of its Connection.
 
 ### What the file does not hold
 
@@ -170,9 +173,8 @@ another secret in it. A Connection has the field once it has been saved, and a C
 - The import preview lists what the file leaves out, under **Not carried**: one line per group, written as
   *label (count): why*. A group appears only when the team has rows in it, and the count is how many. No table name is
   shown. The groups are:
-  - **Connections and integrations**: they belong to this computer and its sign-ins, so the team is connected again on
-    the computer it lands on. Their descriptions are in the file, and the import uses them to
-    [connect the team](#connect-this-team);
+  - **Connections and integrations**: their descriptions are in the file, but they and their sign-ins stay on this
+    computer, so each is connected again on the computer the team lands on (see [Connect this team](#connect-this-team));
   - **What scripts reported and told in their runs**: it belongs to runs that happened on this computer;
   - **Script debugging and code chat**: breakpoints, explanations and the chat about a script's code stay with the
     original script;
@@ -223,6 +225,7 @@ When it is done, the indicator's entry says **Imported <name>. It is paused: res
 still needs you (the Team page lists it, see [Ready on this computer](#ready-on-this-computer)):
 - set each team variable that has no value here, and add each Connection or sign-in that is missing here; one that was
   restored from the file, or that this computer already had, needs nothing;
+- link each Connection and integration you left for later;
 - choose the team's folders on this computer again;
 - sign in to the agent CLIs the team uses, if they are not signed in on this computer.
 
@@ -244,31 +247,58 @@ not named under **Will be linked** beside the Import button.
 |---|---|---|
 | One to link to, already chosen | exactly one here is the same type, the same service and the same account | that one |
 | Several, or one with a warning | the service is the same, but the account is another one or could not be confirmed, or several are equal | **Later** |
+| One or more CLIs | the same command is set up here. A CLI signs in by itself, so its account is not known | **Later** |
+| One or more Connections whose service is not known | the file does not know the service either. Only a mailbox's Connection has a known one | **Later** |
 | *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
 | *Not on this computer* | nothing here fits | nothing to choose |
-| *Nothing to do* | the team can already use this service and account here | nothing to choose |
+| *Nothing to do* | the same service and account is on for every team here. For a CLI, the same command is enough | nothing to choose |
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
 - **The same service** means the same address: the same `http` or `https`, host, port and path. Another subdomain or
-  another path is another service. The name does not count. When one here has the same name but another address, the row
-  says both addresses and does not offer it.
-- **What the original team could do without asking** is listed under the row. It is allowed for the imported team only when
-  you tick **Allow the same for this team**, and only for a row you link.
+  another path is another service. For a program it means the same file name and arguments, for a mailbox the same servers.
+  The name does not count. When one here has the same name but another address, the row says both addresses and does not
+  offer it.
+- **A Connection whose service is not known** is never chosen for you, also when the account is the same: one address can
+  be the account at two services. Those with the same account come first.
+- **What the original team could do without asking** is listed under a row you can link. The import allows none of it by
+  itself, also when an integration here has the same name. It is allowed only when you link the row and tick **Allow the
+  same for this team**, and only for this team.
+- **Allowed actions that were not restored.** While a row waits in
+  [Ready on this computer](#ready-on-this-computer), its allowed actions wait with it. One that no waiting or linked row
+  holds (from an older file, of a row with nothing to do, or left out of the file) is named in the import's list of what
+  still needs you. That list is in the core's answer to `teams.importApply` (`needs`); the app does not show it after an
+  import from the dialog.
 - **A Connection that is missing** holds the import, as anything else the team needs and this computer lacks. When a row
   can link that Connection to one here under another name, choose it there: it no longer counts as missing, and **Import**
   is enabled when nothing else is missing. If you go back to **Later**, it is missing again. **Go ahead anyway** imports the
   team without what is missing, and still links what you chose.
 - Your choices stay while you change the name or the key. Another file starts afresh.
 - Linking makes no new Connection or integration, starts no program and calls no address. It is the same as offering the
-  integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself; a program
-  whose approval no longer covers what it runs is asked about again.
+  integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself.
 - When a link cannot be made, the team is imported all the same and [Ready on this computer](#ready-on-this-computer)
   lists it with the reason.
 - The text in the rows comes from the file and is shown as plain text. A file someone sent you can say anything, so check
   the address and the account before you link.
 
-**A file from an older Yawble** has only the names of what the team used. The dialog says so, and it chooses nothing for
-you: check that each one is the same service.
+**A file from an older Yawble** gives only the names of the Connections the team's programs read, so only those have a row.
+The dialog says so, and it chooses nothing for you: check that each one is the same service.
+
+### Programs that read a Connection
+
+A program of the team can read a secret from a Connection. After an import or a move such a program has **no Connection**
+until you link it, also when a Connection here has the same name or number: it could be another one.
+
+- Until then the program does not run. **Programs agents may run** says why, in place of the Connection.
+- Link it in [Connect this team](#connect-this-team), in [Ready on this computer](#ready-on-this-computer), or in the
+  program's **Advanced** options. One link does it for every program that read the same Connection.
+- A program that reads two Connections is linked to one at a time, and runs when it has both.
+- Linking changes the program, so if it had **Always allow** you are asked about it again.
+
+**A copy whose original is here** is the exception. Its program keeps its Connection when the original's program of the
+same name still runs exactly the same thing with the same Connection: the same program, arguments and commands for each
+system, repository, folders, parameters, watched files and variables. Any difference, and it has no Connection until you
+link it. A program that keeps its Connection asks you at its first run, even if the original had **Always allow**, because
+the files it runs came with the team file. The original keeps its own **Always allow**.
 
 ### Ready on this computer
 
@@ -278,16 +308,22 @@ is not listed. The team can work while items are open.
 
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
-- A Connection or an integration you left for later has the same row here as in [Connect this team](#connect-this-team),
-  matched again with what is on this computer now. Set it up first if it was not here, then choose it and click **Link**.
-  When the link is refused, the row says why. A read-only viewer sees the item without the choice.
-- For a copy made with **Import as a copy**, each integration the original team is offered to on this computer and the
-  copy is not is listed as **Not linked** (a CLI, an MCP server, an API, a website or a mailbox). The fix is to offer it
-  to the copy in **Settings > Integrations**: **CLIs**, **MCP servers**, **APIs** (also for websites), or for a mailbox
-  turn it on for the copy in **Connections**. An integration offered to every team is not listed.
-- An item goes when it is done; a Connection goes only once its secret is stored on this computer. A Not linked item
-  goes when the integration is offered to the copy or to every team, or when it is removed; whether its Connection
-  works is a separate item. With nothing left, there is no box.
+- A Connection or an integration you left for later, or whose link failed, has the same row here as in
+  [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
+  When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
+  each, for a copy too.
+- A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
+- A Connection has a row when a program of the team reads it and has none yet, also when nothing here fits: set it up
+  first, then link it. While the box says that a Connection of that name does not work here, only that item is shown.
+- An integration that was *Not on this computer* at the import or the move has no row. Set it up in **Settings >
+  Integrations** and offer it to the team there.
+- From an older file, each Connection the team's programs read is listed, matched by its name. Its integrations are listed
+  only for a copy whose original is here: each one the original is offered to and the copy is not is **Not linked** (a CLI,
+  an MCP server, an API, a website or a mailbox). The fix is to offer it to the copy in **Settings > Integrations**:
+  **CLIs**, **MCP servers**, **APIs** (also for websites), or for a mailbox turn it on for the copy in **Connections**.
+- An item goes when it is done. A Connection that does not work goes once its secret is stored on this computer. A row to
+  link goes when you link it here or by hand, or when the integration is on for every team; linking another row never
+  removes it. With nothing left, there is no box.
 
 ### When the name is taken: the name step
 
@@ -347,11 +383,12 @@ Connections are the same before and after, and deleting the copy leaves it whole
 state the original was in, the copy lands paused and not pausing.
 
 **What is dropped.** The copy does not share the original's links with the organization, email and integrations. Link its
-Connections and integrations in [Connect this team](#connect-this-team) as you import it, or later. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
-Connection that exists here does not replace the one here, and the import says it kept it. Connections and
-sign-ins the import kept are not listed as secrets under [Ready on this computer](#ready-on-this-computer). The
-integrations the original is offered to are: each one the copy is not offered to is listed there as **Not linked**, with
-where to offer it. The team's own variables are restored as for any import.
+Connections and integrations in [Connect this team](#connect-this-team) as you import it, or later in
+[Ready on this computer](#ready-on-this-computer). A program can keep its Connection (see
+[Programs that read a Connection](#programs-that-read-a-connection)). A copy leaves a Connection or sign-in already on
+this computer as it is: a value the file carries for a Connection that exists here does not replace the one here, and the
+import says it kept it. Connections and sign-ins the import kept are not listed as secrets under
+[Ready on this computer](#ready-on-this-computer). The team's own variables are restored as for any import.
 
 A copy does not turn off the checks of the name step: the same name as a team here is still refused, with a suggestion
 such as **Alpha (2)**.
