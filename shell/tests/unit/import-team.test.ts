@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
 import type { ImportPreviewAnswer } from '../../src/shared/coreTypes';
+import { scopedCss } from './scoped-css';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 // Import team: the preview, a name that clashes (blocking, a suggested new name, checked again as it is typed), and the
@@ -330,7 +331,8 @@ describe('Import team: as a copy, the key and what is not carried', () => {
     for (const code of ['name_taken', 'branch_part_taken', 'bad_name', 'newer_schema', 'bad_file', 'key_taken', 'bad_key']) {
       const { w } = mountDialog(() => ({ ...base, canImport: false, copyAvailable: true, issues: [{ code, message: code, blocking: true }] }));
       await pickIn(w);
-      expect(w.find('[data-test=import-blocking]').exists(), code).toBe(true);
+      const keyCode = code === 'key_taken' || code === 'bad_key';
+      expect(w.find(keyCode ? '[data-test=import-key-error]' : '[data-test=import-blocking]').exists(), code).toBe(true);
       expect(w.find('[data-test=import-as-copy]').exists(), code).toBe(false);
     }
     const { w } = mountDialog(() => already);
@@ -359,12 +361,13 @@ describe('Import team: as a copy, the key and what is not carried', () => {
     expect(applyDisabled(w)).toBe(true);
     await settle();
     expect(of('teams.importPreview').slice(before).map((c) => c.params)).toEqual([{ path: PATH, name: 'Alpha (2)', key: 'ALP', asCopy: true }]);
-    expect(w.get('[data-test=import-blocking]').text()).toBe('The key ALP is used by another team here.');
+    expect(w.get('[data-test=import-key-error]').text()).toBe('The key ALP is used by another team here.');
+    expect(w.find('[data-test=import-blocking]').exists()).toBe(false);
     expect(valueOf(w, 'import-key')).toBe('ALP');
     expect(applyDisabled(w)).toBe(true);
     await w.get('[data-test=import-key]').setValue('1');
     await settle();
-    expect(w.get('[data-test=import-blocking]').text()).toBe('A key is 2 to 10 letters or digits.');
+    expect(w.get('[data-test=import-key-error]').text()).toBe('A key is 2 to 10 letters or digits.');
     await w.get('[data-test=import-key]').setValue('NEW');
     await settle();
     await click(w, 'import-apply');
@@ -416,7 +419,7 @@ describe('Import team: as a copy, the key and what is not carried', () => {
       else { await w.get('[data-test=import-path]').setValue('C:\\x\\other.yawble-team'); await w.get('[data-test=import-path]').trigger('change'); await flushPromises(); }
       expect(of('teams.importPreview')[before].params, how).toEqual({ path: how === 'pick' ? PATH : 'C:\\x\\other.yawble-team' });
       expect(w.find('[data-test=import-copy-mode]').exists(), how).toBe(false);
-      expect(valueOf(w, 'import-key'), how).toBe('ALP2');
+      expect(w.find('[data-test=import-key]').exists(), how).toBe(false); // the team is already here and no copy is chosen: no key field
     }
   });
 
@@ -578,5 +581,148 @@ describe('Import team: what this computer is missing', () => {
       await flushPromises();
       expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team' });
     }
+  });
+});
+
+describe('Import team: the key error, a team already here, long paths', () => {
+  const pickIn = async (w: VueWrapper) => { await w.get('[data-test=import-pick]').trigger('click'); await flushPromises(); };
+  const click = async (w: VueWrapper, t: string) => { await w.get(`[data-test=${t}]`).trigger('click'); await flushPromises(); };
+  const keyTaken = { code: 'key_taken', message: 'The key ALP is used by another team here.', blocking: true };
+  const keyNote = { code: 'key_taken', message: 'The key ALP is used by another team here; the imported team gets a new key.', blocking: false };
+  const nameTaken = clash.issues[0];
+  const other = { code: 'newer_schema', message: 'The file is from a newer version.', blocking: true };
+
+  it('a normal import: the key error stands under the key field, tied to it, and the top list keeps the others', async () => {
+    const { w } = mountDialog(() => ({ ...base, canImport: false, suggestedKey: 'ALP2', issues: [keyTaken, other] }));
+    await pickIn(w);
+    const err = w.get('[data-test=import-key-error]');
+    expect(err.text()).toBe('The key ALP is used by another team here.');
+    const input = w.get('[data-test=import-key]');
+    expect(input.attributes('aria-invalid')).toBe('true');
+    expect(input.attributes('aria-describedby')).toBe(err.attributes('id'));
+    expect(input.element.closest('label')!.contains(err.element)).toBe(true);
+    expect(w.findAll('[data-test=import-blocking] li').map((l) => l.text())).toEqual(['The file is from a newer version.']);
+  });
+
+  it('with only a key issue the top list is not rendered', async () => {
+    const { w } = mountDialog(() => ({ ...base, canImport: false, suggestedKey: 'ALP2', issues: [keyTaken] }));
+    await pickIn(w);
+    expect(w.find('[data-test=import-blocking]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(true);
+  });
+
+  it('typing in the key drops the old error at once for Checking the key, and a slow older answer never brings it back', async () => {
+    const releases: (() => void)[] = [];
+    const { w } = mountDialog((p) => {
+      if (p.key === 'SLOW') return new Promise<ImportPreviewAnswer>((r) => { releases.push(() => r({ ...base, canImport: false, issues: [keyTaken] })); });
+      if (p.key) return { ...base, finalKey: p.key, suggestedKey: 'ALP2' };
+      return { ...base, canImport: false, issues: [keyTaken], suggestedKey: 'ALP2' };
+    });
+    await pickIn(w);
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(true);
+    await w.get('[data-test=import-key]').setValue('SLOW');
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+    expect(w.get('[data-test=import-key-checking]').text()).toBe('Checking the key…');
+    expect(w.get('[data-test=import-key]').attributes('aria-describedby')).toBe(w.get('[data-test=import-key-checking]').attributes('id'));
+    expect(applyDisabled(w)).toBe(true);
+    await settle(); // the SLOW question is out
+    await w.get('[data-test=import-key]').setValue('NEW');
+    releases.forEach((r) => r()); // the older answer arrives now, carrying the error
+    await flushPromises();
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key-checking]').exists()).toBe(true);
+    await settle();
+    expect(w.find('[data-test=import-key-checking]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+    expect(applyDisabled(w)).toBe(false);
+  });
+
+  it('editing only the name does not clear a key error that still holds', async () => {
+    const { w } = mountDialog((p) => ({ ...base, canImport: false, finalName: p.name ?? 'Alpha', suggestedName: 'Alpha (2)', suggestedKey: 'ALP2', issues: [nameTaken, keyTaken] }));
+    await pickIn(w);
+    await settle();
+    await w.get('[data-test=import-name]').setValue('Beta');
+    expect(w.get('[data-test=import-key-error]').text()).toContain('The key ALP');
+    expect(w.find('[data-test=import-key-checking]').exists()).toBe(false);
+    await settle();
+    expect(w.get('[data-test=import-key-error]').text()).toContain('The key ALP');
+  });
+
+  it('the key-taken note is hidden in a copy and shown in a normal import', async () => {
+    const normal = mountDialog(() => ({ ...base, issues: [keyNote], suggestedKey: 'ALP2', finalKey: 'ALP2' }));
+    await pickIn(normal.w);
+    expect(normal.w.get('[data-test=import-notes]').text()).toContain('the imported team gets a new key');
+    const copy = mountDialog((p) => (p.asCopy
+      ? { ...base, asCopy: true, issues: [keyNote, { code: 'copy', message: 'The file is imported as a new team.', blocking: false }], suggestedKey: 'ALP2', finalKey: 'ALP2' }
+      : { ...already, copyAvailable: true }));
+    await pickIn(copy.w);
+    await click(copy.w, 'import-as-copy');
+    const notes = copy.w.get('[data-test=import-notes]').text();
+    expect(notes).toContain('The file is imported as a new team.');
+    expect(notes).not.toContain('gets a new key');
+  });
+
+  it('already here, no copy chosen: no fields and no name or key issue, but every other blocking issue stays; the copy shows them', async () => {
+    const { w, of } = mountDialog((p) => (p.asCopy
+      ? { ...base, asCopy: true, issues: [], suggestedName: null, suggestedKey: 'ALP2', finalKey: 'ALP2' }
+      : { ...base, canImport: false, copyAvailable: true, suggestedName: 'Alpha (2)', suggestedKey: 'ALP2',
+        issues: [already.issues[0], nameTaken, keyTaken, keyNote, other] }));
+    await pickIn(w);
+    await settle();
+    expect(w.find('[data-test=import-name]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+    expect(w.find('[data-test=import-name-why]').exists()).toBe(false);
+    expect(w.findAll('[data-test=import-blocking] li').map((l) => l.text())).toEqual(['This team is already on this computer.', 'The file is from a newer version.']);
+    expect(w.find('[data-test=import-notes]').exists()).toBe(false);
+    expect(w.find('[data-test=import-as-copy]').exists()).toBe(true);
+    await click(w, 'import-as-copy');
+    expect((w.get('[data-test=import-name]').element as HTMLInputElement).value).toBe('Alpha (2)');
+    expect((w.get('[data-test=import-key]').element as HTMLInputElement).value).toBe('ALP2');
+    expect(of('teams.importPreview').at(-1)!.params.asCopy).toBe(true);
+  });
+
+  it("after a copy, Don't import as a copy hides the fields again", async () => {
+    const { w } = mountDialog((p) => (p.asCopy
+      ? { ...base, asCopy: true, suggestedKey: 'ALP2', finalKey: 'ALP2' }
+      : { ...already, copyAvailable: true, issues: [already.issues[0], nameTaken, keyTaken] }));
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    expect(w.find('[data-test=import-key]').exists()).toBe(true);
+    await click(w, 'import-copy-back');
+    expect(w.find('[data-test=import-name]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key]').exists()).toBe(false);
+    expect(w.findAll('[data-test=import-blocking] li').map((l) => l.text())).toEqual(['This team is already on this computer.']);
+  });
+
+  it('an ordinary name clash (team not here) still shows the name field', async () => {
+    const { w } = mountDialog(() => clash);
+    await pickIn(w);
+    expect(w.find('[data-test=import-name]').exists()).toBe(true);
+  });
+
+  it('CSS: the paragraphs of the column and of the wrong-passphrase box have no margin, and long words wrap', async () => {
+    const css = scopedCss('ImportTeamDialog.vue');
+    const { w } = mountDialog(() => ({ ...base, secretsSealed: 1, leftOut: [{ rule: 'a', count: 1, bytes: 10 }, { rule: 'b', count: 2, bytes: 20 }] as any }));
+    await pickIn(w);
+    const root = w.get('[data-test=import-team]').element;
+    const ps = Array.from(root.children).filter((c) => c.tagName === 'P');
+    expect(ps.length).toBeGreaterThan(0);
+    for (const p of ps) expect(css(p, 'margin'), p.textContent ?? '').toBe('0');
+    const wrong = document.createElement('div');
+    wrong.className = 'wrong-key';
+    const wp = document.createElement('p');
+    wrong.appendChild(wp);
+    expect(css(wp, 'margin')).toBe('0');
+    expect(css(root, 'overflow-wrap')).toBe('anywhere');
+    expect(css(root, 'min-width')).toBe('min(560px, 100%)');
+  });
+
+  it('a long error with a path without spaces is shown in full, inside a column that wraps', async () => {
+    const long = 'The file C:\\Users\\someone\\AppData\\Local\\Yawble\\data\\imports\\0193f2a4-7b1c-7d2e-9a3b-0123456789abcdef0123456789abcdef.yawble-team cannot be read.';
+    const { w } = mountDialog(() => { throw new Error(long); });
+    await pickIn(w);
+    expect(w.get('[data-test=import-failure]').text()).toContain('0193f2a4-7b1c-7d2e-9a3b-0123456789abcdef0123456789abcdef');
+    expect(scopedCss('ImportTeamDialog.vue')(w.get('[data-test=import-team]').element, 'overflow-wrap')).toBe('anywhere');
   });
 });
