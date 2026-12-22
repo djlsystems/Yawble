@@ -58,7 +58,7 @@ export const teamsTips = {
   defaultAgents:
     'The Manager and members the New Team dialog fills in for you, each on an agent CLI. A member ticked "On new teams" is in every new ' +
     "team's list; one not ticked is offered there with one click. For example, a ticked row Tester on Codex puts a Codex tester in every new " +
-    'team, given a first name from Member names below.',
+    'team, given a free first name from Member names. A name that is not a job, such as Sam, is used as typed.',
   hireList:
     'The roles the Manager of a new team may hire, each on an agent and model; a role not on the list cannot be hired. How many is guidance: ' +
     'the Manager is told the number you want (Count) or how many per busy member of another role (Ratio), but Yawble does not stop it hiring more. ' +

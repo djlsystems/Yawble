@@ -18,8 +18,8 @@ public sealed record RejectedName(string Line, string Reason);
 /// <summary>
 /// The person's member-name list (Settings > Teams): the first names new members are named from. A list name is one
 /// word of ASCII letters (a hyphen inside allowed), 2 to 20 characters, so a member's id keeps the whole name. A
-/// member's name is its job word, a space, then a first name ("Developer Priya"); a name with no space is the job
-/// word alone, and the app adds a first name picked from the list (<see cref="Pick"/>).
+/// member's name is usually its job word, a space, then a first name ("Developer Priya"). To a job word alone the app
+/// adds a first name from the list: on a hire (<see cref="IsJobWordOnly"/>) and on a new team (<see cref="IsNewTeamJobWord"/>).
 /// </summary>
 public static partial class MemberNameList
 {
@@ -159,8 +159,21 @@ public static partial class MemberNameList
         return [];
     }
 
-    /// <summary>Whether a member name is the job word alone (no space): the app adds the first name.</summary>
+    /// <summary>
+    /// Whether a hire's name is the job word alone (no space): the app adds the first name. A new team's rows go by
+    /// <see cref="IsNewTeamJobWord"/> instead: there a person types the name, and one word may be all of it.
+    /// </summary>
     public static bool IsJobWordOnly(string? name) => !(name ?? "").Trim().Contains(' ');
+
+    /// <summary>The words that are always a job on a new team, also when the role of that name was removed.</summary>
+    private static readonly string[] AlwaysJobWords = ["Developer", "Tester", "Reviewer"];
+
+    /// <summary>
+    /// Whether a new team's member name (a New team row, a saved default member) is a job word alone, which the app
+    /// completes: the name of a role in the catalog, or Developer, Tester or Reviewer, ignoring case and outer spaces.
+    /// </summary>
+    public static bool IsNewTeamJobWord(string? name, IEnumerable<string> roles) =>
+        roles.Concat(AlwaysJobWords).Contains((name ?? "").Trim(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The first-name part of a member's name: the words after the job word ("Developer Priya" -> "Priya"), or null.</summary>
     public static string? GivenNameOf(string? name)
@@ -188,8 +201,4 @@ public static partial class MemberNameList
     /// <summary>The hire refusal when no free name came from the list: the Manager calls again with a full name.</summary>
     public static string HireNoFreeName(string job, NameCountry country) =>
         $"No free name on the person's name list. Call hire again with name: '{job} <a first name common in {country.DisplayName()}>', one not used by any member of any team.";
-
-    /// <summary>The team-creation refusal when no free name came from the list for a job word.</summary>
-    public static string CreateNoFreeName(string job) =>
-        $"No free name on your member-name list for '{job}'; type a full name or add names in Settings > Teams.";
 }

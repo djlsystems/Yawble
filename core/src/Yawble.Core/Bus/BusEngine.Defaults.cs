@@ -101,8 +101,9 @@ public sealed partial class BusEngine
             if (members is not null)
             {
                 var rows = members.Select(m => new MemberDefault(CheckDefaultName(m.Name, "a member"), CheckCli(m.Cli), m.OnNewTeams)).ToList();
-                // Rows with a job word alone each get their own first name at team creation; full names must differ.
-                var repeat = rows.Where(r => !MemberNameList.IsJobWordOnly(r.Name))
+                // Rows with a job word alone each get their own name at team creation; names used as typed must differ.
+                var roleNames = _store.Roles().Select(r => r.Name).ToList();
+                var repeat = rows.Where(r => !MemberNameList.IsNewTeamJobWord(r.Name, roleNames))
                     .GroupBy(r => MemberNames.IdFor(r.Name), StringComparer.OrdinalIgnoreCase).FirstOrDefault(g => g.Count() > 1);
                 if (repeat is not null) throw new BusRefusal("exists", $"two default members have the same name '{repeat.First().Name}'");
                 _store.SetAppDefault(MembersKey, JsonSerializer.Serialize(rows, DefaultsJson));
@@ -125,13 +126,19 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// A new team's agents: the caller's own Manager name, agent and members where given, the saved defaults where not
-    /// (the Manager, and the member rows ticked "On new teams"). A member name that is a job word alone gets a first name
-    /// from the list; when the list has none free the team is refused here, before anything is made.
+    /// (the Manager, and the member rows ticked "On new teams"). A member name that is a job word alone
+    /// (<see cref="MemberNameList.IsNewTeamJobWord"/>) gets a free first name from the list, or, when none is free, is the job
+    /// word itself, then the job word and a number ("Reviewer 2"): the list never stops a team. Any other name is used as
+    /// typed and checked only against the new team's own names, the Manager's included.
     /// </summary>
     /// <remarks>
     /// <paramref name="roles"/> gives each of <paramref name="members"/> its role (by index; null or blank: none): a row with a
     /// role and no name is named for the role, and with no agent runs on the role's suggested one. <paramref name="hireList"/>
     /// is the team's hire list; null: the default hire list (Settings > Teams).
+    ///
+    /// A row that cannot be used (bad_name, exists, no_such_role) is refused here, before anything is made. The New team
+    /// dialog shows the refusal at its row, so for a row of <paramref name="members"/> the message starts "Member &lt;n&gt;: ",
+    /// n being its position from 1; for a saved default member it names the member and Settings > Teams.
     /// </remarks>
     public Task<NewTeamPlan> PlanNewTeamAsync(string? managerName, string? managerCli, IReadOnlyList<(string Name, string? Cli)>? members,
         CancellationToken ct = default, IReadOnlyList<string?>? roles = null, IReadOnlyList<HireListRow>? hireList = null) =>
@@ -141,31 +148,34 @@ public sealed partial class BusEngine
             var manager = string.IsNullOrWhiteSpace(managerName) ? defaults.Manager.Name : managerName.Trim();
             var cli = string.IsNullOrWhiteSpace(managerCli) ? defaults.Manager.Cli : managerCli.Trim();
             var rows = members ?? defaults.Members.Where(m => m.OnNewTeams).Select(m => (m.Name, (string?)m.Cli)).ToList();
-            var picked = new List<string>();
+            var catalog = _store.Roles();
+            var roleNames = catalog.Select(r => r.Name).ToList();
+            BusRefusal Refused(int row, string code, string why) => new(code, members is not null
+                ? $"Member {row + 1}: {why}"
+                : $"the default member '{rows[row].Name}' cannot be added: {why}. Change it in Settings > Teams.");
+
+            // The names used as typed come first, whatever their row: a name the app makes must avoid all of them.
+            var names = new NewTeamNames(manager);
             var planned = new List<(string Name, string Cli)>();
             var plannedRoles = new List<string?>();
-            foreach (var (rawName, rawCli) in rows)
+            for (var i = 0; i < rows.Count; i++)
             {
-                var asked = members is not null && roles is not null && plannedRoles.Count < roles.Count ? roles[plannedRoles.Count] : null;
-                var role = string.IsNullOrWhiteSpace(asked) ? null
-                    : _store.Role(asked.Trim()) ?? throw new BusRefusal("no_such_role", $"'{asked.Trim()}' is not a role ({string.Join(", ", _store.Roles().Select(r => r.Name))})");
-                plannedRoles.Add(role?.Name);
-                var name = (rawName ?? "").Trim();
+                var asked = members is not null && roles is not null && i < roles.Count ? roles[i]?.Trim() : null;
+                var role = string.IsNullOrEmpty(asked) ? null
+                    : catalog.FirstOrDefault(r => string.Equals(r.Name, asked, StringComparison.OrdinalIgnoreCase))
+                        ?? throw Refused(i, "no_such_role", $"'{asked}' is not a role ({string.Join(", ", roleNames)})");
+                var name = (rows[i].Name ?? "").Trim();
                 if (name.Length == 0 && role is not null) name = role.Name;
-                var memberCli = !string.IsNullOrWhiteSpace(rawCli) ? rawCli.Trim() : role?.Agent ?? "claude";
-                if (name.Length > 0 && MemberNameList.IsJobWordOnly(name))
-                {
-                    try { MemberNames.IdFor(name); }
-                    catch (ArgumentException e) { throw new BusRefusal("bad_name", e.Message); }
-                    var given = _hiring.PickGivenName(picked) ?? throw new BusRefusal("no_free_name", MemberNameList.CreateNoFreeName(name));
-                    picked.Add(given);
-                    name = $"{name} {given}";
-                }
-                planned.Add((name, memberCli));
+                try { MemberNames.IdFor(name); }
+                catch (ArgumentException e) { throw Refused(i, "bad_name", e.Message); }
+                if (!MemberNameList.IsNewTeamJobWord(name, roleNames) && !names.TryAdd(name))
+                    throw Refused(i, "exists", $"another agent of the new team is already named '{name}'");
+                planned.Add((name, !string.IsNullOrWhiteSpace(rows[i].Cli) ? rows[i].Cli!.Trim() : role?.Agent ?? "claude"));
+                plannedRoles.Add(role?.Name);
             }
-            var ids = planned.Select(m => m.Name).Prepend(manager).Select(n => { try { return MemberNames.IdFor(n); } catch (ArgumentException) { return n; } });
-            if (ids.GroupBy(n => n, StringComparer.OrdinalIgnoreCase).Any(g => g.Count() > 1))
-                throw new BusRefusal("exists", "two agents of the new team have the same name");
+            for (var i = 0; i < planned.Count; i++)
+                if (MemberNameList.IsNewTeamJobWord(planned[i].Name, roleNames))
+                    planned[i] = (_hiring.NameForJob(planned[i].Name, names), planned[i].Cli);
             return new NewTeamPlan(manager, cli, planned)
             {
                 MemberRoles = plannedRoles,

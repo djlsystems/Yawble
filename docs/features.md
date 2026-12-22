@@ -48,16 +48,21 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   computer and its branches stay as they are, and its work waiting to start stays waiting. A team cannot be renamed
   while one of its members runs, has a terminal session or is being reset, or one of its host tasks runs: the dialog
   says which.
-- A member's name is a job and a first name, for example "Developer Priya". Its id names its folder and branch.
-- How members get their first names:
+- A member's name is usually a job and a first name, for example "Developer Priya". Its id names its folder and branch.
+- How members get their names:
   - A Manager hires with the job word alone ("Developer"). The app picks a random first name from the member-name
     list (Settings > Teams) that no member of any team has, archived teams included; Managers do not count.
   - When no free name is found (the list is empty, or 10 random tries all hit used names), the hire is refused and
     the Manager hires again with a full name: a first name common in the list's country, unused on any team. A full
     name whose first name a member already has is refused the same way.
-  - A default member or New Team row whose name is a job word alone gets a first name the same way when the team is
-    made; when none is free, the team is not made and the window says so. A full name is used as typed.
-  - Names typed in New Team or Add member are used as typed and checked only against their own team.
+  - On a new team, a New team row or default member whose name is a job word alone gets a free first name from the list.
+    A job word is the name of a role (Settings > Teams > Roles), or Developer, Tester or Reviewer, in any letter case.
+    When no name is free, the member is named "Reviewer", then "Reviewer 2": the team is always made. A row with a role
+    and no name is named for the role in the same way.
+  - Any other name on a new team, one word ("challengerx") or more, is used as typed and checked only against that team's
+    own names, the Manager's included. A name that is repeated or cannot be used is refused before anything is made, and
+    New team shows the reason at that member's row.
+  - A name typed in Add member is used as typed and checked only against its own team.
 - The member-name list (Settings > Teams) holds one first name per line. Save drops blank lines, surrounding spaces and
   repeats (ignoring case); a line must be one word of the letters A-Z, 2 to 20 characters, a hyphen inside allowed, and
   other lines are listed and not saved. Under it, how many names a member already uses. **Generate** asks the
@@ -92,8 +97,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     developers busy at once, at least one whenever a verify card is planned; the same for a reviewer).
   - The member's tile shows its role, and the agent change log records the role with the hire.
 - On **New team**, each member row has a role picker beside its agent and model. Choosing a role fills in the role's
-  agent and model, and both stay editable; a row with a role and no name is named for the role, and the member gets the
-  role's job.
+  agent and model, and both stay editable, and the member gets the role's job.
 - **Member settings** has General (CLI, model, credential, instructions) and Policy (see
   [Sandbox and policy](#sandbox-and-policy)).
 - Team **Settings** has the tabs General, Hiring, Pause and archive, Repositories, Environment, Network, Folders,

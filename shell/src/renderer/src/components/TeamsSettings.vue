@@ -209,7 +209,8 @@ async function generate() {
     <template v-if="loaded && tab === 'agents'">
       <h3>Default agents <InfoTip :text="teamsTips.defaultAgents" label="Default agents" test="tip-teams-default-agents" /></h3>
       <p class="muted small">What the New Team dialog starts with. Rows ticked "On new teams" start in its member list; the others are
-        offered there with one click. A name that is just the job ("Developer") gets a first name from the list below.</p>
+        offered there with one click. A name that is just a role ("Developer") gets a free first name from Member names; any other name is
+        used as typed.</p>
       <div class="agent row" data-test="default-manager">
         <input v-model="manager.name" class="name" data-test="default-manager-name" aria-label="Manager name" :disabled="readOnly" @input="touch" />
         <span class="chip">manager</span>
@@ -256,8 +257,8 @@ async function generate() {
 
     <template v-if="loaded && tab === 'names'">
       <h3>Member names</h3>
-      <p class="muted small">New members get a first name picked at random from this list, never one a member of any team already has.
-        One name per line.</p>
+      <p class="muted small">A member named for its job alone ("Developer") gets a first name picked at random from this list, never one a member
+        of any team already has. With none free, a new team's member is just "Developer", then "Developer 2". One name per line.</p>
       <textarea v-model="namesText" class="names" rows="10" data-test="member-names" aria-label="Member names" :readonly="readOnly" @input="touch"></textarea>
       <p class="muted small" data-test="member-names-count">{{ nameCount }} {{ nameCount === 1 ? 'name' : 'names' }}, {{ usedCount }} used by a member</p>
       <div v-if="rejected.length" class="rejected" data-test="member-names-rejected">

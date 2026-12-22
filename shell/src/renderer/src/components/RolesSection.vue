@@ -60,8 +60,8 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
 
 <template>
   <div class="roles" data-test="roles">
-    <p class="muted small">The roles a team's hire list picks from. The name is one word and is also the member's name word when hired
-      ("Developer" gets a first name from the list below); the job becomes the member's standing instructions. A role's changes are kept at once.</p>
+    <p class="muted small">The roles a team's hire list picks from. The name is one word and is also the name word of a member of it
+      ("Developer" gets a free first name from Member names); the job becomes the member's standing instructions. A role's changes are kept at once.</p>
     <p v-if="error && !editing" class="error" data-test="roles-error">{{ error }}</p>
     <p v-if="!roles.length" class="muted small" data-test="roles-empty">No roles yet.</p>
     <div v-for="r in roles" :key="r.name" class="role" :data-test="`role-${r.name}`">
