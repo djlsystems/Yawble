@@ -1108,14 +1108,17 @@ public sealed class CoreServices : IAsyncDisposable
             return alerts;
         };
         // A finished export or import is a notification: its id is the op's, its fingerprint the time it ended.
-        Window.ExtraNotices = () => Bus.PackageBellEntries().Select(o =>
-        {
-            var at = o.EndedAt ?? o.StartedAt;
-            return new Yawble.Core.Ui.Routes.OverviewRoutes.Notice(at, Yawble.Core.Ui.Routes.OverviewRoutes.PackageKind, PackageBellTitle(o), o.TeamName,
-                o.OpId, at.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), o.State);
-        });
+        Window.ExtraNotices = () => Bus.PackageBellEntries().Select(PackageNotice);
         // A state change or Run anyway: the screens read the overview again.
         kernelMemory.StateChanged += _ => Changes.Overview();
+    }
+
+    /// <summary>A finished background export or import as a notification: its id is the op's, its fingerprint the time it ended.</summary>
+    internal static Yawble.Core.Ui.Routes.OverviewRoutes.Notice PackageNotice(Yawble.Core.Bus.PackageOpInfo o)
+    {
+        var at = o.EndedAt ?? o.StartedAt;
+        return new(at, Yawble.Core.Ui.Routes.OverviewRoutes.PackageKind, PackageBellTitle(o), o.TeamName,
+            o.OpId, at.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), o.State);
     }
 
     /// <summary>The bell line of a finished background export or import.</summary>

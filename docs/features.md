@@ -6,7 +6,7 @@ side by side in one team. Each agent run is isolated in its own sandbox (Microso
 
 The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban board**, **Monitor** and **Logs**, and the run-slots line at its bottom. **Settings** is the gear button at the top right, just right of the theme switch (on a phone, at the right of the top bar); **File > Settings** and Ctrl+, open it too.
 
-While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list: each thing that waits with its team, newest first. Choosing one opens that team's page. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list. The bell is not there when nothing waits.
+While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list: each thing that waits with its team, newest first. Choosing one opens that team's page. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list. The bell is not there when nothing waits. A finished export or import is not something that waits: it shows in the bell's own Notifications section (a notice that needs no answer, counted apart and never in the bell's count, the tray or the Yawble needs you notification). The x and Clear all remove it for good, also from the Teams page; clicking it opens the Teams page and removes it from the bell only, so its row there keeps Open folder and the full error.
 
 The window has light and dark themes: the sun or moon button right of the Cloud Link icon in the title bar switches them (also **View > Theme** and **Toggle theme**); until you choose, the theme follows the OS, and **Theme: Use system setting** follows it again. The Monitor is always dark.
 
@@ -204,7 +204,15 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
   answers nothing, and the stall, ask or conflict stays as it was. When the fingerprint changes (a new stall, a new
   request, another failing line) the alert shows again. The kinds are question (closed as obsolete instead), stalled, sync,
-  kernelMemoryWarn, kernelMemoryHold, approval, program, host, tool, folder, action, release and card. `alerts.dismissed`
+  kernelMemoryWarn, kernelMemoryHold, approval, program, host, tool, folder, action, release and card. A finished export
+  or import (kind `package`) is a notification, not an ask, so it works differently: its `id` is the operation's own and
+  its `fingerprint` the time it ended, every alert row carries `info` (true for these) and `outcome` ("done" or "failed"),
+  and `app.overview` counts them apart in `notifications`, never in `needsYou` and never as `newest` (the tray and the OS
+  notification). The x, Clear all and the Concierge's alert_dismiss (`opened` false or left out) take the finished
+  operation off for good, so it goes from the Teams page too and nothing is kept; a second call for one already gone is
+  fine and a running one is refused. Clicking the item sends `opened: true`: the bell item is gone for good, and the
+  Teams page row stays, with Open folder and the full error, until its own dismiss. The Teams page's dismiss also takes
+  the item off the bell, and a later import of the same team shows as a new item. `alerts.dismissed`
   lists what is kept.
   While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
   (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
