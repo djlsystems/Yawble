@@ -28,11 +28,60 @@ public interface IDependencyProbe
     /// <summary>Whether a Connection of that name exists here for the team.</summary>
     bool ConnectionExists(long teamId, string name);
 
+    /// <summary>
+    /// Where the Connection stands here, for the "Ready on this computer" checklist: it exists, its status is not
+    /// needs_reconnect and its secret is stored. <paramref name="fields"/> are the secret fields the import named (none: any one).
+    /// A probe that cannot look at secrets reads existing as ready.
+    /// </summary>
+    ConnectionState ConnectionStateOf(long teamId, string name, IReadOnlyCollection<string> fields) =>
+        ConnectionExists(teamId, name) ? ConnectionState.Ready : ConnectionState.Missing;
+
     /// <summary>Whether the team's folder binding can be mapped to a folder that exists here.</summary>
     bool FolderMappable(long teamId, string binding);
 
     /// <summary>Whether an agent CLI here offers a model; true when this computer cannot tell.</summary>
     bool ModelKnown(string cli, string model);
+}
+
+/// <summary>Where a Connection stands on this computer: not here, here but not usable (no stored secret, or needs_reconnect), or ready. SignedOut: here as oauth or website and not working, so the person signs in again.</summary>
+public enum ConnectionState { Missing, NotWorking, SignedOut, Ready }
+
+/// <summary>The rule for <see cref="ConnectionState"/>. It reads names and existence only, never a secret value.</summary>
+public static class ConnectionReadiness
+{
+    /// <summary>
+    /// <paramref name="status"/> null (no such Connection): Missing. needs_reconnect: NotWorking. No secret field (a website): Ready by existing.
+    /// Otherwise every named field that is a secret field of the Connection must be stored (a named field it does not have as
+    /// a secret field is ignored); with none left to name, at least one secret must be stored. A secret the store cannot
+    /// answer for (<paramref name="unknown"/>) counts as stored: a checklist item the person cannot clear is worse than one that reads ready.
+    /// </summary>
+    public static ConnectionState Of(Connections.ConnectionService connections, string name, IReadOnlyCollection<string> named)
+    {
+        // Names, status and whether each secret is stored (the store's existence check): no secret value is read.
+        var entry = connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
+        if (entry is null) return ConnectionState.Missing;
+        var keys = connections.SecretKeys().FirstOrDefault(k => k.Id == entry.Id);
+        return Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], named, entry.Kind);
+    }
+
+    /// <summary>
+    /// <paramref name="kind"/> is the kind of the Connection here. An oauth Connection works only with a stored
+    /// <c>access_token</c> (a secret field of it), whatever else is named or stored; one that does not work, and a website that
+    /// is needs_reconnect, is SignedOut: the person signs in again rather than entering a secret.
+    /// </summary>
+    public static ConnectionState Evaluate(string? status, IReadOnlyCollection<string> secretFields,
+        IReadOnlyCollection<string> set, IReadOnlyCollection<string> unknown, IReadOnlyCollection<string> named, string kind = "")
+    {
+        if (status is null) return ConnectionState.Missing;
+        var signIn = string.Equals(kind, "oauth", StringComparison.OrdinalIgnoreCase);
+        var notWorking = signIn || string.Equals(kind, "website", StringComparison.OrdinalIgnoreCase) ? ConnectionState.SignedOut : ConnectionState.NotWorking;
+        if (status == "needs_reconnect") return notWorking;
+        bool Stored(string key) => set.Contains(key) || unknown.Contains(key);
+        if (signIn && !(secretFields.Contains("access_token") && Stored("access_token"))) return notWorking;
+        if (secretFields.Count == 0) return ConnectionState.Ready;
+        var wanted = named.Where(secretFields.Contains).Distinct(StringComparer.Ordinal).ToList();
+        return (wanted.Count > 0 ? wanted.All(Stored) : secretFields.Any(Stored)) ? ConnectionState.Ready : notWorking;
+    }
 }
 
 /// <summary>The toolchains a team's programs can name, how a version is compared, and the plain fix for a missing one.</summary>
@@ -124,7 +173,8 @@ public sealed class DependencyProbe(
     Func<long, string, bool>? connectionExists = null,
     Func<long, string, string?>? bindingPath = null,
     TimeProvider? clock = null,
-    Func<string, string, bool>? modelKnown = null) : IDependencyProbe
+    Func<string, string, bool>? modelKnown = null,
+    Func<long, string, IReadOnlyCollection<string>, ConnectionState>? connectionState = null) : IDependencyProbe
 {
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
@@ -229,6 +279,9 @@ public sealed class DependencyProbe(
     public bool CliSignedIn(string cli) => detectedCli?.Invoke(cli) is { Found: true, SignIn.Status: SignInStatus.SignedIn };
 
     public bool ConnectionExists(long teamId, string name) => connectionExists?.Invoke(teamId, name) ?? false;
+
+    public ConnectionState ConnectionStateOf(long teamId, string name, IReadOnlyCollection<string> fields) =>
+        connectionState is not null ? connectionState(teamId, name, fields) : ConnectionExists(teamId, name) ? ConnectionState.Ready : ConnectionState.Missing;
 
     /// <summary>The team's binding maps to a folder that exists here; with no binding lookup, the binding is read as the path.</summary>
     public bool FolderMappable(long teamId, string binding)

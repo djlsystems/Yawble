@@ -13,6 +13,12 @@ public sealed record SecretRestore(IReadOnlyList<string> Restored, IReadOnlyList
 {
     /// <summary>Names of Connection and sign-in secrets this computer already had a value for, left as they were (a copy never overwrites them).</summary>
     public IReadOnlyList<string> Kept { get; init; } = [];
+
+    /// <summary><see cref="SetAgain"/> with each one's kind, name and field (data, not a label to parse).</summary>
+    public IReadOnlyList<SecretToSet> SetAgainItems { get; init; } = [];
+
+    /// <summary>Every item this call restored, kept or listed to set again, by kind, name and field.</summary>
+    public IReadOnlyList<SecretToSet> HandledItems { get; init; } = [];
 }
 
 /// <summary>
@@ -78,8 +84,17 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
         var restored = new List<string>();
         var again = new List<string>();
         var kept = new List<string>();
-        void Done(SecretItem i) { restored.Add(i.Label); Line("restored", i, carriedBy, computer, via, teamId); }
-        void Again(SecretItem i, string why) { again.Add(i.Label); Line("set again (" + why + ")", i, carriedBy, computer, via, teamId); }
+        var againItems = new List<SecretToSet>();
+        var handled = new List<SecretToSet>();
+        void Done(SecretItem i) { restored.Add(i.Label); handled.Add(new SecretToSet(i.Kind, i.Name, i.Ref)); Line("restored", i, carriedBy, computer, via, teamId); }
+        void Again(SecretItem i, string why)
+        {
+            again.Add(i.Label);
+            var item = new SecretToSet(i.Kind, i.Name, i.Ref);
+            againItems.Add(item);
+            handled.Add(item);
+            Line("set again (" + why + ")", i, carriedBy, computer, via, teamId);
+        }
 
         var envItems = new List<SecretItem>();
         var rest = new List<SecretItem>();
@@ -112,6 +127,7 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
                 {
                     good.Remove(i);
                     kept.Add(i.Label);
+                    handled.Add(new SecretToSet(i.Kind, i.Name, i.Ref));
                     Line("kept (already on this computer)", i, carriedBy, computer, via, teamId);
                 }
             }
@@ -127,7 +143,7 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
                 foreach (var i in good) Again(i, "the credential store did not keep it");
             }
         }
-        return new SecretRestore(restored, again) { Kept = kept };
+        return new SecretRestore(restored, again) { Kept = kept, SetAgainItems = againItems, HandledItems = handled };
     }
 
     private void RestoreEnv(long teamId, List<SecretItem> envItems, Action<SecretItem> done, Action<SecretItem, string> again)
