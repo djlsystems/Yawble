@@ -61,6 +61,9 @@ public sealed record ImportPreview(
     /// <summary>How many secrets the package carries sealed (secrets.sealed); 0 when it has none. They need the passphrase, or <c>withoutSecrets</c>.</summary>
     public int SecretsSealed { get; init; }
 
+    /// <summary>Every secret the manifest lists with its kind, name and field (<c>Secrets</c> has the same ones as labels).</summary>
+    public IReadOnlyList<SecretToSet> SecretList { get; init; } = [];
+
     /// <summary>What the team needs on this computer (the manifest's <c>needs</c>; empty for a package from before needs).</summary>
     public TeamNeeds Needs { get; init; } = new();
 
@@ -146,7 +149,7 @@ public sealed class GitScriptFolderMaker(string appRoot) : IScriptFolderMaker
 /// <summary>What a package's manifest says about the computer it lands on (<see cref="TeamPackageImport.NeedsOfFile"/>).</summary>
 /// <param name="Needs">The manifest's <c>needs</c> (empty for a package from before needs).</param>
 /// <param name="Repos">The repositories the package carries.</param>
-/// <param name="Secrets">The team variables whose values must be entered again.</param>
+/// <param name="Secrets">The name of every secret the manifest lists (team variables, Connections and tokens alike), whether or not it was carried. Not what is left to set again: that is <see cref="ImportedSecrets.SetAgainItems"/>.</param>
 public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo> Repos, IReadOnlyList<string> Secrets);
 
 /// <summary>What an import made.</summary>
@@ -354,7 +357,7 @@ public static class TeamPackageImport
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
         }
     }
 
@@ -387,8 +390,8 @@ public static class TeamPackageImport
             : null).OfType<PackagePart>()];
 
     /// <summary>
-    /// What the package's manifest says the team needs here, the repositories it carries and the variables whose values
-    /// must be entered again, read without checking the file's hashes (the import checks them). Refuses a file that is not
+    /// What the package's manifest says the team needs here, the repositories it carries and the names of the secrets
+    /// it lists (every one, restored or not), read without checking the file's hashes (the import checks them). Refuses a file that is not
     /// a team package (<see cref="PackageRefusal"/>).
     /// </summary>
     public static PackageNeeds NeedsOfFile(string file)
@@ -563,7 +566,7 @@ public static class TeamPackageImport
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
             ctx.Progress?.Invoke("done", 100);
-            var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
+            var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
@@ -611,22 +614,45 @@ public static class TeamPackageImport
     /// Restores the opened secrets into this computer's stores; what cannot be restored is listed to set again, and so is every
     /// secret the package listed that was not carried (or was left out by choice). Then the integration tokens are test-called later by the caller.
     /// </summary>
-    private static ImportedSecrets RestoreOpened(ImportContext ctx, long teamId, IReadOnlyList<SecretItem>? opened, IReadOnlyList<string> listed)
+    private static ImportedSecrets RestoreOpened(ImportContext ctx, long teamId, IReadOnlyList<SecretItem>? opened, IReadOnlyList<SecretToSet> listed)
     {
         var restored = new List<string>();
         var again = new List<string>();
         var kept = new List<string>();
+        var againItems = new List<SecretToSet>();
+        var handled = new HashSet<SecretToSet>();
         if (opened is { Count: > 0 })
         {
             SecretRestore? done = null;
             try { done = ctx.RestoreSecrets?.Invoke(teamId, opened); }
             catch (Exception e) when (e is not OperationCanceledException) { /* every one is then set again; the team itself is imported */ }
-            if (done is null) again.AddRange(opened.Select(i => i.Label));
-            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); kept.AddRange(done.Kept); }
+            if (done is null)
+            {
+                foreach (var i in opened)
+                {
+                    var item = new SecretToSet(i.Kind, i.Name, i.Ref);
+                    again.Add(i.Label);
+                    againItems.Add(item);
+                    handled.Add(item);
+                }
+            }
+            else
+            {
+                restored.AddRange(done.Restored);
+                again.AddRange(done.SetAgain);
+                kept.AddRange(done.Kept);
+                againItems.AddRange(done.SetAgainItems);
+                foreach (var h in done.HandledItems) handled.Add(h);
+            }
         }
-        var handled = restored.Concat(again).Concat(kept).ToHashSet(StringComparer.Ordinal);
-        foreach (var name in listed) if (!handled.Contains(name)) again.Add(name);
-        return new ImportedSecrets(restored, again, []) { Kept = kept };
+        // What the package lists and the import did not restore or keep (not carried, or left out by choice) is set again too.
+        foreach (var s in listed)
+            if (handled.Add(s))
+            {
+                again.Add(s.Label);
+                againItems.Add(s);
+            }
+        return new ImportedSecrets(restored, again, []) { Kept = kept, SetAgainItems = againItems };
     }
 
     /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>
