@@ -52,17 +52,17 @@ can leave the page, or even close the window's page, while the work goes on.
   An export that has left the list before its end was seen is shown as no longer listed, with the path of its file.
 - **The Teams page.** A team being exported shows one line on its tile, or under its row in the Details view: the step, the
   percent when it is known, the time and **Cancel**. Afterwards it shows the result or the error until you **Dismiss** it.
-
 - **The indicator.** The title bar shows a small turning ring beside the Cloud Link indicator while a background export
   or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
   doing now, the bytes written, the percent and the time it has taken. The ring becomes a tick when only finished tasks
   are left.
-- **The steps.** An export shows *Pausing the team: waiting for N runs*, *Sealing the secrets* (step `secrets`, only when the export includes them), *Database*, *Documents*, *Member homes*,
-  *Transcripts*, *Repository <name> bundle* and *Zipping* (it never shows *Checking*). An import shows *Reading the
+- **The steps.** An export shows *Pausing the team: waiting for N runs*, *Sealing secrets* (step `secrets`,
+  only when the export includes them), *Database*, *Documents*, *Member homes*, *Transcripts*, *Repository <name> bundle* and *Zipping* (it never shows *Checking*). An import shows *Reading the
   file*, *Checking*, *Documents*, *Repository <name> bundle* and *Database*. While the size is only an
   estimate, the percent reads **about 40%**. During *Repository <name> bundle* of an export the task also carries
   `stepPercent`: git's own percent from its "Writing objects: N%" line (an integer 0-100, or null before git prints one
-  and in every other step; it starts again at each repository). It is always present in the task's JSON.
+  and in every other step; it starts again at each repository). It is always present in the task's JSON, and the screens
+  show it after the step: *Repository <name> bundle: 43%*.
 - **Cancel.** Each running task has a **Cancel** button. It deletes the unfinished `.partial` file and the team stays
   paused. The entry then says the export was cancelled.
 - **When it ends.** A finished export reads **Exported to <path> (<size>). The team stays paused.** with **Open folder**
@@ -97,7 +97,9 @@ can leave the page, or even close the window's page, while the work goes on.
 
 ### What the file does not hold
 
-- **No secret values.** The values of the team's environment variables never leave this computer, only their names.
+- **No secret values, unless you tick Include secrets.** Without it, only the names of the team's environment variables
+  are in the file. With it, the variables, Connection secrets and sign-in tokens go into the file sealed with a passphrase
+  you choose, and the import asks for that passphrase.
 - **No sign-ins.** Files in the members' homes that look like a sign-in, a key or a token are left out. Examples:
   `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, gh's config, `auth.json`, `.netrc`, and `*.key`, `*.pem` and
   `*.pfx` files.
@@ -145,7 +147,7 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
 
 When it is done, the indicator's entry says **Imported <name>.** The team is paused: resume it when you are ready. What
 still needs you:
-- enter each environment variable's value again;
+- enter each environment variable's value again, unless it came sealed in the file;
 - choose the team's folders on this computer again;
 - sign in to the agent CLIs the team uses, if they are not signed in on this computer.
 

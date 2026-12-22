@@ -147,7 +147,7 @@ describe('the end in the dialog', () => {
   });
 
   it('failed: the core\'s error in full, and no Retry failed (it did start)', async () => {
-    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.';
+    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.';
     const { w, go, row, publish } = mountDialog([ALPHA]);
     await go();
     await publish([op('tm1', { ...ENDED, state: 'failed', error: text, teamPaused: true })]);

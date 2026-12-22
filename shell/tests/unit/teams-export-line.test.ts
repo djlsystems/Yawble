@@ -107,7 +107,7 @@ for (const mode of ['tiles', 'details'] as const) {
     });
 
     it('shows the core\'s error in full', async () => {
-      const error = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.';
+      const error = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.';
       const { line, show } = mountPage([ended({ state: 'failed', error })], { mode });
       await show();
       expect(line('tm1').get('[data-test=bg-op-failed]').text()).toBe(error);
