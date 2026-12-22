@@ -275,7 +275,10 @@ onMounted(load);
           </ul>
           <div v-if="atOnceText(t)" class="small" data-test="task-runs-at-once-text">{{ atOnceText(t) }}</div>
           <div v-if="t.def.checkAfter" class="small" data-test="task-check-after-text"><span class="muted">Check after:</span> {{ t.def.checkAfter }}</div>
-          <div v-for="b in t.def.envFromConnections ?? []" :key="b.name" class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
+          <template v-for="b in t.def.envFromConnections ?? []" :key="b.name">
+            <div v-if="b.open" class="small warn wrap" data-test="task-binding-open"><span class="mono">{{ b.name }}</span>: <bdi>{{ b.openReason || 'no Connection is chosen yet' }}</bdi></div>
+            <div v-else class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
+          </template>
           <div v-if="t.pendingAskId" class="small warn" data-test="task-waiting">A request to run it waits for your answer.</div>
           <div v-if="t.waiting" class="small" data-test="task-waiting-dependency">
             <span class="badge" data-test="task-waiting-badge">{{ waitingBadge(t.waiting) }}</span>
@@ -358,6 +361,7 @@ select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 12px; margin: 2px 0; }
+.wrap { overflow-wrap: anywhere; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
 .badge { display: inline-block; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: 0 7px; font-weight: 600; overflow-wrap: anywhere; }
 .danger { color: var(--bad); }

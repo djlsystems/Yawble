@@ -23,7 +23,7 @@ const props = defineProps<{ api: YawbleApi; teamId: TeamUid; repos: string[]; en
 const emit = defineEmits<{ (e: 'save', def: HostTaskDef): void; (e: 'cancel'): void; (e: 'ask-each-time'): void }>();
 
 /** One "secret from a Connection" row: the variable, the Connection and which of its secret fields. */
-interface BindingRow { name: string; connectionId: number | null; field: string; connectionName: string }
+interface BindingRow { name: string; connectionId: number | null; field: string; connectionName: string; open?: boolean; openReason?: string | null }
 /** repo NO_REPO: the program runs outside every repository, in `folder` (a full path), or the team's documents folder when it is empty. */
 interface Form {
   name: string; repo: string; program: string; args: string; workdir: string; folder: string; timeoutSeconds: number; watch: string; bindings: BindingRow[]; checkAfter: string; description: string;
@@ -97,11 +97,10 @@ function runsAtOnceOf(v: unknown): number | undefined {
   return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= MAX_RUNS_AT_ONCE ? n : undefined;
 }
 
-/** The core sends a binding's connectionId as a string ("7"); Connections have numeric ids. Normalised once, on load. */
-function connectionIdOf(v: number | string | null | undefined): number | null {
-  if (v === null || v === undefined || v === '') return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
+/** The core sends a binding's connectionId as a string ("7"); Connections have numeric ids from 1. Normalised once, on load; null: none is chosen. */
+function connectionIdOf(b: EnvFromConnection): number | null {
+  const n = b.open ? NaN : Number(b.connectionId);
+  return Number.isInteger(n) && n > 0 ? n : null;
 }
 const kept = props.entry?.def ?? null;
 /** The entry's runs at once as the core sent it (in the definition, else beside it); undefined from an older core. */
@@ -118,7 +117,7 @@ function maxRunsOf(v: unknown): number | null | undefined {
 const form = ref<Form>(kept
   ? { name: kept.name, repo: kept.folder ? NO_REPO : kept.repo, program: kept.program, args: kept.args.join('\n'), workdir: kept.workdir, folder: kept.folder ?? '',
     timeoutSeconds: kept.timeoutSeconds, watch: kept.watch.join('\n'),
-    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b.connectionId) })), checkAfter: kept.checkAfter ?? '', description: kept.description ?? '',
+    bindings: (kept.envFromConnections ?? []).map((b) => ({ ...b, connectionId: connectionIdOf(b) })), checkAfter: kept.checkAfter ?? '', description: kept.description ?? '',
     runsAtOnce: keptRunsAtOnce ?? 1, maxRuns: kept.maxRunsPerDeliverable ?? null,
     inputs: (kept.inputs ?? []).join('\n'), usualMinutes: kept.usualDurationSec ? kept.usualDurationSec / 60 : null, resultsFile: kept.resultsFile ?? '',
     printsProgress: kept.printsProgress === true ? 'yes' : kept.printsProgress === false ? 'no' : '', exitCodes: kept.exitCodes ?? '' }
@@ -178,7 +177,8 @@ function defOf(f: Form): HostTaskDef {
     name: f.name.trim() || (f.program.trim() ? programNameFor(f.program, args) : programNameFor(Object.values(osCommands.value)[0]?.program ?? '', Object.values(osCommands.value)[0]?.args ?? [])), repo: outside ? NO_REPO : f.repo, program: f.program.trim(), args, workdir: outside ? '.' : f.workdir.trim() || '.',
     timeoutSeconds: Number(f.timeoutSeconds), envNames: kept?.envNames ?? [], watch: outside ? [] : lines(f.watch), pinMode: outside ? 'files' : kept?.pinMode ?? 'files',
     commandLineOnly: kept?.commandLineOnly ?? false,
-    envFromConnections: f.bindings.filter((b) => !blankRow(b)).map((b) => ({ name: b.name.trim(), connectionId: b.connectionId as number, field: b.field, connectionName: b.connectionName })),
+    // A row with no Connection chosen is never sent: it holds Save (rowProblem), and the preview is of the rest.
+    envFromConnections: f.bindings.flatMap((b) => (b.connectionId === null ? [] : [{ name: b.name.trim(), connectionId: b.connectionId, field: b.field, connectionName: b.connectionName }])),
     ...(kept?.params?.length ? { params: kept.params } : {}),
     ...(description ? { description } : {}), ...(checkAfter ? { checkAfter } : {}), ...(outside && folder ? { folder } : {}),
     // Sent when it is not the default, or to change an entry's back to 1.
@@ -274,14 +274,15 @@ function pickConnection(b: BindingRow) {
 function rowProblem(b: BindingRow, f: Form): string | null {
   if (blankRow(b)) return null;
   const n = b.name.trim();
-  if (!n || b.connectionId === null || !b.field) return 'Give a variable name, a Connection and a field, or remove the row.';
+  if (b.open && b.connectionId === null) return `Choose a Connection${b.connectionName ? `: this program came with the team and read one called '${b.connectionName}'` : ''}, or remove the row.`;
+  if (!n ||b.connectionId === null || !b.field) return 'Give a variable name, a Connection and a field, or remove the row.';
   if (f.bindings.filter((x) => x.name.trim() === n).length > 1) return `${n} is used twice.`;
   if ((kept?.envNames ?? []).includes(n)) return `${n} is also passed on from your own variables: it comes from one place only.`;
   return null;
 }
 const bindingsProblem = computed(() => form.value.bindings.some((b) => rowProblem(b, form.value) !== null));
-/** How a secret reads: the variable, the Connection's name and the field, never a value. */
-const bindingText = (b: Pick<EnvFromConnection, 'name' | 'connectionName' | 'field'>) => `${b.name} ← Connection '${b.connectionName}' (${b.field})`;
+/** How a secret reads: the variable, the Connection's name and the field, never a value; with no Connection chosen, why it reads nothing. */
+const bindingText = (b: BindingRow) => b.open ? `${b.name}: ${b.openReason || 'no Connection is chosen yet'}` : `${b.name} ← Connection '${b.connectionName}' (${b.field})`;
 
 async function refreshPreview() {
   if (!form.value.program.trim() && !hasOsCommands.value) { preview.value = null; return; }
@@ -377,7 +378,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
             <select v-model="b.field" aria-label="Field" data-test="binding-field" :disabled="b.connectionId === null" @change="refreshPreview">
               <option value="" disabled>field…</option>
               <option v-for="f in secretFields(b.connectionId)" :key="f.key" :value="f.key">{{ f.label }}</option>
-              <option v-if="b.field && !secretFields(b.connectionId).some((f) => f.key === b.field)" :value="b.field">{{ b.field }} (not found)</option>
+              <option v-if="b.field && !secretFields(b.connectionId).some((f) => f.key === b.field)" :value="b.field">{{ b.field }}{{ b.connectionId === null ? '' : ' (not found)' }}</option>
             </select>
             <button class="mini danger" title="Remove this secret" data-test="binding-remove" @click="removeBinding(i)">Remove</button>
           </div>
@@ -470,6 +471,7 @@ input, select, textarea { font: inherit; font-size: 13px; padding: 4px 7px; bord
 .bindings { margin-top: 8px; }
 .bindings .label { font-size: 12.5px; }
 .binding { margin: 4px 0; }
+.bindings p { overflow-wrap: anywhere; }
 .small-btn { font-size: 12.5px; margin-top: 2px; }
 @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
 </style>
