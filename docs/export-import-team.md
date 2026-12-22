@@ -92,7 +92,9 @@ can leave the page, or even close the window's page, while the work goes on.
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
   files is never written into (those files are left out and the import's list of things to do says so), and an
-  import that fails or is cancelled leaves none of the files it made.
+  import that fails or is cancelled leaves none of the files it made. An attachment that looks like a sign-in (see
+  *No sign-ins*) is not carried and is named in the file's list of what was left out; the carried `.order` does not
+  name it.
 - The **goals** of the carried deliverables, with the link of each deliverable to its goal.
 - The **scripts** the team uses: each script with its files (without its `.git` history and without a file that looks
   like a sign-in), the team's use of it, its limits and the values it saved. Its run history comes only with the
@@ -117,9 +119,10 @@ can leave the page, or even close the window's page, while the work goes on.
 - **No secret values, unless you tick Include secrets.** Without it, only the names of the team's environment variables
   are in the file. With it, the variables, Connection secrets and sign-in tokens go into the file sealed with a passphrase
   you choose, and the import asks for that passphrase.
-- **No sign-ins.** Files in the members' homes that look like a sign-in, a key or a token are left out. Examples:
-  `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, gh's config, `auth.json`, `.netrc`, and `*.key`, `*.pem` and
-  `*.pfx` files.
+- **No sign-ins.** Files that look like a sign-in, a key or a token are left out wherever they are: in the members'
+  homes, the documents, the scripts, the transcripts and the files attached to backlog items. Examples:
+  `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube`, `.docker`, gh's config, `auth.json`, `.netrc`, files whose name holds
+  `credential`, `token` or `secret`, and `*.key`, `*.pem` and `*.pfx` files.
 - **No tool caches.** In the members' homes these folders are left out: `.nuget/packages`, `.npm`, `.cache`,
   `.pnpm-store`, `.gradle`, `.m2`, `go/pkg/mod`, `.cargo/registry`, `AppData/Local/npm-cache`, `AppData/Local/Temp`,
   any folder under `AppData` whose name starts with `Cache`, and the `cache`, `Cache*` and `statsig` folders inside
