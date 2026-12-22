@@ -55,7 +55,7 @@ for (const [w, h] of [[1280, 800], [375, 740]] as const) {
       const bell = page.locator('[data-test=alert-bell-button]');
       await expect(bell).toBeVisible();
       await expect(bell.locator('[data-test=alert-count]')).toHaveText('3');
-      await expect(bell).toHaveAttribute('aria-label', '3 things need you');
+      await expect(bell).toHaveAttribute('aria-label', 'Notifications (3)');
 
       // Between the theme switch and the gear, on the bar's line.
       const box = async (sel: string) => (await page.locator(sel).boundingBox())!;

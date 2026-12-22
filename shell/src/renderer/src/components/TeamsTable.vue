@@ -26,7 +26,7 @@ import { usePhone } from '../phone';
  * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given. A team being exported has
  * a second row under its own with how far it is, then how it ended until that is dismissed (`exports`, by team id).
  */
-const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; exports?: Record<TeamUid, BackgroundOp>; teamAlerts?: Record<TeamUid, number>; selected: TeamUid[] }>();
+const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; exports?: Record<TeamUid, BackgroundOp>; teamAlerts?: Record<TeamUid, number>; teamInfo?: Record<TeamUid, number>; selected: TeamUid[] }>();
 const emit = defineEmits<{
   'update:selected': [ids: TeamUid[]];
   open: [teamId: TeamUid];
@@ -98,7 +98,7 @@ function pick(id: TeamUid, e: MouseEvent) {
           <td class="nm">
             <span class="nm-in">
               <button type="button" class="open" :title="`Open ${t.name}`" data-test="teams-open" @click="emit('open', t.id)">{{ t.name }}</button>
-              <AlertMark :count="teamAlerts?.[t.id] ?? 0" :team-id="t.id" />
+              <AlertMark :count="teamAlerts?.[t.id] ?? 0" :info="teamInfo?.[t.id]" :team-id="t.id" />
             </span>
           </td>
           <td class="st"><TeamStateChip :team="t" :hold="holdOf(t)" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" />

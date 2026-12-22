@@ -1065,8 +1065,10 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder; with no team, also
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
+ * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
+ * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
@@ -1077,8 +1079,9 @@ export type LinkAllows = { yawbleAgent?: boolean; teamMoves?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
+ * notifications: how many info items are not dismissed, and only those (needsYou never includes an info item); older cores omit it.
  */
-export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; notifications?: number; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
  * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the
@@ -2777,9 +2780,22 @@ export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolea
 /** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
 export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
 
-/** What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a new name settles it. */
+/** One group of things a team file does not carry: what it is, why, and how many (null when they are not counted). */
+export interface NotCarriedGroup { key: string; label: string; why: string; count: number | null }
+
+/**
+ * What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a
+ * new name, a new key or importing as a copy settles it.
+ */
 export interface ImportPreviewAnswer {
   canImport: boolean;
+  /** Whether a file whose team is already here can be imported as a new team (asCopy: true). */
+  copyAvailable: boolean;
+  /** Whether this answer is for an import as a copy. */
+  asCopy: boolean;
+  /** The key the imported team would get, and a free one to offer when the file's key is taken. */
+  finalKey: string | null;
+  suggestedKey: string | null;
   team: { uid: string; key: string; name: string } | null;
   finalName: string | null;
   suggestedName: string | null;
@@ -2789,7 +2805,7 @@ export interface ImportPreviewAnswer {
   secrets: string[];
   /** How many secrets the file holds sealed with a passphrase (absent on an older core). */
   secretsSealed?: number;
-  notCarried: string[];
+  notCarried: NotCarriedGroup[];
   /** What the export left out by rule, one entry per rule (absent on older cores). */
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
