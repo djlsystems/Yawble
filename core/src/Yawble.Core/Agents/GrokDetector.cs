@@ -118,8 +118,15 @@ public partial class GrokDetector : AgentCliDetector
               + "set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x."
             : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
               + "Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
-        return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong] };
+        // The other build is installed: no sign-in command for this agent.
+        return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong], SignIn = found.SignIn is { } s ? s with { SignInCommand = null } : null };
     }
+
+    /// <summary>The unified agent's sign-in command: grok by name when its folder is on the PATH, else its full path quoted.</summary>
+    protected override DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) =>
+        Runs == Unified && found.SignIn is { } s && found.LauncherPath is { } launcher
+            ? found with { SignIn = s with { SignInCommand = GrokSignIn.Command(h.Os, onPath ? null : launcher) } }
+            : found;
 
     protected override IReadOnlyList<string> VersionArguments => ["--no-auto-update", "--version"];
 
@@ -168,9 +175,9 @@ public partial class GrokDetector : AgentCliDetector
 
     public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
         ? "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal. In PowerShell: irm https://x.ai/cli/install.ps1 | iex . "
-          + "Open a new terminal, run 'grok login', then reopen this dialog. Official page: https://x.ai/cli"
+          + $"Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
         : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
-          + "Open a new terminal, run 'grok login', then reopen this dialog. Official page: https://x.ai/cli "
+          + $"Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
           + "(not the community 'grok-cli' npm package).";
 }
 
@@ -185,6 +192,6 @@ public sealed class GrokUnifiedDetector : GrokDetector
     protected override string Runs => Unified;
 
     public override string InstallHelp(TargetOs os) =>
-        "Install xAI's Grok CLI 2.x (the unified CLI) yourself, then sign in once in your own terminal with 'grok login' and choose "
-        + "your xAI/Grok account: the app uses that session (a Cursor sign-in alone is not used). Then reopen this dialog. Official page: https://x.ai/cli";
+        "Install xAI's Grok CLI 2.x (the unified CLI) yourself, then sign in once: press Sign in in the app, or in your own terminal "
+        + $"{GrokSignIn.LoginWords}. The app uses your Grok (xAI) session (a Cursor sign-in alone is not used). Then reopen this dialog. Official page: https://x.ai/cli";
 }

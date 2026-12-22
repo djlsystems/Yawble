@@ -51,7 +51,7 @@ public sealed partial class IntegrationService
     /// <summary>A Connection as the UI sees it: secret fields only as their masked form.</summary>
     private JsonNode ConnectionJson(ConnectionView v) => new JsonObject
     {
-        ["id"] = v.Id, ["name"] = v.Name, ["kind"] = v.Kind,
+        ["id"] = v.Id, ["name"] = v.Name, ["kind"] = v.Kind, ["setupNote"] = SetupNoteOf("connections", v.Id),
         ["fields"] = new JsonArray(v.Fields.Select(f => (JsonNode?)new JsonObject { ["key"] = f.Key, ["label"] = f.Label, ["secret"] = f.Secret, ["shown"] = f.Shown, ["set"] = f.Set }).ToArray()),
         // statusReason names no time: testedAt (when the status was set) and, for an oauth sign-in, signedInUntil (its
         // expires_at; null when it records none) are the instants, ISO UTC, shown in the viewer's zone.
@@ -172,6 +172,7 @@ public sealed partial class IntegrationService
             ? new JsonObject { ["id"] = cv.Id, ["name"] = cv.Name, ["status"] = cv.Status, ["statusReason"] = a.Kind == "website" ? cv.StatusReason : null } : null;
         return (JsonNode?)new JsonObject
         {
+            ["id"] = a.Id, ["setupNote"] = SetupNoteOf("apis", a.Id),
             ["name"] = a.Name, ["kind"] = a.Kind, ["baseUrl"] = a.BaseUrl, ["docsUrl"] = a.DocsUrl, ["specUrl"] = a.SpecUrl, ["title"] = a.Title,
             ["connection"] = conn,
             ["auth"] = a.Auth is null ? null : new JsonObject

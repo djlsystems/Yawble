@@ -12,6 +12,12 @@ public sealed record TerminalStart(string FileName, string Arguments, string Wor
 {
     public IReadOnlyList<string> ArgumentList { get; init; } = [];
     public TerminalScript? Script { get; init; }
+
+    /// <summary>Variables the started program is given (on top of the core's own environment); empty for a plain login.</summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
+
+    /// <summary>Variables of the core's environment the started program must not get.</summary>
+    public IReadOnlyList<string> Unset { get; init; } = [];
 }
 
 public sealed record TerminalScript(string Path, string Text);
@@ -104,6 +110,67 @@ public static class LoginTerminal
             args.AddRange(["sh", "-c", LinuxShell, dir, path!, .. login]);
         }
         return new TerminalStart(terminal, "", dir, command) { ArgumentList = args };
+    }
+
+    /// <summary>The Linux script of a Grok sign-in: its words are fixed; the folder, Grok home, program and arguments come in as arguments.</summary>
+    private static readonly string LinuxGrokShell =
+        $"unset {string.Join(' ', Ui.HostPaneTerminals.Withheld)}; cd -- \"$0\" || exit 1; export {Agents.GrokSignIn.ChooserVariable}=1; "
+        + "if [ -n \"$1\" ]; then export GROK_HOME=\"$1\"; fi; shift; \"$@\"; exec \"${SHELL:-/bin/sh}\" -i";
+
+    /// <summary>
+    /// The terminal that signs the installed Grok (unified) in against the person's own Grok home: `grok login` with
+    /// GROK_SIGN_IN_CHOOSER=1, started by the detected absolute <paramref name="path"/>. The variable is also written into the
+    /// macOS script and the Linux shell's own arguments, because `open` and a terminal server do not hand the starter's
+    /// environment on; <paramref name="grokHome"/> (the person's GROK_HOME, if set) goes the same way. The credentials in
+    /// <see cref="Ui.HostPaneTerminals.Withheld"/> never reach the terminal. Paths are never spliced into shell text.
+    /// </summary>
+    /// <param name="command">The command shown to the person (and named when no terminal opens).</param>
+    public static TerminalStart GrokSignIn(string path, string home, string? grokHome, string command, TargetOs os, Func<string, string?> find, string temp)
+    {
+        foreach (var value in new[] { path, home, grokHome })
+            if (value is not null && (value.Any(char.IsControl) || os == TargetOs.Windows && value.IndexOfAny(Unsafe) >= 0))
+                throw new ArgumentException("that path cannot be opened in a terminal safely");
+        var environment = new Dictionary<string, string> { [Agents.GrokSignIn.ChooserVariable] = "1" };
+        var unset = Ui.HostPaneTerminals.Withheld;
+        var start = os switch
+        {
+            TargetOs.Windows => new TerminalStart(Cmd, $"/c start \"Grok sign-in\" /D \"{home}\" cmd.exe /k \"\"{path}\" login\"", home, command),
+            TargetOs.MacOS => MacGrok(path, home, grokHome, command, temp),
+            _ => LinuxGrok(path, home, grokHome, command, find),
+        };
+        return start with { Environment = environment, Unset = unset };
+    }
+
+    private static TerminalStart MacGrok(string path, string home, string? grokHome, string command, string temp)
+    {
+        var script = System.IO.Path.Combine(temp, $"yawble-grok-sign-in-{Guid.NewGuid():N}.command");
+        var lines = new List<string>
+        {
+            "#!/bin/sh",
+            "rm -f -- \"$0\"",
+            $"unset {string.Join(' ', Ui.HostPaneTerminals.Withheld)}",
+            $"cd -- {Quote(home)} || exit 1",
+            $"export {Agents.GrokSignIn.ChooserVariable}=1",
+        };
+        if (grokHome is { Length: > 0 }) lines.Add($"export GROK_HOME={Quote(grokHome)}");
+        lines.Add($"{Quote(path)} login");
+        lines.Add("exec \"${SHELL:-/bin/zsh}\" -l");
+        lines.Add("");
+        return new TerminalStart(MacOpen, "", home, command) { ArgumentList = ["-a", "Terminal", script], Script = new TerminalScript(script, string.Join('\n', lines)) };
+    }
+
+    private static TerminalStart LinuxGrok(string path, string home, string? grokHome, string command, Func<string, string?> find)
+    {
+        var (name, terminal) = LinuxTerminals.Select(t => (t, find(t))).FirstOrDefault(t => t.Item2 is { Length: > 0 });
+        if (terminal is null)
+            throw new NoTerminalException(
+                $"No terminal program was found on this computer (looked for {string.Join(", ", LinuxTerminals)}). Open your own terminal and run: {command}");
+        var args = new List<string>();
+        if (name == "gnome-terminal") args.Add($"--working-directory={home}");
+        else if (name == "konsole") args.AddRange(["--workdir", home]);
+        args.Add(name == "gnome-terminal" ? "--" : "-e");
+        args.AddRange(["sh", "-c", LinuxGrokShell, home, grokHome ?? "", path, "login"]);
+        return new TerminalStart(terminal, "", home, command) { ArgumentList = args };
     }
 
     /// <summary>The folder of a path as the target OS writes it (so a Windows path splits the same on any host).</summary>

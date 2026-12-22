@@ -75,10 +75,13 @@ public class TeamMoveTargetTests : IDisposable
     {
         /// <summary>The source computer, holding team Alpha.</summary>
         public BusEngine Source { get; init; } = null!;
+
+        /// <summary>The target computer's database.</summary>
+        public string TargetDb { get; init; } = "";
     }
 
     /// <summary>A source computer's team "Alpha", exported and sealed as the cloud would hold it; and a target computer.</summary>
-    private async Task<Setup> NewTarget(int extraMegabytes = 0)
+    private async Task<Setup> NewTarget(int extraMegabytes = 0, Action<string, long>? seedSource = null, Action<string>? seedTarget = null)
     {
         var (source, sroot, sdb) = await NewEngine("source");
         var id = await source.CreateTeamAsync("Alpha", ct: Ct);
@@ -95,6 +98,7 @@ public class TeamMoveTargetTests : IDisposable
             RandomNumberGenerator.Fill(big);
             File.WriteAllBytes(Path.Combine(teamRoot, "documents", "big.bin"), big);
         }
+        seedSource?.Invoke(sdb, id);
         var file = Path.Combine(_dir, "package.zip");
         await source.ExportTeamAsync(id, file, Ct);
 
@@ -107,10 +111,11 @@ public class TeamMoveTargetTests : IDisposable
             cloud.Parts[n] = TeamMoveParts.Seal(key, MoveId, n, parts, bytes.AsSpan((n - 1) * TeamMoveParts.PartSize, TeamMoveParts.StoredSize(plain, n) - TeamMoveParts.Overhead));
         var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
 
-        var (target, _, _) = await NewEngine("target");
+        var (target, _, tdb) = await NewEngine("target");
+        seedTarget?.Invoke(tdb);
         var stateDir = Path.Combine(_dir, "target", "data", "moves-in");
         var move = new TeamMoveTarget(target, cloud, stateDir) { ProgressInterval = TimeSpan.Zero };
-        return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts) { Source = source };
+        return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts) { Source = source, TargetDb = tdb };
     }
 
     private static Task<bool> Start(Setup s, bool goAheadAnyway = false) =>
@@ -203,6 +208,46 @@ public class TeamMoveTargetTests : IDisposable
         Assert.All(items, i => Assert.Equal(TeamReadyChecklist.CliMissing, i.Kind));
         foreach (var cli in ClisOf(s)) probe.InstalledClis.Add(cli);
         Assert.Empty(await s.Target.ReadyChecklistAsync(team.Id, Ct));
+    }
+
+    [Fact]
+    public async Task Import_OfAMove_ListsEachEntryThatIsNotReadyAsLater_LeavesTheBindingsOpen_AndAddsNoRule()
+    {
+        var binding = "{\"name\":\"GH\",\"connectionId\":\"1\",\"field\":\"token\",\"connectionName\":\"Release keys\"}";
+        var s = await NewTarget(seedSource: (db, team) =>
+        {
+            using var c = Db.Open(db);
+            c.Exec("INSERT INTO connections (name, store_key, kind, fields, created_at, updated_at) VALUES ('Release keys', 'k-1', 'secret', '[]', 't', 't');");
+            c.Exec("INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, created_at, updated_at, env_from_connections) "
+                + $"VALUES ({team}, 'build', '', 'tool', '[]', '', 60, '[]', '[]', 'files', 't', 't', '[{binding}]');");
+            c.Exec("INSERT INTO integrations (kind, name, enabled_all, created_at, updated_at) VALUES ('cli', 'gh', 0, 't', 't');");
+            c.Exec($"INSERT INTO integration_teams (integration_id, team_id) SELECT id, {team} FROM integrations;");
+            c.Exec($"INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) SELECT id, {team}, 'pr view *', 'allow', 't' FROM integrations;");
+            c.Exec("INSERT INTO mcp_servers (name, command, enabled_all, created_at, updated_at) VALUES ('docs', 'x', 0, 't', 't');");
+            c.Exec($"INSERT INTO mcp_server_teams (server_id, team_id) SELECT id, {team} FROM mcp_servers;");
+        }, seedTarget: db =>
+        {
+            using var c = Db.Open(db);
+            c.Exec("INSERT INTO integrations (kind, name, enabled_all, created_at, updated_at) VALUES ('cli', 'gh', 0, 't', 't');"); // the same name, offered to no team
+        });
+        var probe = new FakeDependencyProbe();
+        s.Target.DependencyProbe = probe;
+
+        await Start(s, goAheadAnyway: true);
+        await s.Move.WaitAsync(MoveId);
+
+        var team = Assert.Single(await s.Target.TeamsAsync(Ct));
+        probe.Connections.Add((team.Id, "Release keys")); // the box does not list the Connection as not working
+        var items = (await s.Target.ReadyChecklistAsync(team.Id, Ct)).Where(i => i.Kind == TeamReadyChecklist.NotLinked).ToList();
+        // one item for each entry left for later (the Connection a program reads, the CLI, and the MCP server nothing here fits); none from the comparison
+        // a copy gets (a move is not a copy)
+        Assert.All(items, i => Assert.NotNull(i.Link));
+        Assert.Equal(["Release keys", "docs", "gh"], items.Select(i => i.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(items.Count, items.Select(i => i.Link!["key"]!.GetValue<string>()).Distinct().Count());
+        using var c = Db.Open(s.TargetDb);
+        Assert.Equal(0, c.ScalarLong("SELECT count(*) FROM integration_rules;"));
+        Assert.Equal(0, c.ScalarLong("SELECT count(*) FROM integration_teams;"));
+        Assert.Contains("\"connectionId\":\"\"", c.ScalarString("SELECT env_from_connections FROM host_tasks WHERE name = 'build';"));
     }
 
     [Fact]

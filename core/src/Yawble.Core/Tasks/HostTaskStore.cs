@@ -31,9 +31,9 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
 
     // ------------------------------------------------------------------ definitions
 
-    private const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of, max_runs_per_deliverable, usual_duration_sec, results_file, prints_progress, exit_codes";
+    internal const string TaskColumns = "id, team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, updated_at, updated_by, env_from_connections, description, check_after, folder, origin, asked_by, reason, allowed, confirmed, params, runs_at_once, os_commands, inputs, reuse_passed_of, max_runs_per_deliverable, usual_duration_sec, results_file, prints_progress, exit_codes";
 
-    private static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
+    internal static HostTask ReadTask(SqliteDataReader r) => new(r.GetInt64(0), r.GetInt64(1),
         new HostTaskDef(r.GetString(2), r.GetString(3), r.GetString(4), JsonSerializer.Deserialize<string[]>(r.GetString(5)) ?? [], r.GetString(6), r.GetInt32(7),
             JsonSerializer.Deserialize<string[]>(r.GetString(8)) ?? [], JsonSerializer.Deserialize<string[]>(r.GetString(9)) ?? [], r.GetString(10), r.GetInt64(11) == 1)
         {

@@ -16,6 +16,15 @@ public sealed record EnvBinding(string Name, string ConnectionId, string Field, 
 {
     /// <summary>"GH_TOKEN ← Connection 'GitHub release (Yawble)' (token)": what the person is shown, never a value.</summary>
     public string Shown => $"{Name} ← Connection '{ConnectionName}' ({Field})";
+
+    /// <summary>
+    /// Whether no Connection is chosen yet: the binding came from another computer (an import or a move), where a Connection's number means
+    /// nothing, and waits for the person to link it. It reads nothing until then.
+    /// </summary>
+    public bool IsOpen => !long.TryParse(ConnectionId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out _);
+
+    /// <summary>What a refusal says about an open binding.</summary>
+    public string OpenText => $"no Connection is chosen yet for it (it came from another computer): link '{ConnectionName}' to a Connection of this computer, or choose one in the program's settings";
 }
 
 /// <summary>
@@ -599,7 +608,7 @@ public static partial class HostTaskRules
             if (d.EnvNames.Contains(b.Name, StringComparer.OrdinalIgnoreCase))
                 throw new ArgumentException($"{b.Name} is already passed from the app's environment; a variable comes from one place only");
             if (!bound.Add(b.Name)) throw new ArgumentException($"{b.Name} is taken from a Connection twice");
-            if (!long.TryParse(b.ConnectionId, out _)) throw new ArgumentException($"{b.Name}: which Connection?");
+            if (b.IsOpen) throw new ArgumentException(b.ConnectionId.Length == 0 && b.ConnectionName.Length > 0 ? $"{b.Name}: {b.OpenText}" : $"{b.Name}: which Connection?");
             if (string.IsNullOrWhiteSpace(b.Field)) throw new ArgumentException($"{b.Name}: which field of the Connection?");
         }
         if (d.Description is { Length: > MaxTextLength }) throw new ArgumentException($"the description is at most {MaxTextLength} characters");
@@ -794,16 +803,20 @@ public static partial class HostTaskRules
 
     /// <summary>
     /// The checks that need the Connections: each binding's Connection exists and the field is one of its secret fields that holds a
-    /// value (<see cref="Connections.ConnectionService.Secrets"/>). Sets each binding's ConnectionName from the Connection.
+    /// value (<see cref="Connections.ConnectionService.Secrets"/>). Sets each binding's ConnectionName from the Connection. An open binding
+    /// (<see cref="EnvBinding.IsOpen"/>) is refused with its reason, never an exception of another kind. <paramref name="only"/>: the bindings
+    /// to check; the others are kept as they are, open or not.
     /// </summary>
-    public static HostTaskDef ValidateBindings(HostTaskDef d, Connections.ConnectionService? connections)
+    public static HostTaskDef ValidateBindings(HostTaskDef d, Connections.ConnectionService? connections, Func<EnvBinding, bool>? only = null)
     {
         if (d.EnvFromConnections.Count == 0) return d;
         if (connections is null) throw new ArgumentException("Connections are not available on this computer, so no variable can come from one");
         var named = new List<EnvBinding>();
         foreach (var b in d.EnvFromConnections)
         {
-            var id = long.Parse(b.ConnectionId, System.Globalization.CultureInfo.InvariantCulture);
+            if (only is not null && !only(b)) { named.Add(b); continue; }
+            if (b.IsOpen) throw new ArgumentException($"{b.Name}: {b.OpenText}");
+            var id = long.Parse(b.ConnectionId, System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture);
             var brief = connections.Brief(id) ?? throw new ArgumentException($"{b.Name}: there is no Connection {b.ConnectionId}");
             IReadOnlyDictionary<string, string> secrets;
             try { secrets = connections.Secrets(id); }

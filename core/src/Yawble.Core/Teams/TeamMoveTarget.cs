@@ -268,7 +268,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var held = SecretsKeyOf(rec.MoveId);
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? "another computer");
-            var result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true).ConfigureAwait(false);
+            var result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);
             rec = rec with { Team = result.Name };
             Save(rec);

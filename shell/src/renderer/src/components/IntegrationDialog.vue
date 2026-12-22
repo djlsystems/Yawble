@@ -11,6 +11,7 @@ import BusyLabel from './BusyLabel.vue';
 import IntegrationApiSection from './IntegrationApiSection.vue';
 import IntegrationMcpSection from './IntegrationMcpSection.vue';
 import IntegrationCliLogin from './IntegrationCliLogin.vue';
+import SetupNoteField from './SetupNoteField.vue';
 import { INTEGRATION_CONTEXT } from './integrationContext';
 import { readOnly } from '../remoteAccess';
 
@@ -98,9 +99,24 @@ async function discovered() {
   emit('saved');
 }
 
+/** The setup note of the row, once it has one to write it on (a CLI of the catalog that is not configured, or an older core, has not). */
+const noteRow = computed(() => {
+  const row = isApi.value ? apiInfo.value : isMcp.value ? mcpInfo.value : cliInfo.value;
+  if (!row || typeof row.id !== 'number' || row.setupNote === undefined) return null;
+  return { type: isWebsite.value ? 'website' as const : props.kind, id: row.id, note: row.setupNote };
+});
+const noteField = ref<InstanceType<typeof SetupNoteField> | null>(null);
+
+/** An API's Save: the setup note first, so that one that could not be saved keeps the dialog open. */
+async function saveApi() {
+  if (busy.value) return;
+  if (noteField.value && !(await noteField.value.save())) return;
+  await apiSection.value?.saveAll();
+}
+
 async function close() {
-  const dirty = checklist.value?.dirtyCount ?? 0;
-  if (dirty > 0 && !(await confirmDialog({ message: 'You have unsaved changes. Close and lose them?', okLabel: 'Close', danger: true }))) return;
+  const dirty = (checklist.value?.dirtyCount ?? 0) > 0 || !!noteField.value?.dirty;
+  if (dirty &&!(await confirmDialog({ message: 'You have unsaved changes. Close and lose them?', okLabel: 'Close', danger: true }))) return;
   // Cancel removes an API this session created (a new one, not Edit); its connection, if any, is never removed.
   if (isApi.value && !props.name && apiName.value && !kept.value && !remote.value) {
     try { await api.call('integrations.apiRemove', { name: apiName.value, removeConnection: false }); } catch (e) { error.value = errorText(e); return; }
@@ -120,7 +136,7 @@ onMounted(load);
           <div class="mono muted small" data-test="dialog-header">{{ header }}</div>
         </div>
         <button data-test="dialog-close" @click="close">{{ isApi ? 'Cancel' : 'Close' }}</button>
-        <button v-if="isApi" class="primary" :disabled="busy || remote || !apiName" data-test="api-save" :aria-busy="doing === 'save'" @click="apiSection?.saveAll()"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+        <button v-if="isApi" class="primary" :disabled="busy || remote || !apiName" data-test="api-save" :aria-busy="doing === 'save'" @click="saveApi"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
       </header>
       <p v-if="error" class="error" data-test="dialog-error">{{ error }}</p>
       <LoadingNote v-if="!loaded && !error && (!isApi || apiName)" :text="isApi ? 'Loading the API…' : isMcp ? 'Loading the MCP server…' : 'Loading the CLI…'" />
@@ -138,6 +154,8 @@ onMounted(load);
         </div>
 
         <IntegrationMcpSection v-if="isMcp" :name="name" />
+
+        <SetupNoteField v-if="noteRow" ref="noteField" :key="`${noteRow.type}:${noteRow.id}`" :api="api" v-bind="noteRow" :own-save="!isApi" :disabled="remote" />
 
         <div class="row teams" data-test="dialog-offer">
           <b class="small">Offer to</b>
