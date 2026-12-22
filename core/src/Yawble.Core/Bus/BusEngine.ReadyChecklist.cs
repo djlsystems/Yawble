@@ -38,7 +38,7 @@ public sealed partial class BusEngine
         var env = await WithGate(() => TeamEnvVault.Read(_options.EnvVault, _store.TeamEnvJson(teamId)).Shown, ct);
         bool Set(string name) => env.TryGetValue(name, out var value) && value.Length > 0 && value != TeamEnv.UnreadableValue;
         // The probe may start a CLI to see whether it is signed in: off the caller's thread.
-        return await Task.Run(() => ReadyChecklist.Read(teamId, Set), ct);
+        return await Task.Run(() => ReadyChecklist.Read(teamId, Set, env.ContainsKey), ct);
     }
 
     /// <summary>
@@ -73,14 +73,14 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Writes the "Ready on this computer" checklist of a team that just arrived here: from the package's needs, and the
-    /// variables whose values the import did not bring. A failure is logged; the import stands.
+    /// secrets the import reports to set again (with their kind), and only while they are not working here. A failure is logged; the import stands.
     /// </summary>
     private void WriteArrivalChecklist(ImportResult result, PackageNeeds? needs)
     {
         if (needs is null || DependencyProbe is not { } probe) return;
         try
         {
-            ReadyChecklist.Write(result.TeamId, TeamReadyChecklist.Items(needs.Needs, probe, result.TeamId, needs.Secrets));
+            ReadyChecklist.Write(result.TeamId, TeamReadyChecklist.Items(needs.Needs, probe, result.TeamId, result.Secrets.SetAgainItems));
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
