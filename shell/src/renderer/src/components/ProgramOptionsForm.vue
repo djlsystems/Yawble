@@ -4,7 +4,7 @@ import type { Connection, EnvFromConnection, HostTaskDef, HostTaskInfo, OsComman
 import OsCommandsDialog from './OsCommandsDialog.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
-import { programNameFor } from '../programAsks';
+import { programNameFor, repeatsOpenReason } from '../programAsks';
 import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { readOnly, vChange } from '../remoteAccess';
@@ -283,6 +283,8 @@ function rowProblem(b: BindingRow, f: Form): string | null {
 const bindingsProblem = computed(() => form.value.bindings.some((b) => rowProblem(b, form.value) !== null));
 /** How a secret reads: the variable, the Connection's name and the field, never a value; with no Connection chosen, why it reads nothing. */
 const bindingText = (b: BindingRow) => b.open ? `${b.name}: ${b.openReason || 'no Connection is chosen yet'}` : `${b.name} ← Connection '${b.connectionName}' (${b.field})`;
+/** The preview has nothing to add: its problem is what a row with no Connection chosen says already. */
+const previewRepeats = computed(() => !!preview.value?.problem && repeatsOpenReason(preview.value.problem, form.value.bindings.filter((b) => b.open && b.connectionId === null)));
 
 async function refreshPreview() {
   if (!form.value.program.trim() && !hasOsCommands.value) { preview.value = null; return; }
@@ -429,7 +431,7 @@ onMounted(() => { programBox.value?.focus(); void loadConnections(); void refres
     </div>
     <p v-if="kept?.envNames.length" class="small" data-test="task-kept-env">It also gets these variables of yours: <span class="mono">{{ kept.envNames.join(', ') }}</span>.</p>
     <p v-if="kept?.pinMode === 'commit' && !noRepo" class="small" data-test="task-kept-commit">You are asked again after every new commit on the base branch.</p>
-    <div v-if="preview" class="live" data-test="task-preview">
+    <div v-if="preview && !previewRepeats" class="live" data-test="task-preview">
       <p v-if="preview.problem" class="error small" data-test="task-problem">{{ preview.problem }}</p>
       <template v-else>
         <p class="small">The program is <span class="mono" data-test="task-resolved">{{ preview.programResolved }}</span></p>

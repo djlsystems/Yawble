@@ -47,6 +47,9 @@ export interface BackgroundOp {
   sizeBytes: number | null;
   error: string | null;
   teamPaused: boolean;
+  /** What the person should know about a finished import, at most 100 lines; empty for any other op, absent from an older
+   * core. A line can hold text from the team file: plain text only. */
+  needs?: string[];
 }
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';

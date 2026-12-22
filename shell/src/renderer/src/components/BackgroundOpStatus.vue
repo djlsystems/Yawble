@@ -3,7 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch }
 import type { YawbleApi } from '../../../shared/ipc';
 import type { BackgroundOp } from '../../../shared/methods';
 import { errorText } from '../api';
-import { elapsedText, endText, isRunning, progressText, runningLine, stepText, useBackgroundOps, useOpsClock, type OpAction } from '../backgroundOps';
+import { elapsedText, endText, isRunning, needsOf, needsTitle, progressText, runningLine, stepText, useBackgroundOps, useOpsClock, type OpAction } from '../backgroundOps';
 import Modal from './Modal.vue';
 
 // One background export or import as it is now, the same in the three places that show one: the title bar's list (`list`),
@@ -11,6 +11,7 @@ import Modal from './Modal.vue';
 // line while it runs). A remote view only looks: no Cancel, Resume, Open folder or Dismiss.
 // `clip` (a tile, whose height is fixed): the text shows as many whole lines as there is room for, and when some are hidden
 // "Show all" opens the whole text in a dialog, in a remote view too. Without it the whole text is shown.
+// A finished import's `needs` are folded under one line, in a remote view too; what holds this component scrolls them.
 const props = withDefaults(defineProps<{ op: BackgroundOp; api: YawbleApi; variant?: 'list' | 'dialog' | 'line'; clip?: boolean }>(), { variant: 'list' });
 const source = useBackgroundOps(props.api);
 const { now, busy } = source;
@@ -18,6 +19,7 @@ const running = computed(() => isRunning(props.op));
 useOpsClock(source, () => running.value);
 const remote = !!props.api.remote;
 const canOpenFolder = !remote && typeof props.api.showInFolder === 'function';
+const needs = computed(() => needsOf(props.op));
 const waiting = computed(() => busy.value.has(props.op.opId));
 const elapsed = computed(() => elapsedText(props.op.startedAt, null, now.value));
 const failure = ref('');
@@ -79,6 +81,10 @@ async function closeAll() { showingAll.value = false; await nextTick(); allButto
       </template>
     </template>
     <p v-else-if="!clip" class="small end" :class="{ bad: op.state === 'failed' }" :data-test="`bg-op-${op.state}`">{{ endText(op) }}</p>
+    <details v-if="needs.length && !clip" class="needs small" data-test="bg-op-needs">
+      <summary data-test="bg-op-needs-title">{{ needsTitle(needs) }}</summary>
+      <ul><li v-for="(n, i) in needs" :key="i" data-test="bg-op-need"><bdi>{{ n }}</bdi></li></ul>
+    </details>
     <!-- Clipped: a refused click comes first, so it is never among the hidden lines. -->
     <div v-if="clip && (!running || failure)" ref="box" class="clipped small" :class="{ squeezed }" data-test="bg-op-clipped">
       <p v-if="failure" class="bad" role="alert" data-test="bg-op-failure">{{ failure }}</p>
@@ -120,6 +126,10 @@ async function closeAll() { showingAll.value = false; await nextTick(); allButto
 .bad { color: var(--bad); }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
+.needs { min-width: 0; }
+.needs > summary { cursor: pointer; }
+.needs ul { margin: 4px 0; padding-left: 18px; }
+.needs li + li { margin-top: 4px; }
 /* On a team's tile only the text gives way when the tile is short: the buttons keep their size. It is one column of a
    multi-column box: a line is never split between columns, so whatever height the box is left with, it shows whole lines and
    the rest is in columns outside it. 6em is four lines at this line-height. */
@@ -130,5 +140,5 @@ async function closeAll() { showingAll.value = false; await nextTick(); allButto
 .all { overflow-wrap: anywhere; white-space: pre-wrap; outline: none; }
 .all p { margin: 0; }
 .all p + p { margin-top: 8px; }
-@media (max-width: 759.98px) { .act, .op.line .act { min-height: 44px; } }
+@media (max-width: 759.98px) { .act, .op.line .act { min-height: 44px; } .needs > summary { padding: 14px 0; } }
 </style>

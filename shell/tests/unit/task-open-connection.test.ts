@@ -17,16 +17,16 @@ const REASON = "no Connection is chosen yet for it (it came from another compute
 const open: EnvFromConnection = { name: 'GH_TOKEN', connectionId: '', field: 'token', connectionName: 'Release keys', open: true, openReason: REASON };
 const linked: EnvFromConnection = { name: 'OTHER', connectionId: '7', field: 'token', connectionName: 'Keys here', open: false, openReason: null };
 
-async function panel(bindings: EnvFromConnection[]) {
+async function panel(bindings: EnvFromConnection[], problem: string | null = null) {
   const task: HostTaskInfo = {
     id: 1,
     def: { name: 'release', repo: 'main', program: 'bash', args: ['release.sh'], workdir: '.', timeoutSeconds: 900, envNames: [], watch: [], pinMode: 'files', commandLineOnly: false, envFromConnections: bindings },
     commandLine: 'bash release.sh', approval: 'asks', approvedAt: null, approvedCommit: null, approvedBy: null, programResolved: '/usr/bin/bash', commit: 'abcdef12',
-    pinned: [], warnings: [], problem: null, runningRunId: null, pendingAskId: null, lastRun: null, updatedAt: '', updatedBy: null,
+    pinned: [], warnings: [], problem, runningRunId: null, pendingAskId: null, lastRun: null, updatedAt: '', updatedBy: null,
   };
   const answers: Record<string, unknown> = {
     'tasks.list': { tasks: [task], repos: ['main'] }, 'tasks.runs': [], 'tasks.save': { ok: true, id: 1 }, 'integrations.connections': [keys],
-    'tasks.preview': { problem: null, programResolved: '/usr/bin/bash', commit: 'abcdef12', pinned: [], warnings: [], commandLineOnly: false },
+    'tasks.preview': { problem, programResolved: '/usr/bin/bash', commit: 'abcdef12', pinned: [], warnings: [], commandLineOnly: false },
   };
   const sent: { method: string; bindings: EnvFromConnection[] }[] = [];
   const api = {
@@ -67,6 +67,45 @@ describe('the program list: a secret with no Connection chosen', () => {
     const { w } = await panel([{ name: 'GH_TOKEN', connectionId: '7', field: 'token', connectionName: 'Keys here' }]);
     expect(w.get('[data-test=task-binding-text]').text()).toBe('Gets the token from your Keys here connection (as GH_TOKEN).');
     expect(w.find('[data-test=task-binding-open]').exists()).toBe(false);
+  });
+});
+
+describe('a problem that only repeats an open row', () => {
+  const second: EnvFromConnection = { ...open, name: 'NPM_TOKEN', openReason: 'another reason' };
+  const same = [`GH_TOKEN: ${REASON}`, 'NPM_TOKEN: another reason', 'GH_TOKEN: which Connection?'];
+  const other = ['the folder D:\\out does not exist on this computer.', `OTHER: ${REASON}`, `GH_TOKEN: ${REASON}. And more.`, 'GH_TOKEN: there is no Connection 9'];
+
+  it('the list shows the reason once, and any other problem beside it', async () => {
+    for (const p of same) {
+      const { w } = await panel([open, second, linked], p);
+      expect(w.find('[data-test=task-problem-text]').exists(), p).toBe(false);
+      expect(w.findAll('[data-test=task-binding-open]')).toHaveLength(2);
+    }
+    for (const p of other) expect((await panel([open, second, linked], p)).w.get('[data-test=task-problem-text]').text()).toBe(`It cannot run now: ${p}`);
+  });
+
+  it('the options too, also for a read-only viewer; nothing stands in for the problem', async () => {
+    for (const access of ['full', 'read'] as const) {
+      applyRemoteAccess(access);
+      for (const p of same) {
+        const { w, advanced } = await panel([open, second, linked], p);
+        await advanced();
+        expect(w.find('[data-test=task-preview]').exists(), `${access} ${p}`).toBe(false);
+      }
+      for (const p of other) {
+        const { w, advanced } = await panel([open, second, linked], p);
+        await advanced();
+        expect(w.get('[data-test=task-problem]').text(), access).toBe(p);
+      }
+    }
+  });
+
+  it('once a Connection is picked in the options, the row says nothing and the problem is shown', async () => {
+    const { w, advanced } = await panel([open], same[0]);
+    await advanced();
+    await w.get('[data-test=binding-connection]').setValue('7');
+    await flushPromises();
+    expect(w.get('[data-test=task-problem]').text()).toBe(same[0]);
   });
 });
 

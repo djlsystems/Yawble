@@ -202,9 +202,20 @@ describe('the link row in the Ready box', () => {
     await w.get('input[data-id="11"]').trigger('change');
     expect(w.get('[data-test=ready-link]').attributes('disabled')).toBeUndefined();
     expect(calls).toEqual([]);
-    const none = box([linkItem(importLink({ state: 'missing', candidates: [], suggestedId: null }))]).w;
-    expect(none.get('[data-test=link-missing]').text()).toContain('Not on this computer');
-    expect(none.find('[data-test=ready-link]').exists()).toBe(false);
+  });
+
+  it('missing, for every type: said once, with its facts and note and no Link button', () => {
+    for (const type of ['connection', 'cli', 'mcp', 'api', 'website', 'email'] as const) {
+      const link = importLink({ type, state: 'missing', candidates: [], suggestedId: null });
+      const { w } = box([{ ...linkItem(link), fails: 'Billing is not on this computer', fix: 'set it up in Settings > Integrations, then link it here' }]);
+      expect(w.text().match(/not on this computer/gi), type).toHaveLength(1);
+      expect(w.text().match(/Settings > Integrations/g), type).toHaveLength(1);
+      expect(w.get('[data-test=link-service]').text(), type).toContain('https://api.example.com/v1');
+      expect(w.get('[data-test=link-note]').text(), type).toContain('Get the key under');
+      expect(w.get('[data-test=link-fields]').text(), type).toContain('API token');
+      expect(w.find('[data-test=ready-link]').exists(), type).toBe(false);
+      expect(w.find('input').exists(), type).toBe(false);
+    }
   });
 
   it('a refusal stands on its own row and goes with the next choice; every row is held while one links', async () => {

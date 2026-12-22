@@ -13,7 +13,8 @@ import type { YawbleApi } from '../../../shared/ipc';
  * The team's "Ready on this computer" checklist (teams.readyChecklist): after an import or a move, what still fails here,
  * each with its fix. Each item goes once it is done; with none left the list is not shown. The team can work meanwhile.
  * An item about a Connection or integration of the file has the import's link row with a Link button (teams.readyLink);
- * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row.
+ * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row. While the entry is
+ * `missing`, the core's `fails` and `fix` say that it is not on this computer and what to do: the row does not repeat it.
  */
 const props = defineProps<{ items: ReadyItem[]; teamId?: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ linked: [] }>();
@@ -55,7 +56,7 @@ async function doLink(link: ImportLink) {
         <span class="muted">{{ readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ it.name }}</b>
         <div class="small" data-test="ready-fails"><span class="warn">Fails until done:</span> {{ it.fails }}</div>
         <div class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
-        <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" @pick="pick(it.link, $event)">
+        <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)">
           <div v-if="hasChoice(it.link)">
             <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>
           </div>
