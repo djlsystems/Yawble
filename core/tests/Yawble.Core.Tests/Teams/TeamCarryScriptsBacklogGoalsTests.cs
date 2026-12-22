@@ -655,6 +655,52 @@ public class TeamCarryScriptsBacklogGoalsTests : IDisposable
     }
 
     [Fact]
+    public async Task ASignInAttachment_IsNeverCarried_AndIsNamedOnceAsExcluded_WhileTheOthersArrive()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        var oldLabel = Attach(home, "Plain item");
+        var oldDir = Path.Combine(home.Root, "data", "backlog", oldLabel);
+        File.WriteAllText(Path.Combine(oldDir, "server.pem"), "PRIVATE");
+        File.WriteAllLines(Path.Combine(oldDir, ".order"), ["notes.txt", "server.pem", "a.png"]);
+        var file = await ExportOf(home, "alpha");
+        var other = await ComputerWithItems("other");
+
+        var result = await other.Engine.ImportTeamAsync(file, null, Ct);
+
+        using (var zip = ZipFile.OpenRead(file))
+            Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains("server.pem", StringComparison.Ordinal));
+        var excluded = Assert.Single(ManifestOf(file)["excluded"]!.AsArray(), e => e!["path"]!.GetValue<string>().EndsWith("server.pem", StringComparison.Ordinal))!;
+        Assert.Equal($"backlog/{oldLabel}/server.pem", excluded["path"]!.GetValue<string>());
+        Assert.Equal("sign-in or secret", excluded["why"]!.GetValue<string>());
+        var newLabel = Yawble.Core.Board.BoardStore.Label(other.Scalar("SELECT id FROM backlog_items WHERE title = 'Plain item' AND team_id = $t;", ("$t", result.TeamId)));
+        var dir = Path.Combine(other.Root, "data", "backlog", newLabel);
+        Assert.False(File.Exists(Path.Combine(dir, "server.pem")));
+        Assert.Equal(["notes.txt", "a.png"], File.ReadAllLines(Path.Combine(dir, ".order")));
+        Assert.Equal(["notes.txt", "a.png"], Yawble.Core.Board.BacklogFiles.List(Path.Combine(other.Root, "data"), newLabel).Select(f => f.Name));
+    }
+
+    [Fact]
+    public async Task AnItemWhoseOnlyAttachmentIsASignIn_ImportsWithNoFolderForIt()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        var label = Yawble.Core.Board.BoardStore.Label(home.Scalar("SELECT id FROM backlog_items WHERE title = 'Plain item';"));
+        var oldDir = Path.Combine(home.Root, "data", "backlog", label);
+        Directory.CreateDirectory(oldDir);
+        File.WriteAllText(Path.Combine(oldDir, "credentials.json"), "{}");
+        File.WriteAllLines(Path.Combine(oldDir, ".order"), ["credentials.json"]);
+        var file = await ExportOf(home, "alpha");
+        var other = await ComputerWithItems("other");
+
+        var result = await other.Engine.ImportTeamAsync(file, null, Ct);
+
+        using (var zip = ZipFile.OpenRead(file))
+            Assert.DoesNotContain(zip.Entries, e => e.FullName.StartsWith("backlog/", StringComparison.Ordinal));
+        Assert.Single(ManifestOf(file)["excluded"]!.AsArray(), e => e!["path"]!.GetValue<string>() == $"backlog/{label}/credentials.json");
+        Assert.False(Directory.Exists(Path.Combine(other.Root, "data", "backlog")));
+        Assert.Equal(3, other.Scalar("SELECT count(*) FROM backlog_items WHERE team_id = $t;", ("$t", result.TeamId)));
+    }
+
+    [Fact]
     public async Task ACopy_GetsItsAttachmentsUnderItsOwnLabel_AndTheOriginalsFileIsUnchanged()
     {
         var (pc, _) = await ComputerWithAlpha();
