@@ -77,7 +77,7 @@ export function endText(op: BackgroundOp): string {
   if (op.state === 'done') {
     return op.op === 'export'
       ? `Exported to ${op.path}${op.sizeBytes !== null && op.sizeBytes !== undefined ? ` (${bytesText(op.sizeBytes)})` : ''}. The team stays paused.`
-      : `Imported ${op.teamName}.`;
+      : `Imported ${op.teamName}.${op.teamPaused ? ' It is paused: resume it when you are ready.' : ''}`;
   }
   if (op.state === 'failed') return op.error || `${what} failed.`;
   if (op.state === 'cancelled') return `${what} cancelled.${op.teamPaused ? ' The team stays paused.' : ''}`;
