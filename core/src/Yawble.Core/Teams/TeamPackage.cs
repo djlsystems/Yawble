@@ -284,11 +284,32 @@ public static class TeamPackage
                         var dir = System.IO.Path.Combine(backlogRoot, label);
                         if (!Directory.Exists(dir) || PathLinks.IsLink(dir)) continue;
                         var entries = new JsonArray();
+                        var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        string? orderFile = null;
                         foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).Where(f => !PathLinks.IsLink(f)))
                         {
                             var name = System.IO.Path.GetFileName(file);
+                            if (name == ".order") { orderFile = file; continue; }
+                            if (LooksLikeCredential(name))
+                            {
+                                excluded.Add(new JsonObject { ["path"] = "backlog/" + label + "/" + name, ["why"] = "sign-in or secret" });
+                                continue;
+                            }
                             var (sha, size) = CopyEntry(zip, BacklogFilesPrefix + label + "/" + name, file, hooks?.Bytes);
                             entries.Add(new JsonObject { ["path"] = name, ["size"] = size, ["sha256"] = sha });
+                            kept.Add(name);
+                        }
+                        // The order file goes only with files that go, and without the names of those left out.
+                        if (orderFile is not null && entries.Count > 0)
+                        {
+                            var lines = File.ReadAllLines(orderFile).Where(kept.Contains).ToArray();
+                            var (osha, osize) = WriteEntry(zip, BacklogFilesPrefix + label + "/.order", s =>
+                            {
+                                var bytes = Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + Environment.NewLine)));
+                                s.Write(bytes);
+                                return bytes.Length;
+                            }, hooks?.Bytes);
+                            entries.Add(new JsonObject { ["path"] = ".order", ["size"] = osize, ["sha256"] = osha });
                         }
                         if (entries.Count > 0) backlogFiles.Add(new JsonObject { ["label"] = label, ["files"] = entries });
                     }
