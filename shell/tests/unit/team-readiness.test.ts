@@ -108,8 +108,9 @@ describe('the dependency list', () => {
 });
 
 const items: ReadyItem[] = [
-  { kind: 'secret', name: 'AZURE_TOKEN', fails: 'The deploy program cannot sign in to Azure.', fix: 'Set AZURE_TOKEN in the team\'s variables.' },
-  { kind: 'programWaiting', name: 'test-ref', fails: 'waiting: dotnet is not installed', fix: 'Install the .NET SDK.' },
+  { kind: 'secret', name: 'AZURE_TOKEN', fails: 'programs and members that use AZURE_TOKEN get no value for it', fix: 'set AZURE_TOKEN in Team settings > Environment' },
+  { kind: 'secret', name: 'Azure', fails: 'calls through the Connection Azure fail', fix: 'add the Connection Azure in Settings > Integrations > Connections' },
+  { kind: 'programWaiting', name: 'test-ref', fails: 'Waiting: dotnet is not installed', fix: 'install what it waits for; it keeps its approval and runs once that is on this computer' },
 ];
 
 describe('the Ready on this computer checklist', () => {
@@ -117,11 +118,18 @@ describe('the Ready on this computer checklist', () => {
     const w = mount(ReadyChecklist, { props: { items } });
     expect(w.get('[data-test=ready-checklist]').text()).toContain('Ready on this computer');
     const rows = w.findAll('[data-test=ready-item]');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(3);
     expect(rows[0].get('[data-test=ready-name]').text()).toBe('AZURE_TOKEN');
-    expect(rows[0].get('[data-test=ready-fails]').text()).toBe('Fails until done: The deploy program cannot sign in to Azure.');
-    expect(rows[0].get('[data-test=ready-fix]').text()).toBe('Fix: Set AZURE_TOKEN in the team\'s variables.');
-    expect(rows[1].text()).toContain('Program waiting:');
+    expect(rows[0].get('[data-test=ready-fails]').text()).toBe('Fails until done: programs and members that use AZURE_TOKEN get no value for it');
+    expect(rows[0].get('[data-test=ready-fix]').text()).toBe('Fix: set AZURE_TOKEN in Team settings > Environment');
+    expect(rows[1].get('[data-test=ready-fix]').text()).toBe('Fix: add the Connection Azure in Settings > Integrations > Connections');
+    expect(rows[2].text()).toContain('Program waiting:');
+  });
+
+  it('the intro is true for a copy on the same computer too: imported or moved here, not "another computer"', () => {
+    const w = mount(ReadyChecklist, { props: { items } });
+    expect(w.get('[data-test=ready-intro]').text()).toBe('This team was imported or moved here. It can work now; what is listed here fails until you fix it.');
+    expect(w.text()).not.toContain('another computer');
   });
 
   it('is hidden when empty', () => {
@@ -142,7 +150,7 @@ describe('the Ready on this computer checklist', () => {
       const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
       await flushPromises();
       expect(calls.find((c) => c.method === 'teams.readyChecklist')?.params).toEqual({ teamId: 'tm3' });
-      expect(w.findAll('[data-test=ready-item]')).toHaveLength(2);
+      expect(w.findAll('[data-test=ready-item]')).toHaveLength(items.length);
       // After the person's own action (as after any answer), the page reads it again.
       now = [];
       await (w.vm as unknown as { act: (work: () => Promise<unknown>) => Promise<void> }).act(() => Promise.resolve());
