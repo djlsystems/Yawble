@@ -213,6 +213,17 @@ describe('Teams page: the Details table', () => {
     w.unmount();
   });
 
+  it.each(['details', 'tiles'] as const)('%s: a team\'s mark is purple with its asks, quiet with info items only', async (mode) => {
+    setTeamsViewMode(mode);
+    const w = mountList(three(), [], { tm1: 2, tm2: 1 });
+    await w.setProps({ teamInfo: { tm2: 3, tm3: 1 } });
+    await flushPromises();
+    const marks = w.findAll(mode === 'details' ? '[data-test=teams-row]' : '[data-test=team-card]').map((r) => r.get('[data-test=alert-mark]'));
+    expect(marks.map((m) => m.attributes('title'))).toEqual(['2 things need you', '1 thing needs you', '1 notification']);
+    expect(marks.map((m) => m.classes('quiet'))).toEqual([false, false, true]);
+    w.unmount();
+  });
+
   it('the name opens the team; the Backlog button says which team', async () => {
     const w = mountList(three());
     await w.findAll('[data-test=teams-open]')[1].trigger('click');

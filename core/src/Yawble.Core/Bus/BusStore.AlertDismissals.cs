@@ -8,8 +8,10 @@ public sealed record AlertDismissal(string Kind, string Id, string Fingerprint);
 
 /// <summary>
 /// The bell notifications the person dismissed, kept on this computer (app_meta, key <see cref="AlertDismissalsKey"/>) so
-/// they survive a restart and the cloud's remote view shows the same bell as the window. A dismissal hides the
-/// notification only while its fingerprint is unchanged; nothing is approved, denied or answered by it.
+/// they survive a restart and the cloud's remote view shows the same bell as the window. A dismissal of an ask hides it
+/// only while its fingerprint is unchanged; nothing is approved, denied or answered by it. A notification that needs no
+/// answer (a finished export or import) is closed for good: the person's click keeps a dismissal that matches its unique
+/// id, and the x takes the finished op off the list instead of keeping anything here.
 /// </summary>
 public sealed partial class BusStore
 {
