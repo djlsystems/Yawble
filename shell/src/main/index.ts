@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell, type WebContents } from 'electron';
-import { placeWindow, WindowStateFile, type Display, type Rect } from './window-state';
+import { minimumSize, placeWindow, WindowStateFile, type Display, type Rect } from './window-state';
 import { wheelZoom, zoom } from './zoom';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -253,7 +253,7 @@ function newWindow(opts: { width: number; height: number; x?: number; y?: number
     height: opts.height,
     ...(opts.x !== undefined && opts.y !== undefined ? { x: opts.x, y: opts.y } : {}),
     title: opts.title,
-    ...(opts.hash ? {} : ownTitleBar()), // terminal windows keep the system title bar
+    ...(opts.hash ? {} : { ...ownTitleBar(), ...minimumSize(opts) }), // terminal windows keep the system title bar and have no minimum
     show: false,
     backgroundColor: windowBackground(titleBars.startTheme(), !!opts.hash),
     icon: appResource('icon.png'), // the Yawble mark (Windows and Linux; macOS uses the bundle's)

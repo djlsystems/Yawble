@@ -635,6 +635,16 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
    The shadow covers the drawer's 8 px top padding, above the row. */
 .own-bar.mac.phone .bar { padding-left: 84px; }
 .own-bar.mac.phone :deep(.brand) { position: sticky; top: 0; z-index: 1; background: var(--side); box-shadow: 0 -8px 0 var(--side); }
+/* The menu drawer is open over the bar. Drag areas are added up in page order, whatever is drawn on top: the bar comes after
+   the drawer, so its drag area would take the clicks on the drawer's top buttons, and a no-drag area in it would cut a
+   hole in the drawer's own top row. So the bar and everything in it (the menus and marks set no-drag themselves) add no
+   area at all: initial, not no-drag. The drawer's top row still drags the window. */
+.own-bar.drawer-open .bar, .own-bar.drawer-open .bar :deep(*) { -webkit-app-region: initial; }
+/* A very narrow or zoomed-in window: the drawer reaches under the window controls at the top right. Its top row ends 6 px
+   before them, as the bar does (100% is the row's width, 8 px the drawer's left padding); elsewhere it keeps its own 6 px.
+   The logo gives way before the close button does. */
+.own-bar.phone :deep(.brand) { padding-right: max(6px, calc(100% + 14px - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); }
+.own-bar.phone :deep(.brand .logo) { flex-shrink: 1; min-width: 0; object-fit: contain; object-position: left; }
 .phone .bar > .grow { display: none; }
 .menu-btn { width: 44px; height: 44px; flex: none; color: var(--ink); }
 .phone .title { flex: 1 1 60px; min-width: 60px; padding-left: 2px; }
