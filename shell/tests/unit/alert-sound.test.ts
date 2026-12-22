@@ -68,6 +68,18 @@ describe('the bell sound', () => {
     expect(count()).toBe(1);
   });
 
+  it('is silent for an info item alone, and sounds for an ask that comes with it or after it', () => {
+    const info = (title: string): TeamAlert => ({ ...alert(title, 'tm-1', 'package'), info: true, outcome: 'done' });
+    const { sound, count } = heard();
+    sound.hear([], true, 0);
+
+    expect(sound.hear([info('x')], true, 5_000)).toBe(false);
+    expect(sound.hear([info('x'), alert('a')], true, 5_100)).toBe(true); // the silent one took no gap
+    expect(sound.hear([info('x'), info('y'), alert('a'), alert('b')], true, 10_000)).toBe(true);
+    expect(sound.hear([alert('Exported', 'tm-1', 'package'), alert('a'), alert('b')], true, 15_000)).toBe(false); // an older core
+    expect(count()).toBe(2);
+  });
+
   it('tells two things apart by kind, team, time and title', () => {
     const keys = [alert('a'), alert('a', 'tm-2'), alert('a', 'tm-1', 'host'), alert('a', 'tm-1', 'question', '2026-01-02T00:00:00Z'), alert('b'), alert('a', null)].map(alertKey);
 
