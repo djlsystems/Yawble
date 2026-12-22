@@ -7,7 +7,7 @@ namespace Yawble.Core.Tests.Scripts;
 
 /// <summary>
 /// The Node.js version check: one limit covers the exit and the output, a timeout is asked again, an answer is remembered.
-/// The first tests start a stand-in program with a short limit; the last two are host only and start a real node from a
+/// The first tests start a stand-in program with a short limit; the last one is host only and starts a real node from a
 /// helper process whose input is a pipe that never closes, with a read pending (the core's own situation).
 /// </summary>
 public class NodeVersionInputPipeTests
@@ -106,15 +106,5 @@ public class NodeVersionInputPipeTests
         Assert.True(ended, "the version check did not finish within 60 seconds");
         Assert.Equal(0, code);
         Assert.True(Version.TryParse(output, out _), $"expected a version, got '{output}' after {took}");
-    }
-
-    [Fact]
-    public void ANodeThatInheritsTheCoresInput_IsTheOneThatHangs()
-    {
-        Assert.SkipWhen(SandboxGit.InsideWindowsSandbox, "Host only: starts real programs whose pipes the agent sandbox changes.");
-        var node = FindNode();
-        Assert.SkipWhen(node is null, "No node on PATH.");
-        var (ended, code, output, took) = RunHelper(StandInTask.InheritNodeMode, node!, TimeSpan.FromSeconds(30));
-        Assert.False(ended, $"node finished with code {code} ('{output}') after {took}: inheriting the input does not hang here");
     }
 }

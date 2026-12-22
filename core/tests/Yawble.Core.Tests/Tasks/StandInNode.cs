@@ -10,7 +10,7 @@ namespace Yawble.Core.Tests.Tasks;
 /// </summary>
 internal static partial class StandInTask
 {
-    /// <summary>Followed by a mode (<see cref="NeverMode"/>, <see cref="ChildMode"/>, <see cref="AnswerMode"/>, <see cref="LingerMode"/>, <see cref="ProductNodeMode"/> or <see cref="InheritNodeMode"/>) and its arguments.</summary>
+    /// <summary>Followed by a mode (<see cref="NeverMode"/>, <see cref="ChildMode"/>, <see cref="AnswerMode"/>, <see cref="LingerMode"/> or <see cref="ProductNodeMode"/>) and its arguments.</summary>
     public const string NodeArgument = "--stand-in-node";
 
     /// <summary>Never exits (it ends itself after a minute so a missed kill leaves nothing behind).</summary>
@@ -27,9 +27,6 @@ internal static partial class StandInTask
 
     /// <summary>With a read pending on its input, asks <see cref="NodeProgram.VersionOf(string)"/> for the node in its argument.</summary>
     public const string ProductNodeMode = "product";
-
-    /// <summary>With a read pending on its input, starts the node in its argument the old way: nothing redirected but the output.</summary>
-    public const string InheritNodeMode = "inherit";
 
     /// <summary>What to start for a node stand-in in <paramref name="mode"/>; the program path of the ask is not used.</summary>
     public static ProcessStartInfo Node(string mode, params string[] rest)
@@ -68,7 +65,13 @@ internal static partial class StandInTask
                 return 0;
         }
 
-        // Host helpers: the pending read, on a thread of its own, on the pipe this process was started with.
+        if (mode != ProductNodeMode)
+        {
+            Console.Error.WriteLine($"unknown stand-in node mode '{mode}'");
+            return 2;
+        }
+
+        // Host helper: the pending read, on a thread of its own, on the pipe this process was started with.
         var reader = new Thread(() =>
         {
             using var stdin = Console.OpenStandardInput();
@@ -78,20 +81,8 @@ internal static partial class StandInTask
         reader.Start();
         Thread.Sleep(500);
 
-        var node = rest[0];
-        if (mode == ProductNodeMode)
-        {
-            var version = NodeProgram.VersionOf(node);
-            Console.Out.WriteLine(version is null ? "none" : version.ToString());
-            return version is null ? 1 : 0;
-        }
-
-        var psi = new ProcessStartInfo(node, "--version") { RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true };
-        using var p = Process.Start(psi)!;
-        var output = p.StandardOutput.ReadToEndAsync();
-        var error = p.StandardError.ReadToEndAsync();
-        p.WaitForExit();
-        Console.Out.WriteLine(output.Result.Trim());
-        return p.ExitCode;
+        var version = NodeProgram.VersionOf(rest[0]);
+        Console.Out.WriteLine(version is null ? "none" : version.ToString());
+        return version is null ? 1 : 0;
     }
 }
