@@ -426,4 +426,10 @@ public class OpenApiReaderTests
         Assert.Equal("Docs", spec.Title);
         Assert.Equal("Gets the user's [thing](https://example.com/t)", spec.Actions[0].Summary);
     }
+
+    [Fact]
+    public void AYamlKeyThatHoldsItself_DoesNotEndTheProcess()
+    {
+        Assert.Empty(OpenApiReader.Read("openapi: 3.0.0\n? &a [*a]\n: x\n", null).Actions);
+    }
 }
