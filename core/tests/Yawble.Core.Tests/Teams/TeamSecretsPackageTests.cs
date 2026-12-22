@@ -878,6 +878,111 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["a"], none, ["a"], ["a"])); // the store cannot say: counts as stored
     }
 
+    private const string SignInGitHubAgain = "sign in to GitHub again in Settings > Integrations > Connections";
+
+    /// <summary>An export with no secrets at all: the Connections are named only by what the team needs.</summary>
+    private async Task<string> ExportWithoutSecrets(Pc source, long teamId)
+    {
+        // A program bound to both Connections: the only place an export without secrets names them.
+        var ids = source.Conns.List().ToDictionary(c => c.Name, c => c.Id);
+        using (var c = new SqliteConnection(source.Db.ConnectionString))
+        {
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, created_at, updated_at, env_from_connections) VALUES ({teamId}, 'sync', 'r', 'p', '[]', '.', 60, '[]', '[]', 'files', 'x', 'x', "
+                + $"'[{{\"name\":\"K\",\"connectionId\":{ids["Stripe"]},\"field\":\"token\",\"connectionName\":\"Stripe\"}},{{\"name\":\"G\",\"connectionId\":{ids["GitHub"]},\"field\":\"access_token\",\"connectionName\":\"GitHub\"}}]');";
+            cmd.ExecuteNonQuery();
+        }
+        var file = Path.Combine(_dir, "plain.yawble-team");
+        await source.Engine.ExportTeamAsync(teamId, file, Ct, ExportOptions.Essentials);
+        return file;
+    }
+
+    private static async Task<List<(string Name, string Fix)>> OpenConnections(Pc pc, long teamId) =>
+        [.. (await OpenSecrets(pc, teamId)).Where(i => i.Name is "Stripe" or "GitHub")];
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsAConnectionHereWithoutItsSecret_OnceAndClearsWhenItIsStored()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var target = await NewPc("plain1");
+        UseRealProbe(target);
+        SetConnectionSecret(target, "Stripe", "token", null);
+        SetConnectionSecret(target, "GitHub", "access_token", "gh-here");
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+
+        Assert.Equal([("Stripe", EnterStripe)], await OpenConnections(target, result.TeamId));
+        SetConnectionSecret(target, "Stripe", "token", "typed");
+        Assert.Empty(await OpenConnections(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsNoConnectionHereAndWorking_AndTheAddTextForOneNotHere()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var working = await NewPc("plain2");
+        UseRealProbe(working);
+        SetConnectionSecret(working, "Stripe", "token", "k");
+        SetConnectionSecret(working, "GitHub", "access_token", "t");
+        var r1 = await working.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+        Assert.Empty(await OpenConnections(working, r1.TeamId));
+
+        var bare = await NewPc("plain3");
+        UseRealProbe(bare);
+        SetConnectionSecret(bare, "GitHub", "access_token", "t");
+        var r2 = await bare.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+        Assert.Equal([("Stripe", AddStripe)], await OpenConnections(bare, r2.TeamId));
+    }
+
+    [Fact]
+    public async Task AnExportWithoutSecrets_ListsAnOAuthConnectionThatNeedsReconnect_AsASignIn_AndClearsAfterIt()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var file = await ExportWithoutSecrets(source, id);
+        var target = await NewPc("plain4");
+        UseRealProbe(target);
+        SetConnectionSecret(target, "Stripe", "token", "k");
+        SetConnectionSecret(target, "GitHub", "access_token", "t");
+        var gh = target.Conns.List().Single(c => c.Name == "GitHub");
+        target.Conns.MarkStatus(gh.Id, "needs_reconnect", null);
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, null, goAheadAnyway: true);
+
+        Assert.Equal([("GitHub", SignInGitHubAgain)], await OpenConnections(target, result.TeamId));
+        SetConnectionSecret(target, "GitHub", "access_token", "fresh"); // the sign-in: the token is stored again and the status is back
+        target.Conns.MarkStatus(gh.Id, "works", null);
+        Assert.Empty(await OpenConnections(target, result.TeamId));
+    }
+
+    [Fact]
+    public async Task ATokenItemWhoseConnectionHereIsASecretOne_AsksForTheSecret()
+    {
+        var target = await NewPc("tok");
+        UseRealProbe(target);
+        var teamId = await target.Engine.CreateTeamAsync("Tok", ct: Ct);
+        SetConnectionSecret(target, "Stripe", "token", null);
+        target.Engine.ReadyChecklist.Write(teamId, [new ReadyItem(TeamReadyChecklist.Secret, "Stripe", "", "", TeamReadyChecklist.TokenSubject)]);
+
+        Assert.Equal([("Stripe", EnterStripe)], await OpenSecrets(target, teamId));
+    }
+
+    [Fact]
+    public void TheOAuthRule_NeedsAStoredAccessToken_AndAWebsiteThatNeedsReconnectIsSignedOut()
+    {
+        string[] none = [];
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("works", ["client_secret"], ["client_secret"], none, none, "oauth"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("works", none, none, none, none, "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["access_token", "client_secret"], ["access_token"], none, ["refresh_token"], "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("works", ["access_token"], none, ["access_token"], none, "oauth"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("needs_reconnect", ["access_token"], ["access_token"], none, none, "oauth"));
+        Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Evaluate("untested", none, none, none, none, "website"));
+        Assert.Equal(ConnectionState.SignedOut, ConnectionReadiness.Evaluate("needs_reconnect", none, none, none, none, "website"));
+        Assert.Equal(ConnectionState.NotWorking, ConnectionReadiness.Evaluate("needs_reconnect", ["token"], ["token"], none, none, "secret"));
+    }
+
     [Fact]
     public async Task AMoveThatCarriesItsSecrets_ListsNoSecret_AndOneWithoutAKeyListsOnlyWhatIsNotWorkingHere()
     {
