@@ -4,7 +4,7 @@ namespace Yawble.Core.Bus;
 public sealed record PackageOpInfo(
     string OpId, string Op, long? TeamId, string TeamName, string State, string Step, string? StepDetail,
     long BytesWritten, long? TotalBytes, bool TotalIsEstimate, int? Percent, DateTimeOffset StartedAt, DateTimeOffset? EndedAt,
-    string Path, long? SizeBytes, string? Error, bool TeamPaused);
+    string Path, long? SizeBytes, string? Error, bool TeamPaused, int? StepPercent = null);
 
 /// <summary>
 /// The background exports and imports of this process: the running ones and the finished ones the person has not dismissed
@@ -43,6 +43,7 @@ public sealed class PackageOps(TimeProvider clock)
         internal string State { get; set; } = "running";
         internal string Step { get; set; } = "";
         internal string? StepDetail { get; set; }
+        internal int? StepPercent { get; set; }
         internal long Bytes { get; set; }
         internal long? Total { get; set; }
         internal DateTimeOffset StartedAt { get; }
@@ -86,8 +87,30 @@ public sealed class PackageOps(TimeProvider clock)
     /// <summary>Changes an op and raises the event.</summary>
     public void Update(Entry e, Action<Entry> change)
     {
-        lock (_lock) change(e);
+        lock (_lock)
+        {
+            var step = e.Step;
+            var detail = e.StepDetail;
+            change(e);
+            // A new step or repository starts without a percent of its own.
+            if (e.Step != step || e.StepDetail != detail) e.StepPercent = null;
+        }
         Changed?.Invoke();
+    }
+
+    /// <summary>Sets git's own percent of the current step (null: none yet); the event goes out at most once per <see cref="BytesEventInterval"/>.</summary>
+    public void SetStepPercent(Entry e, int? percent)
+    {
+        var raise = false;
+        lock (_lock)
+        {
+            var value = percent is { } p ? Math.Clamp(p, 0, 100) : (int?)null;
+            if (e.StepPercent == value || e.Step != "repository") return;
+            e.StepPercent = value;
+            var now = clock.GetUtcNow();
+            if (now - e.LastBytesEvent >= BytesEventInterval) { e.LastBytesEvent = now; raise = true; }
+        }
+        if (raise) Changed?.Invoke();
     }
 
     /// <summary>Adds written bytes; the event goes out at most once per <see cref="BytesEventInterval"/>.</summary>
@@ -122,6 +145,7 @@ public sealed class PackageOps(TimeProvider clock)
     {
         lock (_lock)
         {
+            e.StepPercent = null;
             e.State = state; e.Error = error; e.SizeBytes = size; e.TeamPaused = teamPaused; e.EndedAt = clock.GetUtcNow();
             if (state == "done") { e.Step = "done"; if (size is { } s) e.Bytes = s; }
         }
@@ -190,6 +214,6 @@ public sealed class PackageOps(TimeProvider clock)
         int? percent = e.State == "done" ? 100
             : e.Total is > 0 ? (int)Math.Clamp(e.Bytes * 100 / e.Total.Value, 0, 99) : null;
         return new PackageOpInfo(e.OpId, e.Op, e.TeamId, e.TeamName, e.State, e.Step, e.StepDetail, e.Bytes, e.Total, true, percent,
-            e.StartedAt, e.EndedAt, e.Path, e.SizeBytes, e.Error, e.TeamPaused);
+            e.StartedAt, e.EndedAt, e.Path, e.SizeBytes, e.Error, e.TeamPaused, e.Step == "repository" ? e.StepPercent : null);
     }
 }

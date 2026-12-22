@@ -182,7 +182,7 @@ describe('a finished op', () => {
   });
 
   it('failed: the error text, Resume team when paused; cancelled says so', async () => {
-    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.';
+    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.';
     const { w } = mountIt([op({ ...ended, state: 'failed', error: text, teamPaused: true }), op({ ...ended, opId: 'op2', state: 'cancelled', teamPaused: true })]);
     await flushPromises();
     await openIt(w);
