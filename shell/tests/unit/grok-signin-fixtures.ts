@@ -8,8 +8,8 @@ type SignIn = NonNullable<DetectedCli['signIn']>;
 export const COMMAND = "& 'C:\\Users\\alice\\.grok\\bin\\grok.exe' login";
 export const NOTE = 'Grok is signed in with a Cursor account on this computer; signing in here may replace it.';
 
-const CANNOT_HELP = 'Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.';
-export const CURSOR_ONLY = 'You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.';
+const CANNOT_HELP = 'Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.';
+export const CURSOR_ONLY = 'You are signed in to Grok. Yawble cannot use this kind of sign-in yet.';
 export const REFUSED = `The app's last Grok request was refused: xAI refused it. ${CANNOT_HELP}`;
 
 /** Every reason the core gives, with the core's words for it while the app's sign-in cannot help (core: Agents/GrokSignIn.cs). */
