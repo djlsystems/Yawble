@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Ops;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
@@ -53,7 +54,43 @@ public interface ITeamRepoBundler
 /// <param name="TeamRoot">The team's folder (its documents and its members' homes).</param>
 /// <param name="TranscriptsRoot">The team's folder of run transcripts, or null.</param>
 /// <param name="Repos">The repositories to bundle.</param>
-public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos);
+/// <param name="ScriptsRoot">The folder that holds a folder per script (its key), or null.</param>
+/// <param name="ScriptVersions">Reads a script's saved version; null: no saved version can be read, so every script is carried as never saved.</param>
+/// <param name="BacklogRoot">The folder that holds a folder per backlog item (its label) with the item's files, or null.</param>
+public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos, string? ScriptsRoot = null,
+    IScriptVersionReader? ScriptVersions = null, string? BacklogRoot = null);
+
+/// <summary>Reads the files of a script's saved version for an export. Tests give a fake.</summary>
+public interface IScriptVersionReader
+{
+    /// <summary>
+    /// Writes the files of the saved version <paramref name="commit"/> of the script in <paramref name="folder"/> (relative to
+    /// <paramref name="scriptsRoot"/>) into <paramref name="to"/>. False when that version cannot be read; then nothing is relied on.
+    /// </summary>
+    bool TryExport(string scriptsRoot, string key, string folder, string commit, string to, CancellationToken ct);
+}
+
+/// <summary>Reads a saved version with git (the script folder's own repository), as the app exports a version.</summary>
+public sealed class GitScriptVersionReader(string appRoot) : IScriptVersionReader
+{
+    private readonly HostGit _git = new(System.IO.Path.Combine(appRoot, "data", "git", "empty.gitconfig"));
+
+    /// <inheritdoc />
+    public bool TryExport(string scriptsRoot, string key, string folder, string commit, string to, CancellationToken ct)
+    {
+        try
+        {
+            var folders = new Scripts.ScriptFolders(scriptsRoot, _git) { Elsewhere = _ => folder };
+            if (!folders.Exists(key)) return false;
+            folders.ExportAsync(key, commit, to, ct).GetAwaiter().GetResult();
+            return true;
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return false;
+        }
+    }
+}
 
 /// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
 public sealed record PackageProgress(string Op, string Step, int Percent);
@@ -143,6 +180,7 @@ public static class TeamPackage
                 progress?.Invoke("rows", 0);
                 hooks?.Step?.Invoke("database", null);
                 var done = 0;
+                var carriedItems = new List<long>();
                 var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
                 var left = TeamExportProfile.LeftOutDeliverables(options, startedAt) is { } deliverables ? TeamPackageSchema.LeftOut(tables, deliverables) : PackageLeftOut.None;
                 foreach (var t in tables)
@@ -151,10 +189,15 @@ public static class TeamPackage
                     progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
                     if (TeamExportProfile.RowsWhere(t.Name, t.Where, options, startedAt) is not { } where) continue;
                     if (left.Rows.TryGetValue(t.Name, out var leftOutRows)) where = $"({where}) AND NOT ({leftOutRows})";
+                    // A goal comes with a deliverable the package holds: one whose deliverables are all left out stays behind.
+                    if (t.Name == "goals" && left.Rows.TryGetValue("deliverable_goals", out var leftOutGoals)) where = TeamPackageSchema.GoalsWhere(leftOutGoals);
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
+                    if (t.Name == "backlog_items")
+                        carriedItems = c.Query($"SELECT id FROM \"backlog_items\" WHERE {where} ORDER BY id;", r => r.GetInt64(0),
+                            ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name)));
                 }
 
                 progress?.Invoke("files", 30);
@@ -182,6 +225,94 @@ public static class TeamPackage
                     var (sha, size) = CopyEntry(zip, "files/" + relative, absolute, hooks?.Bytes);
                     fileList.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
                 }
+
+                var scriptList = new JsonArray();
+                foreach (var script in ScriptRows(c, teamId))
+                {
+                    ct.ThrowIfCancellationRequested();
+                    var working = ScriptFolderFiles(source.ScriptsRoot, script.Folder ?? script.Key);
+                    var versionDir = script.Commit is null ? null : Path.Combine(Path.GetTempPath(), "yawble-script-" + Guid.NewGuid().ToString("N"));
+                    try
+                    {
+                        // The saved version is what runs, so it is what travels; the working files come along only when they differ from it.
+                        var main = working;
+                        List<(string Relative, string Absolute)>? unsaved = null;
+                        var saved = false;
+                        if (script.Commit is not null && source.ScriptsRoot is { } scriptsRoot
+                            && source.ScriptVersions?.TryExport(scriptsRoot, script.Key, script.Folder ?? script.Key, script.Commit, versionDir!, ct) == true)
+                        {
+                            saved = true;
+                            main = ScriptFolderFiles(null, "", versionDir);
+                            if (!SameScriptFiles(main, working)) unsaved = working;
+                        }
+                        else if (script.Commit is not null)
+                            excluded.Add(new JsonObject { ["path"] = "scripts/" + script.Key, ["why"] = "its saved version could not be read; its working files are carried as never saved" });
+                        var noted = new HashSet<string>(StringComparer.Ordinal);
+                        JsonArray Carry(string prefix, List<(string Relative, string Absolute)> list)
+                        {
+                            var entries = new JsonArray();
+                            foreach (var (relative, absolute) in list)
+                            {
+                                ct.ThrowIfCancellationRequested();
+                                if (LooksLikeCredential(relative))
+                                {
+                                    if (noted.Add(relative)) excluded.Add(new JsonObject { ["path"] = "scripts/" + script.Key + "/" + relative, ["why"] = "sign-in or secret" });
+                                    continue;
+                                }
+                                var (sha, size) = CopyEntry(zip, prefix + script.Key + "/" + relative, absolute, hooks?.Bytes);
+                                entries.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
+                            }
+                            return entries;
+                        }
+                        var item = new JsonObject { ["key"] = script.Key, ["saved"] = saved, ["files"] = Carry("scripts/", main) };
+                        if (unsaved is not null) item["working"] = Carry(ScriptWorkingPrefix, unsaved);
+                        scriptList.Add(item);
+                    }
+                    finally
+                    {
+                        if (versionDir is not null) TryDeleteTree(versionDir);
+                    }
+                }
+
+                // The files attached to each carried item, with the order they were added in (.order), under the item's label.
+                var backlogFiles = new JsonArray();
+                if (source.BacklogRoot is { } backlogRoot && Directory.Exists(backlogRoot) && !PathLinks.IsLink(backlogRoot))
+                    foreach (var id in carriedItems)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var label = Board.BoardStore.Label(id);
+                        var dir = System.IO.Path.Combine(backlogRoot, label);
+                        if (!Directory.Exists(dir) || PathLinks.IsLink(dir)) continue;
+                        var entries = new JsonArray();
+                        var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        string? orderFile = null;
+                        foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).Where(f => !PathLinks.IsLink(f)))
+                        {
+                            var name = System.IO.Path.GetFileName(file);
+                            if (name == ".order") { orderFile = file; continue; }
+                            if (LooksLikeCredential(name))
+                            {
+                                excluded.Add(new JsonObject { ["path"] = "backlog/" + label + "/" + name, ["why"] = "sign-in or secret" });
+                                continue;
+                            }
+                            var (sha, size) = CopyEntry(zip, BacklogFilesPrefix + label + "/" + name, file, hooks?.Bytes);
+                            entries.Add(new JsonObject { ["path"] = name, ["size"] = size, ["sha256"] = sha });
+                            kept.Add(name);
+                        }
+                        // The order file goes only with files that go, and without the names of those left out.
+                        if (orderFile is not null && entries.Count > 0)
+                        {
+                            var lines = File.ReadAllLines(orderFile).Where(kept.Contains).ToArray();
+                            var (osha, osize) = WriteEntry(zip, BacklogFilesPrefix + label + "/.order", s =>
+                            {
+                                var bytes = Encoding.UTF8.GetBytes(string.Concat(lines.Select(l => l + Environment.NewLine)));
+                                s.Write(bytes);
+                                return bytes.Length;
+                            }, hooks?.Bytes);
+                            entries.Add(new JsonObject { ["path"] = ".order", ["size"] = osize, ["sha256"] = osha });
+                        }
+                        if (entries.Count > 0) backlogFiles.Add(new JsonObject { ["label"] = label, ["files"] = entries });
+                    }
 
                 progress?.Invoke("repositories", 70);
                 Directory.CreateDirectory(bundleDir);
@@ -223,8 +354,10 @@ public static class TeamPackage
                 if (TableExists(c, "team_bindings"))
                     foreach (var row in ReadObjects(c, "SELECT * FROM team_bindings WHERE team_id = $t;", ("$t", teamId))) bindings.Add(row);
 
+                // What is not carried, in groups of plain words with the team's rows each holds; no table name goes in.
                 var skippedList = new JsonArray();
-                foreach (var (table, why) in skipped.OrderBy(s => s.Table, StringComparer.Ordinal)) skippedList.Add(new JsonObject { ["table"] = table, ["why"] = why });
+                foreach (var group in TeamNotCarried.Count(c, teamId, team.Name, skipped.Select(s => s.Table)))
+                    skippedList.Add(new JsonObject { ["key"] = group.Key, ["label"] = group.Label, ["why"] = group.Why, ["count"] = group.Count });
 
                 var now = (clock ?? TimeProvider.System).GetUtcNow();
                 var manifest = new JsonObject
@@ -244,6 +377,8 @@ public static class TeamPackage
                     ["schema"] = new JsonObject { ["migrations"] = new JsonArray(AppliedMigrations(c).Select(m => (JsonNode?)m).ToArray()) },
                     ["tables"] = tableList,
                     ["files"] = fileList,
+                    ["scripts"] = scriptList,
+                    ["backlogFiles"] = backlogFiles,
                     ["repos"] = repoList,
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
@@ -271,6 +406,79 @@ public static class TeamPackage
         {
             try { if (Directory.Exists(bundleDir)) Directory.Delete(bundleDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>The zip folder of a script's working files that differ from its saved version.</summary>
+    internal const string ScriptWorkingPrefix = "scripts-working/";
+
+    /// <summary>The zip folder of a backlog item's files.</summary>
+    internal const string BacklogFilesPrefix = "backlog/";
+
+    /// <summary>A script the team uses: its key, its folder when that is not its key, and its saved version (null: never saved).</summary>
+    private sealed record ScriptRow(string Key, string? Folder, string? Commit);
+
+    private static List<ScriptRow> ScriptRows(SqliteConnection c, long teamId)
+    {
+        if (!TableExists(c, "scripts") || !TableExists(c, "script_uses")) return [];
+        return c.Query("""
+            SELECT s.key, s.folder, s.saved_commit FROM scripts s
+            WHERE s.id IN (SELECT script_id FROM script_uses WHERE team_id = $t) ORDER BY s.key;
+            """, r => new ScriptRow(r.GetString(0), r.IsDBNull(1) ? null : r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2)), ("$t", teamId));
+    }
+
+    /// <summary>
+    /// The files under a script's folder (no .git, no link), sorted. <paramref name="directory"/>, when given, is the folder itself
+    /// (a saved version written out); else the folder <paramref name="folder"/> under <paramref name="scriptsRoot"/>. A folder that is not there has no files.
+    /// </summary>
+    private static List<(string Relative, string Absolute)> ScriptFolderFiles(string? scriptsRoot, string folder, string? directory = null)
+    {
+        var files = new List<(string, string)>();
+        var root = directory ?? (scriptsRoot is null ? null : System.IO.Path.Combine(scriptsRoot, folder.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+        if (root is null || !Directory.Exists(root) || PathLinks.IsLink(root)) return files;
+        void Visit(string dir, string prefix)
+        {
+            foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal))
+                if (!PathLinks.IsLink(file)) files.Add((prefix + System.IO.Path.GetFileName(file), file));
+            foreach (var sub in Directory.EnumerateDirectories(dir).Order(StringComparer.Ordinal))
+            {
+                var name = System.IO.Path.GetFileName(sub);
+                if ((prefix.Length == 0 && name.Equals(".git", StringComparison.OrdinalIgnoreCase)) || PathLinks.IsLink(sub)) continue;
+                Visit(sub, prefix + name + "/");
+            }
+        }
+        Visit(root, "");
+        return files;
+    }
+
+    /// <summary>Whether two lists hold the same files with the same content (a file that is carried never counts a sign-in file).</summary>
+    private static bool SameScriptFiles(List<(string Relative, string Absolute)> a, List<(string Relative, string Absolute)> b)
+    {
+        static Dictionary<string, string> Hashes(List<(string Relative, string Absolute)> list)
+        {
+            var map = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (relative, absolute) in list)
+            {
+                if (LooksLikeCredential(relative)) continue;
+                using var s = new FileStream(absolute, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                map[relative] = Convert.ToHexString(SHA256.HashData(s));
+            }
+            return map;
+        }
+        var left = Hashes(a);
+        var right = Hashes(b);
+        return left.Count == right.Count && left.All(kv => right.TryGetValue(kv.Key, out var other) && other == kv.Value);
+    }
+
+    private static void TryDeleteTree(string dir)
+    {
+        try
+        {
+            if (!Directory.Exists(dir)) return;
+            foreach (var f in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories)) File.SetAttributes(f, FileAttributes.Normal);
+            Directory.Delete(dir, recursive: true);
+        }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>

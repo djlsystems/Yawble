@@ -102,10 +102,16 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Read("teams.drainStatus", async (p, ct) => DrainJson(await bus.DrainStatusAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.stopDrainWork", async (p, ct) => new JsonObject { ["stopped"] = await bus.StopDrainWorkAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct) });
         // Export team and Import team (files on disk, no cloud account). exportTeam: { teamId, path } pauses and drains the team, writes
-        // the file and leaves the team paused -> { path, bytes, key, name }. importPreview: { path, name? } reads the file and changes
-        // nothing -> { canImport, team, finalName, suggestedName, issues: [{code, message, blocking}], counts, repos, secrets }; a blocking
-        // issue (the same name, the same team already here) is settled by a new name, which the next preview checks. importApply:
-        // { path, name? } -> { teamId, name, key, needs }; the team lands paused. All three touch files the caller names: full viewers only.
+        // the file and leaves the team paused -> { path, bytes, key, name }. importPreview: { path, name?, key?, asCopy? } reads the file and changes
+        // nothing -> { canImport, team, finalName, suggestedName, copyAvailable, asCopy, finalKey, suggestedKey, issues: [{code, message, blocking}],
+        // counts, repos, secrets }; a blocking issue (the same name, the same team already here) is settled by a new name, which the next
+        // preview checks. importApply: { path, name?, key?, asCopy? } -> { teamId, name, key, needs }; the team lands paused.
+        // key is a typed team key: bad_key (the key rule, blocking) or key_taken (held as a key or an old key by a team here, blocking);
+        // with no typed key a taken file key stays a non-blocking key_taken and the team gets suggestedKey. asCopy imports the file as
+        // a new team (own uid, key, folder, repositories) even when its team is already here: already_here is then absent and a
+        // non-blocking "copy" issue says the copy gets its own key, folder, repositories and branches. copyAvailable: the file's team
+        // is here and the file is otherwise readable. suggestedKey: a free key, set when the file's key is taken, when the typed key is
+        // refused and always for a copy. importStart takes key? and asCopy? too. All three touch files the caller names: full viewers only.
         // Every export takes { profile?, parts? }: profile "essentials" (the default when missing), parts [{ key, days?, files? }] with
         // key closedDeliverables, transcripts, scriptRuns, hostRuns, logs or homeFiles; days a whole number of days back, or null
         // for all (not for homeFiles); files, for homeFiles only, paths relative to the team folder (members/<m>/home/...).
@@ -162,12 +168,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // without it they are refused (dependencies_missing) while missing is not empty.
         routes.Change("teams.importPreview", async (p, ct) =>
         {
-            var preview = await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct);
+            var preview = await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct, p.OptStr("key"), p.Flag("asCopy"));
             var json = PreviewJson(preview);
             json["dependencies"] = (await bus.ImportDependenciesAsync(preview, ct)).ToJson();
             return json;
         });
-        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p), p.Flag("goAheadAnyway"))));
+        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p), p.Flag("goAheadAnyway"), p.OptStr("key"), p.Flag("asCopy"))));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
@@ -187,7 +193,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.importStart", async (p, ct) =>
         {
             var (path, name, goAhead, secrets) = (p.Str("path"), p.OptStr("name"), p.Flag("goAheadAnyway"), ImportSecretsOf(p));
-            return new JsonObject { ["opId"] = await Task.Run(() => bus.StartImport(path, name, goAhead, secrets), ct) };
+            var (key, asCopy) = (p.OptStr("key"), p.Flag("asCopy"));
+            return new JsonObject { ["opId"] = await Task.Run(() => bus.StartImport(path, name, goAhead, secrets, key, asCopy), ct) };
         });
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
@@ -257,11 +264,15 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["team"] = v.Team is null ? null : new JsonObject { ["uid"] = v.Team.Uid, ["key"] = v.Team.Key, ["name"] = v.Team.Name },
         ["finalName"] = v.FinalName,
         ["suggestedName"] = v.SuggestedName,
+        ["copyAvailable"] = v.CopyAvailable,
+        ["asCopy"] = v.AsCopy,
+        ["finalKey"] = v.FinalKey,
+        ["suggestedKey"] = v.SuggestedKey,
         ["issues"] = new JsonArray([.. v.Issues.Select(i => (JsonNode?)new JsonObject { ["code"] = i.Code, ["message"] = i.Message, ["blocking"] = i.Blocking })]),
         ["counts"] = new JsonObject(v.Counts.Select(c => KeyValuePair.Create(c.Key, (JsonNode?)c.Value))),
         ["repos"] = new JsonArray([.. v.Repos.Select(r => (JsonNode?)new JsonObject { ["name"] = r.Name, ["role"] = r.Role, ["remoteUrl"] = r.RemoteUrl })]),
         ["secrets"] = new JsonArray([.. v.Secrets.Select(s => (JsonNode?)s)]),
-        ["notCarried"] = new JsonArray([.. v.NotCarried.Select(s => (JsonNode?)s)]),
+        ["notCarried"] = new JsonArray([.. v.NotCarried.Select(g => (JsonNode?)new JsonObject { ["key"] = g.Key, ["label"] = g.Label, ["why"] = g.Why, ["count"] = g.Count })]),
         ["exportedAt"] = v.ExportedAt,
         ["bytes"] = v.Bytes,
         ["leftOut"] = LeftOutJson(v.LeftOut),
