@@ -110,13 +110,33 @@ public class TeamReadyChecklistTests
         rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(new TeamNeeds(), rig.Probe, rig.Alpha, envToSet: ["API_TOKEN"]));
         var item = Assert.Single(await rig.Items(rig.Alpha))!;
         Assert.Equal(("secret", "API_TOKEN"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
-        Assert.Equal("set API_TOKEN in Team settings > Variables", item["fix"]!.GetValue<string>());
+        Assert.Equal("set API_TOKEN in Team settings > Environment", item["fix"]!.GetValue<string>());
 
         await rig.Engine.SetTeamEnvAsync("Alpha", [new("OTHER", "x")], Ct);
         Assert.Single(await rig.Items(rig.Alpha)); // another variable does not count
         await rig.Engine.SetTeamEnvAsync("Alpha", [new("API_TOKEN", "sk-live-123")], Ct);
         Assert.Empty(await rig.Items(rig.Alpha));
         Assert.DoesNotContain("sk-live-123", (await rig.Rpc.DispatchAsAsync(Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = rig.Alpha }, Ct))!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task ASecretToSetAgain_KeepsItsKind_OneItemPerConnection_AndTheNamedFieldsSurviveTheStore()
+    {
+        await using var rig = await Rig.StartAsync();
+        var needs = new TeamNeeds { Connections = [new() { Id = "u1", Name = "Billing" }] };
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha,
+        [
+            new SecretToSet(SecretItem.TeamEnvKind, "Billing", ""), // a variable and a Connection may share a name
+            new SecretToSet(SecretItem.ConnectionKind, "Billing", "token"),
+            new SecretToSet(SecretItem.ConnectionKind, "Billing", "secret"),
+            new SecretToSet(SecretItem.IntegrationTokenKind, "Gmail", "access_token"),
+        ]));
+
+        Assert.Equal(["Billing", "Billing", "Gmail"], (await rig.Items(rig.Alpha)).Select(i => i!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal));
+        var stored = rig.List.Stored(rig.Alpha);
+        Assert.Equal(["token", "secret"], stored.Single(i => i.Subject == TeamReadyChecklist.ConnectionSubject).NamedFields);
+        Assert.Equal("sign in to Gmail in Settings > Integrations > Connections", stored.Single(i => i.Subject == TeamReadyChecklist.TokenSubject).Fix);
+        Assert.Equal("set Billing in Team settings > Environment", stored.Single(i => i.Subject == TeamReadyChecklist.EnvSubject).Fix);
     }
 
     [Fact]
@@ -128,6 +148,7 @@ public class TeamReadyChecklistTests
         var item = Assert.Single(await rig.Items(rig.Alpha))!;
         Assert.Equal(("secret", "Billing"), (item["kind"]!.GetValue<string>(), item["name"]!.GetValue<string>()));
         Assert.Equal("calls through the Connection Billing fail", item["fails"]!.GetValue<string>());
+        Assert.Equal("add the Connection Billing in Settings > Integrations > Connections", item["fix"]!.GetValue<string>());
 
         rig.Probe.Connections.Add((rig.Alpha, "Billing"));
         Assert.Empty(await rig.Items(rig.Alpha));
