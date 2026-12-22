@@ -173,8 +173,9 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
 
 1. **Choose the file.** Click **Choose file…**, which shows only `.yawble-team` files, or type the file's path in the
    field and press Enter.
-2. **Read the preview.** While the app reads the file, the dialog shows **Reading the file…**. Reading changes nothing
-   on this computer. The dialog then shows:
+2. **Read the preview.** While the app reads a file you have just chosen or typed, the dialog shows **Reading the
+   file…**. It does not show again while a new name or key, or an import as a copy, is checked for the file already
+   shown. Reading changes nothing on this computer. The dialog then shows:
    - the team's name and key;
    - how many cards, deliverables, runs and documents the team has;
    - each repository, and its remote's address if it has one;
