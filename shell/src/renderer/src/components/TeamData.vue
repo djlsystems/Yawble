@@ -340,13 +340,15 @@ function toggleAll(member: string) {
               <td colspan="3"><span v-if="largest.length" class="muted small">Largest:</span>
                 <ul v-if="largest.length">
                   <li v-for="l in largest" :key="l.path" :data-test="`data-entry-${l.path}`">
-                    <span class="path">{{ l.path }}</span>{{ ' ' }}<span class="muted">{{ size(l.bytes) }}</span>{{ ' ' }}
-                    <span v-if="l.kept === 'sign-in'" class="muted small" data-test="data-entry-note">sign-in folder: kept</span>
-                    <template v-else-if="deletable(l)">
-                      <span v-if="runs(l.member) && !held(l.member)" class="muted small" data-test="data-entry-note">Running: delete when it is idle</span>
-                      <button v-else type="button" class="ghost danger" :aria-label="`Delete ${l.path}`" :disabled="readOnly || held(l.member)" data-test="data-entry-delete" @click="deleteEntry(l)">Delete</button>
-                    </template>
-                    <TeamDataStatus v-if="entryOp(l.path) || entryResults.has(l.path)" :member="l.path" :op="entryOp(l.path)" :result="entryResults.get(l.path)" :now="now" @toggle="toggleEntry(l.path)" />
+                    <span class="entry-main"><span class="path">{{ l.path }}</span>{{ ' ' }}<span class="muted">{{ size(l.bytes) }}</span></span>
+                    <span class="entry-act">
+                      <span v-if="l.kept === 'sign-in'" class="muted small note-kept" data-test="data-entry-note">sign-in folder: kept</span>
+                      <template v-else-if="deletable(l)">
+                        <span v-if="runs(l.member) && !held(l.member)" class="muted small note-running" data-test="data-entry-note">Running: delete when it is idle</span>
+                        <button v-else type="button" class="ghost danger" :aria-label="`Delete ${l.path}`" :disabled="readOnly || held(l.member)" data-test="data-entry-delete" @click="deleteEntry(l)">Delete</button>
+                      </template>
+                    </span>
+                    <TeamDataStatus v-if="entryOp(l.path) || entryResults.has(l.path)" class="entry-status" :member="l.path" :op="entryOp(l.path)" :result="entryResults.get(l.path)" :now="now" @toggle="toggleEntry(l.path)" />
                   </li>
                 </ul>
                 <p v-if="largest.some(deletable)" class="muted small help" data-test="data-largest-help">
@@ -468,7 +470,14 @@ th, td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--line
 tfoot td { font-weight: 600; }
 /* Long paths wrap here instead of widening the table. */
 .largest td { white-space: normal; }
-.largest ul { margin: 2px 0 0; padding-left: 18px; }
+.largest ul { margin: 2px 0 0; padding: 0; list-style: none; }
+/* Every entry is the same two columns: path and size (wrapping inside its own column), then the action or note in a column of its own; the status line takes the row under it. */
+.largest li { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; align-items: center; padding: 2px 0; }
+.entry-main { min-width: 0; }
+.entry-act { justify-self: end; text-align: right; min-width: 0; max-width: 14em; }
+.note-kept { white-space: nowrap; }
+.note-running { display: inline-block; white-space: normal; }
+.entry-status { grid-column: 1 / -1; min-width: 0; }
 .path { word-break: break-all; }
 /* The cell stays a table cell (a flex td leaves its row): the buttons line up inside it, on one line. */
 .cleanup { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; }
