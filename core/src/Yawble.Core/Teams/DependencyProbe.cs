@@ -43,8 +43,8 @@ public interface IDependencyProbe
     bool ModelKnown(string cli, string model);
 }
 
-/// <summary>Where a Connection stands on this computer: not here, here but not usable (no stored secret, or needs_reconnect), or ready.</summary>
-public enum ConnectionState { Missing, NotWorking, Ready }
+/// <summary>Where a Connection stands on this computer: not here, here but not usable (no stored secret, or needs_reconnect), or ready. SignedOut: here as oauth or website and not working, so the person signs in again.</summary>
+public enum ConnectionState { Missing, NotWorking, SignedOut, Ready }
 
 /// <summary>The rule for <see cref="ConnectionState"/>. It reads names and existence only, never a secret value.</summary>
 public static class ConnectionReadiness
@@ -61,18 +61,26 @@ public static class ConnectionReadiness
         var entry = connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
         if (entry is null) return ConnectionState.Missing;
         var keys = connections.SecretKeys().FirstOrDefault(k => k.Id == entry.Id);
-        return Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], named);
+        return Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], named, entry.Kind);
     }
 
+    /// <summary>
+    /// <paramref name="kind"/> is the kind of the Connection here. An oauth Connection works only with a stored
+    /// <c>access_token</c> (a secret field of it), whatever else is named or stored; one that does not work, and a website that
+    /// is needs_reconnect, is SignedOut: the person signs in again rather than entering a secret.
+    /// </summary>
     public static ConnectionState Evaluate(string? status, IReadOnlyCollection<string> secretFields,
-        IReadOnlyCollection<string> set, IReadOnlyCollection<string> unknown, IReadOnlyCollection<string> named)
+        IReadOnlyCollection<string> set, IReadOnlyCollection<string> unknown, IReadOnlyCollection<string> named, string kind = "")
     {
         if (status is null) return ConnectionState.Missing;
-        if (status == "needs_reconnect") return ConnectionState.NotWorking;
-        if (secretFields.Count == 0) return ConnectionState.Ready;
+        var signIn = string.Equals(kind, "oauth", StringComparison.OrdinalIgnoreCase);
+        var notWorking = signIn || string.Equals(kind, "website", StringComparison.OrdinalIgnoreCase) ? ConnectionState.SignedOut : ConnectionState.NotWorking;
+        if (status == "needs_reconnect") return notWorking;
         bool Stored(string key) => set.Contains(key) || unknown.Contains(key);
+        if (signIn && !(secretFields.Contains("access_token") && Stored("access_token"))) return notWorking;
+        if (secretFields.Count == 0) return ConnectionState.Ready;
         var wanted = named.Where(secretFields.Contains).Distinct(StringComparer.Ordinal).ToList();
-        return (wanted.Count > 0 ? wanted.All(Stored) : secretFields.Any(Stored)) ? ConnectionState.Ready : ConnectionState.NotWorking;
+        return (wanted.Count > 0 ? wanted.All(Stored) : secretFields.Any(Stored)) ? ConnectionState.Ready : notWorking;
     }
 }
 
