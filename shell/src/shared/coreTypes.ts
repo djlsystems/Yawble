@@ -2438,8 +2438,11 @@ export type TeamNewRepo = { url: string } | { path: string };
 export interface TeamRepoCheck { ok: boolean; reason?: string }
 
 /**
- * A member row of teams.create. name: a job word alone gets a first name from the member-name list; absent with a role:
- * the role names it. cli absent: the role's agent, else the default. model absent or '': the agent's default.
+ * A member row of teams.create. name: a job word alone (a role's name, or Developer, Tester or Reviewer) gets a free first
+ * name from the member-name list, or with none free is "Reviewer", then "Reviewer 2"; any other name is used as typed;
+ * absent with a role: the role names it, by the same rule. cli absent: the role's agent, else the default. model absent or
+ * '': the agent's default. A refused row (bad_name, exists, no_such_role): the message starts "Member <n>: ", n = its
+ * position in members from 1.
  */
 export type TeamCreateMember = { name?: string; cli?: string; model?: string; role?: string };
 
