@@ -179,7 +179,7 @@ async function close() {
       <span data-test="terminal-pane-signin-detail"><template v-for="(p, i) in codeParts(notSignedIn.detail ?? 'Not signed in.')" :key="i"><code v-if="p.code">{{ p.text }}</code><template v-else>{{ p.text }}</template></template></span>
       <CliSignInAction v-if="notSignedIn.offer" :offer="notSignedIn.offer" :remote="remote" :busy="signingIn" @sign-in="signIn" />
       <span v-if="signInError" class="error" data-test="terminal-pane-signin-error">{{ signInError }}</span>
-      <span v-else-if="signInOpened" data-test="terminal-pane-signin-opened">A terminal opened to sign in. Choose Grok there; this message goes away by itself.</span>
+      <span v-else-if="signInOpened" data-test="terminal-pane-signin-opened">A terminal opened to sign in. This message goes away by itself.</span>
     </div>
     <div class="body">
       <TerminalScreen v-if="terminalPane.target" :key="terminalPane.target.channel"
