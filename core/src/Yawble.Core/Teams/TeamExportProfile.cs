@@ -54,8 +54,8 @@ public sealed record ExportPartInfo(string Key, string Label, bool HasDays);
 public sealed record HomeFileCandidate(string Member, string Path, long Bytes);
 
 /// <summary>
-/// Export profiles. Essentials (the default) carries the team, its members, skills, lessons, settings, backlog, open
-/// deliverables, documents, scripts, triggers, host programs, variable names and the repositories; never member clones,
+/// Export profiles. Essentials (the default) carries the team, its members, skills, lessons, settings, backlog, the goals of
+/// its deliverables, open deliverables, documents, scripts, triggers, host programs, variable names and the repositories; never member clones,
 /// and of the member homes only the files the person ticked. Optional parts add history, each with "last N days" where
 /// it applies. A deliverable left out takes with it every row that points at it, and every row that points at one of those
 /// (<see cref="TeamPackageSchema.LeftOut"/>), so a package holds no row that points at a row it does not hold. Temp folders, sandbox profiles, tool caches, build output, worktrees and sign-in files are never carried.
@@ -72,7 +72,7 @@ public static class TeamExportProfile
     /// <summary>What essentials carries, in the words the dialog shows.</summary>
     public static readonly IReadOnlyList<string> EssentialsIncludes =
     [
-        "team and members", "skills and lessons", "settings", "backlog", "open deliverables", "documents", "scripts and triggers",
+        "team and members", "skills and lessons", "settings", "backlog", "goals", "open deliverables", "documents", "scripts and triggers",
         "host programs", "team variable names", "repositories",
     ];
 

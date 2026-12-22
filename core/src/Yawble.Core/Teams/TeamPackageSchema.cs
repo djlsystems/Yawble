@@ -33,8 +33,7 @@ internal static class TeamPackageSchema
     /// <summary>Tables not carried, and why: the computer's own state, runs in flight, clones that are rebuilt, per-computer bindings.</summary>
     private static readonly Dictionary<string, string> Excluded = new(StringComparer.Ordinal)
     {
-        ["backlog_items"] = "the person's own backlog stays on this computer",
-        ["backlog_dispatches"] = "the person's own backlog stays on this computer",
+        ["backlog_dispatches"] = "which deliverable a backlog item started stays on this computer",
         ["team_bindings"] = "folders on this computer are bound again on the target",
         ["team_key_aliases"] = "old keys belong to the organization's reservations",
         ["member_clones"] = "member clones are rebuilt on the target",
@@ -43,7 +42,8 @@ internal static class TeamPackageSchema
         ["pending_deliveries"] = "nothing is waiting after the team is paused",
         ["sessions"] = "agent sessions are not resumed on another computer",
         ["wakes"] = "wakes are made again by the target",
-        ["script_tells"] = "scripts are shared by the whole computer",
+        ["script_tells"] = "the tells of a script run are run history",
+        ["script_reports"] = "what a script reported in its runs is run history",
         ["team_ready_items"] = "the checklist is of this computer; the target writes its own",
         ["host_task_approvals"] = "approvals go in the manifest's approvals as pins, checked again on the target before any run",
         ["team_folders"] = "folder allows go in the manifest's approvals by binding and are mapped again on the target",
@@ -52,13 +52,74 @@ internal static class TeamPackageSchema
     private static readonly HashSet<TeamDataGroup> CarriedGroups =
         [TeamDataGroup.Team, TeamDataGroup.TeamId, TeamDataGroup.Member, TeamDataGroup.TeamName, TeamDataGroup.Parent, TeamDataGroup.Bus];
 
+    /// <summary>
+    /// Tables of the whole computer whose rows the team's own rows point at and that travel with the team: the scripts the team
+    /// uses, and the goals of its deliverables. Each is picked by those references, not by a team column.
+    /// </summary>
+    private static readonly IReadOnlyDictionary<string, string> CarriedShared = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["scripts"] = "\"id\" IN (SELECT \"script_id\" FROM \"script_uses\" WHERE \"team_id\" = $t)",
+        ["goals"] = GoalsWhere(null),
+    };
+
+    /// <summary>The condition that picks the goals of the team's deliverables, less the deliverable-goal rows an export leaves out.</summary>
+    public static string GoalsWhere(string? leftOutDeliverableGoals) =>
+        "\"id\" IN (SELECT \"goal_id\" FROM \"deliverable_goals\" WHERE \"deliverable\" IN (SELECT \"id\" FROM \"deliverable_heads\" WHERE \"team_id\" = $t)"
+        + (leftOutDeliverableGoals is null ? "" : $" AND NOT ({leftOutDeliverableGoals})") + ")";
+
+    /// <summary>A text key a team's rows hold that must differ for a copy beside its original, and how a new value is made.</summary>
+    /// <param name="Table">The table that owns the key.</param>
+    /// <param name="Column">The key column.</param>
+    /// <param name="RefColumn">The name of the columns, in any other table, that refer to it and follow.</param>
+    /// <param name="Make">A new value.</param>
+    internal sealed record CopyRekey(string Table, string Column, string RefColumn, Func<string> Make);
+
+    /// <summary>
+    /// The primary keys and unique values that are text, not ids moved by an offset at the merge: they would collide with the
+    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging.
+    /// </summary>
+    public static readonly IReadOnlyList<CopyRekey> CopyRekeys =
+    [
+        new("concierge_conversations", "id", "conversation_id", () => Guid.NewGuid().ToString("N")),
+        new("run_records", "run_key", "run_key", () => "r-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant()),
+    ];
+
+    /// <summary>
+    /// Other unique or primary-key columns that are not ids moved at the merge, and why a copy does not collide on them: each
+    /// is a value that is new for the copy, or a part of a unique key whose other part is.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<(string Table, string Column), string> CopyNewValues = new Dictionary<(string, string), string>
+    {
+        [("teams", "name")] = "the copy has its own name (name_taken blocks the original's)",
+        [("teams", "key")] = "the copy gets a free key, checked against keys and old keys",
+        [("teams", "uid")] = "the copy gets a new uid when it is staged",
+        [("teams", "folder")] = "the copy gets a free folder name",
+        [("subscriptions", "subscriber")] = "a member's address, which carries the copy's team name",
+        [("cursors", "subscriber")] = "a member's address, which carries the copy's team name",
+        [("code_events", "team")] = "the team's name, which the copy's rename changes",
+        [("deliverable_teams", "team")] = "the team's name, which the copy's rename changes",
+        [("scripts", "key")] = "the import gives each script a key that is free here",
+        [("goals", "name")] = "a goal of the same name here is linked and never added again",
+        [("skills", "name")] ="the unique index over the name alone covers skills of no team, which a package never carries",
+        [("skill_versions", "<expr>")] = "the unique index starts with the team's id, which is moved",
+    };
+
+    /// <summary>
+    /// Whether a unique key (the columns of a primary key or unique index) cannot collide when a copy lands beside its original:
+    /// one of its columns is moved by an offset, is re-keyed, or is a new value of the copy.
+    /// </summary>
+    public static bool CopySafe(PackageTable table, IReadOnlyList<string> uniqueColumns) =>
+        uniqueColumns.Any(c => table.Spaces.ContainsKey(c)
+            || CopyRekeys.Any(r => r.Table == table.Name && r.Column == c)
+            || CopyNewValues.ContainsKey((table.Name, c)));
+
     /// <summary>The bus's global message order: a message's <c>seq</c> is also a deliverable's number.</summary>
     public const string Messages = "messages";
 
     /// <summary>The columns that hold a message's seq (a deliverable is its first message).</summary>
     private static readonly HashSet<string> MessageColumns = new(StringComparer.Ordinal)
     {
-        "deliverable", "deliverable_id", "correlation_id", "causation_seq", "since_seq", "position",
+        "deliverable", "deliverable_id", "correlation_id", "causation_seq", "since_seq", "position", "dispatched_deliverable",
     };
 
     /// <summary>Columns that hold a bus run's id.</summary>
@@ -84,7 +145,11 @@ internal static class TeamPackageSchema
         {
             if (!existing.ContainsKey(t.Name)) continue;
             if (Excluded.TryGetValue(t.Name, out var why)) { skipped.Add((t.Name, why)); continue; }
-            if (!CarriedGroups.Contains(t.Group)) { if (t.Group == TeamDataGroup.Shared) skipped.Add((t.Name, "shared by the whole computer")); continue; }
+            if (!CarriedGroups.Contains(t.Group) && !CarriedShared.ContainsKey(t.Name))
+            {
+                if (t.Group == TeamDataGroup.Shared) skipped.Add((t.Name, "shared by the whole computer"));
+                continue;
+            }
             carried.Add(t);
         }
 
@@ -160,6 +225,8 @@ internal static class TeamPackageSchema
     private static string? SpaceOf(TeamTable t, string column, bool soleKey, List<(string From, string Parent)> fks)
     {
         if (column == "team_id" || (t.Name == "teams" && column == "id")) return "teams";
+        if (column == "dispatched_team_id") return "teams";
+        if (column == "script_id") return "scripts";
         if (t.Name == Messages && column == "seq") return Messages;
         if (t.Name == "deliverable_heads" && column == "id") return Messages;
         if (column == "id" && soleKey) return t.Name;
@@ -173,6 +240,7 @@ internal static class TeamPackageSchema
 
     private static string WhereOf(TeamTable t, Func<string, HashSet<string>> columnsOf)
     {
+        if (CarriedShared.TryGetValue(t.Name, out var shared)) return shared;
         var columns = columnsOf(t.Name);
         switch (t.Group)
         {
@@ -190,7 +258,8 @@ internal static class TeamPackageSchema
     }
 
     /// <summary>Columns that hold a place in the log, not a link to a row: a subscriber's cursor, where a watch starts matching.</summary>
-    private static readonly HashSet<(string Table, string Column)> LogMarks = [("cursors", "position"), ("concierge_watches", "since_seq")];
+    private static readonly HashSet<(string Table, string Column)> LogMarks =
+        [("cursors", "position"), ("concierge_watches", "since_seq"), ("backlog_items", "dispatched_deliverable"), ("script_proposals", "script_id")];
 
     /// <summary>
     /// Columns that only say which deliverable a row of essentials was written in (a skill version): when that deliverable is
