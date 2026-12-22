@@ -27,7 +27,6 @@ const importing = ref(false);
 
 const canPick = typeof api.pickFile === 'function' && !api.remote;
 const blocking = computed(() => preview.value?.issues.filter((i) => i.blocking) ?? []);
-const notes = computed(() => preview.value?.issues.filter((i) => !i.blocking) ?? []);
 // The name step is needed while the name blocks; it stays once it has been shown so the person can keep editing it.
 const nameStep = ref(false);
 // Why the name step came up, kept to show once the suggestion has settled it.
@@ -38,6 +37,17 @@ const key = ref('');
 const keyEdited = ref(false);
 const keyStep = ref(false);
 const copy = ref(false);
+// A team that is already here: until a copy is chosen there is no name or key to settle, so those fields and their issues stay away.
+const alreadyHere = computed(() => blocking.value.some((i) => i.code === 'already_here'));
+const fieldsHidden = computed(() => alreadyHere.value && !copy.value);
+const showNameStep = computed(() => nameStep.value && !fieldsHidden.value);
+const showKeyStep = computed(() => keyStep.value && !fieldsHidden.value);
+// The key's own blocking issue stands under the key field; the list at the top keeps every other blocking issue.
+const keyIssue = computed(() => (fieldsHidden.value ? undefined : blocking.value.find((i) => KEY_CODES.includes(i.code))));
+// True from the first change of the key text until the core has answered for the current text.
+const keyChecking = ref(false);
+const listed = computed(() => blocking.value.filter((i) => !KEY_CODES.includes(i.code) && !(fieldsHidden.value && NAME_CODES.includes(i.code))));
+const notes = computed(() => (preview.value?.issues ?? []).filter((i) => !i.blocking && !(i.code === 'key_taken' && (copy.value || fieldsHidden.value))));
 const copyOffered = computed(() => !copy.value && !!preview.value?.copyAvailable && blocking.value.some((i) => i.code === 'already_here'));
 // What this computer lacks for the team (null from an older core: nothing is shown and Import works as before). While
 // something is missing, Import is held and the list offers Check again (the preview asked again) and Go ahead anyway
@@ -103,7 +113,7 @@ async function read(repeats = 0) {
   const mine = ++seq;
   if (timer) { clearTimeout(timer); timer = null; }
   failure.value = '';
-  if (!path.value.trim()) { preview.value = null; checking.value = false; return; }
+  if (!path.value.trim()) { preview.value = null; checking.value = false; keyChecking.value = false; return; }
   checking.value = true;
   try {
     const prior = path.value.trim();
@@ -130,12 +140,12 @@ async function read(repeats = 0) {
   } catch (e) {
     if (mine === seq) { preview.value = null; failure.value = errorText(e); }
   } finally {
-    if (mine === seq) checking.value = false;
+    if (mine === seq) { checking.value = false; keyChecking.value = false; }
   }
 }
 
 function nameTyped() { nameEdited.value = true; checkSoon(); }
-function keyTyped() { keyEdited.value = true; checkSoon(); }
+function keyTyped() { keyEdited.value = true; keyChecking.value = true; checkSoon(); }
 
 // Import is held from the first letter typed, and an answer still on its way for the older text is dropped.
 function checkSoon() {
@@ -194,8 +204,8 @@ async function start(withoutSecrets: boolean) {
     const secrets = !needsPassphrase.value ? {} : withoutSecrets ? { withoutSecrets: true } : { passphrase: passphrase.value };
     await api.call('teams.importStart', {
       path: path.value.trim(),
-      ...(name.value.trim() && nameStep.value ? { name: name.value.trim() } : {}),
-      ...(key.value.trim() && keyStep.value ? { key: key.value.trim() } : {}),
+      ...(name.value.trim() && showNameStep.value ? { name: name.value.trim() } : {}),
+      ...(key.value.trim() && showKeyStep.value ? { key: key.value.trim() } : {}),
       ...(copy.value ? { asCopy: true } : {}),
       ...(goAhead.value ? { goAheadAnyway: true } : {}),
       ...secrets,
@@ -247,18 +257,20 @@ function notCarriedLine(g: NotCarriedGroup): string {
             <div class="small muted" data-test="import-profile">Package: {{ packageLine(preview.profile, preview.parts) }}</div>
             <div v-for="r in preview.repos" :key="r.name" class="small muted" data-test="import-repo">Repository {{ r.name }}{{ r.remoteUrl ? ` · ${r.remoteUrl}` : '' }}</div>
           </div>
-          <ul v-if="blocking.length" class="blocking" data-test="import-blocking">
-            <li v-for="i in blocking" :key="i.code" class="error small" :data-code="i.code">{{ i.message }}</li>
+          <ul v-if="listed.length" class="blocking" data-test="import-blocking">
+            <li v-for="i in listed" :key="i.code" class="error small" :data-code="i.code">{{ i.message }}</li>
           </ul>
           <div v-if="copyOffered" class="copy-step">
             <button type="button" data-test="import-as-copy" :disabled="checking || importing" @click="setCopy(true)">Import as a copy</button>
           </div>
-          <label v-if="nameStep" class="name-step">New name for the imported team
+          <label v-if="showNameStep" class="name-step">New name for the imported team
             <input v-model="name" data-test="import-name" aria-label="New team name" @input="nameTyped" />
             <span v-if="nameWhy && !copy && !blocking.some((i) => NAME_CODES.includes(i.code))" class="muted" data-test="import-name-why">{{ nameWhy }}</span>
           </label>
-          <label v-if="keyStep" class="name-step">New key for the imported team
-            <input v-model="key" data-test="import-key" aria-label="New team key" :placeholder="preview.suggestedKey ?? ''" autocomplete="off" spellcheck="false" @input="keyTyped" />
+          <label v-if="showKeyStep" class="name-step">New key for the imported team
+            <input v-model="key" data-test="import-key" aria-label="New team key" :aria-invalid="keyIssue && !keyChecking ? 'true' : undefined" :aria-describedby="keyChecking || keyIssue ? 'import-key-error' : undefined" :placeholder="preview.suggestedKey ?? ''" autocomplete="off" spellcheck="false" @input="keyTyped" />
+            <span v-if="keyChecking" id="import-key-error" class="muted small" data-test="import-key-checking">Checking the key…</span>
+            <span v-else-if="keyIssue" id="import-key-error" class="error small" data-test="import-key-error" :data-code="keyIssue.code">{{ keyIssue.message }}</span>
           </label>
           <ul v-if="notes.length" class="notes" data-test="import-notes">
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
@@ -294,7 +306,8 @@ function notCarriedLine(g: NotCarriedGroup): string {
 </template>
 
 <style scoped>
-.import-team { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 90vw); }
+.import-team { display: flex; flex-direction: column; gap: 10px; min-width: min(560px, 100%); overflow-wrap: anywhere; }
+.import-team > p, .wrong-key p { margin: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .summary { padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
