@@ -88,7 +88,11 @@ can leave the page, or even close the window's page, while the work goes on.
 
 - The team, its members and their settings, the Board, the deliverables, the messages and the run history.
 - The team's **backlog**: the items whose team is this team. A link of an item to a deliverable or a team that is not in
-  the file is cleared; the item stays.
+  the file is cleared; the item stays. The **files attached** to each carried item (`data/backlog/<label>/`, with the
+  `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
+  are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
+  files is never written into (those files are left out and the import's list of things to do says so), and an
+  import that fails or is cancelled leaves none of the files it made.
 - The **goals** of the carried deliverables, with the link of each deliverable to its goal.
 - The **scripts** the team uses: each script with its files (without its `.git` history and without a file that looks
   like a sign-in), the team's use of it, its limits and the values it saved. Its run history comes only with the

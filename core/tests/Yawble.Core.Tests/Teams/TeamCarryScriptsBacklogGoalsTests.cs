@@ -599,6 +599,143 @@ public class TeamCarryScriptsBacklogGoalsTests : IDisposable
         Assert.Contains("added.js", status);
     }
 
+    // ------------------------------------------------------------------ the files attached to backlog items
+
+    private static readonly byte[] Png = [0x89, 0x50, 0x4E, 0x47, 1, 2, 3];
+
+    /// <summary>Attaches two files to the item titled <paramref name="title"/>, in the order notes.txt then a.png; returns its label.</summary>
+    private static string Attach(Pc pc, string title)
+    {
+        var label = Yawble.Core.Board.BoardStore.Label(pc.Scalar("SELECT id FROM backlog_items WHERE title = $t;", ("$t", title)));
+        var dir = Path.Combine(pc.Root, "data", "backlog", label);
+        Directory.CreateDirectory(dir);
+        File.WriteAllText(Path.Combine(dir, "notes.txt"), "the notes");
+        File.WriteAllBytes(Path.Combine(dir, "a.png"), Png);
+        File.WriteAllLines(Path.Combine(dir, ".order"), ["notes.txt", "a.png"]);
+        return label;
+    }
+
+    private static string AttachmentsOf(Pc pc, string title)
+    {
+        var dir = Path.Combine(pc.Root, "data", "backlog", Yawble.Core.Board.BoardStore.Label(pc.Scalar("SELECT id FROM backlog_items WHERE title = $t;", ("$t", title))));
+        return Directory.Exists(dir) ? string.Join(";", Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal).Select(f => Path.GetFileName(f) + "=" + Convert.ToHexString(File.ReadAllBytes(f)))) : "";
+    }
+
+    /// <summary>A computer that already has backlog items, so an imported item's id is moved.</summary>
+    private async Task<Pc> ComputerWithItems(string name)
+    {
+        var pc = await NewPc(name);
+        pc.TeamId = await pc.Engine.CreateTeamAsync("Beta", ct: Ct);
+        for (var i = 1; i <= 5; i++)
+            pc.Exec("INSERT INTO backlog_items (team, team_id, title, body, state, position, created_at, updated_at, type) VALUES ('Beta', $t, $title, '', 'pending', $p, $n, $n, 'Other');",
+                ("$t", pc.TeamId), ("$title", "Beta " + i.ToString(CultureInfo.InvariantCulture)), ("$p", 100 + i), ("$n", Now));
+        return pc;
+    }
+
+    [Fact]
+    public async Task AnItemsAttachments_AreFoundUnderItsNewLabel_WithTheirOrder_AndOnlyForTheItemsCarried()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        var oldLabel = Attach(home, "Plain item");
+        Attach(home, "Not ours");
+        var file = await ExportOf(home, "alpha");
+        var other = await ComputerWithItems("other");
+
+        var result = await other.Engine.ImportTeamAsync(file, null, Ct);
+
+        var newLabel = Yawble.Core.Board.BoardStore.Label(other.Scalar("SELECT id FROM backlog_items WHERE title = 'Plain item' AND team_id = $t;", ("$t", result.TeamId)));
+        Assert.NotEqual(oldLabel, newLabel);
+        var dir = Path.Combine(other.Root, "data", "backlog", newLabel);
+        Assert.Equal("the notes", File.ReadAllText(Path.Combine(dir, "notes.txt")));
+        Assert.Equal(Png, File.ReadAllBytes(Path.Combine(dir, "a.png")));
+        Assert.Equal(["notes.txt", "a.png"], File.ReadAllLines(Path.Combine(dir, ".order")));
+        Assert.Equal(["notes.txt", "a.png"], Yawble.Core.Board.BacklogFiles.List(Path.Combine(other.Root, "data"), newLabel).Select(f => f.Name));
+        // Only the carried item's folder came: the other team's item has none, nor does any other label.
+        Assert.Equal([newLabel], Directory.EnumerateDirectories(Path.Combine(other.Root, "data", "backlog")).Select(Path.GetFileName));
+    }
+
+    [Fact]
+    public async Task ACopy_GetsItsAttachmentsUnderItsOwnLabel_AndTheOriginalsFileIsUnchanged()
+    {
+        var (pc, _) = await ComputerWithAlpha();
+        var oldLabel = Attach(pc, "Plain item");
+        string Held(string label) => string.Join(";", Directory.EnumerateFiles(Path.Combine(pc.Root, "data", "backlog", label)).Order(StringComparer.Ordinal).Select(f => Path.GetFileName(f) + "=" + Convert.ToHexString(File.ReadAllBytes(f))));
+        var before = Held(oldLabel);
+        var file = await ExportOf(pc, "alpha");
+
+        var result = await pc.Engine.ImportTeamAsync(file, "Alpha copy", Ct, asCopy: true);
+
+        var copyLabel = Yawble.Core.Board.BoardStore.Label(pc.Scalar("SELECT id FROM backlog_items WHERE title = 'Plain item' AND team_id = $t;", ("$t", result.TeamId)));
+        Assert.NotEqual(oldLabel, copyLabel);
+        Assert.Equal(before, Held(copyLabel));
+        Assert.Equal(before, Held(oldLabel));
+        Assert.Equal(2, Directory.EnumerateDirectories(Path.Combine(pc.Root, "data", "backlog")).Count());
+    }
+
+    [Fact]
+    public async Task AFolderThatAlreadyHoldsFiles_IsNeverWrittenInto_AndTheImportSaysSo()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        Attach(home, "Plain item");
+        var file = await ExportOf(home, "alpha");
+        var other = await ComputerWithItems("other");
+        // The label the item will get is taken by a stray folder with a file of the person's own.
+        var stray = Path.Combine(other.Root, "data", "backlog", Yawble.Core.Board.BoardStore.Label(other.Scalar("SELECT max(id) FROM backlog_items;") + 1));
+        Directory.CreateDirectory(stray);
+        File.WriteAllText(Path.Combine(stray, "mine.txt"), "keep me");
+
+        var result = await other.Engine.ImportTeamAsync(file, null, Ct);
+
+        Assert.Equal(["mine.txt"], Directory.EnumerateFiles(stray).Select(Path.GetFileName));
+        Assert.Equal("keep me", File.ReadAllText(Path.Combine(stray, "mine.txt")));
+        Assert.Contains(result.Needs, n => n.Contains("were not restored") && n.Contains(Path.GetFileName(stray)));
+    }
+
+    [Fact]
+    public async Task AnImportThatFailsAfterSomeAttachmentsAreWritten_LeavesNoneOfThem()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        Attach(home, "Plain item");
+        var file = await ExportOf(home, "alpha");
+        var other = await ComputerWithItems("other");
+        var backlog = Path.Combine(other.Root, "data", "backlog");
+        using var cancel = new CancellationTokenSource();
+        var ctx = new ImportContext
+        {
+            AppRoot = other.Root, DataDir = Path.Combine(other.Root, "data"), BranchPartRefusal = _ => null, KeyTaken = _ => false, FolderTaken = _ => false,
+            Bundler = other.Git, ScriptFolderMaker = other.Scripts, Cancel = cancel.Token,
+            // The first attachment written stops the import: the second is never written.
+            Bytes = _ => { if (Directory.Exists(backlog) && Directory.EnumerateFiles(backlog, "*", SearchOption.AllDirectories).Any()) cancel.Cancel(); },
+        };
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Task.Run(() => TeamPackageImport.Apply(file, other.Db.ConnectionString, null, ctx), Ct));
+
+        Assert.False(Directory.Exists(backlog));
+        Assert.Equal(0, other.Scalar("SELECT count(*) FROM teams WHERE name = 'Alpha';"));
+        Assert.Equal(5, other.Scalar("SELECT count(*) FROM backlog_items;"));
+    }
+
+    [Fact]
+    public async Task AnAttachmentThatDoesNotMatchItsHash_RefusesTheFileBeforeAnythingIsWritten()
+    {
+        var (home, _) = await ComputerWithAlpha();
+        var label = Attach(home, "Plain item");
+        var file = await ExportOf(home, "alpha");
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+        {
+            zip.GetEntry($"backlog/{label}/notes.txt")!.Delete();
+            using var w = new StreamWriter(zip.CreateEntry($"backlog/{label}/notes.txt").Open());
+            w.Write("changed");
+        }
+        var other = await NewPc("other");
+
+        var refusal = await Assert.ThrowsAsync<BusRefusal>(() => other.Engine.ImportTeamAsync(file, null, Ct));
+
+        Assert.Equal("bad_file", refusal.Code);
+        Assert.Contains($"backlog/{label}/notes.txt", refusal.Message);
+        Assert.False(Directory.Exists(Path.Combine(other.Root, "data", "backlog")));
+    }
+
     // ------------------------------------------------------------------ an older file
 
     [Fact]
