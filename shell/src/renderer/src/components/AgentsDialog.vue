@@ -94,18 +94,29 @@ async function detect(quiet = false) {
 }
 
 // After Install: detect again every few seconds until that CLI is found signed in (or 20 minutes pass), so its card
-// changes by itself when the install and the sign-in in the terminal are done.
+// changes by itself when the install and the sign-in in the terminal are done. After Sign in: the same, in the words of a
+// sign-in; one made with a Cursor account takes the notice away, as the card then says what is missing.
 let watching: Poll | null = null;
-function watchFor(cliId: string) {
+let closed = false;
+function watchFor(cliId: string, after: 'install' | 'signIn' = 'install') {
   watching?.stop();
+  if (closed) return; // the terminal opened after this screen was left: nothing here to keep up to date
   const until = Date.now() + 20 * 60_000;
+  const opened = notice.value;
+  const reasonOf = () => clis.value?.find((d) => d.cliId === cliId)?.signIn?.reason ?? null;
+  let reason = reasonOf();
   const poll = createPoll(async () => {
     if (Date.now() > until) { poll.stop(); return; }
     await detect(true);
+    if (watching !== poll) return; // another Install or Sign in took over while this asked
     const c = clis.value?.find((d) => d.cliId === cliId);
     if (c?.found && c.signIn?.status === 'signed-in') {
       poll.stop();
-      notice.value = `${titleOf(cliId)} is installed and signed in.`;
+      notice.value = after === 'signIn' ? `${titleOf(cliId)} is signed in.` : `${titleOf(cliId)} is installed and signed in.`;
+    } else if (after === 'signIn') {
+      const now = reasonOf();
+      if (now === 'cursor-only' && reason !== now && notice.value === opened) notice.value = null;
+      reason = now;
     } else if (c?.found && notice.value?.startsWith('A terminal opened')) {
       notice.value = `${titleOf(cliId)} is installed. Sign in to it in the terminal, as its card says.`;
     }
@@ -289,6 +300,26 @@ async function install(cliId: string) {
   }
 }
 
+// The CLI whose Sign in is opening its terminal: its button spins.
+const signingIn = ref<string | null>(null);
+
+/** Sign in: a terminal on this computer runs the CLI's own sign-in, then its card updates by itself (watchFor). */
+async function signIn(cliId: string) {
+  if (cliId !== 'grok-unified' || signingIn.value) return;
+  notice.value = null;
+  error.value = null;
+  signingIn.value = cliId;
+  try {
+    await api.call('agents.signIn', { cli: cliId });
+    notice.value = `A terminal opened to sign in to ${titleOf(cliId)}. Choose Grok there; its card updates by itself.`;
+    watchFor(cliId, 'signIn');
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    signingIn.value = null;
+  }
+}
+
 // ------------------------------------------------------------------ Yawble Agent's access over the Cloud Link
 // Read once its tile is shown (credentials.status yawbleAgent: the access's state and the core's sentence on why). There
 // is no sign-in here: the access comes with the Cloud Link. A failed read or an older core shows no status.
@@ -403,7 +434,7 @@ onMounted(() => {
   offChanged = api.onEvent?.((e) => { if (e.event === AGENT_TEST_CHANGED) onChanged(e.data); }) ?? null;
   void loadSessions();
 });
-onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); cloudPoll.stop(); window.removeEventListener('focus', onFocus); });
+onBeforeUnmount(() => { closed = true; offChanged?.(); offChanged = null; watching?.stop(); cloudPoll.stop(); window.removeEventListener('focus', onFocus); });
 </script>
 
 <template>
@@ -440,6 +471,7 @@ onBeforeUnmount(() => { offChanged?.(); offChanged = null; watching?.stop(); clo
         :remote="!!api.remote" :may-terminal="mayTerminal" :may-install="mayInstall" :may-change="mayChange" :loading="agentsLoading" :running="runningFor(t)" :starting="starting?.key === t.key ? starting.kind : null" :updating="updating === t.cliId"
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
+        :signing-in="signingIn === t.cliId" @sign-in="signIn(t.cliId)"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink"

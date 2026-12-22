@@ -339,7 +339,15 @@ export interface DetectedCli {
   problems: string[];
   installHelp: string; // shown when not found
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
-  signIn?: { status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null } | null;
+  signIn?: {
+    status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null;
+    /** Grok (unified) only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
+    reason?: 'none' | 'cursor-only' | 'expired' | 'unreadable' | 'refused' | null;
+    /** The exact command agents.signIn runs, for that computer's shell. */
+    signInCommand?: string | null;
+    /** What to know before starting: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
+    signInNote?: string | null;
+  } | null;
   /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
   variant?: 'legacy' | 'unified' | string | null;
   /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */
@@ -1972,6 +1980,8 @@ export interface AgentProfileDeleted { deleted: true }
 export type AgentCommandLineParams = { team: string; member: string } | ({ cli: string; model?: string } & AgentArgLists);
 /** agents.checkForUpdates / agents.install: a visible terminal was opened running this command. */
 export interface AgentTerminalOpened { opened: true; command: string[] }
+/** agents.signIn: a terminal was opened on the computer, outside the sandbox, running this command line. */
+export interface AgentSignInOpened { opened: true; command: string }
 /** agents.install for yawble-agent: the core downloaded it, checked it and put it in place (no terminal). */
 export interface AgentInstalled { installed: true; version: string; path: string }
 /** agents.update for yawble-agent: updated false when the installed version is already the newest; version is the one in place. */
