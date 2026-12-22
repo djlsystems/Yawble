@@ -1,6 +1,8 @@
 import type { TeamAlert } from '../../shared/coreTypes';
+import { isInfo } from './teamAlerts';
 
 // The bell's sound: two short rising notes when something new waits for the person, made with Web Audio (no file).
+// Finished work (an info item) asks nothing of the person and makes no sound.
 // On unless the person turns it off in the bell's list; the choice is kept. What already waits when the window opens
 // makes no sound, and several things arriving together make one. A window without Web Audio stays silent.
 
@@ -39,7 +41,7 @@ export class AlertSound {
    * list too, so turning the sound on later does not sound for what is already there.
    */
   hear(alerts: readonly TeamAlert[], on: boolean, now = performance.now()): boolean {
-    const keys = new Set(alerts.map(alertKey));
+    const keys = new Set(alerts.filter((a) => !isInfo(a)).map(alertKey));
     const before = this.known;
     this.known = keys;
     if (!before || !on) return false;

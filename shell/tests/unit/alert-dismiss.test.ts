@@ -20,14 +20,19 @@ const KINDS = ['question', 'approval', 'program', 'host', 'tool', 'folder', 'act
 let calls: Array<[string, unknown]>;
 let stored: AlertRef[];
 let failing: boolean;
+/** The core refuses this id only. */
+let refuses: string | number | null;
+const info = (id: string, teamId: string | null = 'tm-1'): TeamAlert => ({ ...alert('package', id, `fp-${id}`, teamId), info: true, outcome: 'done' });
+const dismissals = () => calls.filter(([m]) => m === 'alerts.dismiss').map(([, p]) => p);
 function fakeApi(remote = false): YawbleApi {
   return {
     remote,
     call: vi.fn(async (method: string, params?: unknown) => {
       calls.push([method, params]);
       if (method === 'alerts.dismiss') {
-        if (failing) throw new Error('core said no');
-        stored.push(params as AlertRef);
+        if (failing || (params as AlertRef).id === refuses) throw new Error('core said no');
+        // As the core does: an info item is removed for good and listed nowhere.
+        if ((params as AlertRef).kind !== 'package') stored.push(params as AlertRef);
         return {};
       }
       if (method === 'alerts.dismissed') return [...stored];
@@ -47,9 +52,104 @@ function mountApp(source: ReturnType<typeof ref<TeamAlert[]>>) {
 }
 
 beforeEach(() => {
-  calls = []; stored = []; failing = false;
+  calls = []; stored = []; failing = false; refuses = null;
   dismissedAlerts.value = []; shownAlerts.value = [];
   bindAlertApi(fakeApi());
+});
+
+describe('closing an info item', () => {
+  it('has a Close on each, which sends no opened; an ask keeps its own words', async () => {
+    const w = mountApp(ref([info('op1'), alert('host', 1, 'a'), alert('blocked', 5, 'b')]));
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    const rows = w.findAll('.bell-item');
+    const x = rows[0].get('[data-test=alert-dismiss]');
+    expect([x.attributes('title'), x.attributes('aria-label')]).toEqual(['Close', 'Close']);
+    expect(rows[1].get('[data-test=alert-dismiss]').attributes('title')).toBe('Remove this notification');
+    expect(rows[2].find('[data-test=alert-dismiss]').exists()).toBe(false);
+    await x.trigger('click');
+    expect(dismissals()).toEqual([{ kind: 'package', id: 'op1', fingerprint: 'fp-op1' }]);
+    expect(w.findAll('[data-test=alert-row]').map((r) => r.attributes('data-kind'))).toEqual(['host', 'blocked']);
+    w.unmount();
+  });
+
+  it('has a Close whatever its kind, and from a core that does not send info', async () => {
+    const w = mountApp(ref([{ ...alert('new-kind', 1, 'a'), info: true }, alert('package', 'op1', 'b')]));
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    expect(w.findAll('[data-test=alert-dismiss]').map((x) => x.attributes('title'))).toEqual(['Close', 'Close']);
+    w.unmount();
+  });
+
+  it('opened goes with an info item only', async () => {
+    await dismissAlerts([info('op1'), alert('host', 1, 'a')], { opened: true });
+    expect(dismissals()).toEqual([{ kind: 'package', id: 'op1', fingerprint: 'fp-op1', opened: true }, { kind: 'host', id: 1, fingerprint: 'a' }]);
+    expect(dismissedAlerts.value[0]).toEqual({ kind: 'package', id: 'op1', fingerprint: 'fp-op1' });
+  });
+
+  it('does not flash back when the dismissed list is read before an overview without it', async () => {
+    const source = ref<TeamAlert[]>([info('op1'), alert('host', 1, 'a')]);
+    const w = mountApp(source);
+    await dismissAlerts([info('op1')]);
+    await loadDismissed(); // the core lists no dismissal for it
+    source.value = [info('op1'), alert('host', 1, 'a')]; // the overview from before, once more
+    await w.vm.$nextTick();
+    expect(shownAlerts.value.map((a) => a.kind)).toEqual(['host']);
+
+    source.value = [alert('host', 1, 'a'), info('op2')]; // the next one, with a new result
+    await loadDismissed();
+    await w.vm.$nextTick();
+    expect(shownAlerts.value.map((a) => a.id)).toEqual([1, 'op2']);
+    w.unmount();
+  });
+
+  it('a refused one comes back and stays after the dismissed list is read', async () => {
+    failing = true;
+    await expect(dismissAlerts([info('op1')])).rejects.toThrow('core said no');
+    await loadDismissed();
+    expect(withoutDismissed([info('op1')], dismissedAlerts.value)).toHaveLength(1);
+  });
+});
+
+describe('Clear all', () => {
+  it('shows only with an info item, and closes the info items and no ask', async () => {
+    const source = ref<TeamAlert[]>([alert('host', 1, 'a')]);
+    const w = mountApp(source);
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    expect(w.find('[data-test=alert-clear-all]').exists()).toBe(false);
+
+    source.value = [info('op1'), alert('host', 1, 'a'), info('op2', null)];
+    await w.vm.$nextTick();
+    expect(w.get('[data-test=alert-clear-all]').text()).toBe('Clear all');
+    await w.get('[data-test=alert-clear-all]').trigger('click');
+    await vi.waitFor(() => expect(dismissals()).toEqual([{ kind: 'package', id: 'op1', fingerprint: 'fp-op1' }, { kind: 'package', id: 'op2', fingerprint: 'fp-op2' }]));
+    expect(w.findAll('[data-test=alert-row]').map((r) => r.attributes('data-kind'))).toEqual(['host']);
+    expect(w.find('[data-test=alert-clear-all]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('leaves one that arrives after the click', async () => {
+    const source = ref<TeamAlert[]>([info('op1')]);
+    const w = mountApp(source);
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    const clicked = w.get('[data-test=alert-clear-all]').trigger('click');
+    source.value = [info('op2'), info('op1')];
+    await clicked;
+    await vi.waitFor(() => expect(shownAlerts.value.map((a) => a.id)).toEqual(['op2']));
+    expect(dismissals()).toHaveLength(1);
+    w.unmount();
+  });
+
+  it('refused halfway: the closed ones stay closed, the rest come back, and the list says why', async () => {
+    refuses = 'op2';
+    const w = mountApp(ref([info('op1'), info('op2'), info('op3')]));
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    await w.get('[data-test=alert-clear-all]').trigger('click');
+    await vi.waitFor(() => expect(w.get('[data-test=alert-dismiss-error]').text()).toContain('core said no'));
+    expect(w.findAll('[data-test=alert-title]').map((t) => t.text())).toEqual(['package op2', 'package op3']);
+    await loadDismissed();
+    await w.vm.$nextTick();
+    expect(w.findAll('[data-test=alert-row]')).toHaveLength(2);
+    w.unmount();
+  });
 });
 
 describe('removing a bell item', () => {
@@ -182,6 +282,26 @@ describe('the × on a team\'s mark', () => {
 
     shownAlerts.value = [alert('blocked', 5, 'b', 'tm-1')];
     expect(mount(AlertMark, { props: { count: 1, teamId: 'tm-1' } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
+  });
+
+  it('removes only what the mark counts: the asks with an ask, the info items when it is quiet', async () => {
+    shownAlerts.value = [info('op1'), alert('host', 2, 'h', 'tm-1'), info('op2', 'tm-2')];
+    const purple = mount(AlertMark, { props: { count: 1, info: 1, teamId: 'tm-1' } });
+    expect(purple.get('[data-test=alert-mark-dismiss]').attributes('title')).toBe('Remove this notification');
+    await purple.get('[data-test=alert-mark-dismiss]').trigger('click');
+    await vi.waitFor(() => expect(dismissals()).toEqual([{ kind: 'host', id: 2, fingerprint: 'h' }]));
+
+    calls = [];
+    shownAlerts.value = [info('op1'), info('op2', 'tm-2')];
+    const quiet = mount(AlertMark, { props: { count: 0, info: 1, teamId: 'tm-1' } });
+    expect(quiet.get('[data-test=alert-mark-dismiss]').attributes('title')).toBe('Close');
+    await quiet.get('[data-test=alert-mark-dismiss]').trigger('click');
+    await vi.waitFor(() => expect(dismissals()).toEqual([{ kind: 'package', id: 'op1', fingerprint: 'fp-op1' }]));
+  });
+
+  it('has no × for an ask the core keeps, though the team has an info item too', () => {
+    shownAlerts.value = [alert('blocked', 5, 'b', 'tm-1'), info('op1')];
+    expect(mount(AlertMark, { props: { count: 1, info: 1, teamId: 'tm-1' } }).find('[data-test=alert-mark-dismiss]').exists()).toBe(false);
   });
 
   it('has no × without a team (the title bar\'s count)', () => {
