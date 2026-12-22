@@ -50,6 +50,8 @@ const props = defineProps<{
   openDeliverables?: number | null;
   /** How many things wait for the person in each team, by team id (the bell on a team's row). */
   teamAlerts?: Record<TeamUid, number>;
+  /** How many info items (finished work) each team has, by team id: the quiet bell of a team where nothing waits. */
+  teamInfo?: Record<TeamUid, number>;
 }>();
 /** Any team with work running now: the Teams and Deliverables badges turn green and pulse until every team is idle. */
 const runningTeams = computed(() => props.teams.filter((t) => (t.running ?? 0) > 0).length);
@@ -144,7 +146,7 @@ function finishRename(id: string) {
         <!-- Busy while an agent runs or only a host run goes (or waits) for it. -->
         <span class="dot" :class="{ busy: t.running > 0 || hostBusy(t) }" :data-state="dotState(t)" :title="dotTitle(t)" data-test="team-dot" />
         <span class="label">{{ t.name }}</span>
-        <AlertMark :count="teamAlerts?.[t.id] ?? 0" :team-id="t.id" :size="12" />
+        <AlertMark :count="teamAlerts?.[t.id] ?? 0" :info="teamInfo?.[t.id]" :team-id="t.id" :size="12" />
         <span v-if="t.running || t.queued || hostBusy(t)" class="team-pills" data-test="team-counts">
           <span v-if="t.running" class="tpill running" data-test="team-running" :title="`${t.running} running`">{{ t.running }}</span>
           <span v-if="t.queued" class="tpill queued" data-test="team-queued" :title="`${t.queued} queued`">{{ t.queued }}</span>

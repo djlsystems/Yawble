@@ -30,7 +30,8 @@ public class NeedsYouToolTests : IDisposable
         _db.Dispose();
     }
 
-    private RpcDispatcher Window(Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? extra = null)
+    private RpcDispatcher Window(Func<IEnumerable<(DateTimeOffset At, string Kind, string Title, string? Team)>>? extra = null,
+        Func<IEnumerable<Yawble.Core.Ui.Routes.OverviewRoutes.Notice>>? notices = null)
     {
         var terminals = new TerminalHub(new AppEvents());
         var home = OperatingSystem.IsWindows() ? @"C:\Users\pat" : "/home/pat";
@@ -39,6 +40,7 @@ public class NeedsYouToolTests : IDisposable
         var ui = new UiRpc(_bus, new PolicyStore(_db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
             new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, _bus), terminals, 16_384);
         ui.ExtraAlerts = extra;
+        ui.ExtraNotices = notices;
         return new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
     }
 
@@ -87,6 +89,39 @@ public class NeedsYouToolTests : IDisposable
         Assert.Contains("team: Alpha", text);
         Assert.Contains("Dismissed items: none.", text);
         Assert.Contains("dismissed: no", text);
+    }
+
+    [Fact]
+    public async Task ANotification_IsListedInItsOwnSection_NotCountedAmongTheAsks_AndKeepsAnIdForAlertDismiss()
+    {
+        var at = new DateTimeOffset(2031, 3, 4, 21, 45, 0, TimeSpan.Zero);
+        var rpc = Window(() => [(at, "kernelMemoryWarn", "Paged pool is 21% of RAM", null)],
+            () => [new Yawble.Core.Ui.Routes.OverviewRoutes.Notice(at.AddMinutes(5), "package", "Export of Alpha failed: no space", "Alpha", "op3-aaaa1111", "2031-03-04T21:50:00.0000000Z", "failed")]);
+
+        var text = await Tools(Through(rpc)).CallAsync(ConciergeReadTools.NeedsYou, [], Ct);
+
+        var lines = text.Split('\n');
+        Assert.Contains("Needs you: 0 counted, 1 listed in the bell", lines[0]);
+        var section = Array.FindIndex(lines, l => l.StartsWith("Notifications (nothing to answer): 1", StringComparison.Ordinal));
+        Assert.True(section > Array.FindIndex(lines, l => l.StartsWith("- [kernelMemoryWarn]", StringComparison.Ordinal)));
+        var row = lines[section + 1];
+        Assert.StartsWith("- [package] Export of Alpha failed: no space | outcome: failed", row);
+        Assert.Contains("id: op3-aaaa1111", row);
+        Assert.Contains("fingerprint: 2031-03-04T21:50:00.0000000Z", row);
+        Assert.DoesNotContain("more are counted but have no bell row", text);
+    }
+
+    [Fact]
+    public async Task WithOnlyNotifications_NoAskIsListed_AndNothingIsCounted()
+    {
+        var at = new DateTimeOffset(2031, 3, 4, 21, 45, 0, TimeSpan.Zero);
+        var rpc = Window(null, () => [new Yawble.Core.Ui.Routes.OverviewRoutes.Notice(at, "package", "Import of Alpha finished", "Alpha", "op1-bbbb2222", at.ToString("O"), "done")]);
+
+        var text = await Tools(Through(rpc)).CallAsync(ConciergeReadTools.NeedsYou, [], Ct);
+
+        Assert.StartsWith("Needs you: 0 counted, 0 listed", text);
+        Assert.Contains("No ask is listed in the bell.", text);
+        Assert.Contains("Notifications (nothing to answer): 1", text);
     }
 
     [Fact]

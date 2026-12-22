@@ -7,11 +7,20 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<AlertDismissal>> AlertDismissalsAsync(CancellationToken ct = default) => Screens.AlertDismissalsForScreenAsync(ct);
 
     /// <summary>
-    /// Keeps a dismissal of a bell notification (refused unless the kind is one the bell shows and the id is not empty).
-    /// It only hides the notification until its fingerprint changes: nothing is approved, denied or answered.
+    /// Dismisses a bell notification (refused unless the kind is one the bell shows and the id is not empty). An ask is
+    /// only hidden until its fingerprint changes: nothing is approved, denied or answered. A notification that needs no
+    /// answer (a finished export or import) is closed for good: without <paramref name="opened"/> the finished op is taken
+    /// off <see cref="BackgroundOps"/>, so the Teams page row goes too and nothing is kept (an op already gone is fine, a
+    /// running one is refused); with it (the person clicked the item) the dismissal is kept and the Teams page row stays.
     /// </summary>
-    public async Task<AlertDismissal> DismissAlertAsync(string kind, string id, string fingerprint, CancellationToken ct = default)
+    public async Task<AlertDismissal> DismissAlertAsync(string kind, string id, string fingerprint, bool opened = false, CancellationToken ct = default)
     {
+        if (kind == Ui.Routes.OverviewRoutes.PackageKind && !opened)
+        {
+            if (string.IsNullOrWhiteSpace(id)) throw new BusRefusal("bad_id", "the notification's id is required");
+            if (!BackgroundOps.Dismiss(id)) throw new BusRefusal("running", "that export or import is still running; cancel it or wait for it to end");
+            return new AlertDismissal(kind, id, fingerprint);
+        }
         // A question (open, or an old one of an ended deliverable) is closed as obsolete: nobody is woken, nothing is
         // answered and its deliverable stays as it is. The question then leaves the bell by being settled, so no
         // dismissal is kept for it.

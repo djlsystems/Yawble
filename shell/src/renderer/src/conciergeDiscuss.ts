@@ -2,6 +2,7 @@ import { ref } from 'vue';
 import type { BoardCardDetail, NetworkAsk, TeamAlert, TeamUid, ToolAsk } from '../../shared/coreTypes';
 import { deliverableIdLabel } from '../../shared/deliverableLabel';
 import { displayName } from './faces/faces';
+import { alertSays, isInfo } from './teamAlerts';
 
 /**
  * "Discuss with the Concierge" from anywhere in the window (Needs You, the Kanban card panel): a new Concierge chat about
@@ -83,22 +84,25 @@ const alertIdPart = (a: TeamAlert): string => {
   return id ? `, id ${id}` : '';
 };
 
-/** One notification (a bell row or an item behind a team's alert mark), named exactly: kind, id, team and title. */
+/** One notification (a bell row or an item behind a team's alert mark), named exactly: kind, id, team and title. An info item needs nothing from the person. */
 export function alertPrompt(a: TeamAlert, kindLabel: string): string {
+  const info = isInfo(a);
   return [
-    `A notification needs me: ${kindLabel} (kind "${a.kind}"${alertIdPart(a)}), team ${a.team ?? 'none'}${a.teamId != null ? ` (team id ${a.teamId})` : ''}${a.at ? `, raised ${a.at}` : ''}.`,
+    `${info ? 'About a notification' : 'A notification needs me'}: ${kindLabel} (kind "${a.kind}"${alertIdPart(a)}), team ${a.team ?? 'none'}${a.teamId != null ? ` (team id ${a.teamId})` : ''}${a.at ? `, raised ${a.at}` : ''}.`,
     `Its title, exactly:\n\n${quoted(a.title)}`,
-    'Explain why this needs me and what I should do.',
+    info ? 'Explain what happened and what I can do with the result.' : 'Explain why this needs me and what I should do.',
   ].join('\n\n');
 }
 
-/** The mark on a team lists every notification behind it in one draft. */
+/** The mark on a team lists every notification behind it in one draft: its asks, or its info items when it has no ask. */
 export function alertsPrompt(list: TeamAlert[], kindLabel: (kind: string) => string): string {
-  if (list.length === 1) return alertPrompt(list[0], kindLabel(list[0].kind));
+  const label = (a: TeamAlert) => (isInfo(a) ? alertSays(a) : kindLabel(a.kind));
+  if (list.length === 1) return alertPrompt(list[0], label(list[0]));
+  const info = list.every(isInfo);
   return [
-    `${list.length} notifications need me${list[0]?.team ? ` in team ${list[0].team}` : ''}:`,
-    list.map((a, i) => `${i + 1}. ${kindLabel(a.kind)} (kind "${a.kind}"${alertIdPart(a)}): ${a.title.replace(/\s+/g, ' ')}`).join('\n'),
-    'Explain why each needs me and what I should do.',
+    `${info ? `About ${list.length} notifications` : `${list.length} notifications need me`}${list[0]?.team ? ` in team ${list[0].team}` : ''}:`,
+    list.map((a, i) => `${i + 1}. ${label(a)} (kind "${a.kind}"${alertIdPart(a)}): ${a.title.replace(/\s+/g, ' ')}`).join('\n'),
+    info ? 'Explain what happened in each and what I can do with the result.' : 'Explain why each needs me and what I should do.',
   ].join('\n\n');
 }
 

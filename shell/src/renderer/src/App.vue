@@ -45,7 +45,7 @@ import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
 import BackgroundOpsIndicator from './components/BackgroundOpsIndicator.vue';
-import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissedAlerts, loadDismissed, opensNeedsYou, opensGit, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissAlerts, dismissedAlerts, isInfo, loadDismissed, opensNeedsYou, opensGit, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -211,11 +211,12 @@ async function loadAgents() {
   } catch { customAgents.value = []; /* an older core: built-ins only */ }
 }
 
-/** What waits for the person (the title bar's bell), and how many per team (the bell on a team's row and tile). */
+/** Every notification (the title bar's bell), and per team how many asks and how many info items (the bell on a team's row and tile). */
 // What the person removed with the x (alerts.dismissed) is left out; an alert whose fingerprint changed shows again.
 bindAlertApi(api);
 const alerts = computed(() => withoutDismissed(alertsOf(overview.value), dismissedAlerts.value));
-const teamAlerts = computed(() => alertCounts(alerts.value));
+const teamAlerts = computed(() => alertCounts(alerts.value.filter((a) => !isInfo(a))));
+const teamInfo = computed(() => alertCounts(alerts.value.filter(isInfo)));
 const waitingMembers = computed(() => blockedMembersByTeam(overview.value));
 watch(alerts, (a) => { shownAlerts.value = a; }, { immediate: true });
 watch(overview, (o) => { if (o && alertsOf(o).length) void loadDismissed(); });
@@ -234,8 +235,11 @@ function setAlertSound(on: boolean) {
 /**
  * A thing chosen in the bell's list: its team's page. A blocked or stalled deliverable opens Needs You on the board at
  * its team, where its Reply, Nudge, Extend and Close are; one of no team (or of a team that is gone) opens Needs You for all.
+ * An info item (finished work) opens the Teams page, where its result's own row stays, and leaves the bell; a viewer who
+ * may not clear it still gets the page.
  */
 function openAlert(a: TeamAlert) {
+  if (isInfo(a)) { go('teams'); void dismissAlerts([a], { opened: true }).catch(() => { /* it stays in the bell */ }); return; }
   const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
   // A card left out of Done: the board at its team with that card open (no cardId: just the team's board).
   if (opensCard(a)) { focusCardId.value = cardIdOf(a); focusTeamId.value = known ? a.teamId! : null; go('board'); return; }
@@ -455,7 +459,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       :team-id="selected" :slots="overview?.slots ?? null" :remote="!!api.remote" :loading="{ teams: !overview && !error, chats: !chatsLoaded }" :removing="removingChat"
       @new-chat="newChat" @open-conversation="openConversation" @open-team="openTeam" @go="go"
       @rename="rename" @remove="remove" @new-team="drawerOpen = false; dialog = 'newTeam'" @import-team="drawerOpen = false; dialog = 'importTeam'" @collapse="phone ? (drawerOpen = false) : (collapsed = true)" @expand="collapsed = false"
-      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
+      @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" :team-info="teamInfo" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">
       <header class="bar">
@@ -523,7 +527,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            :team-alerts="teamAlerts" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" @import-team="dialog = 'importTeam'" />
+            :team-alerts="teamAlerts" :team-info="teamInfo" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" @import-team="dialog = 'importTeam'" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>

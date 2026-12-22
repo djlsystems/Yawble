@@ -101,6 +101,34 @@ describe('a team alert mark', () => {
     expect(discussRequest.value!.text).toContain('id #8');
   });
 
+  it('an info item\'s draft does not say it needs the person: a bell row, a quiet mark with one and with two', async () => {
+    const info = (id: number, outcome: 'done' | 'failed'): TeamAlert => ({ ...alert('package', id), info: true, outcome });
+    const w = mount(AlertBell, { props: { alerts: [info(1, 'failed')] }, attachTo: document.body });
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    await w.get('[data-test=alert-discuss]').trigger('click');
+    const row = discussRequest.value!.text;
+    w.unmount();
+    expect(row).toContain('Failed (kind "package"');
+    expect(row).toContain('Title of package 1');
+
+    const texts = [row];
+    for (const list of [[info(1, 'done')], [info(1, 'done'), info(2, 'failed')]]) {
+      shownAlerts.value = list;
+      await mount(AlertMark, { props: { count: 0, info: list.length, teamId: 'tm-3' } }).get('[data-test=alert-mark-discuss]').trigger('click');
+      texts.push(discussRequest.value!.text);
+    }
+    expect(texts[2]).toContain('1. Done (kind "package"');
+    expect(texts[2]).toContain('2. Failed (kind "package"');
+    for (const t of texts) expect(t).not.toMatch(/needs? (me|you)/i);
+  });
+
+  it('a mark with an ask discusses the asks it counts, not the info items', async () => {
+    shownAlerts.value = [{ ...alert('package', 1), info: true, outcome: 'done' }, alert('host', 2)];
+    await mount(AlertMark, { props: { count: 1, info: 1, teamId: 'tm-3' } }).get('[data-test=alert-mark-discuss]').trigger('click');
+    expect(discussRequest.value!.text).toContain('Title of host 2');
+    expect(discussRequest.value!.text).not.toContain('Title of package 1');
+  });
+
   it('a mark without a team has no Discuss button', () => {
     const w = mount(AlertMark, { props: { count: 1 } });
     expect(w.find('[data-test=alert-mark-discuss]').exists()).toBe(false);
