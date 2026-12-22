@@ -286,6 +286,6 @@ public class TeamReadyChecklistTests
         Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds["teams.readyChecklist"]);
         Assert.Null(RemoteAccess.Refusal("teams.readyChecklist", new JsonObject { ["teamId"] = 1 }, RemoteAccess.Read));
         Assert.True(AuditLog.IsReadOnly("teams.readyChecklist"));
-        Assert.Equal(["secret", "signIn", "path", "programWaiting", "cliMissing"], TeamReadyChecklist.Kinds);
+        Assert.Equal(["secret", "signIn", "path", "programWaiting", "cliMissing", "notLinked"], TeamReadyChecklist.Kinds);
     }
 }
