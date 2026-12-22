@@ -3,13 +3,16 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { DataDiagnosticsAnswer, DataExportPart, DataExportProfile, ExportPartChoice, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { diagnosticsLine, estimateText, exportFilePath, parseDays, PART_LABELS, safePart, type ExportRow } from '../exportTeams';
+import { isRunning, useBackgroundOps } from '../backgroundOps';
+import { diagnosticsLine, estimateText, exportFilePath, parseDays, PART_LABELS, safePart, startedSummary, type ExportRow } from '../exportTeams';
+import BackgroundOpStatus from './BackgroundOpStatus.vue';
 import Modal from './Modal.vue';
 
 // The one export dialog, for every Export entry (a team's card or row, the toolbar, the head's menu, the remote view): the
 // diagnostics of each team to export on top, the profile, the estimated size, then Continue. Continue starts each team's export in
-// the core (teams.exportStart, with the profile and the optional parts chosen) and the dialog closes: the work runs in the background and the title bar's indicator shows it. A
-// team whose export cannot start is listed with its reason, and Retry failed starts just those again.
+// the core (teams.exportStart, with the profile and the optional parts chosen) and the dialog stays open: one row per team shows
+// its export as it runs, with Cancel, and then its end. Close leaves the exports running; the Teams page and the title bar show
+// them too. A team whose export cannot start is listed with its reason, and Retry failed starts just those again.
 // Where the file goes: one team on the desktop opens the save-file picker, several ask for a folder; the remote view sends no path
 // and shows the one the core answered.
 const props = defineProps<{ teams: TeamSummary[]; selected?: TeamUid[]; api?: YawbleApi }>();
@@ -136,11 +139,24 @@ const needsFolder = computed(() => !remote && ticks.value.length > 1);
 const canPick = typeof api.pickFolder === 'function' && !remote;
 const started = computed(() => rows.value.length > 0);
 const failed = computed(() => rows.value.filter((r) => r.state === 'failed'));
-const summary = computed(() => {
-  const ok = rows.value.filter((r) => r.state === 'done').length;
-  const bad = failed.value.length;
-  return bad ? `${ok} started, ${bad} could not start` : `${ok} started`;
-});
+const summary = computed(() => startedSummary(rows.value));
+
+// The rows follow the shared list of background ops, each by the op id its start answered. An end once seen stays on its row
+// when the op leaves the list (dismissed elsewhere); an op that left without its end seen is said to be gone, never left running.
+const source = useBackgroundOps(api);
+function follow(r: ExportRow, surelyRead: boolean) {
+  if (!r.opId) return;
+  const op = source.ops.value.find((o) => o.opId === r.opId);
+  if (op) { r.op = op; r.gone = false; } else if (r.op ? isRunning(r.op) : surelyRead) { r.op = undefined; r.gone = true; }
+}
+watch(source.ops, () => { for (const r of rows.value) follow(r, false); });
+/** Reads the list after a start: a read asked for now has the new op, so an op it does not have is gone. */
+async function readStarted(r: ExportRow) {
+  if (await source.load() && alive) follow(r, true);
+}
+const stillRunning = computed(() => rows.value.some((r) => r.state === 'done' && !r.gone && (!r.op || isRunning(r.op))));
+// While the starts are being asked for, closing would leave the teams after this one unstarted.
+function close() { if (!running.value) emit('close'); }
 const canStart = computed(() => !running.value && ticked.value.size > 0 && !anyDaysBad.value && secretsReady.value && (!needsFolder.value || !!folder.value.trim()));
 
 function toggle(id: TeamUid) {
@@ -178,7 +194,7 @@ async function run(todo: ExportRow[], taken: Set<string>) {
   running.value = true;
   finished.value = false;
   failure.value = '';
-  for (const r of todo) { r.state = 'waiting'; r.error = undefined; }
+  for (const r of todo) { r.state = 'waiting'; r.error = undefined; r.opId = undefined; r.op = undefined; r.gone = false; }
   for (const r of todo) {
     if (!alive) return;
     try {
@@ -188,14 +204,16 @@ async function run(todo: ExportRow[], taken: Set<string>) {
       const a = await api.call('teams.exportStart', { ...paramsFor(r.id), ...sealed, ...(path === undefined ? {} : { path }) });
       r.state = 'done';
       r.path = a?.path ?? path;
+      r.opId = a?.opId;
+      void readStarted(r);
     } catch (e) { r.state = 'failed'; r.error = errorText(e); }
   }
   if (!alive) return;
   running.value = false;
   finished.value = true;
+  // Only Retry failed needs the passphrase again.
+  if (!failed.value.length) clearPassphrase();
   emit('exported');
-  // In the remote view the person reads the path the core chose, so the dialog stays until Close.
-  if (!rows.value.some((r) => r.state === 'failed') && !remote) emit('close');
 }
 
 function start() {
@@ -212,10 +230,10 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
 </script>
 
 <template>
-  <Modal :title="several ? 'Export teams' : 'Export team'" @close="emit('close')">
+  <Modal :title="several ? 'Export teams' : 'Export team'" @close="close">
     <div class="export-teams" data-test="export-teams">
       <template v-if="!started">
-        <p class="muted small">Each team is paused and written to a file in the background: you can keep working, and the title bar shows how far it is. The team stays paused afterwards.</p>
+        <p class="muted small">Each team is paused and written to a file in the background. This dialog shows how far it is, and you can close it and keep working. The team stays paused afterwards.</p>
         <label v-if="several" class="pick-all small"><input type="checkbox" data-test="export-all" :checked="allTicked" @change="toggleAll" /> All teams</label>
         <ul class="teams" data-test="export-diagnostics">
           <li v-for="t in teams" :key="t.id">
@@ -281,20 +299,22 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
         </div>
       </template>
       <template v-else>
-        <p class="small" data-test="export-summary">{{ summary }}</p>
+        <p class="small" role="status" data-test="export-summary">{{ summary }}</p>
         <ul class="states">
           <li v-for="r in rows" :key="r.id" :data-state="r.state" data-test="export-row">
-            <strong>{{ r.name }}</strong> <span class="muted">{{ label[r.state] }}</span>
-            <progress v-if="r.state === 'exporting' || r.state === 'pausing'" class="bar" max="100" :value="r.percent ?? 0" :data-state="r.state" data-test="export-bar" :aria-label="`${r.name}: ${label[r.state]}`" />
-            <span v-if="r.state === 'done' && r.path" class="small muted" data-test="export-path"> {{ r.path }}</span>
+            <strong>{{ r.name }}</strong> <span v-if="!r.op && !r.gone" class="muted">{{ label[r.state] }}</span>
+            <BackgroundOpStatus v-if="r.op" :op="r.op" :api="api" variant="dialog" />
+            <p v-if="r.gone" class="small gone" data-test="export-gone">This export is no longer listed, so how it ended is not known here. Look for its file:</p>
+            <span v-if="r.state === 'done' && r.path && r.op?.state !== 'done'" class="small muted" data-test="export-path"> {{ r.path }}</span>
             <span v-if="r.state === 'failed'" class="error small" data-test="export-error"> {{ r.error }}</span>
           </li>
         </ul>
         <p v-if="failure" class="error small" data-test="export-failure">{{ failure }}</p>
+        <p v-if="finished && stillRunning" class="small muted" data-test="export-close-note">Close leaves the export running in the background; the Teams page and the title bar show how far it is.</p>
         <div class="row">
           <span class="grow" />
           <button v-if="finished && failed.length" data-test="export-retry" @click="retry">Retry failed</button>
-          <button v-if="finished" class="primary" data-test="export-close" @click="emit('close')">Close</button>
+          <button v-if="finished" class="primary" data-test="export-close" @click="close">Close</button>
         </div>
       </template>
     </div>
@@ -306,7 +326,10 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .teams, .states { margin: 0; padding: 0; list-style: none; max-height: 260px; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
-.states li { word-break: break-word; }
+.states { max-height: min(420px, 50vh); gap: 10px; }
+.states li { min-width: 0; overflow-wrap: anywhere; }
+.states li + li { border-top: 1px solid var(--line-soft); padding-top: 10px; }
+.gone { margin: 0; }
 .profiles, .parts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .part { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; word-break: break-word; }
 .part-label { flex: 1 1 auto; min-width: 0; }
@@ -325,5 +348,4 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
   .part-label { flex-basis: 100%; }
   .days { margin-left: 0; }
 }
-.bar { width: 120px; height: 8px; vertical-align: middle; margin-left: 6px; }
 </style>

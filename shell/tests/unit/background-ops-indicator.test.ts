@@ -91,6 +91,38 @@ describe('a running op', () => {
     expect(stepText(op({ step: 'repository', stepDetail: 'web' }))).toBe('Repository web bundle');
     expect(stepText(op({ step: 'zipping' }))).toBe('Zipping');
     expect(stepText(op({ step: 'checking' }))).toBe('Checking');
+    expect(stepText(op({ step: 'secrets' }))).toBe('Sealing secrets');
+  });
+
+  it('adds git\'s percent to the repository step only when it is known', async () => {
+    const repo = (stepPercent?: number | null) => stepText(op({ step: 'repository', stepDetail: 'web', stepPercent }));
+    expect([repo(0), repo(42.6), repo(130), repo(null), repo(undefined)]).toEqual([
+      'Repository web bundle: 0%', 'Repository web bundle: 43%', 'Repository web bundle: 100%', 'Repository web bundle', 'Repository web bundle']);
+    expect(stepText(op({ step: 'documents', stepPercent: 50 }))).toBe('Documents');
+    const { w } = mountIt([op({ step: 'repository', stepDetail: 'web', stepPercent: 43 })]);
+    await flushPromises();
+    await openIt(w);
+    expect(w.find('[data-test=bg-op-step]').text()).toBe('Repository web bundle: 43%');
+  });
+
+  it('an answer to an older read never replaces a newer one', async () => {
+    const answers: ((ops: BackgroundOp[]) => void)[] = [];
+    const { w, emit } = mountIt([], { call: (() => new Promise((r) => { answers.push((ops) => r({ ops })); })) as unknown as YawbleApi['call'] });
+    await emit([]);
+    expect(answers).toHaveLength(2);
+    answers[1]([op()]);
+    await flushPromises();
+    answers[0]([]);
+    await flushPromises();
+    expect(w.find('[data-test=bg-ops-spinner]').exists()).toBe(true);
+  });
+
+  it('reads again when a remote view\'s connection is back', async () => {
+    const listeners: ((e: CoreEvent) => void)[] = [];
+    const { calls } = mountIt([op()], { onEvent: (l) => { listeners.push(l); return () => {}; } });
+    await flushPromises();
+    listeners.forEach((l) => l({ event: 'remote.connected', data: null }));
+    expect(calls.filter((c) => c.method === 'teams.backgroundOps')).toHaveLength(2);
   });
 
   it('moves the elapsed time on a 1 s tick', () => {
@@ -150,7 +182,7 @@ describe('a finished op', () => {
   });
 
   it('failed: the error text, Resume team when paused; cancelled says so', async () => {
-    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. Try again.';
+    const text = 'git bundle for repository web stopped responding (no progress for 2 minutes); the export was stopped and nothing was kept. This is a fault in Yawble and trying again will probably stop the same way: please report it with the core log.';
     const { w } = mountIt([op({ ...ended, state: 'failed', error: text, teamPaused: true }), op({ ...ended, opId: 'op2', state: 'cancelled', teamPaused: true })]);
     await flushPromises();
     await openIt(w);

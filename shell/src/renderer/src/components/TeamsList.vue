@@ -27,6 +27,8 @@ import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
 import { withTeamId } from '../teamRows';
 import ExportTeamDialog from './ExportTeamDialog.vue';
+import BackgroundOpStatus from './BackgroundOpStatus.vue';
+import { exportsByTeam, useBackgroundOps } from '../backgroundOps';
 
 // The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
@@ -65,6 +67,9 @@ const exportable = computed(() => [...teamRows.value, ...archivedRows.value]);
 function openExport(ids: TeamUid[]) { exportMenu.value = false; exportIds.value = ids; }
 const exportTeams = computed(() => (exportIds.value?.length === 1 ? exportable.value.filter((t) => t.id === exportIds.value![0]) : exportable.value));
 const exportTeam = (t: { id: TeamUid }) => openExport([t.id]);
+// Each team's export as it runs, then its end until dismissed, on its tile or under its row: seen with the dialog closed.
+const { ops: backgroundOps } = useBackgroundOps(props.api);
+const teamExports = computed(() => exportsByTeam(backgroundOps.value));
 const deleteTeam = (t: { id: TeamUid; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
@@ -176,12 +181,12 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <ExportTeamDialog v-if="exportIds" :teams="exportTeams" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
-      <TeamsTable :teams="teamRows" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
+      <TeamsTable :teams="teamRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
         @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)" @export="exportTeam"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       <template v-if="archivedRows.length">
         <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archivedRows.length }})</button>
-        <TeamsTable v-if="showArchived" :teams="archivedRows" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
+        <TeamsTable v-if="showArchived" :teams="archivedRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
           @update:selected="select(true, $event)" @open="emit('open', $event)" @export="exportTeam" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       </template>
     </template>
@@ -216,6 +221,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
             <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
           </template>
         </div>
+        <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" :data-team-export="t.id" />
         <TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" />
         <TileGrip v-if="!phone" />
       </div>
@@ -242,6 +248,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
               <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
             </template>
           </div>
+          <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" :data-team-export="t.id" />
           <TileGrip v-if="!phone" />
         </div>
         <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
@@ -293,6 +300,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-open:hover strong { color: var(--accent); }
 .card-actions { flex: none; display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; margin-top: 6px; min-width: 0; }
+.card-export { flex: none; margin-top: 6px; }
 .tile-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 7px; box-sizing: border-box;
   font-size: 12px; line-height: 1; white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
 .tile-btn:hover:not(:disabled) { background: var(--hover); }

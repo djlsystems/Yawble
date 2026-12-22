@@ -1,11 +1,30 @@
 import type { DataDiagnosticsAnswer, TeamUid } from '../../shared/coreTypes';
+import type { BackgroundOp } from '../../shared/methods';
 
 // Export several teams: one .yawble-team file per team in one folder, one team at a time (each is paused only when its
 // turn comes). A failure is listed and the rest carry on; Cancel stops after the current team.
 
 // pausing: the team is being paused and drained; exporting: its file is written; done: written, and the team stays paused.
 export type ExportState = 'waiting' | 'pausing' | 'exporting' | 'done' | 'failed' | 'skipped';
-export interface ExportRow { id: TeamUid; name: string; state: ExportState; path?: string; error?: string; percent?: number }
+/** opId: the background export the core started; op: that export as last seen in the core's list; gone: it left the list and its end was not seen. */
+export interface ExportRow { id: TeamUid; name: string; state: ExportState; path?: string; error?: string; percent?: number; opId?: string; op?: BackgroundOp; gone?: boolean }
+
+/** How the started exports stand: "1 running, 1 exported, 1 could not start"; "started" for one the core's list has not shown. */
+export function startedSummary(rows: readonly ExportRow[]): string {
+  const count = (f: (r: ExportRow) => boolean) => rows.filter(f).length;
+  const ended = (state: BackgroundOp['state']) => count((r) => r.op?.state === state);
+  const parts: [number, string][] = [
+    [count((r) => r.state === 'waiting'), 'waiting'],
+    [count((r) => r.state === 'done' && !r.op && !r.gone), 'started'],
+    [ended('running') + ended('cancelling'), 'running'],
+    [ended('done'), 'exported'],
+    [ended('failed'), 'failed'],
+    [ended('cancelled'), 'cancelled'],
+    [count((r) => !!r.gone), 'no longer listed'],
+    [count((r) => r.state === 'failed'), 'could not start'],
+  ];
+  return parts.filter(([n]) => n > 0).map(([n, word]) => `${n} ${word}`).join(', ');
+}
 
 /** A file name part that is safe on every operating system: no path separators or reserved characters. */
 export function safePart(name: string): string {

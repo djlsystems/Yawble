@@ -238,6 +238,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["percent"] = o.Percent, ["startedAt"] = o.StartedAt.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
         ["endedAt"] = o.EndedAt?.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["path"] = o.Path,
         ["sizeBytes"] = o.SizeBytes, ["error"] = o.Error, ["teamPaused"] = o.TeamPaused,
+        ["stepPercent"] = o.StepPercent,
     };
     private static JsonObject PackageProgressJson(Teams.PackageProgress? v) => new()
     {

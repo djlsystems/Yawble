@@ -76,6 +76,7 @@ public sealed partial class BusEngine
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
             var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
             CheckHomeFiles(source, options);
+            if (op is not null && secrets is not null) BackgroundOps.Update(op, e => { e.Step = "secrets"; e.StepDetail = null; });
             var packaged = await SealSecretsAsync(teamId, secrets, ct);
             PackageHooks? hooks = null;
             if (op is not null)
@@ -90,6 +91,7 @@ public sealed partial class BusEngine
                         BackgroundOps.Update(op, e => { e.Step = step; e.StepDetail = detail; });
                     },
                     Bytes = delta => BackgroundOps.AddBytes(op, delta),
+                    StepPercent = percent => BackgroundOps.SetStepPercent(op, percent),
                 };
             }
             try
