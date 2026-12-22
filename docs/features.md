@@ -317,9 +317,21 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     says which agent to choose.
   - Both use Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
     of the model list and refuses a request for one.
-  - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: you sign in with `grok login` in your own
-    terminal, the gateway adds the session to each model request, and the app has your own grok renew it before it
-    expires. The runs never see it.
+  - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: you sign in once (Grok (xAI) with `grok login`
+    in your own terminal, Grok (unified) with **Sign in**, below), the gateway adds the session to each model request,
+    and the app has your own grok renew it before it expires. The runs never see it.
+  - **Signing in to Grok (unified).** While it is not signed in, its card in Settings > Agents and the banner over its
+    Terminal or Test session say why (no sign-in, a Cursor account only, expired, not readable, or refused by xAI) and
+    have a **Sign in** button. It opens a terminal on your computer, outside the sandbox, that runs grok's own sign-in.
+    grok 2.x asks which account to use: choose **Grok**. The card and the banner check again by themselves and change
+    once you are signed in. If no terminal can be opened, the message holds the command to run yourself.
+    - If you choose Cursor there, or had only a Cursor sign-in before, they say: "You are signed in to Grok with a Cursor
+      account. Yawble needs your Grok (xAI) account: press Sign in and choose Grok."
+    - A note stands by the button when there is something to know first: that a Cursor sign-in on this computer may be
+      replaced, or that a setting of your grok forces Cursor's page, so the choice of Grok does not come up until you
+      change that setting.
+    - A remote view has no button, whatever its access: it shows the command to run on the computer.
+    - A run never shows this choice: it is turned off there, and a run that finds no Grok sign-in says so instead.
   - A Cursor sign-in is not used. On a Cursor sign-in grok 2.x sends its model turns to Cursor whatever Yawble points
     it at, so a Grok (unified) run is never a Cursor login: it gets the same sign-in command and gateway addresses as a
     Grok run, and each Grok model's own address is the gateway too. Cursor's hosts are never reachable from a run.
@@ -338,6 +350,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
   command: PowerShell install scripts for Claude Code and Grok, npm for Codex, winget for GitHub Copilot. Antigravity
   installs from its site. You sign in to each CLI in that terminal, your own way, then press **Detect again**.
+  Grok (unified) has a **Sign in** button for it (see the two Grok agents, above).
   Yawble Agent is the exception: the app installs and updates it itself, with no terminal, from Yawble Cloud's release
   list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
 - A member's **Credential** setting picks the sign-in its runs use:
