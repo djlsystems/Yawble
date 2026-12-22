@@ -1,4 +1,4 @@
-using Yawble.Core.Bus;
+﻿using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
@@ -265,6 +265,79 @@ public class TeamImportCopyPreviewTests : IDisposable
         var refused = TeamRoutes.PreviewJson(await pc.Engine.ImportPreviewAsync(file, "Alpha (2)", Ct, "1", asCopy: true));
         Assert.Null(refused["finalKey"]);
         Assert.False(string.IsNullOrEmpty(refused["suggestedKey"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task ACopy_GivenTheCoresOwnSuggestedKey_ImportsWithThatKey_ViaApplyAndViaStart()
+    {
+        var (pc, file, key) = await AlphaWithFile();
+        var suggested = (await pc.Engine.ImportPreviewAsync(file, "Alpha (2)", Ct, asCopy: true)).SuggestedKey!;
+
+        var checkedAgain = await pc.Engine.ImportPreviewAsync(file, "Alpha (2)", Ct, suggested, asCopy: true);
+        Assert.True(checkedAgain.CanImport);
+        Assert.Equal(suggested, checkedAgain.FinalKey);
+        Assert.DoesNotContain(checkedAgain.Issues, i => i.Code is "key_taken" or "bad_key");
+
+        var applied = await pc.Engine.ImportTeamAsync(file, "Alpha (2)", Ct, newKey: suggested, asCopy: true);
+        Assert.Equal(suggested, applied.Key);
+        Assert.NotEqual(key, applied.Key, StringComparer.OrdinalIgnoreCase);
+
+        var next = (await pc.Engine.ImportPreviewAsync(file, "Alpha (3)", Ct, asCopy: true)).SuggestedKey!;
+        var opId = pc.Engine.StartImport(file, "Alpha (3)", newKey: next, asCopy: true);
+        for (var i = 0; i < 200 && pc.Engine.BackgroundOps.List().Any(o => o.OpId == opId && o.State == "running"); i++) await Task.Delay(50, Ct);
+        Assert.Equal("done", pc.Engine.BackgroundOps.List().Single(o => o.OpId == opId).State);
+        Assert.Equal(next, pc.Text("SELECT key FROM teams WHERE name = 'Alpha (3)';"));
+    }
+
+    [Fact]
+    public async Task ANormalImport_WhoseFileKeyIsTaken_AcceptsTheCoresOwnSuggestedKey()
+    {
+        var (_, file, key) = await AlphaWithFile();
+        var other = await NewComputer("other");
+        var beta = await other.Engine.CreateTeamAsync("Beta", ct: Ct);
+        other.Exec("UPDATE teams SET key = $k WHERE id = $id;", ("$k", key), ("$id", beta));
+        var preview = await other.Engine.ImportPreviewAsync(file, null, Ct);
+        Assert.True(preview.CanImport);
+        var suggested = preview.SuggestedKey!;
+        Assert.NotEqual(key, suggested, StringComparer.OrdinalIgnoreCase);
+
+        var again = await other.Engine.ImportPreviewAsync(file, null, Ct, suggested);
+        Assert.True(again.CanImport);
+        Assert.Equal(suggested, again.FinalKey);
+        var applied = await other.Engine.ImportTeamAsync(file, null, Ct, newKey: suggested);
+        Assert.Equal(suggested, applied.Key);
+
+        var opId = other.Engine.StartImport(file, "Alpha again", newKey: preview.SuggestedKey, asCopy: true);
+        for (var i = 0; i < 200 && other.Engine.BackgroundOps.List().Any(o => o.OpId == opId && o.State == "running"); i++) await Task.Delay(50, Ct);
+        // The key was taken by the first import: refused, nothing half-made.
+        Assert.Equal("failed", other.Engine.BackgroundOps.List().Single(o => o.OpId == opId).State);
+        Assert.Equal(2, other.Scalar("SELECT count(*) FROM teams;"));
+    }
+
+    [Fact]
+    public async Task APreview_AskedWithTheCoresOwnSuggestedName_HasNoBlockingNameIssue()
+    {
+        var (pc, file, _) = await AlphaWithFile();
+        var taken = await pc.Engine.ImportPreviewAsync(file, null, Ct, asCopy: true);
+        Assert.Contains(taken.Issues, i => i.Code == "name_taken" && i.Blocking);
+
+        var preview = await pc.Engine.ImportPreviewAsync(file, taken.SuggestedName, Ct, asCopy: true);
+
+        Assert.True(preview.CanImport);
+        Assert.DoesNotContain(preview.Issues, i => i.Blocking);
+        Assert.DoesNotContain(preview.Issues, i => i.Code is "name_taken" or "branch_part_taken" or "bad_name");
+    }
+
+    [Fact]
+    public async Task TheCopyNote_SaysOnlyWhatTheDialogDoesNot()
+    {
+        var (pc, file, _) = await AlphaWithFile();
+
+        var preview = await pc.Engine.ImportPreviewAsync(file, "Alpha (2)", Ct, asCopy: true);
+
+        var note = Assert.Single(preview.Issues, i => i.Code == "copy");
+        Assert.Equal("The copy gets its own key, folder, repositories and branches.", note.Message);
+        Assert.DoesNotContain("paused", note.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]

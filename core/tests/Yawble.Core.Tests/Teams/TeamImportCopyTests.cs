@@ -49,6 +49,7 @@ public class TeamImportCopyTests : IDisposable
     {
         public List<string> Restored { get; } = [];
         public List<(string? From, string? To)> Renames { get; } = [];
+        public bool FailOnRestore { get; set; }
 
         public RepoBundleInfo Bundle(string repoPath, string bundleFile)
         {
@@ -58,6 +59,7 @@ public class TeamImportCopyTests : IDisposable
 
         public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart)
         {
+            if (FailOnRestore) throw new IOException("the repository could not be restored");
             Directory.CreateDirectory(destPath);
             File.WriteAllText(Path.Combine(destPath, "restored.txt"), File.ReadAllText(bundleFile));
             Restored.Add(destPath);
@@ -311,6 +313,91 @@ public class TeamImportCopyTests : IDisposable
         var refusal = await Assert.ThrowsAsync<BusRefusal>(() => pc.Engine.ImportTeamAsync(pc.File, "Alpha copy", Ct, new ImportSecrets(Pass)));
 
         Assert.Equal("already_here", refusal.Code);
+        Assert.Equal(1, pc.Scalar("SELECT count(*) FROM teams;"));
+    }
+
+    // ------------------------------------------------------------------ a team renamed after the export
+
+    /// <summary>
+    /// Alpha is renamed Beta (its branches keep the part "alpha") and exported; then the original is renamed Gamma and its transcript
+    /// file changes. The file's name Beta is free again.
+    /// </summary>
+    private async Task<Pc> ComputerWhereTheOriginalWasRenamedAfterTheExport()
+    {
+        var pc = await NewPc("home");
+        var id = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        pc.TeamId = id;
+        pc.Ada = await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var root = pc.TeamRoot(id);
+        Directory.CreateDirectory(Path.Combine(root, "repo"));
+        File.WriteAllText(Path.Combine(root, "repo", "code.txt"), "code");
+        pc.Exec("INSERT INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($id, 'repo', 1, 'main', 't');", ("$id", id));
+        await pc.Engine.RenameTeamAsync(id, "Beta", Ct);
+        var run = Path.Combine(pc.Root, "data", "transcripts", "Beta", "run1");
+        Directory.CreateDirectory(run);
+        File.WriteAllText(Path.Combine(run, "a.txt"), "as exported");
+        var file = Path.Combine(_dir, "beta.yawble-team");
+        await pc.Engine.ExportTeamAsync(id, file, Ct, ExportOptions.Everything);
+        pc.File = file;
+        await pc.Engine.RenameTeamAsync(id, "Gamma", Ct);
+        File.WriteAllText(Path.Combine(run, "a.txt"), "written since");
+        File.WriteAllText(Path.Combine(run, "later.txt"), "a run after the export");
+        return pc;
+    }
+
+    [Fact]
+    public async Task ACopy_KeepingTheFilesName_AfterTheOriginalWasRenamed_GetsItsOwnBranchPart_NotTheKeptOne()
+    {
+        var pc = await ComputerWhereTheOriginalWasRenamedAfterTheExport();
+        Assert.Equal("alpha", pc.Text("SELECT branch_name FROM teams WHERE id = $id;", ("$id", pc.TeamId)));
+
+        var preview = await pc.Engine.ImportPreviewAsync(pc.File, null, Ct, asCopy: true);
+        Assert.True(preview.CanImport);
+        Assert.Equal("Beta", preview.FinalName);
+        var result = await pc.Engine.ImportTeamAsync(pc.File, null, Ct, asCopy: true);
+
+        Assert.Equal("Beta", result.Name);
+        Assert.Equal("beta", result.BranchPart);
+        Assert.Equal(("alpha", "beta"), pc.Git.Renames.Single());
+        Assert.NotEqual(pc.Text("SELECT coalesce(branch_name, '') FROM teams WHERE id = $id;", ("$id", pc.TeamId)), result.BranchPart);
+        Assert.Equal("alpha", pc.Text("SELECT branch_name FROM teams WHERE id = $id;", ("$id", pc.TeamId)));
+        Assert.NotEqual("alpha", pc.Text("SELECT coalesce(branch_name, 'beta') FROM teams WHERE id = $id;", ("$id", result.TeamId)));
+    }
+
+    [Fact]
+    public async Task ACopy_KeepingTheFilesName_NeverWritesIntoTheOriginalsTranscriptFolder()
+    {
+        var pc = await ComputerWhereTheOriginalWasRenamedAfterTheExport();
+        var original = Path.Combine(pc.Root, "data", "transcripts", "Beta");
+        var before = Files(original);
+
+        await pc.Engine.ImportTeamAsync(pc.File, null, Ct, asCopy: true);
+
+        Assert.Equal(before.Split('\n'), Files(original).Split('\n'));
+        Assert.Equal("written since", File.ReadAllText(Path.Combine(original, "run1", "a.txt")));
+        // The copy's files sit in a folder of their own.
+        Assert.True(File.Exists(Path.Combine(pc.Root, "data", "transcripts", "Beta (2)", "run1", "a.txt")));
+        Assert.Equal("as exported", File.ReadAllText(Path.Combine(pc.Root, "data", "transcripts", "Beta (2)", "run1", "a.txt")));
+    }
+
+    [Fact]
+    public async Task AFailedCopy_AndADeletedCopy_LeaveTheOriginalsTranscripts()
+    {
+        var pc = await ComputerWhereTheOriginalWasRenamedAfterTheExport();
+        var original = Path.Combine(pc.Root, "data", "transcripts", "Beta");
+        var before = Files(original);
+        pc.Git.FailOnRestore = true;
+
+        await Assert.ThrowsAnyAsync<Exception>(() => pc.Engine.ImportTeamAsync(pc.File, null, Ct, asCopy: true));
+
+        Assert.Equal(before.Split('\n'), Files(original).Split('\n'));
+        Assert.False(Directory.Exists(Path.Combine(pc.Root, "data", "transcripts", "Beta (2)")));
+        Assert.Equal(1, pc.Scalar("SELECT count(*) FROM teams;"));
+
+        pc.Git.FailOnRestore = false;
+        await pc.Engine.ImportTeamAsync(pc.File, null, Ct, asCopy: true);
+        await pc.Engine.DeleteTeamAsync("Beta", Ct);
+        Assert.Equal(before.Split('\n'), Files(original).Split('\n'));
         Assert.Equal(1, pc.Scalar("SELECT count(*) FROM teams;"));
     }
 
