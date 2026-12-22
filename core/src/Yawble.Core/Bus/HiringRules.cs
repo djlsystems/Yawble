@@ -5,6 +5,35 @@ using static Yawble.Core.Bus.BusEngine;
 
 namespace Yawble.Core.Bus;
 
+/// <summary>The names of a new team's agents while it is planned, compared as the ids they become (ignoring case); it starts with the Manager's.</summary>
+internal sealed class NewTeamNames
+{
+    private readonly HashSet<string> _ids = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _firstNames = new(StringComparer.OrdinalIgnoreCase);
+
+    internal NewTeamNames(string manager) => TryAdd(manager);
+
+    internal bool Has(string name) => _ids.Contains(Id(name));
+
+    /// <summary>Whether an agent of the team has this first name: the words after its job word, or its whole one-word name.</summary>
+    internal bool HasFirstName(string name) => _firstNames.Contains(name);
+
+    /// <summary>Adds a name; false, and nothing added, when an agent of the team has it.</summary>
+    internal bool TryAdd(string name)
+    {
+        if (!_ids.Add(Id(name))) return false;
+        _firstNames.Add(MemberNameList.GivenNameOf(name) ?? name.Trim());
+        return true;
+    }
+
+    // A Manager's name that makes no id is refused when the team is made; until then it stands as it is.
+    private static string Id(string name)
+    {
+        try { return MemberNames.IdFor(name); }
+        catch (ArgumentException) { return name.Trim(); }
+    }
+}
+
 /// <summary>
 /// The person's saved defaults for new teams (the Manager, the optional members, the member-name list and its country,
 /// the default hire list) as they are read, and the rules of a hire: a free first name, a role's name, a hire list as
@@ -96,6 +125,21 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
     {
         var used = _store.GivenNames();
         return MemberNameList.Pick(NameList(), n => IsGivenNameUsed(n, used) || alsoTaken?.Contains(n, StringComparer.OrdinalIgnoreCase) == true, NameRandom);
+    }
+
+    /// <summary>
+    /// A new team's member named for its job alone: the job word and a random first name from the list that no member of any
+    /// team, and no agent of the new team, has. When none is free: the job word itself, then with a number from 2
+    /// ("Reviewer", "Reviewer 2"). The name is added to <paramref name="names"/>. Unlike a hire it looks at the whole list,
+    /// not a number of random tries, so a free name is always found.
+    /// </summary>
+    internal string NameForJob(string job, NewTeamNames names)
+    {
+        var used = _store.GivenNames();
+        var free = NameList().Where(n => !IsGivenNameUsed(n, used) && !names.HasFirstName(n) && !names.Has($"{job} {n}")).ToList();
+        var name = free.Count > 0 ? $"{job} {free[NameRandom.Next(free.Count)]}" : job;
+        for (var n = 2; !names.TryAdd(name); n++) name = $"{job} {n}";
+        return name;
     }
 
     /// <summary>The hire name after the list: a job word alone gets a picked first name, a full name is checked unused. The full name and first name.</summary>
