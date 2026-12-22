@@ -114,7 +114,34 @@ can leave the page, or even close the window's page, while the work goes on.
 - The team's main repository and each writable extra repository. Each one is a git bundle with all its branches, so the
   members' committed work is in the file. The address of a repository's remote is kept as well.
 - The **names** of the team's environment variables.
+- A **description of each Connection and integration** the team uses, so the import can link it to one on the other
+  computer (see [Descriptions of Connections and integrations](#descriptions-of-connections-and-integrations)).
 - The folders the team uses on this computer, so the computer you import on can ask you to choose them again.
+
+### Descriptions of Connections and integrations
+
+The file describes each Connection, CLI, MCP server, API, website and mailbox the team uses, also one that is offered to
+every team. A Connection that only an integration uses has a description of its own. A description says:
+
+- the type and the name;
+- the service: an address, a mailbox's servers, or a program's file name without its folder;
+- the account, when it is known. It is never guessed;
+- what its sign-in asks for (the names of the fields, never a value) and its scopes;
+- the Connection it uses, and what in the team needs it;
+- its setup note;
+- what the team may do with it without asking (the team's own "allow" rules);
+- which parts were left out because they looked like a secret.
+
+A description never holds a sign-in, also when you tick **Include secrets**: those go into the file separately, sealed.
+
+**See them before you export.** In the Export dialog, **Show the descriptions** lists what the file will say about each
+one. With several teams, each ticked team has its own button. If the descriptions cannot be read, the dialog says why and
+you can still export.
+
+**The setup note.** Write how to set a Connection or an integration up, for whoever imports the team: up to 500
+characters. The field is in **Settings > Integrations**, in the dialog that **Edit** opens for a Connection, a CLI, an MCP
+server, an API or a website. The note goes into every export of a team that uses it, so never put a password, a key or
+another secret in it. A Connection has the field once it has been saved, and a CLI once it has been set up here.
 
 ### What the file does not hold
 
@@ -138,12 +165,14 @@ can leave the page, or even close the window's page, while the work goes on.
 - **No working copies.** The members' clones are not copied. Import rebuilds them from the repositories in the file.
   Work a member has not committed is not in the file.
 - No read-only reference repositories.
-- Nothing that belongs to the computer itself, such as its settings, its Connections or its policy.
+- Nothing that belongs to the computer itself, such as its settings, its Connections or its policy. Of a Connection or an
+  integration the file has only the description.
 - The import preview lists what the file leaves out, under **Not carried**: one line per group, written as
   *label (count): why*. A group appears only when the team has rows in it, and the count is how many. No table name is
   shown. The groups are:
   - **Connections and integrations**: they belong to this computer and its sign-ins, so the team is connected again on
-    the computer it lands on;
+    the computer it lands on. Their descriptions are in the file, and the import uses them to
+    [connect the team](#connect-this-team);
   - **What scripts reported and told in their runs**: it belongs to runs that happened on this computer;
   - **Script debugging and code chat**: breakpoints, explanations and the chat about a script's code stay with the
     original script;
@@ -183,8 +212,10 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    - each repository, and its remote's address if it has one;
    - anything that blocks the import, in red;
    - notes on what you will need to do afterwards: environment variable values to enter again, folders to choose again,
-     and a key that is already taken here, in which case the team gets a new key.
-3. **Import.** **Import** is enabled only when nothing blocks the import. It starts the import in the background
+     and a key that is already taken here, in which case the team gets a new key;
+   - **Connect this team**, when the team uses Connections or integrations (see [Connect this team](#connect-this-team)).
+3. **Import.** The button says how many Connections and integrations will be linked, for example **Import and link 3**, and
+   they are named above it. **Import** is enabled only when nothing blocks the import. It starts the import in the background
    (`teams.importStart`) and the dialog closes; the title bar's indicator shows how far it is (see
    [The background run](#the-background-run)). If another import is already running (one import at a time, not one per team), the dialog stays open and says *an import is already running*. An export is busy per team: a second export of the same team is refused as busy.
 
@@ -203,6 +234,42 @@ On this computer:
 - Its transcripts go with the other teams' transcripts.
 - Before anything is added to the database, the database is copied to `data/backups/before-import-<date>-<time>.db`.
 
+### Connect this team
+
+The import dialog lists each Connection and integration the file describes, with everything the file says about it. For
+each one you choose what it is linked to on this computer: one of those offered, or **Later**. Nothing is linked that is
+not named under **Will be linked** beside the Import button.
+
+| What the row shows | When | What is chosen at first |
+|---|---|---|
+| One to link to, already chosen | exactly one here is the same type, the same service and the same account | that one |
+| Several, or one with a warning | the service is the same, but the account is another one or could not be confirmed, or several are equal | **Later** |
+| *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
+| *Not on this computer* | nothing here fits | nothing to choose |
+| *Nothing to do* | the team can already use this service and account here | nothing to choose |
+| *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
+
+- **The same service** means the same address: the same `http` or `https`, host, port and path. Another subdomain or
+  another path is another service. The name does not count. When one here has the same name but another address, the row
+  says both addresses and does not offer it.
+- **What the original team could do without asking** is listed under the row. It is allowed for the imported team only when
+  you tick **Allow the same for this team**, and only for a row you link.
+- **A Connection that is missing** holds the import, as anything else the team needs and this computer lacks. When a row
+  can link that Connection to one here under another name, choose it there: it no longer counts as missing, and **Import**
+  is enabled when nothing else is missing. If you go back to **Later**, it is missing again. **Go ahead anyway** imports the
+  team without what is missing, and still links what you chose.
+- Your choices stay while you change the name or the key. Another file starts afresh.
+- Linking makes no new Connection or integration, starts no program and calls no address. It is the same as offering the
+  integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself; a program
+  whose approval no longer covers what it runs is asked about again.
+- When a link cannot be made, the team is imported all the same and [Ready on this computer](#ready-on-this-computer)
+  lists it with the reason.
+- The text in the rows comes from the file and is shown as plain text. A file someone sent you can say anything, so check
+  the address and the account before you link.
+
+**A file from an older Yawble** has only the names of what the team used. The dialog says so, and it chooses nothing for
+you: check that each one is the same service.
+
 ### Ready on this computer
 
 After an import or a move, the Team page shows a **Ready on this computer** box. It lists only what still has to be done
@@ -211,6 +278,9 @@ is not listed. The team can work while items are open.
 
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
+- A Connection or an integration you left for later has the same row here as in [Connect this team](#connect-this-team),
+  matched again with what is on this computer now. Set it up first if it was not here, then choose it and click **Link**.
+  When the link is refused, the row says why. A read-only viewer sees the item without the choice.
 - For a copy made with **Import as a copy**, each integration the original team is offered to on this computer and the
   copy is not is listed as **Not linked** (a CLI, an MCP server, an API, a website or a mailbox). The fix is to offer it
   to the copy in **Settings > Integrations**: **CLIs**, **MCP servers**, **APIs** (also for websites), or for a mailbox
@@ -276,8 +346,8 @@ Connections are the same before and after, and deleting the copy leaves it whole
 **What starts paused.** The copy is paused until you resume it: its triggers start nothing and no member runs. Whatever
 state the original was in, the copy lands paused and not pausing.
 
-**What is dropped.** The copy does not share the original's links with the organization, email and integrations: connect
-it there again. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
+**What is dropped.** The copy does not share the original's links with the organization, email and integrations. Link its
+Connections and integrations in [Connect this team](#connect-this-team) as you import it, or later. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
 Connection that exists here does not replace the one here, and the import says it kept it. Connections and
 sign-ins the import kept are not listed as secrets under [Ready on this computer](#ready-on-this-computer). The
 integrations the original is offered to are: each one the copy is not offered to is listed there as **Not linked**, with
