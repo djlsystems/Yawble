@@ -319,7 +319,7 @@ public class GrokKeeperTests
         // The gateway's own 401 (auth.json holds no session): remembered too, tied to "no session".
         File.WriteAllText(f.GrokHome.AuthFile, "{}");
         Assert.Equal(HttpStatusCode.Unauthorized, await Ask());
-        Assert.Equal("Grok is not signed in on this computer, or its sign-in could not be renewed: run 'grok' in your own terminal and sign in",
+        Assert.Equal("Grok is not signed in on this computer, or its sign-in could not be renewed",
             watch.Current(null)!.Reason);
         // ...and not shown once auth.json holds a session again (the person signed in).
         FakeSecrets.WriteGrokAuth(f.GrokHome, FakeSecrets.GrokSession2, f.Clock.Now.AddHours(1));
@@ -349,7 +349,8 @@ public class GrokKeeperTests
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
         var problem = Assert.Single(f.Log.Read(23), e => e.Kind == GatewayEventKinds.CredentialProblem);
         Assert.Contains(GrokRefusedWording, problem.Detail);
-        Assert.Contains("run 'grok' in your own terminal", problem.Detail);
+        Assert.DoesNotContain("own terminal", problem.Detail);
+        Assert.Equal("the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it", problem.Detail);
     }
 
     [Fact]
@@ -366,6 +367,6 @@ public class GrokKeeperTests
         using var resp = await http.SendAsync(req, Ct);
         Assert.Equal(HttpStatusCode.Unauthorized, resp.StatusCode);
         Assert.Empty(f.Upstream.Requests); // the expired session was never sent
-        Assert.Contains(f.Log.Read(22), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == "Grok is not signed in on this computer, or its sign-in could not be renewed: run 'grok' in your own terminal and sign in");
+        Assert.Contains(f.Log.Read(22), e => e.Kind == GatewayEventKinds.CredentialProblem && e.Detail == "Grok is not signed in on this computer, or its sign-in could not be renewed");
     }
 }

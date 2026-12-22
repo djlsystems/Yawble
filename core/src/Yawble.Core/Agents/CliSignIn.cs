@@ -129,20 +129,17 @@ public static class SignInCatalog
         var state = present ? Credentials.GrokHome.Inspect(GrokAuthText(h, file), now) : Credentials.GrokAuthState.Missing;
         if (state == Credentials.GrokAuthState.Usable)
             return Make([entry], env, "grok", "", gatewayHeld: true);
+        var cursorOnly = state == Credentials.GrokAuthState.NoToken && present && Credentials.GrokHome.HoldsCursorEntry(GrokAuthText(h, file));
         var why = state switch
         {
             Credentials.GrokAuthState.Missing => $"{file} is missing",
             Credentials.GrokAuthState.Unreadable => $"{file} is empty or not a sign-in grok can read",
             Credentials.GrokAuthState.Expired => $"the sign-in in {file} has expired and cannot be renewed",
+            _ when cursorOnly => $"{file} holds only a Cursor sign-in, which Yawble cannot use (grok clears the file when xAI refuses to renew a sign-in)",
             _ => $"{file} holds no sign-in (grok clears it when xAI refuses to renew it)",
         };
         return new CliSignIn(SignInStatus.NotSignedIn, $"{GrokNotSignedIn}. {Capital(why)}; then reopen this dialog.", [entry], env);
     }
-
-    /// <summary>The Grok (unified) tile's sign-in words: where the person signs in, and which session the app uses.</summary>
-    public const string GrokUnifiedSignInHow =
-        "sign in with `grok login` in your own terminal and choose your xAI/Grok account. Yawble uses the xAI/Grok session in auth.json "
-        + "(a Cursor sign-in alone is not used)";
 
     /// <summary>
     /// Grok CLI 2.x: the same auth.json as <see cref="Grok(DetectionHost, DateTimeOffset)"/> and the same test (a usable

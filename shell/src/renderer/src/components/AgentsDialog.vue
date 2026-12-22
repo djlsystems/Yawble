@@ -311,7 +311,7 @@ async function signIn(cliId: string) {
   signingIn.value = cliId;
   try {
     await api.call('agents.signIn', { cli: cliId });
-    notice.value = `A terminal opened to sign in to ${titleOf(cliId)}. Choose Grok there; its card updates by itself.`;
+    notice.value = `A terminal opened to sign in to ${titleOf(cliId)}. Its card updates by itself.`;
     watchFor(cliId, 'signIn');
   } catch (e) {
     error.value = errorText(e);

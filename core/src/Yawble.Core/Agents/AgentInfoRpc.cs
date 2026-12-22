@@ -91,6 +91,7 @@ public sealed class AgentInfoRpc(
             throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? SignInWindowOnly : "signing in is started by the person, in the app's window on this computer");
         var asked = p?["cli"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         if (asked != AgentClis.GrokUnified) throw new RpcException("bad_params", "cli must be \"grok-unified\": only Grok (unified) is signed in from here");
+        if (!GrokSignIn.SignInAvailable) throw new RpcException("unavailable", GrokSignIn.SignInUnavailable);
         var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == AgentClis.GrokUnified);
         if (found is not { Found: true } || (found.LauncherPath ?? found.ExecutablePath) is not { Length: > 0 } path)
             throw new RpcException("unavailable", "Grok (unified) is not installed on this computer; install it first (Agents, Install).");

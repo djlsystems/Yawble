@@ -72,7 +72,9 @@ export interface SignInOffer { command: string; note: string | null }
 
 /**
  * Whether the app can start this CLI's sign-in (agents.signIn): Grok (unified), installed in the build it needs, not
- * signed in, from a core that names the command. Null otherwise (an older core names none): the detail stands alone.
+ * signed in, from a core that names the command. Null otherwise: the core's detail stands alone, with no button, note or
+ * command. The core names no command while the app's sign-in cannot help (core: Agents/GrokSignIn.cs decides that, and
+ * its detail says what to do instead); an older core names none either.
  */
 export function signInOffer(cli: DetectedCli | null | undefined): SignInOffer | null {
   if (cli?.cliId !== 'grok-unified' || !cli.found || cli.wrongAgent) return null;
