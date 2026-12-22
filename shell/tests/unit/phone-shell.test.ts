@@ -3,6 +3,7 @@
 // at 760 px and wider nothing changes. The width comes from a fake matchMedia and the on-screen keyboard from a fake
 // visualViewport; the API is a scripted fake (no core, no network).
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { compileStyle, parse } from '@vue/compiler-sfc';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -619,6 +620,75 @@ describe('the phone shell around the view', () => {
     expect(app.classes()).toEqual(expect.arrayContaining(['phone', 'drawer-open']));
     await w.get('[data-test=drawer-scrim]').trigger('click');
     expect(app.classes()).not.toContain('drawer-open');
+  });
+});
+
+// The bar's real rules (App.vue's style block under its scope id); the test DOM has no layout, so the rows are added up.
+describe('the phone top bar keeps the title readable', () => {
+  let style: HTMLStyleElement;
+  beforeEach(() => {
+    const file = resolve(__dirname, '../../src/renderer/src/App.vue');
+    const id = (App as unknown as { __scopeId: string }).__scopeId;
+    style = document.createElement('style');
+    style.textContent = parse(readFileSync(file, 'utf8'), { filename: file }).descriptor.styles
+      .map((s) => compileStyle({ source: s.content, filename: file, id, scoped: !!s.scoped }).code).join('\n');
+    document.head.appendChild(style);
+  });
+  afterEach(() => style.remove());
+
+  const running = { opId: 'op1', op: 'export', teamId: 'tm1', teamName: 'payments', state: 'running', step: 'database', stepDetail: null, bytesWritten: 0,
+    totalBytes: null, totalIsEstimate: false, percent: null, startedAt: '2026-01-01T00:00:00Z', endedAt: null, path: 'C:\\out\\p.yawble-team', sizeBytes: null, error: null, teamPaused: true };
+  async function bar(width: number) {
+    setWidth(width);
+    const f = fakeApi({ ...core, 'teams.backgroundOps': () => ({ ops: [running] }) });
+    const w = keep(mount(App, { props: { api: f.api, pollMs: 60_000 }, attachTo: document.body }));
+    await flushPromises();
+    await flushPromises();
+    return w;
+  }
+  /** The rows a wrapping flex line makes of items this wide: each row's width with its gaps. */
+  const rows = (widths: number[], gap: number, room: number) => widths.reduce<number[]>((r, x) => {
+    const last = r.length - 1;
+    if (last >= 0 && r[last] + gap + x <= room) r[last] += gap + x; else r.push(x);
+    return r;
+  }, []);
+
+  it('the title has a 60 px floor, the bar wraps, and every button stays in it', async () => {
+    const w = await bar(375);
+    const top = w.get('.main > header.bar');
+    const title = getComputedStyle(w.get('[data-test=phone-title]').element);
+    expect(title.minWidth).toBe('60px');
+    expect(title.flexGrow).toBe('1');
+    expect(getComputedStyle(top.element).flexWrap).toBe('wrap');
+    expect(getComputedStyle(top.get(':scope > .grow').element).display).toBe('none');
+    for (const id of ['drawer-toggle', 'menubar', 'phone-title', 'bg-ops-button', 'cloud-link-indicator', 'theme-toggle', 'settings-gear']) {
+      expect(top.find(`[data-test=${id}]`).exists(), id).toBe(true);
+    }
+  });
+
+  it('no row is wider than the bar, in the worst case too; a remote view without Ask the Concierge stays on one row', () => {
+    const [menu, menus, title, concierge, progress, cloud, theme, bell, runs, gear] = [44, 181, 60, 44, 44, 44, 44, 50, 50, 44];
+    const room = 375 - 10; // the bar's side padding
+    expect(rows([menu, title, progress, theme, bell, runs, gear], 2, room)).toHaveLength(1);
+    const worst = [menu, menus, title, concierge, progress, cloud, theme, bell, runs, gear];
+    for (const controls of [0, 138]) for (const r of rows(worst, 2, room - controls)) expect(r).toBeLessThanOrEqual(room - controls);
+    // The Visitor's team page (Ask the Concierge, theme, bell, gear) is one row on a 360 px phone.
+    expect(rows([menu, title, concierge, theme, bell, gear], 2, 350)).toHaveLength(1);
+  });
+
+  it('a narrow desktop window keeps the room of its window controls', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/App.vue'), 'utf8');
+    const own = /\.own-bar\.phone \.bar \{[^}]*\}/.exec(css)!;
+    expect(own[0]).toMatch(/height: auto;.*padding-right: calc\(6px \+ 100vw - env\(titlebar-area-x, 0px\) - env\(titlebar-area-width, 100vw\)\)/);
+    expect(own.index).toBeGreaterThan(css.indexOf('.phone .bar { flex-wrap'));
+  });
+
+  it('on the desktop the bar does not wrap and .grow still pushes the buttons right', async () => {
+    const w = await bar(1280);
+    const top = w.get('.main > header.bar').element;
+    expect(getComputedStyle(top).flexWrap).not.toBe('wrap');
+    expect(getComputedStyle(top.querySelector(':scope > .grow')!).display).not.toBe('none');
+    expect(w.find('[data-test=phone-title]').exists()).toBe(false);
   });
 });
 
