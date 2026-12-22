@@ -20,7 +20,11 @@ public sealed record ConnectionIndexEntry(long Id, string Name, string Kind, str
 
 /// <summary>A Connection's name and status only, read without touching the credential store.</summary>
 /// <summary>A Connection's secret field keys: <paramref name="Set"/> exist in the store; for <paramref name="Unknown"/> the store could not say without reading.</summary>
-public sealed record ConnectionSecretKeys(long Id, string Name, string Kind, IReadOnlyList<string> Set, IReadOnlyList<string> Unknown);
+public sealed record ConnectionSecretKeys(long Id, string Name, string Kind, IReadOnlyList<string> Set, IReadOnlyList<string> Unknown)
+{
+    /// <summary>The keys of every secret field the Connection has, set or not.</summary>
+    public IReadOnlyList<string> SecretFields { get; init; } = [];
+}
 
 public sealed record ConnectionBrief(long Id, string Name, string Status, string? StatusReason);
 
@@ -225,7 +229,7 @@ public sealed class ConnectionService
                     if (has is null) unknown.Add(f.Key);
                     else if (has.Value) set.Add(f.Key);
                 }
-                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown);
+                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown) { SecretFields = [.. fields.Where(f => f.Secret).Select(f => f.Key)] };
             }).ToList();
     }
 
