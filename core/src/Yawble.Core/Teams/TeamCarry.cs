@@ -99,7 +99,7 @@ public sealed record CarryRestore(IReadOnlyList<string> NotRestored);
 /// The approvals and needs a team package carries, read on the source (<see cref="Collect"/>, <see cref="Needs"/>) and
 /// restored on the destination (<see cref="Restore"/>). A program's approval goes in as a carried pin, so it covers a run
 /// only once the pin check finds what would run here is what was approved; a folder allow goes in only once its binding
-/// is mapped to a folder here; an action allow only for an integration this computer has by the same name.
+/// is mapped to a folder here; an action allow never by name, only after the person links what it belongs to.
 /// </summary>
 public static class TeamCarry
 {
@@ -214,19 +214,25 @@ public static class TeamCarry
     /// <summary>
     /// Restores the carried approvals for the team <paramref name="teamId"/>, in the caller's transaction. The program
     /// entries and the network allows came with the team's rows; this writes each program's approval as a carried pin, each
-    /// folder allow whose binding <paramref name="folderFor"/> maps (with the binding), and each action allow of an
-    /// integration this computer has.
+    /// folder allow whose binding <paramref name="folderFor"/> maps (with the binding). It adds no action allow: those are added
+    /// only to what the person linked, with its rules, after the link (the engine, <c>BusEngine.ApplyRules</c>).
     /// </summary>
     /// <param name="folderFor">The folder here a binding maps to, or null when it is not mapped yet.</param>
-    /// <param name="addedBy">Who the restored folder allows and action allows are recorded as added by.</param>
+    /// <param name="addedBy">Who the restored folder allows are recorded as added by.</param>
     public static CarryRestore Restore(SqliteConnection c, SqliteTransaction tx, long teamId, CarriedApprovals approvals, Func<string, string?> folderFor,
-        string addedBy, TimeProvider clock)
+        string addedBy, TimeProvider clock, IReadOnlyCollection<string>? asksFirst = null)
     {
         var now = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
         var notRestored = new List<string>();
 
         foreach (var p in approvals.Programs.Where(p => p.Pin is not null))
         {
+            // A program of a copy that kept a Connection runs what the file holds, which may not be what was approved: it asks first.
+            if (asksFirst?.Contains(p.Name, StringComparer.OrdinalIgnoreCase) == true)
+            {
+                notRestored.Add($"The first run of {p.Name} asks: it keeps the Connection it used in the original, so the original's Always allow does not come with the copy");
+                continue;
+            }
             var taskId = c.ScalarLong(tx, "SELECT coalesce((SELECT id FROM host_tasks WHERE team_id = $t AND name = $n), 0);", ("$t", teamId), ("$n", p.Name));
             if (taskId == 0) { notRestored.Add($"the approval of {p.Name}: the program is not in the file"); continue; }
             c.Exec(tx, "DELETE FROM host_task_approvals WHERE task_id = $i;", ("$i", taskId));
@@ -248,20 +254,6 @@ public static class TeamCarry
             TeamBindings.Bind(c, tx, teamId, TeamBindings.TeamFolder, f.Binding, path);
         }
 
-        foreach (var a in approvals.Actions)
-        {
-            var (rules, shared, link) = TablesOf(a.Kind);
-            var sharedId = c.ScalarLong(tx, $"SELECT coalesce((SELECT id FROM {shared} WHERE name = $n), 0);", ("$n", a.Name));
-            if (sharedId == 0)
-            {
-                notRestored.Add($"Add {a.Name} on this computer; its allowed action '{a.Pattern}' was not restored");
-                continue;
-            }
-            var exists = c.ScalarLong(tx, $"SELECT count(*) FROM {rules} WHERE {link} = $s AND team_id = $t AND pattern = $p;", ("$s", sharedId), ("$t", teamId), ("$p", a.Pattern)) > 0;
-            if (!exists)
-                c.Exec(tx, $"INSERT INTO {rules} ({link}, team_id, pattern, decision, created_at) VALUES ($s, $t, $p, 'allow', $now);",
-                    ("$s", sharedId), ("$t", teamId), ("$p", a.Pattern), ("$now", now));
-        }
-        return new CarryRestore([.. notRestored.Distinct(StringComparer.Ordinal)]);
+        return new CarryRestore([.. notRestored.Select(n => TeamLinkClean.Text(n, new HashSet<string>(StringComparer.Ordinal), "label")).Distinct(StringComparer.Ordinal)]);
     }
 }

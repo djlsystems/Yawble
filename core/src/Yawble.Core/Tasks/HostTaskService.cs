@@ -247,6 +247,38 @@ public sealed class HostTaskService
         return _store.Save(teamId, def, Who.User);
     }
 
+    /// <summary>What <see cref="RebindConnection"/> did: the programs it changed (by name) and whether any program of the team reads such a Connection at all.</summary>
+    public sealed record RebindResult(IReadOnlyList<string> Changed, bool AnyRead);
+
+    /// <summary>
+    /// Binds the open bindings (<see cref="EnvBinding.IsOpen"/>: no Connection chosen yet) of the team's programs whose Connection name satisfies
+    /// <paramref name="reads"/> to the Connection <paramref name="targetId"/>, through the check a by-hand edit goes through
+    /// (<see cref="HostTaskRules.ValidateBindings"/>: the Connection and the field must be there), and saves each as an edit: a standing "Always
+    /// allow" that no longer covers the program is revoked, so it asks again. Only those bindings are changed and checked: another binding of the
+    /// program, open or not, stays as it is, and a binding that already has a Connection (linked, or set by hand) is never moved by name. Nothing is
+    /// changed unless every program passes. Refuses (ArgumentException) with the reason.
+    /// </summary>
+    public RebindResult RebindConnection(long teamId, Func<string, bool> reads, long targetId)
+    {
+        var changed = new List<(HostTask Task, HostTaskDef Def)>();
+        var anyRead = false;
+        foreach (var task in _store.Tasks(teamId))
+        {
+            if (task.Def.EnvFromConnections.Any(b => reads(b.ConnectionName))) anyRead = true;
+            var open = task.Def.EnvFromConnections.Where(b => b.IsOpen && reads(b.ConnectionName)).Select(b => b.Name).ToHashSet(StringComparer.Ordinal);
+            if (open.Count == 0) continue;
+            var def = task.Def with
+            {
+                EnvFromConnections = [.. task.Def.EnvFromConnections.Select(b => open.Contains(b.Name)
+                    ? b with { ConnectionId = targetId.ToString(System.Globalization.CultureInfo.InvariantCulture) } : b)],
+            };
+            def = HostTaskRules.ValidateBindings(def, _connections, b => open.Contains(b.Name));
+            changed.Add((task, def));
+        }
+        foreach (var (task, def) in changed) _store.Save(teamId, def, Who.User);
+        return new RebindResult([.. changed.Select(c => c.Task.Def.Name)], anyRead);
+    }
+
     public void Delete(long teamId, string name)
     {
         var task = _store.Task(teamId, name) ?? throw new ArgumentException($"no task named '{name}'");

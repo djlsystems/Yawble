@@ -4,7 +4,7 @@ namespace Yawble.Core.Bus;
 public sealed record PackageOpInfo(
     string OpId, string Op, long? TeamId, string TeamName, string State, string Step, string? StepDetail,
     long BytesWritten, long? TotalBytes, bool TotalIsEstimate, int? Percent, DateTimeOffset StartedAt, DateTimeOffset? EndedAt,
-    string Path, long? SizeBytes, string? Error, bool TeamPaused, int? StepPercent = null);
+    string Path, long? SizeBytes, string? Error, bool TeamPaused, int? StepPercent = null, IReadOnlyList<string>? Needs = null);
 
 /// <summary>
 /// The background exports and imports of this process: the running ones and the finished ones the person has not dismissed
@@ -51,6 +51,7 @@ public sealed class PackageOps(TimeProvider clock)
         internal long? SizeBytes { get; set; }
         internal string? Error { get; set; }
         internal bool TeamPaused { get; set; }
+        internal IReadOnlyList<string> Needs { get; set; } = [];
         internal CancellationTokenSource Cts { get; }
         internal DateTimeOffset LastBytesEvent { get; set; }
         internal bool Running => State is "running" or "cancelling";
@@ -141,15 +142,33 @@ public sealed class PackageOps(TimeProvider clock)
     }
 
     /// <summary>Ends an op in <paramref name="state"/> (done, failed or cancelled).</summary>
-    public void End(Entry e, string state, string? error, long? size, bool teamPaused)
+    public void End(Entry e, string state, string? error, long? size, bool teamPaused, IReadOnlyList<string>? needs = null)
     {
         lock (_lock)
         {
             e.StepPercent = null;
             e.State = state; e.Error = error; e.SizeBytes = size; e.TeamPaused = teamPaused; e.EndedAt = clock.GetUtcNow();
+            e.Needs = state == "done" && needs is not null ? LimitNeeds(needs) : [];
             if (state == "done") { e.Step = "done"; if (size is { } s) e.Bytes = s; }
         }
         Changed?.Invoke();
+    }
+
+    /// <summary>The most lines an op shows as needs, and the most characters of one line.</summary>
+    public const int MaxNeedsLines = 100, MaxNeedsLine = 300;
+
+    /// <summary>At most <see cref="MaxNeedsLines"/> lines of at most <see cref="MaxNeedsLine"/> characters; past that the last line is "and n more".</summary>
+    public static IReadOnlyList<string> LimitNeeds(IReadOnlyList<string> lines)
+    {
+        static string Cut(string s)
+        {
+            if (s.Length <= MaxNeedsLine) return s;
+            var n = MaxNeedsLine - 3;
+            if (char.IsHighSurrogate(s[n - 1]) && char.IsLowSurrogate(s[n])) n--;
+            return s[..n] + "...";
+        }
+        if (lines.Count <= MaxNeedsLines) return [.. lines.Select(Cut)];
+        return [.. lines.Take(MaxNeedsLines - 1).Select(Cut), $"and {lines.Count - (MaxNeedsLines - 1)} more"];
     }
 
     /// <summary>The running ops and the finished ones still kept, oldest first.</summary>
@@ -214,6 +233,6 @@ public sealed class PackageOps(TimeProvider clock)
         int? percent = e.State == "done" ? 100
             : e.Total is > 0 ? (int)Math.Clamp(e.Bytes * 100 / e.Total.Value, 0, 99) : null;
         return new PackageOpInfo(e.OpId, e.Op, e.TeamId, e.TeamName, e.State, e.Step, e.StepDetail, e.Bytes, e.Total, true, percent,
-            e.StartedAt, e.EndedAt, e.Path, e.SizeBytes, e.Error, e.TeamPaused, e.Step == "repository" ? e.StepPercent : null);
+            e.StartedAt, e.EndedAt, e.Path, e.SizeBytes, e.Error, e.TeamPaused, e.Step == "repository" ? e.StepPercent : null, e.Needs);
     }
 }

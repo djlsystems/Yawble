@@ -115,6 +115,8 @@ public static class RemoteAccess
             "teams.secretsManifest",
             // The "Ready on this computer" checklist after an import or move: what is still to do, never a value.
             "teams.readyChecklist",
+            // What an export of a team would say about the Connections and integrations it uses: no secret, no value.
+            "teams.exportLinks",
             "docs.list", "docs.read", "docs.folder",
             "members.get",
             // Needs you's open questions, and its old questions (unanswered in deliverables that have ended).
@@ -211,6 +213,8 @@ public static class RemoteAccess
             "teams.githubRepos",
             // Export team and Import team read and write a file the caller names: a full viewer's.
             "teams.exportTeam", "teams.importPreview", "teams.importCheckPassphrase", "teams.importApply",
+            // Linking an item of the Ready box to what this computer has: the same link as integrations.enable, a full viewer's.
+            "teams.readyLink",
             // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
             "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
             // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
@@ -247,7 +251,7 @@ public static class RemoteAccess
             "triggers.save", "triggers.delete", "triggers.runNow",
             "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.install",
             "guardrail.start", "guardrail.stop",
-            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update",
+            "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update", "agents.signIn",
             "runs.stop",
             "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
             "concierge.notesRestore",
@@ -260,7 +264,7 @@ public static class RemoteAccess
             "integrations.enable", "integrations.mcpCheck", "integrations.mcpDeleteRule", "integrations.mcpEnable", "integrations.mcpImport",
             "integrations.mcpImportScan", "integrations.mcpRemove", "integrations.mcpSave", "integrations.mcpSaveRule", "integrations.mcpSignIn",
             "integrations.oauthDiscover", "integrations.oauthSignIn", "integrations.openLogin", "integrations.remove", "integrations.runWatch",
-            "integrations.saveChecklist", "integrations.saveRule", "integrations.saveWatch", "integrations.websiteSignIn",
+            "integrations.saveChecklist", "integrations.saveRule", "integrations.saveWatch", "integrations.setupNote", "integrations.websiteSignIn",
             "integrations.websiteSignInDone",
             // A preview evaluates the definition against the checkout: part of editing a task, which a reader cannot save.
             "tasks.preview", "tasks.approve", "tasks.cancel", "tasks.decline", "tasks.delete", "tasks.revoke", "tasks.runNow", "tasks.save",

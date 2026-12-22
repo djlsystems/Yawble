@@ -69,6 +69,12 @@ public sealed record ImportPreview(
 
     /// <summary>The approvals the package carries (the manifest's <c>approvals</c>); null for a package from before approvals were carried.</summary>
     public CarriedApprovals? Approvals { get; init; }
+
+    /// <summary>The Connections and integrations the file describes (its <c>links</c>, cleaned; for an older file its Connections by name).</summary>
+    public IReadOnlyList<LinkEntryData> Links { get; init; } = [];
+
+    /// <summary>The file has no <c>links</c>: it is from before they were written.</summary>
+    public bool LinksOld { get; init; }
 }
 
 /// <summary>One secret the manifest lists, by name only.</summary>
@@ -359,9 +365,12 @@ public static class TeamPackageImport
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
+            var links = TeamLinkMatch.Parse(m["links"], out var linksOld);
+            var needsOf = NeedsOf(m);
+            if (linksOld) links = TeamLinkMatch.FromNeeds(needsOf);
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld };
         }
     }
 
@@ -408,6 +417,32 @@ public static class TeamPackageImport
         {
             TeamUid = Guid.TryParse(Str(m, "team", "uid"), out var uid) ? uid : null,
         };
+    }
+
+    /// <summary>
+    /// The entries of the package's <c>links</c> (an older file: its Connections by name) and whether the file is an older one, as the preview
+    /// reads them. A file that is not a package has none (<c>Old</c> true).
+    /// </summary>
+    public static (IReadOnlyList<LinkEntryData> Entries, bool Old) LinksOfFile(string file)
+    {
+        try
+        {
+            using var package = PackageFile.Open(file);
+            var links = TeamLinkMatch.Parse(package.Manifest["links"], out var old);
+            return (old ? TeamLinkMatch.FromNeeds(NeedsOf(package.Manifest)) : links, old);
+        }
+        catch (PackageRefusal) { return ([], true); }
+    }
+
+    /// <summary>The approvals the package carries (its manifest's <c>approvals</c>); null for an older file or one that is not a package.</summary>
+    public static CarriedApprovals? ApprovalsOfFile(string file)
+    {
+        try
+        {
+            using var package = PackageFile.Open(file);
+            return CarriedApprovals.Parse(package.Manifest["approvals"]);
+        }
+        catch (PackageRefusal) { return null; }
     }
 
     private static TeamNeeds NeedsOf(JsonObject m)
@@ -571,6 +606,7 @@ public static class TeamPackageImport
             // before it commits: a file that cannot be written rolls the whole import back.
             var attachmentNotes = new List<string>();
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
+                Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
@@ -1173,7 +1209,7 @@ public static class TeamPackageImport
     /// the team's new id and what was not restored.
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
-        Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
+        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1216,7 +1252,9 @@ public static class TeamPackageImport
             if (previousMax >= 0 && tables.Any(t => t.Name == TeamPackageSchema.Messages))
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
             var newTeamId = sourceTeamId + offsets["teams"];
-            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock);
+            // A Connection's row number in the file is another Connection here, or none: the programs' bindings arrive open (see TeamProgramBindings).
+            var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid);
+            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working);
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");

@@ -35,6 +35,9 @@ namespace Yawble.Core.Agents;
 /// For yawble-agent no terminal: {opened: false, command: [], latest, updateAvailable} from the release list.</item>
 /// <item><c>agents.install</c> {cli}: a visible terminal running the maker's install command, {opened, command[]}; for yawble-agent the
 /// core installs it from the release list (<see cref="YawbleAgentInstaller"/>): {installed: true, version, path}.</item>
+/// <item><c>agents.signIn</c> {cli: "grok-unified"} -> {opened: true, command}: a terminal window running the installed grok's `login` against the
+/// person's own Grok home with GROK_SIGN_IN_CHOOSER=1. Any other cli: bad_params; not installed or the wrong build, or no terminal: unavailable
+/// (the message holds the command to run). The app's window only.</item>
 /// <item><c>agents.update</c> {cli}: yawble-agent only, in the core: {updated, version, path} (updated false: already the newest).</item>
 /// <item><c>agents.runRecords</c> {team?, member?, limit?} -> runs, newest first: agent, model, modelSource, cliVersion, argv[], startedAt, endedAt (UTC).</item>
 /// </list>
@@ -58,7 +61,56 @@ public sealed class AgentInfoRpc(
 
     public static bool Handles(string method) => method is "agents.commandLine" or "agents.models" or "agents.defaultModels"
         or "agents.setDefaultModel" or "agents.resolveModel" or "agents.versionStatus" or "agents.checkForUpdates" or "agents.install"
-        or "agents.update" or "agents.runRecords";
+        or "agents.update" or "agents.runRecords" or "agents.signIn";
+
+    /// <summary>What a cloud viewer reads for agents.signIn: the terminal opens on the computer itself.</summary>
+    public const string SignInWindowOnly = "Signing in opens a terminal on the computer itself: do it in the Yawble window there";
+
+    /// <summary>The OS whose terminal the sign-in opens (this computer's; a test sets another).</summary>
+    public TargetOs TerminalOs { get; set; } = TargetOsExtensions.Host;
+
+    /// <summary>Finds a terminal program on the PATH (Linux); a test sets a fake.</summary>
+    public Func<string, string?> FindTerminal { get; set; } = Integrations.CliRunner.Find;
+
+    /// <summary>Starts the terminal; a test sets a fake so no real window ever opens.</summary>
+    public Action<Integrations.TerminalStart> StartTerminal { get; set; } = Integrations.IntegrationService.LaunchTerminal;
+
+    /// <summary>The person's own home folder and environment (a test sets its own).</summary>
+    public string UserHome { get; set; } = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+
+    public Func<string, string?> EnvironmentVariable { get; set; } = Environment.GetEnvironmentVariable;
+
+    /// <summary>
+    /// agents.signIn {cli: "grok-unified"} -> {opened, command}: the installed grok's own `grok login`, with GROK_SIGN_IN_CHOOSER=1 and the
+    /// person's own Grok home, in a terminal window on this computer. Never the app-private Grok home (the Settings pane's).
+    /// </summary>
+    private async Task<JsonNode?> SignInAsync(JsonObject? p, CancellationToken ct)
+    {
+        // The window only: a terminal opens on this computer's screen, so a cloud viewer is refused at any access.
+        if (Actor.Current is not { Via: Actor.App, ReadOnly: false })
+            throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? SignInWindowOnly : "signing in is started by the person, in the app's window on this computer");
+        var asked = p?["cli"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (asked != AgentClis.GrokUnified) throw new RpcException("bad_params", "cli must be \"grok-unified\": only Grok (unified) is signed in from here");
+        var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == AgentClis.GrokUnified);
+        if (found is not { Found: true } || (found.LauncherPath ?? found.ExecutablePath) is not { Length: > 0 } path)
+            throw new RpcException("unavailable", "Grok (unified) is not installed on this computer; install it first (Agents, Install).");
+        if (found.WrongAgent is { } wrong) throw new RpcException("unavailable", wrong);
+        var command = found.SignIn?.SignInCommand ?? GrokSignIn.Command(TerminalOs, path);
+        var grokHome = EnvironmentVariable("GROK_HOME") is { Length: > 0 } g ? g : null;
+        try
+        {
+            StartTerminal(Integrations.LoginTerminal.GrokSignIn(path, UserHome, grokHome, command, TerminalOs, FindTerminal, Path.GetTempPath()));
+        }
+        catch (Integrations.NoTerminalException e)
+        {
+            throw new RpcException("unavailable", e.Message);
+        }
+        catch (Exception e) when (e is ArgumentException or System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            throw new RpcException("unavailable", $"Could not open a terminal. Open your own terminal and run: {command}");
+        }
+        return new JsonObject { ["opened"] = true, ["command"] = command };
+    }
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
     {
@@ -232,6 +284,8 @@ public sealed class AgentInfoRpc(
                 }
                 return new JsonObject { ["opened"] = true, ["command"] = new JsonArray(command.Select(c => (JsonNode?)c).ToArray()) };
             }
+            case "agents.signIn":
+                return await SignInAsync(p, ct);
             case "agents.update":
             {
                 if (!Link.RemoteAccess.Permits(Actor.Current))

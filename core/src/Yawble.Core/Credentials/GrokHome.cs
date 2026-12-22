@@ -191,6 +191,22 @@ public sealed class GrokHome
         }
     }
 
+    /// <summary>Whether auth.json's text holds a Cursor session entry beside (or instead of) an xAI one. Nothing in it is kept.</summary>
+    public static bool HoldsCursorEntry(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        try
+        {
+            using var doc = JsonDocument.Parse(text);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.EnumerateObject().Any(p => IsCursorEntry(p.Name) && p.Value.ValueKind == JsonValueKind.Object);
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
+    }
+
     private static GrokSession? Pick(JsonElement root)
     {
         if (root.ValueKind != JsonValueKind.Object) return null;
