@@ -12,7 +12,6 @@ public class GrokSignInMatrixTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string Need = "To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
     private const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
     private const string AuthFile = "/home/u/.grok/auth.json";
 
@@ -50,10 +49,10 @@ public class GrokSignInMatrixTests
 
     private static string UnifiedText(string state) => state switch
     {
-        "none" => "You are not signed in to Grok. " + Middle + " " + Need,
-        "unreadable" => "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need,
-        "expired" => "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need,
-        "cursor-only" => "You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. " + Need,
+        "none" => "You are not signed in to Grok. " + Middle,
+        "unreadable" => "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle,
+        "expired" => "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle,
+        "cursor-only" => "You are signed in to Grok. Yawble cannot use this kind of sign-in yet.",
         _ => throw new ArgumentOutOfRangeException(nameof(state)),
     };
 
@@ -75,6 +74,7 @@ public class GrokSignInMatrixTests
         Assert.Equal(state, s.Reason);
         Assert.Equal(UnifiedText(state), s.Detail);
         AssertNoSignInWords(s.Detail, s.SignInNote);
+        Assert.DoesNotContain("1.0", s.Detail);
     }
 
     [Theory]
@@ -85,9 +85,9 @@ public class GrokSignInMatrixTests
         var found = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.UnifiedVersion, auth).Host(), Ct);
         var wrong = found.WrongAgent!;
         Assert.StartsWith("The Grok CLI on this computer is ", wrong);
-        Assert.Contains(", the unified CLI (grok 2.x). " + Need + " The 'Grok' agent runs the 1.0.x CLI: install Grok 1.0.x. "
-            + "The 'Grok (unified)' agent works only if this computer already has a Grok (xAI) sign-in.", wrong);
-        Assert.True(wrong.IndexOf(Need, StringComparison.Ordinal) < wrong.IndexOf("Grok (unified)", StringComparison.Ordinal));
+        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
+            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", wrong);
+        Assert.DoesNotContain("install", wrong);
         Assert.Null(found.SignIn!.SignInCommand);
         AssertNoSignInWords(wrong);
     }

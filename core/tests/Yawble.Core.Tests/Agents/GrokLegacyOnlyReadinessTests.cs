@@ -73,8 +73,8 @@ public class GrokLegacyOnlyReadinessTests
 
         Assert.False(legacy.Ready);
         Assert.StartsWith("The Grok CLI on this computer is ", legacy.Detail);
-        Assert.Contains("To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent. The 'Grok' agent runs the 1.0.x CLI: install Grok 1.0.x. "
-            + "The 'Grok (unified)' agent works only if this computer already has a Grok (xAI) sign-in.", legacy.Detail);
+        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
+            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", legacy.Detail);
         Assert.DoesNotContain("press Sign in", legacy.Detail);
         Assert.DoesNotContain("grok login", legacy.Detail);
     }

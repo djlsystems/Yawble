@@ -57,23 +57,20 @@ public static class GrokSignIn
 
     /// <summary>What agents.signIn says while <see cref="SignInAvailable"/> is off.</summary>
     public const string SignInUnavailable =
-        "Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
-
-    /// <summary>What a person needs today.</summary>
-    public const string Need = "To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
+        "Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use.";
 
     /// <summary>The middle sentence of every unified message but cursor-only.</summary>
     public const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
 
-    public const string CursorOnlyText = "You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. " + Need;
+    public const string CursorOnlyText = "You are signed in to Grok. Yawble cannot use this kind of sign-in yet.";
 
-    public const string NoneText = "You are not signed in to Grok. " + Middle + " " + Need;
+    public const string NoneText = "You are not signed in to Grok. " + Middle;
 
-    public const string ExpiredText = "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need;
+    public const string ExpiredText = "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle;
 
-    public const string UnreadableText = "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need;
+    public const string UnreadableText = "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle;
 
-    public static string RefusedText(string reason) => $"The app's last Grok request was refused: {reason}. {Middle} {Need}";
+    public static string RefusedText(string reason) => $"The app's last Grok request was refused: {reason}. {Middle}";
 
     public const string CursorNote =
         "Your Cursor sign-in is kept in the same file. On grok 2.0.25 a new sign-in replaced it with another Cursor sign-in, even with Grok chosen.";

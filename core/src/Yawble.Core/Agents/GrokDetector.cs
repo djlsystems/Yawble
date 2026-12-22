@@ -114,9 +114,9 @@ public partial class GrokDetector : AgentCliDetector
         if (KindOf(versionOutput) is not { } kind) return found;
         if (kind == Runs) return found with { Variant = kind };
         var wrong = kind == Unified
-            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). {GrokSignIn.Need} "
-              + "The 'Grok' agent runs the 1.0.x CLI: install Grok 1.0.x. "
-              + "The 'Grok (unified)' agent works only if this computer already has a Grok (xAI) sign-in."
+            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). "
+              + "The 'Grok' agent needs Grok 1.0.x. "
+              + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in."
             : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
               + "Set the team or member to the 'Grok' agent, which runs 1.0.x.";
         // The other build is installed: no sign-in command for this agent.
@@ -194,5 +194,5 @@ public sealed class GrokUnifiedDetector : GrokDetector
 
     public override string InstallHelp(TargetOs os) =>
         "Install xAI's Grok CLI 2.x (the unified CLI) yourself. Yawble uses only a Grok (xAI) session; a Cursor sign-in is not used. "
-        + $"{GrokSignIn.Middle} {GrokSignIn.Need} Then reopen this dialog. Official page: https://x.ai/cli";
+        + $"{GrokSignIn.Middle} Then reopen this dialog. Official page: https://x.ai/cli";
 }

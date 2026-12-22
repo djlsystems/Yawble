@@ -24,12 +24,10 @@ public class GrokUnifiedSignInTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string Need = "To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
-
     private const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
 
     private const string CursorOnlySentence =
-        "You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. " + Need;
+        "You are signed in to Grok. Yawble cannot use this kind of sign-in yet.";
 
     private const string Auth = "/home/alice/.grok/auth.json";
 
@@ -57,14 +55,14 @@ public class GrokUnifiedSignInTests
 
     public static TheoryData<string?, string, string> States => new()
     {
-        { null, GrokSignInReason.None, "You are not signed in to Grok. " + Middle + " " + Need },
-        { "{}", GrokSignInReason.None, "You are not signed in to Grok. " + Middle + " " + Need },
-        { "", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
-        { "{not json", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
-        { "[]", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need },
+        { null, GrokSignInReason.None, "You are not signed in to Grok. " + Middle },
+        { "{}", GrokSignInReason.None, "You are not signed in to Grok. " + Middle },
+        { "", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle },
+        { "{not json", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle },
+        { "[]", GrokSignInReason.Unreadable, "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle },
         { "{" + "\"cursor::session\":{\"key\":\"FAKE-cursor\",\"refresh_token\":\"FAKE-cr\"}}", GrokSignInReason.CursorOnly, CursorOnlySentence },
-        { "{" + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need },
-        { "{" + Cursor() + "," + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need },
+        { "{" + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle },
+        { "{" + Cursor() + "," + XaiExpired + "}", GrokSignInReason.Expired, "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle },
     };
 
     [Theory]
@@ -75,7 +73,7 @@ public class GrokUnifiedSignInTests
         Assert.Equal(SignInStatus.NotSignedIn, s.Status);
         Assert.Equal(reason, s.Reason);
         Assert.Equal(words, s.Detail);
-        Assert.EndsWith(Need, s.Detail);
+        Assert.DoesNotContain("1.0", s.Detail);
         Assert.Null(s.SignInCommand);
         Assert.DoesNotContain("press Sign in", s.Detail);
         Assert.DoesNotContain("choose Grok", s.Detail);
@@ -96,9 +94,9 @@ public class GrokUnifiedSignInTests
     {
         var texts = new[] { GrokSignIn.NoneText, GrokSignIn.CursorOnlyText, GrokSignIn.ExpiredText, GrokSignIn.UnreadableText, GrokSignIn.RefusedText("x") };
         Assert.Equal(5, texts.Distinct().Count());
-        Assert.All(texts, t => Assert.EndsWith(Need, t));
-        Assert.All(texts.Where(t => t != GrokSignIn.CursorOnlyText), t => Assert.Contains(Middle, t));
-        Assert.Equal("The app's last Grok request was refused: why. " + Middle + " " + Need, GrokSignIn.RefusedText("why"));
+        Assert.All(texts, t => Assert.DoesNotContain("1.0", t));
+        Assert.All(texts.Where(t => t != GrokSignIn.CursorOnlyText), t => Assert.EndsWith(Middle, t));
+        Assert.Equal("The app's last Grok request was refused: why. " + Middle, GrokSignIn.RefusedText("why"));
         Assert.Equal(["none", "cursor-only", "expired", "unreadable", "refused"],
             [GrokSignInReason.None, GrokSignInReason.CursorOnly, GrokSignInReason.Expired, GrokSignInReason.Unreadable, GrokSignInReason.Refused]);
     }
@@ -386,7 +384,7 @@ public class GrokUnifiedSignInTests
         var refused = await Tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
         Assert.Equal(GrokSignInReason.Refused, refused.Reason);
-        Assert.Equal("The app's last Grok request was refused: xAI refused the session. " + Middle + " " + Need, refused.Detail);
+        Assert.Equal("The app's last Grok request was refused: xAI refused the session. " + Middle, refused.Detail);
         Assert.DoesNotContain(SignInCatalog.GrokNotSignedIn, refused.Detail); // not the legacy words
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 grok login", refused.SignInCommand);
         Assert.Equal(Now.ToUniversalTime(), refused.RefusedAt);
@@ -550,7 +548,7 @@ public class GrokUnifiedSignInTests
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct));
             Assert.Equal(("unavailable", GrokSignIn.SignInUnavailable), (e.Code, e.Message));
-            Assert.Equal("Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use. " + Need, e.Message);
+            Assert.Equal("Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use.", e.Message);
         }
         Assert.Empty(rig.Started);
     }
@@ -684,7 +682,8 @@ public class GrokUnifiedSignInTests
         {
             var help = new GrokUnifiedDetector().InstallHelp(os);
             Assert.Contains("Yawble uses only a Grok (xAI) session", help);
-            Assert.Contains(Middle + " " + Need, help);
+            Assert.Contains(Middle, help);
+            Assert.DoesNotContain("1.0", help);
             Assert.DoesNotContain("press Sign in", help);
             Assert.DoesNotContain("grok login", help);
             Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", help);
