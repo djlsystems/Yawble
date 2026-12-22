@@ -11,7 +11,8 @@ const TEAM = { uid: '0193', key: 'ALP', name: 'Alpha' };
 const base: ImportPreviewAnswer = {
   canImport: true, team: TEAM, finalName: 'Alpha', suggestedName: null, issues: [],
   counts: { cards: 3, deliverables: 2, runs: 5, documents: 1 }, repos: [{ name: 'repo', role: 'team', remoteUrl: 'https://example.test/a.git' }],
-  secrets: [], notCarried: ['connections'], exportedAt: null, bytes: 10,
+  secrets: [], notCarried: [{ key: 'connections', label: 'Connections', why: 'Sign in again on this computer.', count: 2 }], exportedAt: null, bytes: 10,
+  copyAvailable: false, asCopy: false, finalKey: 'ALP', suggestedKey: null,
 };
 const clash: ImportPreviewAnswer = {
   ...base, canImport: false, finalName: 'Alpha', suggestedName: 'Alpha (2)',
@@ -151,7 +152,7 @@ describe('Import team', () => {
     await flushPromises();
     const lines = a.w.findAll('[data-test=import-left-out]').map((l) => l.text());
     expect(lines).toEqual(['Tool caches left out: 12,345 files, 3.2 GB.', 'Build output left out: 1 file, 5 MB.']);
-    expect(a.w.get('[data-test=import-not-carried]').text()).toContain('connections');
+    expect(a.w.get('[data-test=import-not-carried]').text()).toContain('Connections');
     const b = mountDialog(() => base);
     await b.w.get('[data-test=import-pick]').trigger('click');
     await flushPromises();
@@ -199,28 +200,42 @@ describe('Import team', () => {
     expect(w.get('[data-test=import-failure]').text()).toBe('An import is already running for this team.');
     expect(w.emitted('close')).toBeUndefined();
   });
-  it('a name that clashes blocks Import, prefills a free name and checks each typed name again', async () => {
+  it('a name that clashes says why, prefills a free name and checks each typed name again', async () => {
     const { w, of } = mountDialog((p) => (p.name === 'Alpha (2)' || p.name === 'Beta' ? { ...base, finalName: p.name } : clash));
     await w.get('[data-test=import-pick]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=import-blocking]').text()).toContain("There is already a team named 'Alpha'");
-    expect((w.get('[data-test=import-name]').element as HTMLInputElement).value).toBe('Alpha (2)');
-    expect(applyDisabled(w)).toBe(true);
-
-    await w.get('[data-test=import-name]').setValue('Alpha (2)');
-    await settle();
-    expect(of('teams.importPreview').at(-1)!.params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Alpha (2)' });
-    expect(applyDisabled(w)).toBe(false);
+    expect(w.find('[data-test=import-blocking]').exists()).toBe(false);
+    expect(w.get('[data-test=import-name-why]').text()).toContain("There is already a team named 'Alpha'");
 
     await w.get('[data-test=import-name]').setValue('Alpha');
+    expect(applyDisabled(w)).toBe(true); // held from the first letter, before the core has answered
     await settle();
+    expect(of('teams.importPreview').at(-1)!.params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Alpha' });
+    expect((w.get('[data-test=import-name]').element as HTMLInputElement).value).toBe('Alpha');
+    expect(w.get('[data-test=import-blocking]').text()).toContain("There is already a team named 'Alpha'");
+    expect(w.find('[data-test=import-name-why]').exists()).toBe(false);
     expect(applyDisabled(w)).toBe(true);
 
     await w.get('[data-test=import-name]').setValue('Beta');
     await settle();
+    expect(applyDisabled(w)).toBe(false);
     await w.get('[data-test=import-apply]').trigger('click');
     await flushPromises();
     expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Beta' });
+  });
+
+  it('asks the preview again with the suggested name it filled in, so Import works with nothing typed', async () => {
+    const { w, of } = mountDialog((p) => (p.name === 'Alpha (2)' ? { ...base, finalName: p.name } : clash));
+    await w.get('[data-test=import-pick]').trigger('click');
+    await settle();
+    expect((w.get('[data-test=import-name]').element as HTMLInputElement).value).toBe('Alpha (2)');
+    expect(of('teams.importPreview').map((c) => c.params)).toEqual([
+      { path: 'C:\\x\\alpha.yawble-team' }, { path: 'C:\\x\\alpha.yawble-team', name: 'Alpha (2)' },
+    ]);
+    expect(applyDisabled(w)).toBe(false);
+    await w.get('[data-test=import-apply]').trigger('click');
+    await flushPromises();
+    expect(of('teams.importStart')[0].params).toEqual({ path: 'C:\\x\\alpha.yawble-team', name: 'Alpha (2)' });
   });
 
   it('a team that is already here is blocked with no name to choose', async () => {
@@ -231,6 +246,210 @@ describe('Import team', () => {
     expect(w.find('[data-test=import-name]').exists()).toBe(false);
     expect(applyDisabled(w)).toBe(true);
     expect(of('teams.importStart')).toEqual([]);
+  });
+});
+
+describe('Import team: as a copy, the key and what is not carried', () => {
+  const PATH = 'C:\\x\\alpha.yawble-team';
+  const keyNote = { code: 'key_taken', message: 'The key ALP is used by another team here; the imported team gets a new key.', blocking: false };
+  const nameTaken = clash.issues[0];
+  const pickIn = async (w: VueWrapper) => { await w.get('[data-test=import-pick]').trigger('click'); await flushPromises(); };
+  const click = async (w: VueWrapper, t: string) => { await w.get(`[data-test=${t}]`).trigger('click'); await flushPromises(); };
+  const valueOf = (w: VueWrapper, t: string) => (w.get(`[data-test=${t}]`).element as HTMLInputElement).value;
+  // A core that has team Alpha (ALP) already: the file blocks unless it is imported as a copy with a free name and key.
+  const core = (extra: Partial<ImportPreviewAnswer> = {}) => (p: any): ImportPreviewAnswer => {
+    const name = p.name ?? 'Alpha';
+    const issues: ImportPreviewAnswer['issues'] = [];
+    if (!p.asCopy) issues.push(already.issues[0]);
+    else issues.push({ code: 'copy', message: 'The file is imported as a new team.', blocking: false });
+    if (name === 'Alpha') issues.push(nameTaken);
+    if (p.key === 'ALP') issues.push({ code: 'key_taken', message: 'The key ALP is used by another team here.', blocking: true });
+    else if (p.key === '1') issues.push({ code: 'bad_key', message: 'A key is 2 to 10 letters or digits.', blocking: true });
+    else if (!p.key) issues.push(keyNote);
+    return {
+      ...base, copyAvailable: true, asCopy: !!p.asCopy, issues, canImport: !issues.some((i) => i.blocking), finalName: name,
+      suggestedName: name === 'Alpha' ? 'Alpha (2)' : null, finalKey: p.key ?? 'ALP2', suggestedKey: 'ALP2', ...extra,
+    };
+  };
+
+  it('offers the copy when the team is already here; choosing it asks again and imports with the untouched suggestions', async () => {
+    const { w, of } = mountDialog(core());
+    await pickIn(w);
+    expect(w.get('[data-test=import-blocking]').text()).toBe('This team is already on this computer.');
+    expect(applyDisabled(w)).toBe(true);
+    await click(w, 'import-as-copy');
+    expect(of('teams.importPreview').at(-1)!.params).toEqual({ path: PATH, name: 'Alpha (2)', asCopy: true });
+    const text = w.get('[data-test=import-copy-mode]').text();
+    for (const part of ['new team', 'starts paused', 'already here is not changed']) expect(text).toContain(part);
+    expect(w.find('[data-test=import-as-copy]').exists()).toBe(false);
+    expect(w.find('[data-test=import-blocking]').exists()).toBe(false);
+    expect(valueOf(w, 'import-name')).toBe('Alpha (2)');
+    expect(valueOf(w, 'import-key')).toBe('ALP2');
+    expect(applyDisabled(w)).toBe(false);
+    await click(w, 'import-apply');
+    expect(of('teams.importStart').map((c) => c.params)).toEqual([{ path: PATH, name: 'Alpha (2)', key: 'ALP2', asCopy: true }]);
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('a copy shows the name and key fields even when neither clashes', async () => {
+    const { w, of } = mountDialog((p) => (p.asCopy ? { ...base, asCopy: true } : { ...already, copyAvailable: true }));
+    await pickIn(w);
+    expect(w.find('[data-test=import-name]').exists()).toBe(false);
+    expect(w.find('[data-test=import-key]').exists()).toBe(false);
+    await click(w, 'import-as-copy');
+    expect(valueOf(w, 'import-name')).toBe('Alpha');
+    expect(valueOf(w, 'import-key')).toBe('ALP');
+    expect(of('teams.importPreview')).toHaveLength(2);
+    expect(applyDisabled(w)).toBe(false);
+  });
+
+  it('going back asks for the normal import again, which is blocked as before', async () => {
+    const { w, of } = mountDialog(core());
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    await w.get('[data-test=import-key]').setValue('NEW');
+    await settle();
+    const before = of('teams.importPreview').length;
+    await click(w, 'import-copy-back');
+    expect(of('teams.importPreview').slice(before).map((c) => c.params)).toEqual([{ path: PATH }, { path: PATH, name: 'Alpha (2)' }]);
+    expect(w.find('[data-test=import-copy-mode]').exists()).toBe(false);
+    expect(w.find('[data-test=import-as-copy]').exists()).toBe(true);
+    expect(applyDisabled(w)).toBe(true);
+  });
+
+  it('a copy preview that fails can still be left', async () => {
+    const { w } = mountDialog((p) => { if (p.asCopy) throw new Error('The file cannot be read.'); return core()(p); });
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    expect(w.get('[data-test=import-failure]').text()).toBe('The file cannot be read.');
+    await click(w, 'import-copy-back');
+    expect(w.find('[data-test=import-as-copy]').exists()).toBe(true);
+  });
+
+  it('does not offer the copy for any other blocking issue, nor when the core says it is not available', async () => {
+    for (const code of ['name_taken', 'branch_part_taken', 'bad_name', 'newer_schema', 'bad_file', 'key_taken', 'bad_key']) {
+      const { w } = mountDialog(() => ({ ...base, canImport: false, copyAvailable: true, issues: [{ code, message: code, blocking: true }] }));
+      await pickIn(w);
+      expect(w.find('[data-test=import-blocking]').exists(), code).toBe(true);
+      expect(w.find('[data-test=import-as-copy]').exists(), code).toBe(false);
+    }
+    const { w } = mountDialog(() => already);
+    await pickIn(w);
+    expect(w.find('[data-test=import-as-copy]').exists()).toBe(false);
+  });
+
+  it('a normal import whose key is taken shows the suggested key and sends it', async () => {
+    const { w, of } = mountDialog(() => ({ ...base, issues: [keyNote], finalKey: 'ALP2', suggestedKey: 'ALP2' }));
+    await pickIn(w);
+    expect(valueOf(w, 'import-key')).toBe('ALP2');
+    expect(w.find('[data-test=import-name]').exists()).toBe(false);
+    expect(of('teams.importPreview').map((c) => c.params)).toEqual([{ path: PATH }]);
+    await click(w, 'import-apply');
+    expect(of('teams.importStart')[0].params).toEqual({ path: PATH, key: 'ALP2' });
+  });
+
+  it('checks a typed key once after the wait, shows bad_key and key_taken, and imports with a good one', async () => {
+    const { w, of } = mountDialog(core());
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    const before = of('teams.importPreview').length;
+    await w.get('[data-test=import-key]').setValue('AL');
+    await w.get('[data-test=import-key]').setValue('ALP');
+    expect(of('teams.importPreview')).toHaveLength(before);
+    expect(applyDisabled(w)).toBe(true);
+    await settle();
+    expect(of('teams.importPreview').slice(before).map((c) => c.params)).toEqual([{ path: PATH, name: 'Alpha (2)', key: 'ALP', asCopy: true }]);
+    expect(w.get('[data-test=import-blocking]').text()).toBe('The key ALP is used by another team here.');
+    expect(valueOf(w, 'import-key')).toBe('ALP');
+    expect(applyDisabled(w)).toBe(true);
+    await w.get('[data-test=import-key]').setValue('1');
+    await settle();
+    expect(w.get('[data-test=import-blocking]').text()).toBe('A key is 2 to 10 letters or digits.');
+    await w.get('[data-test=import-key]').setValue('NEW');
+    await settle();
+    await click(w, 'import-apply');
+    expect(of('teams.importStart')[0].params).toEqual({ path: PATH, name: 'Alpha (2)', key: 'NEW', asCopy: true });
+  });
+
+  it('an untouched key follows a new suggestion; an edited one is kept', async () => {
+    let suggestedKey = 'ALP2';
+    const { w } = mountDialog((p) => core({ suggestedKey })(p));
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    suggestedKey = 'BET';
+    await w.get('[data-test=import-name]').setValue('Beta');
+    await settle();
+    expect(valueOf(w, 'import-key')).toBe('BET');
+    await w.get('[data-test=import-key]').setValue('MINE');
+    await settle();
+    suggestedKey = 'GAM';
+    await w.get('[data-test=import-name]').setValue('Gamma');
+    await settle();
+    expect(valueOf(w, 'import-key')).toBe('MINE');
+  });
+
+  it('an answer for the older text does not come in over what is being typed', async () => {
+    let release: () => void = () => {};
+    const { w } = mountDialog((p) => (p.key === 'ALP' ? new Promise<ImportPreviewAnswer>((r) => { release = () => r(core()(p)); }) : core()(p)));
+    await pickIn(w);
+    await click(w, 'import-as-copy');
+    await w.get('[data-test=import-key]').setValue('ALP');
+    await settle();
+    await w.get('[data-test=import-key]').setValue('NEW');
+    release();
+    await flushPromises();
+    expect(w.find('[data-test=import-blocking]').exists()).toBe(false);
+    expect(applyDisabled(w)).toBe(true);
+    await settle();
+    expect(applyDisabled(w)).toBe(false);
+  });
+
+  it('a new file, picked or typed, clears copy mode, the key and an untouched name', async () => {
+    for (const how of ['pick', 'type']) {
+      const { w, of } = mountDialog(core());
+      await pickIn(w);
+      await click(w, 'import-as-copy');
+      await w.get('[data-test=import-key]').setValue('NEW');
+      await settle();
+      const before = of('teams.importPreview').length;
+      if (how === 'pick') await pickIn(w);
+      else { await w.get('[data-test=import-path]').setValue('C:\\x\\other.yawble-team'); await w.get('[data-test=import-path]').trigger('change'); await flushPromises(); }
+      expect(of('teams.importPreview')[before].params, how).toEqual({ path: how === 'pick' ? PATH : 'C:\\x\\other.yawble-team' });
+      expect(w.find('[data-test=import-copy-mode]').exists(), how).toBe(false);
+      expect(valueOf(w, 'import-key'), how).toBe('ALP2');
+    }
+  });
+
+  it('a copy keeps the passphrase, Check again and Go ahead anyway working', async () => {
+    const { w, of } = mountDialog(core({ secretsSealed: 2, dependencies: missingGit.dependencies }));
+    await pickIn(w);
+    await w.get('[data-test=import-passphrase]').setValue('right passphrase');
+    await click(w, 'import-as-copy');
+    expect(valueOf(w, 'import-passphrase')).toBe('right passphrase');
+    await click(w, 'dependency-recheck');
+    expect(of('teams.importPreview').at(-1)!.params).toEqual({ path: PATH, name: 'Alpha (2)', asCopy: true });
+    expect(applyDisabled(w)).toBe(true);
+    await click(w, 'dependency-go-ahead');
+    expect(of('teams.importStart')[0].params).toEqual({
+      path: PATH, name: 'Alpha (2)', key: 'ALP2', asCopy: true, goAheadAnyway: true, passphrase: 'right passphrase',
+    });
+  });
+
+  it('lists what is not carried, one line per group, and nothing when the list is empty', async () => {
+    const a = mountDialog(() => ({
+      ...base, notCarried: [
+        { key: 'connections', label: 'Connections', why: 'Sign in again on this computer.', count: 1200 },
+        { key: 'none', label: 'Triggers', why: 'There are none.', count: 0 },
+        { key: 'caches', label: 'Caches', why: 'They are made again.', count: null },
+      ],
+    }));
+    await pickIn(a.w);
+    expect(a.w.findAll('[data-test=import-not-carried-line]').map((l) => l.text())).toEqual([
+      'Connections (1,200): Sign in again on this computer.', 'Triggers (0): There are none.', 'Caches: They are made again.',
+    ]);
+    const b = mountDialog(() => ({ ...base, notCarried: [] }));
+    await pickIn(b.w);
+    expect(b.w.find('[data-test=import-not-carried]').exists()).toBe(false);
   });
 });
 

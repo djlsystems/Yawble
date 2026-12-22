@@ -683,14 +683,14 @@ export const CORE_METHODS = {
   /** Removes one of the largest entries of a member's home; path as the diagnostics gave it. Refusals: bad_path, protected_entry, no_such_entry, busy, cleanup_running. */
   'teams.dataRemoveHomeEntry': m<{ teamId: TeamUid; member: string; path: string }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
-  // ready import sends no goAheadAnyway key.
-  'teams.importStart': m<{ path: string; name?: string; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
+  // ready import sends no goAheadAnyway key. key is the imported team's key; asCopy imports the file as a new team.
+  'teams.importStart': m<{ path: string; name?: string; key?: string; asCopy?: boolean; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
   // Checks a sealed-secrets passphrase against the file without importing: { ok: true }, or the refusal secrets_wrong_key.
   'teams.importCheckPassphrase': m<{ path: string; passphrase: string }, { ok: true }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
   'teams.backgroundOp.cancel': m<{ opId: string }, { cancelled: boolean }>(),
   'teams.backgroundOp.dismiss': m<{ opId: string }, { ok: boolean }>(),
-  'teams.importPreview': m<{ path: string; name?: string }, ImportPreviewAnswer>(),
+  'teams.importPreview': m<{ path: string; name?: string; key?: string; asCopy?: boolean }, ImportPreviewAnswer>(),
   'teams.drain': m<{ teamId: TeamUid }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.cancelDrain': m<{ teamId: TeamUid }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
   'teams.drainStatus': m<{ teamId: TeamUid }, { team: string; state: 'none' | 'draining' | 'drained'; prior: 'running' | 'paused' | null; waiting: string[] }>(),
