@@ -52,6 +52,50 @@ internal static class TeamPackageSchema
     private static readonly HashSet<TeamDataGroup> CarriedGroups =
         [TeamDataGroup.Team, TeamDataGroup.TeamId, TeamDataGroup.Member, TeamDataGroup.TeamName, TeamDataGroup.Parent, TeamDataGroup.Bus];
 
+    /// <summary>A text key a team's rows hold that must differ for a copy beside its original, and how a new value is made.</summary>
+    /// <param name="Table">The table that owns the key.</param>
+    /// <param name="Column">The key column.</param>
+    /// <param name="RefColumn">The name of the columns, in any other table, that refer to it and follow.</param>
+    /// <param name="Make">A new value.</param>
+    internal sealed record CopyRekey(string Table, string Column, string RefColumn, Func<string> Make);
+
+    /// <summary>
+    /// The primary keys and unique values that are text, not ids moved by an offset at the merge: they would collide with the
+    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging.
+    /// </summary>
+    public static readonly IReadOnlyList<CopyRekey> CopyRekeys =
+    [
+        new("concierge_conversations", "id", "conversation_id", () => Guid.NewGuid().ToString("N")),
+        new("run_records", "run_key", "run_key", () => "r-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant()),
+    ];
+
+    /// <summary>
+    /// Other unique or primary-key columns that are not ids moved at the merge, and why a copy does not collide on them: each
+    /// is a value that is new for the copy, or a part of a unique key whose other part is.
+    /// </summary>
+    public static readonly IReadOnlyDictionary<(string Table, string Column), string> CopyNewValues = new Dictionary<(string, string), string>
+    {
+        [("teams", "name")] = "the copy has its own name (name_taken blocks the original's)",
+        [("teams", "key")] = "the copy gets a free key, checked against keys and old keys",
+        [("teams", "uid")] = "the copy gets a new uid when it is staged",
+        [("teams", "folder")] = "the copy gets a free folder name",
+        [("subscriptions", "subscriber")] = "a member's address, which carries the copy's team name",
+        [("cursors", "subscriber")] = "a member's address, which carries the copy's team name",
+        [("code_events", "team")] = "the team's name, which the copy's rename changes",
+        [("deliverable_teams", "team")] = "the team's name, which the copy's rename changes",
+        [("skills", "name")] = "the unique index over the name alone covers skills of no team, which a package never carries",
+        [("skill_versions", "<expr>")] = "the unique index starts with the team's id, which is moved",
+    };
+
+    /// <summary>
+    /// Whether a unique key (the columns of a primary key or unique index) cannot collide when a copy lands beside its original:
+    /// one of its columns is moved by an offset, is re-keyed, or is a new value of the copy.
+    /// </summary>
+    public static bool CopySafe(PackageTable table, IReadOnlyList<string> uniqueColumns) =>
+        uniqueColumns.Any(c => table.Spaces.ContainsKey(c)
+            || CopyRekeys.Any(r => r.Table == table.Name && r.Column == c)
+            || CopyNewValues.ContainsKey((table.Name, c)));
+
     /// <summary>The bus's global message order: a message's <c>seq</c> is also a deliverable's number.</summary>
     public const string Messages = "messages";
 

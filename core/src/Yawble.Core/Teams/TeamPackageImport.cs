@@ -277,7 +277,11 @@ public static class TeamPackageImport
                     issues.Add(new PackageIssue("key_taken", $"The key {typed} is used by a team here, as its key or as an old key. Choose another key.", true));
                     suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
                 }
-                else finalKey = typed;
+                else
+                {
+                    finalKey = typed;
+                    if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
             }
             else if (team.Key.Length > 0 && !KeyHere(team.Key))
             {
@@ -460,7 +464,9 @@ public static class TeamPackageImport
 
             var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
             var transcriptsRoot = Path.Combine(ctx.DataDir, "transcripts", TeamRepos.Segment(finalName));
-            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot);
+            // A copy is a new team: its own uid, and its own value for every text key the original holds here.
+            var copyUid = asCopy ? TeamKeys.NewUid(ctx.Clock.GetUtcNow()) : (Guid?)null;
+            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid);
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
@@ -485,7 +491,7 @@ public static class TeamPackageImport
             }
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
-            TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
+            TeamFolderNames.WriteMarker(teamRoot, copyUid ?? Guid.Parse(preview.Team.Uid));
 
             Step("merging", 88);
             var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
@@ -496,6 +502,8 @@ public static class TeamPackageImport
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             needs.AddRange(restore.NotRestored);
+            // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
+            if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
             return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
         }
@@ -540,17 +548,18 @@ public static class TeamPackageImport
     {
         var restored = new List<string>();
         var again = new List<string>();
+        var kept = new List<string>();
         if (opened is { Count: > 0 })
         {
             SecretRestore? done = null;
             try { done = ctx.RestoreSecrets?.Invoke(teamId, opened); }
             catch (Exception e) when (e is not OperationCanceledException) { /* every one is then set again; the team itself is imported */ }
             if (done is null) again.AddRange(opened.Select(i => i.Label));
-            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); }
+            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); kept.AddRange(done.Kept); }
         }
-        var handled = restored.Concat(again).ToHashSet(StringComparer.Ordinal);
+        var handled = restored.Concat(again).Concat(kept).ToHashSet(StringComparer.Ordinal);
         foreach (var name in listed) if (!handled.Contains(name)) again.Add(name);
-        return new ImportedSecrets(restored, again, []);
+        return new ImportedSecrets(restored, again, []) { Kept = kept };
     }
 
     /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>
@@ -686,7 +695,7 @@ public static class TeamPackageImport
     /// or one of its members follows, as a rename does, and the team's branches take the new name's part), given a free
     /// key and folder, paused, with no variable values. Returns the team's branch part after the rename.
     /// </summary>
-    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot)
+    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null)
     {
         if (renamed)
         {
@@ -701,6 +710,11 @@ public static class TeamPackageImport
                 branch_name = CASE WHEN $renamed = 1 THEN NULL ELSE branch_name END
             WHERE id = $id;
             """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$renamed", renamed ? 1L : 0L), ("$id", teamId));
+        if (newUid is { } uid)
+        {
+            c.Exec("UPDATE teams SET uid = $u WHERE id = $id;", ("$u", TeamKeys.UidBytes(uid)), ("$id", teamId));
+            RekeyForCopy(c);
+        }
         // What a program waited for on the source is checked again here, at its first run.
         c.Exec("UPDATE host_task_needs SET waiting = NULL, checked_at = NULL;");
         // Transcripts: the files go under the team's folder of this computer; the rows name them there.
@@ -715,6 +729,29 @@ public static class TeamPackageImport
             c.Exec("UPDATE transcripts SET path = $p WHERE run_id = $id;", ("$p", Path.Combine(transcriptsRoot, parts[^2], parts[^1])), ("$id", id));
         }
         return c.ScalarString("SELECT branch_name FROM teams WHERE id = $id;", ("$id", teamId)) ?? TeamRepos.SlugOf(finalName);
+    }
+
+    /// <summary>
+    /// Gives every row of the staging database that holds a text key of its own (<see cref="TeamPackageSchema.CopyRekeys"/>) a new
+    /// value, and every column that refers to it by the same name follows, so the copy can sit beside the original.
+    /// </summary>
+    private static void RekeyForCopy(SqliteConnection c)
+    {
+        foreach (var rekey in TeamPackageSchema.CopyRekeys)
+        {
+            c.Exec("CREATE TEMP TABLE IF NOT EXISTS rekey (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID;");
+            c.Exec("DELETE FROM temp.rekey;");
+            var olds = c.Query($"SELECT DISTINCT \"{rekey.Column}\" FROM \"{rekey.Table}\" WHERE \"{rekey.Column}\" IS NOT NULL;", r => r.GetString(0));
+            foreach (var old in olds) c.Exec("INSERT INTO temp.rekey (old, new) VALUES ($o, $n);", ("$o", old), ("$n", rekey.Make()));
+            void Follow(string table, string column) =>
+                c.Exec($"UPDATE \"{table}\" SET \"{column}\" = (SELECT n.new FROM temp.rekey n WHERE n.old = \"{table}\".\"{column}\") WHERE \"{column}\" IN (SELECT old FROM temp.rekey);");
+            Follow(rekey.Table, rekey.Column);
+            var tables = c.Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';", r => r.GetString(0));
+            foreach (var table in tables.Where(t => t != rekey.Table))
+                if (c.ScalarLong("SELECT count(*) FROM pragma_table_info($t) WHERE name = $c;", ("$t", table), ("$c", rekey.RefColumn)) > 0)
+                    Follow(table, rekey.RefColumn);
+            c.Exec("DROP TABLE temp.rekey;");
+        }
     }
 
     private static void FixRepoPaths(string stagingCs, long teamId, PackageFile package, string teamRoot, string appRoot)
