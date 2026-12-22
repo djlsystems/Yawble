@@ -186,8 +186,9 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    [The background run](#the-background-run)). If another import is already running (one import at a time, not one per team), the dialog stays open and says *an import is already running*. An export is busy per team: a second export of the same team is refused as busy.
 
 When it is done, the indicator's entry says **Imported <name>. It is paused: resume it when you are ready.** What
-still needs you:
-- enter each environment variable's value again, unless it came sealed in the file;
+still needs you (the Team page lists it, see [Ready on this computer](#ready-on-this-computer)):
+- set each team variable that has no value here, and add each Connection or sign-in that is missing here; one that was
+  restored from the file, or that this computer already had, needs nothing;
 - choose the team's folders on this computer again;
 - sign in to the agent CLIs the team uses, if they are not signed in on this computer.
 
@@ -198,6 +199,17 @@ On this computer:
 - Its members' clones are rebuilt from the repositories in the file.
 - Its transcripts go with the other teams' transcripts.
 - Before anything is added to the database, the database is copied to `data/backups/before-import-<date>-<time>.db`.
+
+### Ready on this computer
+
+After an import or a move, the Team page shows a **Ready on this computer** box. It lists only what still has to be done
+here, each with what fails until then and how to fix it. A secret that was restored, or that this computer already had,
+is not listed. The team can work while items are open.
+
+- Set a team variable in **Team settings > Environment**.
+- Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
+- An item goes when it is done; a Connection goes only once its secret is stored on this computer. With nothing left,
+  there is no box.
 
 ### When the name is taken: the name step
 
@@ -258,8 +270,9 @@ state the original was in, the copy lands paused and not pausing.
 
 **What is dropped.** The copy does not share the original's links with the organization, email and integrations: connect
 it there again. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
-Connection that exists here does not replace the one here, and the import says it kept it. The team's own variables
-are restored as for any import.
+Connection that exists here does not replace the one here, and the import says it kept it. Connections and
+sign-ins the import kept are not listed under [Ready on this computer](#ready-on-this-computer), but the copy still has
+to be connected to them. The team's own variables are restored as for any import.
 
 A copy does not turn off the checks of the name step: the same name as a team here is still refused, with a suggestion
 such as **Alpha (2)**.

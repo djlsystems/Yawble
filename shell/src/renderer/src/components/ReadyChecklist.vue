@@ -12,7 +12,7 @@ defineProps<{ items: ReadyItem[] }>();
 <template>
   <section v-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
     <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span></p>
-    <p class="small muted" data-test="ready-intro">The team came from another computer. It can work now; what is listed here fails until you fix it.</p>
+    <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; what is listed here fails until you fix it.</p>
     <ul>
       <li v-for="(it, i) in items" :key="`${it.kind}:${it.name}:${i}`" data-test="ready-item" :data-kind="it.kind">
         <span class="muted">{{ readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ it.name }}</b>
