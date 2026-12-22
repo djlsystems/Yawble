@@ -10,7 +10,7 @@ using Yawble.Core.Storage;
 namespace Yawble.Core.Teams;
 
 /// <summary>One thing the import preview found. A blocking one disables Import until it is settled.</summary>
-/// <param name="Code">name_taken, branch_part_taken, bad_name, already_here, newer_schema, bad_file, key_taken, secrets, bindings, repos.</param>
+/// <param name="Code">name_taken, branch_part_taken, bad_name, already_here, newer_schema, bad_file, key_taken, bad_key, copy, secrets, bindings, repos.</param>
 /// <param name="Message">One plain sentence for the person.</param>
 /// <param name="Blocking">Whether the import cannot go on until it is settled.</param>
 public sealed record PackageIssue(string Code, string Message, bool Blocking);
@@ -35,11 +35,23 @@ public sealed record ImportPreview(
     IReadOnlyDictionary<string, long> Counts,
     IReadOnlyList<PackageRepoInfo> Repos,
     IReadOnlyList<string> Secrets,
-    IReadOnlyList<string> NotCarried,
+    IReadOnlyList<NotCarriedGroup> NotCarried,
     string? ExportedAt,
     long Bytes,
     IReadOnlyList<LeftOutRule> LeftOut)
 {
+    /// <summary>Whether the file's team is already here and the file is otherwise readable: it can be imported as a copy.</summary>
+    public bool CopyAvailable { get; init; }
+
+    /// <summary>The import was asked as a copy (echoed).</summary>
+    public bool AsCopy { get; init; }
+
+    /// <summary>The key the team would get; null while the typed key is refused or the file is not readable.</summary>
+    public string? FinalKey { get; init; }
+
+    /// <summary>A free key: set when the file's key is taken, when the typed key is refused, and always for a copy.</summary>
+    public string? SuggestedKey { get; init; }
+
     /// <summary>The manifest's profile: "essentials", or "everything" for a package from before profiles.</summary>
     public string Profile { get; init; } = TeamPackageImport.ProfileEverything;
 
@@ -98,6 +110,39 @@ public sealed class GitMemberCloneMaker(string appRoot) : IMemberCloneMaker
     }
 }
 
+/// <summary>Makes a script's folder on import: a git repository of its files, as the app makes one. Tests give a fake.</summary>
+public interface IScriptFolderMaker
+{
+    /// <summary>
+    /// Makes <paramref name="folder"/> (already holding the script's files) a script folder. With <paramref name="save"/> the files
+    /// are saved as its first version and its commit is returned; without, nothing is saved and null is returned.
+    /// </summary>
+    string? Make(string folder, bool save, CancellationToken ct);
+}
+
+/// <summary>The script folder of the app: a local git repository with no remote, saved as <c>import</c>.</summary>
+public sealed class GitScriptFolderMaker(string appRoot) : IScriptFolderMaker
+{
+    private readonly HostGit _git = new(Path.Combine(appRoot, "data", "git", "empty.gitconfig"));
+
+    /// <inheritdoc />
+    public string? Make(string folder, bool save, CancellationToken ct)
+    {
+        void Run(params string[] args)
+        {
+            var r = _git.TryRunAsync(folder, args, ct).GetAwaiter().GetResult();
+            if (r.ExitCode != 0) throw new InvalidOperationException($"git {args[0]} failed in the script's folder: {(r.Stderr.Trim() is { Length: > 0 } e ? e : r.Stdout.Trim())}");
+        }
+        Run("init", "-q");
+        Run("config", "core.autocrlf", "false");
+        if (!save) return null;
+        Run("add", "-A");
+        Run("-c", "user.name=import: a team file", "-c", "user.email=saved@yawble.invalid", "commit", "-q", "--allow-empty", "-m", "Created");
+        var head = _git.TryRunAsync(folder, ["rev-parse", "--verify", "-q", "HEAD"], ct).GetAwaiter().GetResult();
+        return head.ExitCode == 0 && head.Stdout.Trim() is { Length: > 0 } sha ? sha : throw new InvalidOperationException("the save made no version");
+    }
+}
+
 /// <summary>What a package's manifest says about the computer it lands on (<see cref="TeamPackageImport.NeedsOfFile"/>).</summary>
 /// <param name="Needs">The manifest's <c>needs</c> (empty for a package from before needs).</param>
 /// <param name="Repos">The repositories the package carries.</param>
@@ -134,6 +179,9 @@ public sealed class ImportContext
 
     /// <summary>Makes the members' clones of an essentials package; null: the bundler when it makes them too, else git.</summary>
     public IMemberCloneMaker? CloneMaker { get; init; }
+
+    /// <summary>Makes the folders of the package's scripts under <c>data/scripts</c>; null: the app's own (git).</summary>
+    public IScriptFolderMaker? ScriptFolderMaker { get; init; }
 
     /// <summary>Where the database is copied to before the merge; null: no copy.</summary>
     public string? BackupDir { get; init; }
@@ -198,18 +246,19 @@ public static class TeamPackageImport
     /// Reads the package at <paramref name="file"/> and says what it holds and what blocks it. <paramref name="chosenName"/>
     /// is the name the person typed in the name step (null: the team's own name).
     /// </summary>
-    public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal)
+    public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal,
+        string? chosenKey = null, bool asCopy = false)
     {
         PackageFile package;
         try { package = PackageFile.Open(file); }
         catch (PackageRefusal e)
         {
-            return Empty([new PackageIssue(e.Code, e.Message, true)]);
+            return Empty([new PackageIssue(e.Code, e.Message, true)], asCopy);
         }
         using (package)
         {
             try { package.Verify(); }
-            catch (PackageRefusal e) { return Empty([new PackageIssue(e.Code, e.Message, true)]); }
+            catch (PackageRefusal e) { return Empty([new PackageIssue(e.Code, e.Message, true)], asCopy); }
 
             var m = package.Manifest;
             var team = new PackageTeam(Str(m, "team", "uid") ?? "", Str(m, "team", "key") ?? "", Str(m, "team", "name") ?? "");
@@ -230,8 +279,12 @@ public static class TeamPackageImport
                 issues.Add(new PackageIssue("bad_file", "This team file does not name its team's id; it cannot be imported.", true));
             var uidHere = uidValid
                 && c.ScalarLong("SELECT count(*) FROM teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0;
-            if (uidHere)
+            // A copy is offered when the team is here and nothing else is wrong with the file.
+            var copyAvailable = uidHere && !issues.Any(i => i.Blocking);
+            if (uidHere && !asCopy)
                 issues.Add(new PackageIssue("already_here", "This team is already on this computer.", true));
+            if (asCopy)
+                issues.Add(new PackageIssue("copy", "The copy gets its own key, folder, repositories and branches.", false));
 
             var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
             var nameIssue = NameIssue(finalName, names, branchPartRefusal);
@@ -242,8 +295,41 @@ public static class TeamPackageImport
                 suggestion = Suggest(string.IsNullOrWhiteSpace(chosenName) ? team.Name : TeamNames.Normalize(chosenName), names, branchPartRefusal);
             }
 
-            if (team.Key.Length > 0 && c.ScalarLong("SELECT count(*) FROM teams WHERE key = $k;", ("$k", team.Key)) > 0)
-                issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
+            // Taken as a team's key or as a team's old key, in any letter case.
+            bool KeyHere(string k) => c.ScalarLong("""
+                SELECT (SELECT count(*) FROM teams WHERE key = $k COLLATE NOCASE) + (SELECT count(*) FROM team_key_aliases WHERE key = $k COLLATE NOCASE);
+                """, ("$k", k)) > 0;
+            string? finalKey = null, suggestedKey = null;
+            if (!string.IsNullOrWhiteSpace(chosenKey))
+            {
+                var typed = TeamKeys.Normalize(chosenKey, out var problem);
+                if (typed is null)
+                {
+                    issues.Add(new PackageIssue("bad_key", problem!, true));
+                    suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
+                else if (KeyHere(typed))
+                {
+                    issues.Add(new PackageIssue("key_taken", $"The key {typed} is used by a team here, as its key or as an old key. Choose another key.", true));
+                    suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
+                else
+                {
+                    finalKey = typed;
+                    if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+                }
+            }
+            else if (team.Key.Length > 0 && !KeyHere(team.Key))
+            {
+                finalKey = team.Key;
+                if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+            }
+            else
+            {
+                if (team.Key.Length > 0)
+                    issues.Add(new PackageIssue("key_taken", $"The key {team.Key} is used by another team here; the imported team gets a new key.", false));
+                finalKey = suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
+            }
 
             var secretEntries = SecretEntriesOf(m);
             var secrets = secretEntries.Select(s => s.Label).ToList();
@@ -255,6 +341,9 @@ public static class TeamPackageImport
                 issues.Add(new PackageIssue("secrets", $"{notCarried.Count} secret value(s) are not in the file and are set again here: {string.Join(", ", notCarried)}.", false));
             if ((m["bindings"] as JsonArray)?.Count > 0)
                 issues.Add(new PackageIssue("bindings", "Folders on the source computer must be chosen again here.", false));
+            // A file from before scripts, backlog and goals were carried has no list of scripts, even for a team with none.
+            if (m["scripts"] is not JsonArray)
+                issues.Add(new PackageIssue("older_file", "This file was made before scripts, backlog and goals were carried. Export the team again to carry them.", false));
 
             var counts = new Dictionary<string, long>(StringComparer.Ordinal)
             {
@@ -263,10 +352,9 @@ public static class TeamPackageImport
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
-            var notCarriedTables = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
-            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarriedTables,
+            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
         }
     }
 
@@ -319,8 +407,26 @@ public static class TeamPackageImport
         catch (JsonException) { return new TeamNeeds(); }
     }
 
-    private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues) =>
-        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []);
+    private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues, bool asCopy) =>
+        new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []) { AsCopy = asCopy };
+
+    /// <summary>
+    /// What the file does not carry, by group. A file from before the groups listed table names: each maps to its group, with no count.
+    /// </summary>
+    private static IReadOnlyList<NotCarriedGroup> NotCarriedOf(JsonObject m)
+    {
+        var groups = new List<NotCarriedGroup>();
+        var oldTables = new List<string>();
+        foreach (var n in (m["notCarried"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (n["table"] is JsonValue t && t.TryGetValue<string>(out var table)) { oldTables.Add(table); continue; }
+            if (n["key"] is JsonValue k && k.TryGetValue<string>(out var key) && n["label"] is JsonValue l && l.TryGetValue<string>(out var label))
+                groups.Add(new NotCarriedGroup(key, label, n["why"] is JsonValue w && w.TryGetValue<string>(out var why) ? why : "",
+                    n["count"] is JsonValue c && c.TryGetValue<long>(out var count) ? count : null));
+        }
+        groups.AddRange(TeamNotCarried.OfTables(oldTables).Where(g => groups.All(x => x.Key != g.Key)));
+        return groups;
+    }
 
     /// <summary>What the manifest says the export left out per rule; a package from before the rules has none.</summary>
     private static IReadOnlyList<LeftOutRule> LeftOutOf(JsonObject m) =>
@@ -347,7 +453,9 @@ public static class TeamPackageImport
     /// <summary>"name (2)", "name (3)" ...: the first that has no clash.</summary>
     internal static string Suggest(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
     {
-        var stem = name.Length == 0 ? "Imported team" : name;
+        // A '/' is never accepted in a name, so a stem that has one would never find a free candidate.
+        var stem = name.Replace('/', '-').Trim();
+        if (stem.Length == 0) stem = "Imported team";
         for (var n = 2; ; n++)
         {
             var candidate = NumberedName(stem, n);
@@ -360,7 +468,7 @@ public static class TeamPackageImport
     /// Refuses with a <see cref="PackageRefusal"/> while any blocking issue stands, before anything is written. A failure
     /// after that leaves no team, no row and no folder behind.
     /// </summary>
-    public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx)
+    public static ImportResult Apply(string file, string connectionString, string? newName, ImportContext ctx, string? newKey = null, bool asCopy = false)
     {
         void Step(string step, int percent)
         {
@@ -369,8 +477,12 @@ public static class TeamPackageImport
         }
 
         Step("checking", 2);
-        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal);
+        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
+        // Asked again through the context's own check: the key may have been taken since the preview.
+        if (preview.FinalKey is not { } chosenKey) throw new PackageRefusal("bad_key", "the file's team has no usable key");
+        if (!string.IsNullOrWhiteSpace(newKey) && ctx.KeyTaken(chosenKey))
+            throw new PackageRefusal("key_taken", $"The key {chosenKey} is used by a team here, as its key or as an old key. Choose another key.");
         var finalName = preview.FinalName!;
         // A package with sealed secrets goes on only with the passphrase (or the move's key), or by choosing to leave them out.
         if (preview.SecretsSealed > 0 && ctx.Secrets is not { WithoutSecrets: true } and not { Passphrase.Length: > 0 } and not { RecipientPrivateKey.Length: > 0 })
@@ -398,8 +510,8 @@ public static class TeamPackageImport
             Step("preparing", 35);
 
             // Key and folder: free ones, picked now.
-            var key = preview.Team.Key.Length > 0 && !ctx.KeyTaken(preview.Team.Key)
-                ? preview.Team.Key
+            var key = !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
+                ? chosenKey
                 : TeamKeys.Suggest(finalName, ctx.KeyTaken);
             var folder = TeamFolderNames.Pick(key, ctx.FolderTaken);
             teamRoot = Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams", TeamRepos.Segment(folder));
@@ -407,8 +519,15 @@ public static class TeamPackageImport
                 throw new PackageRefusal("folder_taken", $"the folder {folder} is already in use");
 
             var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
-            var transcriptsRoot = Path.Combine(ctx.DataDir, "transcripts", TeamRepos.Segment(finalName));
-            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot);
+            // A folder that already holds files is never written into: a team renamed after the export leaves its old transcripts
+            // under the old name, which is the name this team can have again.
+            var transcriptsRoot = FreeTranscriptsRoot(ctx.DataDir, finalName);
+            // A copy is a new team: its own uid, and its own value for every text key the original holds here.
+            var copyUid = asCopy ? TeamKeys.NewUid(ctx.Clock.GetUtcNow()) : (Guid?)null;
+            // A copy never shares a branch part with the original: the part a rename kept in the file is not the copy's.
+            var sourcePart = SourceBranchPart(manifest);
+            var freshPart = renamed || (asCopy && !string.Equals(sourcePart, TeamRepos.SlugOf(finalName), StringComparison.Ordinal));
+            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid, freshPart);
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
@@ -422,8 +541,9 @@ public static class TeamPackageImport
                 foreach (var member in members) Directory.CreateDirectory(Path.Combine(teamRoot, "members", TeamRepos.Segment(member.Name), "home"));
             }
             Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
+            RestoreScripts(package, stagingCs, connectionString, ctx, created);
             Step("repositories", 65);
-            RestoreRepos(package, teamRoot, ctx.Bundler, renamed ? (SourceBranchPart(manifest), branchPart) : (null, null),
+            RestoreRepos(package, teamRoot, ctx.Bundler, freshPart ? (sourcePart, branchPart) : (null, null),
                 (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
             if (essentials)
             {
@@ -433,17 +553,24 @@ public static class TeamPackageImport
             }
             Step("finishing", 82);
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
-            TeamFolderNames.WriteMarker(teamRoot, Guid.Parse(preview.Team.Uid));
+            TeamFolderNames.WriteMarker(teamRoot, copyUid ?? Guid.Parse(preview.Team.Uid));
 
             Step("merging", 88);
             var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
-            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals);
+            // The items' new ids are known only when the merge has moved them, so their files are put in place inside the merge,
+            // before it commits: a file that cannot be written rolls the whole import back.
+            var attachmentNotes = new List<string>();
+            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
+                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
             var needs = new List<string>();
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             needs.AddRange(restore.NotRestored);
+            needs.AddRange(attachmentNotes);
+            // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
+            if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
             return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
         }
@@ -488,17 +615,18 @@ public static class TeamPackageImport
     {
         var restored = new List<string>();
         var again = new List<string>();
+        var kept = new List<string>();
         if (opened is { Count: > 0 })
         {
             SecretRestore? done = null;
             try { done = ctx.RestoreSecrets?.Invoke(teamId, opened); }
             catch (Exception e) when (e is not OperationCanceledException) { /* every one is then set again; the team itself is imported */ }
             if (done is null) again.AddRange(opened.Select(i => i.Label));
-            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); }
+            else { restored.AddRange(done.Restored); again.AddRange(done.SetAgain); kept.AddRange(done.Kept); }
         }
-        var handled = restored.Concat(again).ToHashSet(StringComparer.Ordinal);
+        var handled = restored.Concat(again).Concat(kept).ToHashSet(StringComparer.Ordinal);
         foreach (var name in listed) if (!handled.Contains(name)) again.Add(name);
-        return new ImportedSecrets(restored, again, []);
+        return new ImportedSecrets(restored, again, []) { Kept = kept };
     }
 
     /// <summary>The files and folders an import made outside the database, so a failed one can remove exactly those.</summary>
@@ -523,6 +651,11 @@ public static class TeamPackageImport
         /// <summary>A file (the pre-import backup) that goes when the import fails.</summary>
         public void Other(string path) => _other.Add(path);
 
+        private readonly List<string> _folders = [];
+
+        /// <summary>A folder (with git's read-only files in it) the import makes whole and removes whole when it fails.</summary>
+        public void Folder(string path) => _folders.Add(path);
+
         private readonly List<string> _emptyFolders = [];
 
         /// <summary>A folder the import made that goes when it fails and holds nothing.</summary>
@@ -533,6 +666,18 @@ public static class TeamPackageImport
             foreach (var f in _files.Concat(_other))
             {
                 try { System.IO.File.Delete(f); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+            }
+            foreach (var folder in _folders)
+            {
+                try
+                {
+                    if (!Directory.Exists(folder)) continue;
+                    // git marks its object files read-only, which a plain recursive delete refuses on Windows.
+                    foreach (var f in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)) System.IO.File.SetAttributes(f, FileAttributes.Normal);
+                    Directory.Delete(folder, recursive: true);
+                }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
             }
             foreach (var d in _emptyFolders) RemoveIfEmpty(d);
             if (_transcriptsRoot is null) return;
@@ -558,6 +703,129 @@ public static class TeamPackageImport
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+    }
+
+    /// <summary>
+    /// Gives every script of the staging database a key that is free here and a folder of its own under <c>data/scripts</c> holding the
+    /// files the package carries for it, so a script is never shared with another team's: editing or deleting it touches no other.
+    /// A script that had a saved version gets it back as its saved version, and the working files that differed from it are put in place
+    /// unsaved; one that never had one is only its working files. What it makes is removed again when the import fails.
+    /// </summary>
+    private static void RestoreScripts(PackageFile package, string stagingCs, string connectionString, ImportContext ctx, Created created)
+    {
+        using var staging = Db.OpenBare(stagingCs);
+        var scripts = staging.Query("SELECT id, key FROM scripts ORDER BY id;", r => (Id: r.GetInt64(0), Key: r.GetString(1)));
+        if (scripts.Count == 0) return;
+        var listed = (package.Manifest["scripts"] as JsonArray ?? []).OfType<JsonObject>().ToDictionary(o => o["key"]?.GetValue<string>() ?? "", o => o, StringComparer.Ordinal);
+        var scriptsRoot = Path.Combine(ctx.DataDir, "scripts");
+        var maker = ctx.ScriptFolderMaker ?? new GitScriptFolderMaker(ctx.AppRoot);
+        using var main = Db.OpenReadOnly(connectionString);
+        var given = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (id, oldKey) in scripts)
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            if (!Scripts.ScriptFolders.IsKey(oldKey)) throw new PackageRefusal("bad_file", $"the file holds a script with a key this version does not know: {oldKey}");
+            var others = scripts.Where(s => s.Id != id).Select(s => s.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            bool Taken(string k) => given.Contains(k) || others.Contains(k)
+                || main.ScalarLong("SELECT count(*) FROM scripts WHERE key = $k COLLATE NOCASE;", ("$k", k)) > 0 || Directory.Exists(Path.Combine(scriptsRoot, k));
+            var key = oldKey;
+            for (var n = 2; Taken(key); n++)
+            {
+                var suffix = "-" + n.ToString(CultureInfo.InvariantCulture);
+                key = oldKey[..Math.Min(oldKey.Length, 63 - suffix.Length)].TrimEnd('-') + suffix;
+            }
+            given.Add(key);
+            var folder = Path.Combine(scriptsRoot, key);
+            created.Folder(folder);
+            Directory.CreateDirectory(folder);
+            listed.TryGetValue(oldKey, out var item);
+            WriteScriptFiles(package, folder, item?["files"] as JsonArray, "scripts/", oldKey, ctx);
+            // The saved version is committed as it was saved; the working files that differed from it then replace the files of the
+            // folder (a file deleted since the save is gone) and stay unsaved, as on the source.
+            var commit = maker.Make(folder, item?["saved"]?.GetValue<bool>() == true, ctx.Cancel);
+            if (item?["working"] is JsonArray working)
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+                {
+                    if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                    else File.Delete(entry);
+                }
+                WriteScriptFiles(package, folder, working, TeamPackage.ScriptWorkingPrefix, oldKey, ctx);
+            }
+            // The commit it had on the source is not in this folder: the new script has its own first version, or none.
+            staging.Exec("UPDATE scripts SET key = $k, folder = NULL, saved_commit = $c WHERE id = $id;", ("$k", key), ("$c", commit), ("$id", id));
+        }
+    }
+
+    /// <summary>
+    /// Puts the files attached to the package's backlog items in <c>data/backlog/&lt;label&gt;/</c> under each item's new label (its id
+    /// moved by <paramref name="offset"/>), the order file with them. A folder that already holds files, or that is a link or on one, is never
+    /// written into: that item's files are left out and named in <paramref name="notes"/>. What it makes is removed again when the import fails.
+    /// </summary>
+    private static void PlaceBacklogFiles(PackageFile package, ImportContext ctx, Created created, long offset, List<string> notes)
+    {
+        var parent = Path.Combine(ctx.DataDir, Board.BacklogFiles.Folder);
+        foreach (var group in (package.Manifest["backlogFiles"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var label = group["label"]?.GetValue<string>() ?? "";
+            var id = Board.BacklogFiles.LabelId(label) ?? throw new PackageRefusal("bad_file", $"the file holds attachments for an item it does not name: {label}");
+            var newLabel = Board.BoardStore.Label(id + offset);
+            var dest = Path.Combine(parent, newLabel);
+            if (Ops.PathLinks.FirstLink(ctx.DataDir, Path.Combine(Board.BacklogFiles.Folder, newLabel)) is not null
+                || (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any()) || File.Exists(dest))
+            {
+                notes.Add($"The files attached to item {newLabel} were not restored: a folder for it is already there");
+                continue;
+            }
+            if (!Directory.Exists(parent)) created.EmptyFolder(parent);
+            created.Folder(dest);
+            Directory.CreateDirectory(dest);
+            foreach (var file in (group["files"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                ctx.Cancel.ThrowIfCancellationRequested();
+                var name = file["path"]?.GetValue<string>() ?? "";
+                if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(['/', '\\']) >= 0 || Path.GetFileName(name) != name)
+                    throw new PackageRefusal("bad_file", $"the file holds an attachment with a name that is not a file name: {name}");
+                var entry = package.Zip.GetEntry(TeamPackage.BacklogFilesPrefix + label + "/" + name) ?? throw new PackageRefusal("bad_file", $"the file lacks {TeamPackage.BacklogFilesPrefix}{label}/{name}");
+                using var input = entry.Open();
+                using var output = new FileStream(Path.Combine(dest, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                input.CopyTo(output);
+                ctx.Bytes?.Invoke(output.Length);
+            }
+        }
+    }
+
+    /// <summary>Writes the files <paramref name="list"/> names, from the zip's <paramref name="prefix"/> + key folder, into the script's folder.</summary>
+    private static void WriteScriptFiles(PackageFile package, string folder, JsonArray? list, string prefix, string oldKey, ImportContext ctx)
+    {
+        foreach (var file in (list ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var path = file["path"]?.GetValue<string>() ?? "";
+            if (path.Split('/', '\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+                throw new PackageRefusal("bad_file", $"the file holds a script file inside a .git folder: {path}");
+            var dest = SafeJoin(folder, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var entry = package.Zip.GetEntry(prefix + oldKey + "/" + path) ?? throw new PackageRefusal("bad_file", $"the file lacks {prefix}{oldKey}/{path}");
+            using var input = entry.Open();
+            using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+            ctx.Bytes?.Invoke(output.Length);
+        }
+    }
+
+    /// <summary>The team's transcripts folder under <c>transcripts/</c>: its name's own, or "name (2)", "name (3)" ... while one holds files.</summary>
+    private static string FreeTranscriptsRoot(string dataDir, string teamName)
+    {
+        var parent = Path.Combine(dataDir, "transcripts");
+        var segment = TeamRepos.Segment(teamName);
+        for (var n = 1; ; n++)
+        {
+            var root = Path.Combine(parent, n == 1 ? segment : NumberedName(segment, n));
+            if (!Directory.Exists(root) || !Directory.EnumerateFileSystemEntries(root, "*", SearchOption.AllDirectories).Any()) return root;
         }
     }
 
@@ -634,7 +902,7 @@ public static class TeamPackageImport
     /// or one of its members follows, as a rename does, and the team's branches take the new name's part), given a free
     /// key and folder, paused, with no variable values. Returns the team's branch part after the rename.
     /// </summary>
-    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot)
+    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null, bool freshPart = false)
     {
         if (renamed)
         {
@@ -646,9 +914,18 @@ public static class TeamPackageImport
         c.Exec("""
             UPDATE teams SET key = $k, folder = $f, key_confirmed = 0, paused_at = coalesce(paused_at, $now), archived_at = NULL,
                 drain_state = NULL, drain_prior = NULL, drain_started_at = NULL, env = '{}',
-                branch_name = CASE WHEN $renamed = 1 THEN NULL ELSE branch_name END
+                branch_name = CASE WHEN $fresh = 1 THEN NULL ELSE branch_name END
             WHERE id = $id;
-            """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$renamed", renamed ? 1L : 0L), ("$id", teamId));
+            """, ("$k", key), ("$f", folder), ("$now", clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture)), ("$fresh", renamed || freshPart ? 1L : 0L), ("$id", teamId));
+        if (newUid is { } uid)
+        {
+            c.Exec("UPDATE teams SET uid = $u WHERE id = $id;", ("$u", TeamKeys.UidBytes(uid)), ("$id", teamId));
+            RekeyForCopy(c);
+        }
+        // A backlog item stays when what it points at is not in the file; the link is cleared.
+        c.Exec("UPDATE backlog_items SET dispatched_deliverable = NULL WHERE dispatched_deliverable IS NOT NULL AND dispatched_deliverable NOT IN (SELECT id FROM deliverable_heads);");
+        c.Exec("UPDATE backlog_items SET dispatched_team = NULL, dispatched_team_id = NULL WHERE dispatched_team_id IS NULL OR dispatched_team_id <> $id;", ("$id", teamId));
+        c.Exec("UPDATE script_proposals SET script_id = NULL WHERE script_id IS NOT NULL AND script_id NOT IN (SELECT id FROM scripts);");
         // What a program waited for on the source is checked again here, at its first run.
         c.Exec("UPDATE host_task_needs SET waiting = NULL, checked_at = NULL;");
         // Transcripts: the files go under the team's folder of this computer; the rows name them there.
@@ -663,6 +940,29 @@ public static class TeamPackageImport
             c.Exec("UPDATE transcripts SET path = $p WHERE run_id = $id;", ("$p", Path.Combine(transcriptsRoot, parts[^2], parts[^1])), ("$id", id));
         }
         return c.ScalarString("SELECT branch_name FROM teams WHERE id = $id;", ("$id", teamId)) ?? TeamRepos.SlugOf(finalName);
+    }
+
+    /// <summary>
+    /// Gives every row of the staging database that holds a text key of its own (<see cref="TeamPackageSchema.CopyRekeys"/>) a new
+    /// value, and every column that refers to it by the same name follows, so the copy can sit beside the original.
+    /// </summary>
+    private static void RekeyForCopy(SqliteConnection c)
+    {
+        foreach (var rekey in TeamPackageSchema.CopyRekeys)
+        {
+            c.Exec("CREATE TEMP TABLE IF NOT EXISTS rekey (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID;");
+            c.Exec("DELETE FROM temp.rekey;");
+            var olds = c.Query($"SELECT DISTINCT \"{rekey.Column}\" FROM \"{rekey.Table}\" WHERE \"{rekey.Column}\" IS NOT NULL;", r => r.GetString(0));
+            foreach (var old in olds) c.Exec("INSERT INTO temp.rekey (old, new) VALUES ($o, $n);", ("$o", old), ("$n", rekey.Make()));
+            void Follow(string table, string column) =>
+                c.Exec($"UPDATE \"{table}\" SET \"{column}\" = (SELECT n.new FROM temp.rekey n WHERE n.old = \"{table}\".\"{column}\") WHERE \"{column}\" IN (SELECT old FROM temp.rekey);");
+            Follow(rekey.Table, rekey.Column);
+            var tables = c.Query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%';", r => r.GetString(0));
+            foreach (var table in tables.Where(t => t != rekey.Table))
+                if (c.ScalarLong("SELECT count(*) FROM pragma_table_info($t) WHERE name = $c;", ("$t", table), ("$c", rekey.RefColumn)) > 0)
+                    Follow(table, rekey.RefColumn);
+            c.Exec("DROP TABLE temp.rekey;");
+        }
     }
 
     private static void FixRepoPaths(string stagingCs, long teamId, PackageFile package, string teamRoot, string appRoot)
@@ -839,7 +1139,8 @@ public static class TeamPackageImport
     /// Moves the staged team into the real database in one transaction, with its carried approvals restored in it; returns
     /// the team's new id and what was not restored.
     /// </summary>
-    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals)
+    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
+        Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -870,11 +1171,14 @@ public static class TeamPackageImport
             main.Exec(tx, "PRAGMA defer_foreign_keys=ON;");
             foreach (var t in tables)
             {
+                // A goal is the person's own name for what deliverables are for: one of the same name here is linked, not added.
+                if (t.Name == "goals") continue;
                 if (main.ScalarLong(tx, $"SELECT count(*) FROM stg.\"{t.Name}\";") == 0) continue;
                 var cols = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
                 var values = string.Join(", ", t.Columns.Select(n => t.Spaces.TryGetValue(n, out var space) ? TeamPackageSchema.Moved("s", n, offsets[space]) : $"s.\"{n}\""));
                 main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
             }
+            if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
             // The board reads the bus from its cursor on: the imported messages are already told, so the cursor passes them.
             if (previousMax >= 0 && tables.Any(t => t.Name == TeamPackageSchema.Messages))
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
@@ -883,12 +1187,34 @@ public static class TeamPackageImport
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            beforeCommit?.Invoke(offsets);
             tx.Commit();
             return (newTeamId, restore);
         }
         finally
         {
             try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
+        }
+    }
+
+    /// <summary>
+    /// The goals of the imported deliverables (their rows already point at the staged goal's id moved by <paramref name="offset"/>): a goal
+    /// of the same name here, in any letter case, is linked and left as it is; a missing one is made.
+    /// </summary>
+    private static void LinkGoals(SqliteConnection main, SqliteTransaction tx, long offset)
+    {
+        var staged = new List<(long Id, string Name, string Description, string CreatedAt, string UpdatedAt)>();
+        using (var cmd = main.Command(tx, "SELECT id, name, description, created_at, updated_at FROM stg.goals ORDER BY id;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) staged.Add((r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4)));
+        foreach (var (id, name, description, createdAt, updatedAt) in staged)
+        {
+            var here = main.ScalarLong(tx, "SELECT coalesce((SELECT id FROM main.goals WHERE name = $n COLLATE NOCASE), 0);", ("$n", name));
+            if (here > 0)
+                main.Exec(tx, "UPDATE main.deliverable_goals SET goal_id = $g WHERE goal_id = $m;", ("$g", here), ("$m", id + offset));
+            else
+                main.Exec(tx, "INSERT INTO main.goals (id, name, description, created_at, updated_at) VALUES ($id, $n, $d, $c, $u);",
+                    ("$id", id + offset), ("$n", name), ("$d", description), ("$c", createdAt), ("$u", updatedAt));
         }
     }
 
@@ -933,6 +1259,20 @@ public static class TeamPackageImport
                     var name = item?[array == "tables" ? "name" : "path"]?.GetValue<string>() ?? "";
                     Check(prefix + name + ext, item?["sha256"]?.GetValue<string>());
                 }
+            foreach (var script in Manifest["scripts"] as JsonArray ?? [])
+            {
+                var key = script?["key"]?.GetValue<string>() ?? "";
+                foreach (var item in script?["files"] as JsonArray ?? [])
+                    Check("scripts/" + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+                foreach (var item in script?["working"] as JsonArray ?? [])
+                    Check(TeamPackage.ScriptWorkingPrefix + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+            }
+            foreach (var group in Manifest["backlogFiles"] as JsonArray ?? [])
+            {
+                var label = group?["label"]?.GetValue<string>() ?? "";
+                foreach (var item in group?["files"] as JsonArray ?? [])
+                    Check(TeamPackage.BacklogFilesPrefix + label + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+            }
             foreach (var item in Manifest["repos"] as JsonArray ?? [])
                 Check(item?["bundle"]?.GetValue<string>() ?? "", item?["sha256"]?.GetValue<string>());
         }
