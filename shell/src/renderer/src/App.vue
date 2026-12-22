@@ -630,6 +630,11 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
   padding: calc(4px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 4px calc(4px + env(safe-area-inset-left, 0px)); }
 /* The padding above replaced .own-bar's: keep clear of the window controls here too. */
 .own-bar.phone .bar { height: auto; padding-right: calc(6px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
+/* A narrow Mac window: the traffic lights are at the left. The bar's content starts where the sidebar's does (its 8 px and
+   the top row's 76 px), and the drawer's top row stays in place while the drawer scrolls, so no item passes under them.
+   The shadow covers the drawer's 8 px top padding, above the row. */
+.own-bar.mac.phone .bar { padding-left: 84px; }
+.own-bar.mac.phone :deep(.brand) { position: sticky; top: 0; z-index: 1; background: var(--side); box-shadow: 0 -8px 0 var(--side); }
 .phone .bar > .grow { display: none; }
 .menu-btn { width: 44px; height: 44px; flex: none; color: var(--ink); }
 .phone .title { flex: 1 1 60px; min-width: 60px; padding-left: 2px; }
