@@ -329,7 +329,7 @@ public sealed partial class BusEngine
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway), ct);
         var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy);
-        await Task.Run(() => WriteArrivalChecklist(result, needs), CancellationToken.None);
+        await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy), CancellationToken.None);
         if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
         // The integration tokens are test-called once the team is here (outside the gate: the call goes out over the network).
         var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
