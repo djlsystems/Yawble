@@ -7,7 +7,7 @@ const DEPENDENCY_WORDS: Record<DependencyKind, string> = {
   signIn: 'Sign-in', model: 'Model', connection: 'Connection', binding: 'Secret from a Connection',
 };
 const READY_WORDS: Record<ReadyItemKind, string> = {
-  secret: 'Secret', signIn: 'Sign-in', path: 'Path', programWaiting: 'Program waiting', cliMissing: 'Agent CLI missing',
+  secret: 'Secret', signIn: 'Sign-in', path: 'Path', programWaiting: 'Program waiting', cliMissing: 'Agent CLI missing', notLinked: 'Not linked',
 };
 
 /** "Repository" for kind repo; a kind a newer core sends and this window does not know is shown as it is. */

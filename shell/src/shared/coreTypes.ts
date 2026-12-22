@@ -1040,7 +1040,7 @@ export interface MissingDependency { kind: DependencyKind; name: string; fix: st
 /** The dependency check of an import or move preview: ready when nothing is missing. */
 export interface Dependencies { ready: boolean; missing: MissingDependency[] }
 /** What one open item of the "Ready on this computer" checklist is about. */
-export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing';
+export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked';
 /** One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. */
 export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string }
 /** teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. */

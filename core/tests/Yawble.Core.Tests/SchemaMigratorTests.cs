@@ -268,6 +268,7 @@ public class SchemaMigratorTests
         "0115_host_task_carried_and_needs",
         "0117_team_ready_items",
         "0118_host_task_attached_reused",
+        "0119_team_ready_not_linked",
     ];
 
     /// <summary>
