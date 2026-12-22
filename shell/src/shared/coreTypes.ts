@@ -1065,8 +1065,10 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * network, tool or folder request, or a program to run. kind: question, approval, program, host, tool or folder; with no team, also
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
+ * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
+ * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
@@ -1077,8 +1079,9 @@ export type LinkAllows = { yawbleAgent?: boolean; teamMoves?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
+ * notifications: how many alerts there are, the info ones too (needsYou counts what waits for the person); older cores omit it.
  */
-export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
+export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; notifications?: number; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
  * A host task run running or queued now (app.overview hostTasks): task is the task's name (e.g. "release-mac"); team and
  * teamId are null when its team is gone; startedAt is ISO 8601 UTC (a queued run: when it was queued); script names the

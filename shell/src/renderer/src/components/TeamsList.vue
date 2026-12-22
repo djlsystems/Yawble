@@ -35,8 +35,8 @@ import { exportsByTeam, useBackgroundOps } from '../backgroundOps';
 // counts), a row of icon buttons, then the recent deliverables, which scroll inside the tile. The tile's buttons:
 // backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
 // selected teams), then the table (TeamsTable.vue).
-/** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name). */
-const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
+/** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name); teamInfo: its info items (the quiet bell when nothing waits). */
+const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; teamInfo?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
 const emit = defineEmits<{ open: [teamId: TeamUid, panel?: 'deliverables', deliverable?: Ident]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
 
 // A row names its team by uid (teamRows.ts): every id below is the uid, whichever of id and uid the answer carries.
@@ -181,12 +181,12 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <ExportTeamDialog v-if="exportIds" :teams="exportTeams" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
-      <TeamsTable :teams="teamRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :selected="selectedIn(false)" data-test="teams-details"
+      <TeamsTable :teams="teamRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :team-info="teamInfo" :selected="selectedIn(false)" data-test="teams-details"
         @update:selected="select(false, $event)" @open="emit('open', $event)" @settings="emit('settings', $event)" @export="exportTeam"
         @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       <template v-if="archivedRows.length">
         <button class="link" data-test="show-archived" @click="showArchived = !showArchived">{{ showArchived ? 'Hide' : 'Show' }} archived teams ({{ archivedRows.length }})</button>
-        <TeamsTable v-if="showArchived" :teams="archivedRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :selected="selectedIn(true)" data-test="teams-details-archived"
+        <TeamsTable v-if="showArchived" :teams="archivedRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :team-info="teamInfo" :selected="selectedIn(true)" data-test="teams-details-archived"
           @update:selected="select(true, $event)" @open="emit('open', $event)" @export="exportTeam" @deliverables="openDeliverablesPage({ teamId: $event })" @backlog="openBacklogPage({ teamId: $event })" />
       </template>
     </template>
@@ -197,7 +197,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
         <!-- Running: a dotted outline whose dots move clockwise, just inside the edge (the card clips its overflow). -->
         <RunningOutline v-if="teamState(t) === 'running'" :radius="11.5" />
         <button class="card-open" :data-test="`team-open-${t.name}`" @click="emit('open', t.id)">
-          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" :team-id="t.id" /><TeamStateChip :team="t" :hold="holdOf(t)" data-test="team-state" /></span>
+          <span class="card-title"><strong class="card-name" :title="t.name">{{ t.name }}</strong><AlertMark :count="teamAlerts?.[t.id] ?? 0" :info="teamInfo?.[t.id]" :team-id="t.id" /><TeamStateChip :team="t" :hold="holdOf(t)" data-test="team-state" /></span>
           <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :waiting-on="waitingMembers?.[t.id]" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
           <StallLine :stall="t.stall" />
         </button>
