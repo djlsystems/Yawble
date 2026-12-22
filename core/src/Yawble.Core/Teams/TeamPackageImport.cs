@@ -150,7 +150,11 @@ public sealed class GitScriptFolderMaker(string appRoot) : IScriptFolderMaker
 /// <param name="Needs">The manifest's <c>needs</c> (empty for a package from before needs).</param>
 /// <param name="Repos">The repositories the package carries.</param>
 /// <param name="Secrets">The name of every secret the manifest lists (team variables, Connections and tokens alike), whether or not it was carried. Not what is left to set again: that is <see cref="ImportedSecrets.SetAgainItems"/>.</param>
-public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo> Repos, IReadOnlyList<string> Secrets);
+public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo> Repos, IReadOnlyList<string> Secrets)
+{
+    /// <summary>The uid of the team the file was made from (the manifest's team uid); null when it names none.</summary>
+    public Guid? TeamUid { get; init; }
+}
 
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs)
@@ -400,7 +404,10 @@ public static class TeamPackageImport
         var m = package.Manifest;
         return new PackageNeeds(NeedsOf(m),
             [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>()))],
-            [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)]);
+            [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)])
+        {
+            TeamUid = Guid.TryParse(Str(m, "team", "uid"), out var uid) ? uid : null,
+        };
     }
 
     private static TeamNeeds NeedsOf(JsonObject m)
