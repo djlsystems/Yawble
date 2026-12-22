@@ -92,6 +92,30 @@ describe('the bell mark', () => {
   });
 });
 
+describe('a bell row: the team name shortens the same way on every row', () => {
+  const css = readFileSync(join(__dirname, '../../src/renderer/src/components/AlertBell.vue'), 'utf8').replace(/\r\n/g, '\n');
+  const rule = (sel: string) => new RegExp(`^${sel.replace(/\./g, '\\.')} \\{([^}]*)\\}`, 'm').exec(css)?.[1] ?? '';
+  it('is one column that can shrink, so the kind text never decides the name\'s width', () => {
+    expect(rule('.bell-row')).toContain('grid-template-columns: minmax(0, 1fr);');
+    expect(rule('.bell-row')).not.toMatch(/\bauto\b/);
+  });
+  it('keeps the name cut with an ellipsis and the kind text whole (it wraps, never cut)', () => {
+    expect(rule('.bell-team')).toMatch(/text-overflow: ellipsis/);
+    const kind = rule('.bell-kind');
+    expect(kind).not.toMatch(/nowrap|ellipsis|overflow: hidden/);
+    expect(kind).toMatch(/overflow-wrap: anywhere/);
+  });
+  it('lists the name, then the kind text, then the pill and title, in that order', () => {
+    const w = mount(AlertBell, { props: { alerts: [alert('question', 'Ship it?', 'A very long team name indeed', 1)] } });
+    return w.get('[data-test=alert-btn], button').trigger('click').then(() => {
+      const row = w.get('[data-test=alert-row]');
+      const cls = row.findAll(':scope > span').map((s) => s.classes()[0]);
+      expect(cls.slice(0, 2)).toEqual(['bell-team', 'bell-kind']);
+      expect(cls).toContain('bell-title');
+    });
+  });
+});
+
 describe('the title bar\'s bell', () => {
   it('is not there while nothing waits', () => {
     const w = mount(AlertBell, { props: { alerts: [] } });
