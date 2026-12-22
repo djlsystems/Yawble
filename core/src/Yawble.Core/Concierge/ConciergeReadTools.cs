@@ -126,7 +126,9 @@ public sealed class ConciergeReadTools(
         JsonObject? overview;
         try { overview = await ui("app.overview", null, ct) as JsonObject; }
         catch (Ipc.RpcException e) { throw new ArgumentException($"the bell is not available from here ({e.Message}); check not run."); }
-        var alerts = (overview?["alerts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        var all = (overview?["alerts"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        var alerts = all.Where(a => !(a["info"] is JsonValue i && i.TryGetValue<bool>(out var isInfo) && isInfo)).ToList();
+        var notices = all.Except(alerts).ToList();
         JsonArray? kept = null;
         try { kept = await ui("alerts.dismissed", null, ct) as JsonArray; }
         catch (Ipc.RpcException) { /* said below */ }
@@ -145,9 +147,18 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"    why it needs the person: {guide.Why}");
             sb.AppendLine($"    what resolves it: {guide.Resolves}");
         }
-        if (alerts.Count == 0) sb.AppendLine("Nothing is listed in the bell.");
+        if (alerts.Count == 0) sb.AppendLine(notices.Count == 0 ? "Nothing is listed in the bell." : "No ask is listed in the bell.");
         if (counted > alerts.Count)
             sb.AppendLine($"{counted - alerts.Count} more are counted but have no bell row here (failing health checks: use doctor; connections to reconnect: {S(overview, "needsReconnect")}; or past the 50 listed).");
+        // What happened and needs no answer: not counted above; alert_dismiss removes one for good.
+        var noticeCount = overview?["notifications"] is JsonValue nc && nc.TryGetValue<int>(out var nn) ? nn : notices.Count;
+        sb.AppendLine($"Notifications (nothing to answer): {noticeCount}");
+        foreach (var a in notices)
+        {
+            var kind = S(a, "kind");
+            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.AppendLine($"    {NeedsYouGuide.For(kind).Why}");
+        }
         if (kept is null) sb.AppendLine("Dismissed items: could not be read from here (check not run).");
         else
         {
@@ -1166,7 +1177,7 @@ public sealed class ConciergeReadTools(
                                            "open decisions across teams, approvals waiting, deliverables blocked on the person and stalled ones (the bell's Blocked on you and Stalled deliverable), " +
                                            "and the Cloud Link state.");
         yield return Tool(NeedsYou, "Every item the bell shows now (the same list as app.overview, newest first): kind, id, fingerprint, team, title, time, the deliverable, card and request it names, whether it is dismissed, " +
-                                    "and for each kind a plain sentence on why it needs the person and one on what resolves it. Dismissed items are listed after. Reads only. " +
+                                    "and for each kind a plain sentence on why it needs the person and one on what resolves it. Only asks count as needing the person; notifications that need no answer (a finished export or import) follow in their own section. Dismissed items are listed after. Reads only. " +
                                     "Call it first when asked about a notification; it is the state as of the call, so check the live state of what an item names before acting.");
         yield return Tool(RestartCheck,"Is it safe to restart, update or quit the app now? Answers {safe, hostRuns, agentRuns, says}: the host runs (programs run on this computer for a team) " +
                                         "running or queued and the agent runs going, which a restart would stop. Safe only when both lists are empty. Reads only.");

@@ -216,6 +216,19 @@ public class ConciergeReadToolsTests : IDisposable
     }
 
     [Fact]
+    public async Task SystemStatus_DoesNotCountAFinishedExportOrImportAsNeedingThePerson()
+    {
+        await _bus.CreateTeamAsync("alpha", ct: Ct);
+        var op = _bus.BackgroundOps.Start("export", 1, "alpha", "x.yawble-team");
+        _bus.BackgroundOps.End(op, "failed", "no space", null, false);
+        Assert.Single(_bus.PackageBellEntries());
+
+        var text = await Run(Tools(), "system_status");
+
+        Assert.Contains("Needs the person: 0 item(s)", text);
+    }
+
+    [Fact]
     public async Task SystemStatusSaysWhenTheCloudLinkCannotBeRead()
     {
         var tools = new ConciergeReadTools(_bus, (_, _, _) => throw new Ipc.RpcException("unknown_method", "no link here"), _db.ConnectionString, remote: false);
