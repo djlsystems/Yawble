@@ -51,6 +51,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
         var teams = await bus.TeamsAsync(ct);
         return new JsonArray(McpRows().Select(s => (JsonNode?)new JsonObject
         {
+            ["id"] = s.Id, ["setupNote"] = SetupNoteOf("mcp_servers", s.Id),
             ["name"] = s.Name, ["transport"] = s.Transport, ["url"] = s.Url is null ? null : McpImporter.MaskUrl(s.Url, []),
             ["auth"] = s.Auth is null ? null : McpAuthJson(s.Auth), ["env"] = McpEnvView(s),
             ["connection"] = s.ConnectionId is { } cid && connections?.Brief(cid) is { } cv ? new JsonObject { ["id"] = cv.Id, ["name"] = cv.Name, ["status"] = cv.Status, ["statusReason"] = cv.StatusReason } : null,

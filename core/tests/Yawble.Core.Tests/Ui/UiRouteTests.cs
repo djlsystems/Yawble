@@ -157,6 +157,7 @@ public class UiRouteTests
         teams.drainStatus: read
         teams.env: read
         teams.exportEstimate: read
+        teams.exportLinks: read
         teams.exportStart: change
         teams.exportTeam: change
         teams.generateNames: change
@@ -182,6 +183,7 @@ public class UiRouteTests
         teams.readWeb: read, change with on
         teams.readWebSites: read
         teams.readyChecklist: read
+        teams.readyLink: change
         teams.releaseCheckAgain: change
         teams.releaseChecklists: read
         teams.releaseKey: change

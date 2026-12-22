@@ -175,6 +175,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 "integrations.checklist" => ChecklistJson(p),
                 "integrations.saveChecklist" => SaveChecklist(p),
                 "integrations.openLogin" => OpenLogin(Str(p, "name")),
+                "integrations.setupNote" => SetupNoteSet(p),
                 _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
             };
         }
@@ -203,7 +204,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ["teams"] = new JsonArray(teamIds.Select(t => (JsonNode?)t).ToArray()),
                 ["path"] = row?.Path ?? CliRunner.Find(name), ["version"] = row?.Version, ["status"] = row?.Status,
                 ["floors"] = new JsonArray(entry.Floors.Select(f => (JsonNode?)f).ToArray()),
-                ["configured"] = row is not null,
+                ["configured"] = row is not null, ["id"] = row?.Id, ["setupNote"] = row is null ? "" : SetupNoteOf("integrations", row.Id),
                 ["counts"] = row is null ? null : CountsJson(() => Discover.GetChecklist(name, null)),
                 ["preset"] = new JsonArray(entry.Preset.Select(x => (JsonNode?)new JsonObject { ["pattern"] = x.Pattern, ["decision"] = x.Decision }).ToArray()),
                 ["rules"] = row is null ? new JsonArray() : new JsonArray(Rules(row.Id).Select(r =>
@@ -259,7 +260,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     /// <summary>The real start: writes the .command script (owner-only, executable) when there is one, then starts the program.</summary>
-    private static void LaunchTerminal(TerminalStart start)
+    internal static void LaunchTerminal(TerminalStart start)
     {
         if (start.Script is { } script)
         {
@@ -267,6 +268,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(script.Path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
         var info = new System.Diagnostics.ProcessStartInfo(start.FileName) { UseShellExecute = false, WorkingDirectory = start.WorkingDirectory };
+        foreach (var name in start.Unset) info.Environment.Remove(name);
+        foreach (var (name, value) in start.Environment) info.Environment[name] = value;
         if (start.ArgumentList.Count > 0) foreach (var a in start.ArgumentList) info.ArgumentList.Add(a);
         else { info.Arguments = start.Arguments; info.CreateNoWindow = true; }
         using var _ = System.Diagnostics.Process.Start(info);

@@ -48,9 +48,9 @@ public sealed partial class IntegrationService
         _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
     };
 
-    private static JsonObject EmailIntegrationJson(EmailIntegrationView e) => new()
+    private JsonObject EmailIntegrationJson(EmailIntegrationView e) => new()
     {
-        ["id"] = e.Id, ["name"] = e.Name, ["kind"] = "email", ["connectionId"] = e.ConnectionId, ["connection"] = e.Connection,
+        ["id"] = e.Id, ["setupNote"] = SetupNoteOf("email_integrations", e.Id), ["name"] = e.Name, ["kind"] = "email", ["connectionId"] = e.ConnectionId, ["connection"] = e.Connection,
         ["enabledAll"] = e.EnabledAll, ["teamIds"] = new JsonArray(e.TeamIds.Select(t => (JsonNode)t).ToArray()),
     };
 

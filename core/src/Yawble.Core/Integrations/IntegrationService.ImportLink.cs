@@ -1,0 +1,110 @@
+using System.Text.Json.Nodes;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Integrations;
+
+/// <summary>
+/// Linking an integration to a team that an import brought here: the same team link and the same checks as linking it by hand
+/// (integrations.enable, mcpEnable, apiEnable, emailEnable), except that a CLI must already have its row and nothing is detected,
+/// started or called.
+/// </summary>
+public sealed partial class IntegrationService
+{
+    /// <summary>
+    /// Links the CLI, MCP server, API, website or email integration with row <paramref name="id"/> to the team. Refuses (ArgumentException)
+    /// when it is gone, is not of that sort or the team is gone. Answers the call a person would have made, for the audit.
+    /// </summary>
+    public (string Method, JsonObject Params) LinkFromImport(string type, long id, long teamId)
+    {
+        var (call, table, extra) = LinkTarget(type);
+        var name = NameOfLinkTarget(table, extra, id);
+        if (name is null) throw new ArgumentException($"the {type} you chose is not on this computer any more");
+        if (Scalar("SELECT count(*) FROM teams WHERE id = $t;", ("$t", teamId)) == 0) throw new ArgumentException($"no team {teamId}");
+        var parameters = new JsonObject { ["name"] = name, ["teamId"] = teamId, ["on"] = true };
+        switch (type)
+        {
+            case "cli":
+                Exec("INSERT OR IGNORE INTO integration_teams (integration_id, team_id) VALUES ($i, $t);", ("$i", id), ("$t", teamId));
+                return (call, parameters);
+            case "mcp": McpEnable(name, null, teamId, true); return (call, parameters);
+            case "email": EnableEmailIntegration(name, null, teamId, true); return (call, parameters);
+            default: ApiEnable(name, null, teamId, true); return (call, parameters);
+        }
+    }
+
+    /// <summary>
+    /// The call a person would have made to link this integration (for the audit entry of a link that was refused too): its method and the
+    /// parameters, with the name when the row is still here, else its number.
+    /// </summary>
+    public (string Method, JsonObject Params) LinkCallOf(string type, long id, long teamId)
+    {
+        var (call, table, extra) = LinkTarget(type);
+        var parameters = new JsonObject { ["teamId"] = teamId, ["on"] = true };
+        if (NameOfLinkTarget(table, extra, id) is { } name) parameters["name"] = name; else parameters["id"] = id;
+        return (call, parameters);
+    }
+
+    /// <summary>
+    /// Adds the "allow" pattern of an entry to the CLI, MCP server, API or website with row <paramref name="id"/>, for the team only, as the
+    /// person adds one by hand: a CLI's by integrations.saveRule, an MCP server's by integrations.mcpSaveRule (both after
+    /// <see cref="CliRules.Problem(string, string?)"/>), an API's or website's as the checklist saves it (integrations.saveChecklist: the
+    /// pattern must be one of its operations, the team must be offered it, a credential row is refused). Creates nothing but the rule; a refusal
+    /// is an ArgumentException with the reason. Answers the call, for the audit entry.
+    /// </summary>
+    public (string Method, JsonObject Params) RuleFromImport(string type, long id, long teamId, string pattern)
+    {
+        var call = RuleCallOf(type, id, teamId, pattern);
+        if (call.Params["name"] is null) throw new ArgumentException($"the {type} is not on this computer any more");
+        var name = call.Params["name"]!.GetValue<string>();
+        if (Scalar("SELECT count(*) FROM teams WHERE id = $t;", ("$t", teamId)) == 0) throw new ArgumentException($"no team {teamId}");
+        switch (type)
+        {
+            case "cli": SaveRule(name, teamId, pattern, "allow"); break;
+            case "mcp": McpSaveRule(name, teamId, pattern, "allow"); break;
+            default:
+                Discover.CheckApiTeamOffered(name, teamId);
+                Discover.SaveApiChoices(name, teamId, [new RowChoice(pattern, RowStates.Allow)]);
+                break;
+        }
+        return call;
+    }
+
+    /// <summary>The call a person would have made to add this rule (for the audit entry of a rule that was refused too).</summary>
+    public (string Method, JsonObject Params) RuleCallOf(string type, long id, long teamId, string pattern)
+    {
+        var (_, table, extra) = LinkTarget(type);
+        var parameters = new JsonObject { ["teamId"] = teamId };
+        if (NameOfLinkTarget(table, extra, id) is { } name) parameters["name"] = name; else parameters["id"] = id;
+        switch (type)
+        {
+            case "cli":
+            case "mcp":
+                parameters["pattern"] = pattern;
+                parameters["decision"] = "allow";
+                return (type == "cli" ? "integrations.saveRule" : "integrations.mcpSaveRule", parameters);
+            case "api":
+            case "website":
+                parameters["kind"] = "api";
+                parameters["choices"] = new JsonArray(new JsonObject { ["path"] = pattern, ["state"] = RowStates.Allow });
+                return ("integrations.saveChecklist", parameters);
+            default:
+                throw new ArgumentException($"a {type} has no rules");
+        }
+    }
+
+    private static (string Call, string Table, string Extra) LinkTarget(string type) => type switch
+    {
+        "cli" => ("integrations.enable", "integrations", ""),
+        "mcp" => ("integrations.mcpEnable", "mcp_servers", ""),
+        "api" => ("integrations.apiEnable", "apis", " AND kind = 'http'"),
+        "website" => ("integrations.apiEnable", "apis", " AND kind = 'website'"),
+        "email" => ("integrations.emailEnable", "email_integrations", ""),
+        _ => throw new ArgumentException($"'{type}' cannot be linked here"),
+    };
+
+    private string? NameOfLinkTarget(string table, string extra, long id)
+    {
+        using var c = Open();
+        return c.Query($"SELECT name FROM {table} WHERE id = $i{extra};", r => r.GetString(0), ("$i", id)).FirstOrDefault();
+    }
+}
