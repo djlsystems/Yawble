@@ -647,14 +647,7 @@ public sealed class CoreServices : IAsyncDisposable
         var probe = new Yawble.Core.Teams.DependencyProbe(
             detectedCli: cli => Clis.DetectOneAsync(cli, CancellationToken.None).GetAwaiter().GetResult(),
             connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)),
-            connectionState: (_, name, fields) =>
-            {
-                // Names, status and whether each secret is stored (the store's existence check): no secret value is read.
-                var entry = connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
-                if (entry is null) return Yawble.Core.Teams.ConnectionState.Missing;
-                var keys = connections.SecretKeys().FirstOrDefault(k => k.Id == entry.Id);
-                return Yawble.Core.Teams.ConnectionReadiness.Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], fields);
-            },
+            connectionState: (_, name, fields) => Yawble.Core.Teams.ConnectionReadiness.Of(connections, name, fields),
             bindingPath: (teamId, binding) =>
             {
                 using var c = Yawble.Core.Storage.Db.OpenReadOnly(database);
