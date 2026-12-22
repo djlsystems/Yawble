@@ -33,8 +33,10 @@ export interface BackgroundOp {
   teamId: TeamUid | null;
   teamName: string;
   state: 'running' | 'cancelling' | 'done' | 'failed' | 'cancelled';
-  step: 'pausing' | 'database' | 'documents' | 'homes' | 'transcripts' | 'repository' | 'zipping' | 'reading' | 'checking' | 'done';
+  step: 'pausing' | 'secrets' | 'database' | 'documents' | 'homes' | 'transcripts' | 'repository' | 'zipping' | 'reading' | 'checking' | 'done';
   stepDetail: string | null;
+  /** git's own percent (0-100) during the step "repository"; null otherwise. A core that does not send it means null. */
+  stepPercent?: number | null;
   bytesWritten: number;
   totalBytes: number | null;
   totalIsEstimate: boolean;

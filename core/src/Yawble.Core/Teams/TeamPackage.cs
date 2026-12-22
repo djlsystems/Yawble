@@ -41,6 +41,12 @@ public interface ITeamRepoBundler
 
     /// <summary><see cref="Restore(string, string, string?, string?)"/> for the repository called <paramref name="repoName"/>, with the same cancel and stall rules as the bundle.</summary>
     void Restore(string bundleFile, string destPath, string? fromPart, string? toPart, string repoName, CancellationToken ct) => Restore(bundleFile, destPath, fromPart, toPart);
+
+    /// <summary>
+    /// <see cref="Bundle(string, string, string, CancellationToken)"/> that also tells <paramref name="percent"/> git's own percent of
+    /// writing the bundle (0 to 100) as it prints it. A bundler that has no such percent never calls it.
+    /// </summary>
+    RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct, Action<int>? percent) => Bundle(repoPath, bundleFile, repoName, ct);
 }
 
 /// <summary>What the package carries from this computer: the folders to read and the repositories to bundle.</summary>
@@ -68,6 +74,9 @@ public sealed class PackageHooks
 
     /// <summary>This many more bytes went into the package.</summary>
     public Action<long>? Bytes { get; init; }
+
+    /// <summary>Git's own percent (0 to 100) of writing the current repository's bundle.</summary>
+    public Action<int>? StepPercent { get; init; }
 }
 
 /// <summary>What an export wrote.</summary>
@@ -183,7 +192,7 @@ public static class TeamPackage
                     progress?.Invoke("repositories", 70 + 20 * repoNo++ / Math.Max(1, source.Repos.Count));
                     hooks?.Step?.Invoke("repository", repo.Name);
                     var temp = Path.Combine(bundleDir, repo.Name + ".bundle");
-                    var info = bundler.Bundle(repo.Path, temp, repo.Name, ct);
+                    var info = bundler.Bundle(repo.Path, temp, repo.Name, ct, hooks?.StepPercent);
                     var (sha, _) = CopyEntry(zip, "git/" + repo.Name + ".bundle", temp, hooks?.Bytes);
                     var heads = new JsonObject();
                     foreach (var (branch, commit) in info.Heads) heads[branch] = commit;

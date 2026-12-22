@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { BackgroundOp } from '../../../shared/methods';
 import { ago } from '../board/cards';
 import { memberCounts, teamState } from '../teamState';
 import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
 import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
 import AlertMark from './AlertMark.vue';
+import BackgroundOpStatus from './BackgroundOpStatus.vue';
 import Icon from './Icon.vue';
 import TeamStateChip from './TeamStateChip.vue';
 import { headline, holdsForTeam, usageHolds } from '../usageHolds';
@@ -20,9 +23,10 @@ import { usePhone } from '../phone';
  * shows the team's state like a tile does: a coloured left edge (moving while running). The page keeps the selection; the table draws
  * it and says what changed. A click on a box ticks or unticks that row; a shift-click sets every row from the last
  * clicked one to this one the same way. A header click sorts by that column (ascending, then descending); the sort is
- * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given.
+ * kept (teamsSort.ts) and orders the Tiles too; with none chosen, the teams keep the order given. A team being exported has
+ * a second row under its own with how far it is, then how it ended until that is dismissed (`exports`, by team id).
  */
-const props = defineProps<{ teams: TeamSummary[]; teamAlerts?: Record<TeamUid, number>; selected: TeamUid[] }>();
+const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; exports?: Record<TeamUid, BackgroundOp>; teamAlerts?: Record<TeamUid, number>; selected: TeamUid[] }>();
 const emit = defineEmits<{
   'update:selected': [ids: TeamUid[]];
   open: [teamId: TeamUid];
@@ -86,7 +90,8 @@ function pick(id: TeamUid, e: MouseEvent) {
         </tr>
       </thead>
       <tbody>
-        <tr v-for="t in rows" :key="t.id" :class="[{ picked: picked.has(t.id) }, t.archived ? 'archived' : `is-${teamState(t)}`]"
+        <template v-for="t in rows" :key="t.id">
+        <tr :class="[{ picked: picked.has(t.id) }, t.archived ? 'archived' : `is-${teamState(t)}`]"
           :data-state="t.archived ? undefined : teamState(t)" :data-team="t.id" data-test="teams-row">
           <td class="pk"><label class="pkhit"><input type="checkbox" :checked="picked.has(t.id)" :aria-label="`Select ${t.name}`"
             data-test="teams-pick" @click="pick(t.id, $event)" /></label></td>
@@ -115,6 +120,10 @@ function pick(id: TeamUid, e: MouseEvent) {
               @click.stop="emit('settings', t)"><Icon name="settings" :size="16" /></button>
           </td>
         </tr>
+        <tr v-if="api && exports?.[t.id]" data-test="teams-export-row">
+          <td colspan="10"><BackgroundOpStatus :key="exports[t.id].opId" class="export-in" :op="exports[t.id]" :api="api" variant="line" :data-team-export="t.id" /></td>
+        </tr>
+        </template>
       </tbody>
     </table>
   </div>
@@ -122,7 +131,7 @@ function pick(id: TeamUid, e: MouseEvent) {
 
 <style scoped>
 /* The table scrolls sideways in its own wrapper when the page is narrower (a phone), never the page. */
-.teams-table-wrap { overflow-x: auto; max-width: 100%; margin: 12px 0; }
+.teams-table-wrap { overflow-x: auto; max-width: 100%; margin: 12px 0; container-type: inline-size; }
 .list { width: 100%; border-collapse: collapse; font-size: 13px; }
 .list th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 .list td { padding: 6px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
@@ -144,6 +153,8 @@ th.num .sort { text-align: right; }
 /* A stalled team: its stall line under the chip. */
 .st-stall { display: block; margin-top: 2px; }
 .repo { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The export line keeps to the part of the table in view when the table scrolls sideways (a phone). */
+.export-in { position: sticky; left: 6px; width: min(640px, calc(100cqw - 12px)); }
 .act { text-align: right; white-space: nowrap; }
 .act .row-btn + .row-btn { margin-left: 6px; }
 .row-btn { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; box-sizing: border-box; font-size: 12px; line-height: 1;

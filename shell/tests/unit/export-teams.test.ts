@@ -160,7 +160,7 @@ describe('Export team dialog', () => {
     expect(w.find('[data-test=export-diagnostics-tm1]').exists()).toBe(false);
   });
 
-  it('Continue starts one export through the save picker, once; the dialog closes', async () => {
+  it('Continue starts one export through the save picker, once; the dialog stays open until Close', async () => {
     const { w, calls } = mountDialog({ teams: ALPHA, selected: ['tm1'], diagnostics: true });
     await flushPromises();
     expect(w.find('[data-test=export-folder]').exists()).toBe(false);
@@ -168,6 +168,8 @@ describe('Export team dialog', () => {
     await flushPromises();
     expect(calls.starts.map((c) => c.params)).toEqual([{ teamId: 'tm1', profile: 'essentials', path: 'C:\\out\\Alpha.yawble-team' }]);
     expect(w.emitted('exported')).toHaveLength(1);
+    expect(w.emitted('close')).toBeUndefined();
+    await w.get('[data-test=export-close]').trigger('click');
     expect(w.emitted('close')).toHaveLength(1);
   });
 
@@ -217,7 +219,8 @@ describe('Export team dialog', () => {
       ['tm1', 'C:\\out\\Alpha-DAY.yawble-team'], ['tm2', 'C:\\out\\Beta-DAY.yawble-team'],
     ]);
     expect(Object.keys(calls.starts[0].params).sort()).toEqual(['path', 'profile', 'teamId']);
-    expect(w.emitted('close')).toHaveLength(1);
+    expect(rowsOf(w)).toEqual(['done', 'done']);
+    expect(w.emitted('close')).toBeUndefined();
   });
 
   it('a team that cannot start (busy) is listed with the reason; the rest start; Retry failed starts only it again', async () => {
@@ -236,7 +239,8 @@ describe('Export team dialog', () => {
     expect(calls.starts.map((c) => c.params.teamId)).toEqual(['tm1', 'tm2', 'tm1']);
     expect(rowsOf(w)).toEqual(['done', 'done']);
     expect(w.find('[data-test=export-retry]').exists()).toBe(false);
-    expect(w.emitted('close')).toHaveLength(1);
+    expect(w.get('[data-test=export-summary]').text()).toBe('2 started');
+    expect(w.emitted('close')).toBeUndefined();
   });
 });
 describe('Export team dialog: optional parts', () => {
