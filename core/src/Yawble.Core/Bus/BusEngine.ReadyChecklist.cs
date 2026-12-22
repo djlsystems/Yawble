@@ -75,12 +75,16 @@ public sealed partial class BusEngine
     /// Writes the "Ready on this computer" checklist of a team that just arrived here: from the package's needs, and the
     /// secrets the import reports to set again (with their kind), and only while they are not working here. A failure is logged; the import stands.
     /// </summary>
-    private void WriteArrivalChecklist(ImportResult result, PackageNeeds? needs)
+    private void WriteArrivalChecklist(ImportResult result, PackageNeeds? needs, bool asCopy = false)
     {
         if (needs is null || DependencyProbe is not { } probe) return;
         try
         {
-            ReadyChecklist.Write(result.TeamId, TeamReadyChecklist.Items(needs.Needs, probe, result.TeamId, result.Secrets.SetAgainItems));
+            var items = TeamReadyChecklist.Items(needs.Needs, probe, result.TeamId, result.Secrets.SetAgainItems).ToList();
+            // A copy does not share the original's links: each integration the original is offered to and the copy is not is listed.
+            if (asCopy && needs.TeamUid is { } original)
+                items.AddRange(TeamReadyChecklist.NotLinkedItems(_store.ConnectionString, original, result.TeamId));
+            ReadyChecklist.Write(result.TeamId, items);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {

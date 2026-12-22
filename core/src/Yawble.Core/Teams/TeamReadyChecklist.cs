@@ -28,10 +28,13 @@ public sealed record ReadyItem(string Kind, string Name, string Fails, string Fi
 /// </summary>
 public sealed class TeamReadyChecklist(string connectionString, TimeProvider? clock = null)
 {
-    public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing";
+    public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing", NotLinked = "notLinked";
 
     /// <summary>Every kind an item can have.</summary>
-    public static IReadOnlyList<string> Kinds { get; } = [Secret, SignIn, PathToMap, ProgramWaitingKind, CliMissing];
+    public static IReadOnlyList<string> Kinds { get; } = [Secret, SignIn, PathToMap, ProgramWaitingKind, CliMissing, NotLinked];
+
+    /// <summary>A notLinked item's subject (the sort of integration); its one field is the integration's id.</summary>
+    public const string CliSort = "cli", McpSort = "mcp", ApiSort = "api", WebsiteSort = "website", EmailSort = "email";
 
     /// <summary>A secret's subject: a team variable, a Connection, or the sign-in of an oauth Connection (integrationToken).</summary>
     public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken";
@@ -121,9 +124,86 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             case ProgramWaitingKind:
                 if (WaitingOf is null) return item;
                 return WaitingOf(teamId, item.Name) is { } waiting ? item with { Fails = Capital(waiting) } : null;
+            case NotLinked:
+                return NotLinkedItem(teamId, item);
             default:
                 return item;
         }
+    }
+
+    private static string? NotLinkedTable(string sort) => sort switch
+    {
+        CliSort => "integrations", McpSort => "mcp_servers", ApiSort or WebsiteSort => "apis", EmailSort => "email_integrations", _ => null,
+    };
+
+    private static string? NotLinkedLinks(string sort) => sort switch
+    {
+        CliSort => "integration_teams WHERE integration_id", McpSort => "mcp_server_teams WHERE server_id",
+        ApiSort or WebsiteSort => "api_teams WHERE api_id", EmailSort => "email_integration_teams WHERE email_id", _ => null,
+    };
+
+    /// <summary>The text of an integration the team is not linked to; <paramref name="team"/> empty: without the team's name.</summary>
+    public static ReadyItem NotLinkedText(ReadyItem item, string name, string team)
+    {
+        var where = item.Subject switch
+        {
+            CliSort => "Settings > Integrations > CLIs",
+            McpSort => "Settings > Integrations > MCP servers",
+            ApiSort or WebsiteSort => "Settings > Integrations > APIs",
+            _ => "Settings > Integrations > Connections",
+        };
+        var who = team.Length > 0 ? $"{team}'s members and scripts" : "members and scripts of this team";
+        return item with
+        {
+            Name = name,
+            Fails = $"{who} cannot use {name}: it is not offered to this team",
+            Fix = item.Subject == EmailSort ? $"turn the mailbox {name} on for this team in {where}" : $"offer {name} to this team in {where}",
+        };
+    }
+
+    /// <summary>The item as it stands now: null once the integration is linked to the team, offered to every team or gone.</summary>
+    private ReadyItem? NotLinkedItem(long teamId, ReadyItem item)
+    {
+        if (NotLinkedTable(item.Subject) is not { } table || NotLinkedLinks(item.Subject) is not { } links
+            || item.NamedFields.Count != 1 || !long.TryParse(item.NamedFields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id))
+            return null;
+        using var c = Db.Open(connectionString);
+        var row = c.Query($"SELECT name, enabled_all FROM {table} WHERE id = $i;", r => (Name: r.GetString(0), All: r.GetInt64(1) != 0), ("$i", id));
+        if (row.Count == 0 || row[0].All) return null;
+        if (c.ScalarLong($"SELECT count(*) FROM {links} = $i AND team_id = $t;", ("$i", id), ("$t", teamId)) > 0) return null;
+        var team = c.Query("SELECT name FROM teams WHERE id = $t;", r => r.GetString(0), ("$t", teamId)).FirstOrDefault() ?? "";
+        return NotLinkedText(item, row[0].Name, team);
+    }
+
+    /// <summary>
+    /// The integrations the original team is linked to on this computer and the copy is not: one item per integration (not
+    /// offered to every team, not linked to the copy). Empty when the original is not here.
+    /// </summary>
+    public static IReadOnlyList<ReadyItem> NotLinkedItems(string connectionString, Guid originalUid, long copyTeamId)
+    {
+        using var c = Db.Open(connectionString);
+        var original = c.Query("SELECT id FROM teams WHERE uid = $u;", r => r.GetInt64(0), ("$u", TeamKeys.UidBytes(originalUid)));
+        if (original.Count == 0 || original[0] == copyTeamId) return [];
+        var team = c.Query("SELECT name FROM teams WHERE id = $t;", r => r.GetString(0), ("$t", copyTeamId)).FirstOrDefault() ?? "";
+        var items = new List<ReadyItem>();
+        void Sort(string sort, string table, string links, string where = "")
+        {
+            var rows = c.Query($"""
+                SELECT t.id, t.name FROM {table} t
+                WHERE t.enabled_all = 0 {where}
+                  AND EXISTS (SELECT 1 FROM {links} = t.id AND team_id = $o)
+                  AND NOT EXISTS (SELECT 1 FROM {links} = t.id AND team_id = $c)
+                ORDER BY t.name;
+                """, r => (Id: r.GetInt64(0), Name: r.GetString(1)), ("$o", original[0]), ("$c", copyTeamId));
+            foreach (var (id, name) in rows)
+                items.Add(NotLinkedText(new ReadyItem(NotLinked, name, "", "", sort, [id.ToString(CultureInfo.InvariantCulture)]), name, team));
+        }
+        Sort(CliSort, "integrations", "integration_teams WHERE integration_id");
+        Sort(McpSort, "mcp_servers", "mcp_server_teams WHERE server_id");
+        Sort(ApiSort, "apis", "api_teams WHERE api_id", "AND t.kind = 'http'");
+        Sort(WebsiteSort, "apis", "api_teams WHERE api_id", "AND t.kind = 'website'");
+        Sort(EmailSort, "email_integrations", "email_integration_teams WHERE email_id");
+        return items;
     }
 
     /// <summary>A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is.</summary>

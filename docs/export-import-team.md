@@ -211,8 +211,13 @@ is not listed. The team can work while items are open.
 
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
-- An item goes when it is done; a Connection goes only once its secret is stored on this computer. With nothing left,
-  there is no box.
+- For a copy made with **Import as a copy**, each integration the original team is offered to on this computer and the
+  copy is not is listed as **Not linked** (a CLI, an MCP server, an API, a website or a mailbox). The fix is to offer it
+  to the copy in **Settings > Integrations**: **CLIs**, **MCP servers**, **APIs** (also for websites), or for a mailbox
+  turn it on for the copy in **Connections**. An integration offered to every team is not listed.
+- An item goes when it is done; a Connection goes only once its secret is stored on this computer. A Not linked item
+  goes when the integration is offered to the copy or to every team, or when it is removed; whether its Connection
+  works is a separate item. With nothing left, there is no box.
 
 ### When the name is taken: the name step
 
@@ -274,8 +279,9 @@ state the original was in, the copy lands paused and not pausing.
 **What is dropped.** The copy does not share the original's links with the organization, email and integrations: connect
 it there again. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
 Connection that exists here does not replace the one here, and the import says it kept it. Connections and
-sign-ins the import kept are not listed under [Ready on this computer](#ready-on-this-computer), but the copy still has
-to be connected to them. The team's own variables are restored as for any import.
+sign-ins the import kept are not listed as secrets under [Ready on this computer](#ready-on-this-computer). The
+integrations the original is offered to are: each one the copy is not offered to is listed there as **Not linked**, with
+where to offer it. The team's own variables are restored as for any import.
 
 A copy does not turn off the checks of the name step: the same name as a team here is still refused, with a suggestion
 such as **Alpha (2)**.
