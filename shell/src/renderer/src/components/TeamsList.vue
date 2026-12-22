@@ -222,7 +222,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
           </template>
         </div>
         <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" :data-team-export="t.id" />
-        <TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" />
+        <div class="card-work"><TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" /></div>
         <TileGrip v-if="!phone" />
       </div>
       <template v-if="!phone"><TileGrip axis="w" /><TileGrip axis="h" /></template>
@@ -263,7 +263,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 <style scoped>
 .teams-list { margin: 12px auto; }
 .teams-list h2 { margin: 0 0 4px; font-size: 22px; }
-.teams-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+/* Where the title and the buttons do not fit one row, the buttons go under the title, and wrap among themselves. */
+.teams-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
 /* Tiles | Details: two icon buttons in one outlined group; the pressed one carries the accent. */
 .view-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: none; }
 .view-btn { display: inline-grid; place-items: center; width: 32px; height: 28px; padding: 0; border: 0; border-radius: 0; background: var(--surface); color: var(--muted); cursor: pointer; }
@@ -273,7 +274,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .view-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .phone .view-btn { width: 44px; height: 44px; }
 /* New team sits in the head, left of the view switch, in Tiles and Details. */
-.head-actions { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+.head-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
 .head-btn { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; box-sizing: border-box; font-size: 12.5px; line-height: 1;
   white-space: nowrap; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); cursor: pointer; }
 .head-btn:hover { background: var(--hover); }
@@ -300,7 +301,10 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-open:hover strong { color: var(--accent); }
 .card-actions { flex: none; display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; margin-top: 6px; min-width: 0; }
-.card-export { flex: none; margin-top: 6px; }
+/* Too little room for both: the deliverables shrink away first (to nothing, with their heading), then the export's error text,
+   which scrolls above its buttons (BackgroundOpStatus.vue). */
+.card-export { flex: 0 1 auto; min-height: 0; margin-top: 6px; }
+.card-work { flex: 1 1000 auto; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
 .tile-btn { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px; height: 28px; padding: 0 7px; box-sizing: border-box;
   font-size: 12px; line-height: 1; white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
 .tile-btn:hover:not(:disabled) { background: var(--hover); }
@@ -346,5 +350,10 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
   .link { min-height: 44px; }
   .view-btn { width: 44px; height: 44px; }
   .head-btn { height: 44px; min-width: 44px; }
+  /* The export menu hangs from the whole button group, at its left edge: from Export itself, which may stand first in a wrapped
+     row, it would go off the left of the page. */
+  .head-actions { position: relative; }
+  .split { position: static; }
+  .split-menu { left: 0; right: auto; max-width: 100%; box-sizing: border-box; }
 }
 </style>
