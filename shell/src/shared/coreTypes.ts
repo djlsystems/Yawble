@@ -2777,9 +2777,22 @@ export interface ScriptExplainAnswer { words: ExplainWords | null; stale: boolea
 /** The scripts.explainChanged push: a script's words changed, or a pass over them started or ended. */
 export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
 
-/** What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a new name settles it. */
+/** One group of things a team file does not carry: what it is, why, and how many (null when they are not counted). */
+export interface NotCarriedGroup { key: string; label: string; why: string; count: number | null }
+
+/**
+ * What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a
+ * new name, a new key or importing as a copy settles it.
+ */
 export interface ImportPreviewAnswer {
   canImport: boolean;
+  /** Whether a file whose team is already here can be imported as a new team (asCopy: true). */
+  copyAvailable: boolean;
+  /** Whether this answer is for an import as a copy. */
+  asCopy: boolean;
+  /** The key the imported team would get, and a free one to offer when the file's key is taken. */
+  finalKey: string | null;
+  suggestedKey: string | null;
   team: { uid: string; key: string; name: string } | null;
   finalName: string | null;
   suggestedName: string | null;
@@ -2789,7 +2802,7 @@ export interface ImportPreviewAnswer {
   secrets: string[];
   /** How many secrets the file holds sealed with a passphrase (absent on an older core). */
   secretsSealed?: number;
-  notCarried: string[];
+  notCarried: NotCarriedGroup[];
   /** What the export left out by rule, one entry per rule (absent on older cores). */
   leftOut?: LeftOutRule[];
   exportedAt: string | null;
