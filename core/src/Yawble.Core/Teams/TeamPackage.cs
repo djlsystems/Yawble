@@ -241,8 +241,10 @@ public static class TeamPackage
                 if (TableExists(c, "team_bindings"))
                     foreach (var row in ReadObjects(c, "SELECT * FROM team_bindings WHERE team_id = $t;", ("$t", teamId))) bindings.Add(row);
 
+                // What is not carried, in groups of plain words with the team's rows each holds; no table name goes in.
                 var skippedList = new JsonArray();
-                foreach (var (table, why) in skipped.OrderBy(s => s.Table, StringComparer.Ordinal)) skippedList.Add(new JsonObject { ["table"] = table, ["why"] = why });
+                foreach (var group in TeamNotCarried.Count(c, teamId, team.Name, skipped.Select(s => s.Table)))
+                    skippedList.Add(new JsonObject { ["key"] = group.Key, ["label"] = group.Label, ["why"] = group.Why, ["count"] = group.Count });
 
                 var now = (clock ?? TimeProvider.System).GetUtcNow();
                 var manifest = new JsonObject

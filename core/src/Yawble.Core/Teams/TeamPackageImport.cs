@@ -35,7 +35,7 @@ public sealed record ImportPreview(
     IReadOnlyDictionary<string, long> Counts,
     IReadOnlyList<PackageRepoInfo> Repos,
     IReadOnlyList<string> Secrets,
-    IReadOnlyList<string> NotCarried,
+    IReadOnlyList<NotCarriedGroup> NotCarried,
     string? ExportedAt,
     long Bytes,
     IReadOnlyList<LeftOutRule> LeftOut)
@@ -352,8 +352,7 @@ public static class TeamPackageImport
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
-            var notCarriedTables = (m["notCarried"] as JsonArray ?? []).Select(n => n?["table"]?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList();
-            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, notCarriedTables,
+            return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
             { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, Needs = NeedsOf(m), Approvals = CarriedApprovals.Parse(m["approvals"]) };
         }
@@ -410,6 +409,24 @@ public static class TeamPackageImport
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues, bool asCopy) =>
         new(false, null, null, null, issues, new Dictionary<string, long>(), [], [], [], null, 0, []) { AsCopy = asCopy };
+
+    /// <summary>
+    /// What the file does not carry, by group. A file from before the groups listed table names: each maps to its group, with no count.
+    /// </summary>
+    private static IReadOnlyList<NotCarriedGroup> NotCarriedOf(JsonObject m)
+    {
+        var groups = new List<NotCarriedGroup>();
+        var oldTables = new List<string>();
+        foreach (var n in (m["notCarried"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if (n["table"] is JsonValue t && t.TryGetValue<string>(out var table)) { oldTables.Add(table); continue; }
+            if (n["key"] is JsonValue k && k.TryGetValue<string>(out var key) && n["label"] is JsonValue l && l.TryGetValue<string>(out var label))
+                groups.Add(new NotCarriedGroup(key, label, n["why"] is JsonValue w && w.TryGetValue<string>(out var why) ? why : "",
+                    n["count"] is JsonValue c && c.TryGetValue<long>(out var count) ? count : null));
+        }
+        groups.AddRange(TeamNotCarried.OfTables(oldTables).Where(g => groups.All(x => x.Key != g.Key)));
+        return groups;
+    }
 
     /// <summary>What the manifest says the export left out per rule; a package from before the rules has none.</summary>
     private static IReadOnlyList<LeftOutRule> LeftOutOf(JsonObject m) =>
