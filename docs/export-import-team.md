@@ -88,13 +88,23 @@ can leave the page, or even close the window's page, while the work goes on.
 
 - The team, its members and their settings, the Board, the deliverables, the messages and the run history.
 - The team's **backlog**: the items whose team is this team. A link of an item to a deliverable or a team that is not in
-  the file is cleared; the item stays.
+  the file is cleared; the item stays. The **files attached** to each carried item (`data/backlog/<label>/`, with the
+  `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
+  are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
+  files is never written into (those files are left out and the import's list of things to do says so), and an
+  import that fails or is cancelled leaves none of the files it made.
 - The **goals** of the carried deliverables, with the link of each deliverable to its goal.
-- The **scripts** the team uses: each script with its files (the folder `data/scripts/<key>`, without its `.git`
-  history and without a file that looks like a sign-in), the team's use of it, its limits and the values it saved. Its
-  run history comes only with the *Script-run history* part. A script's files are listed in the manifest on their own,
-  each with a hash that the import checks like every other part. A script is carried as its files as they are now: on
-  the other computer its first saved version is those files, and only a script that had a saved version gets one.
+- The **scripts** the team uses: each script with its files (without its `.git` history and without a file that looks
+  like a sign-in), the team's use of it, its limits and the values it saved. Its run history comes only with the
+  *Script-run history* part. A script's files are listed in the manifest on their own, each with a hash that the import
+  checks like every other part. Triggers, tells and agents run only the saved version of a script, and the person says
+  yes to each save, so the **saved version** is what is carried: its files are read from the script's own history. When
+  the working files differ from it (unsaved edits, or a file deleted since the save), they are carried too, as a
+  separate list with their own hashes. On the other computer the saved files are committed and stored as the script's
+  saved version, then the working files are put in place and left unsaved, so the script shows *unsaved changes* as it
+  did on the original computer. A script that was never saved is carried as its working files only and has no saved
+  version afterwards. When a script's saved version cannot be read (its history or that version is missing), its
+  working files are carried as a script that was never saved, and the manifest's excluded list says so for that script.
 - The team's documents, and each member's home folder.
 - The transcripts of the team's runs.
 - The team's main repository and each writable extra repository. Each one is a git bundle with all its branches, so the

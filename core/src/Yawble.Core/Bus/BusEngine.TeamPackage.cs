@@ -21,6 +21,9 @@ public sealed partial class BusEngine
     /// <summary>Makes the folders of an imported team's scripts; null: git, as the app makes a script's folder.</summary>
     public IScriptFolderMaker? ScriptFolderMaker { get; set; }
 
+    /// <summary>Reads the saved version of a script an export carries; null: git, from the script's own repository.</summary>
+    public IScriptVersionReader? ScriptVersionReader { get; set; }
+
     /// <summary>The background exports and imports: the running ones and the finished ones not yet dismissed.</summary>
     public PackageOps BackgroundOps => _backgroundOps ?? Interlocked.CompareExchange(ref _backgroundOps, new PackageOps(_store.Clock), null) ?? _backgroundOps!;
 
@@ -293,7 +296,8 @@ public sealed partial class BusEngine
                 var path = StoredPaths.Whole(teamRoot, r.GetString(1));
                 if (Directory.Exists(path)) repos.Add(new PackageRepo(r.GetString(0), "extra", path));
             }
-        return new ExportSource(teamRoot, Path.Combine(appRoot, "data", "transcripts", TeamRepos.Segment(name)), repos, Path.Combine(appRoot, "data", "scripts"));
+        return new ExportSource(teamRoot, Path.Combine(appRoot, "data", "transcripts", TeamRepos.Segment(name)), repos, Path.Combine(appRoot, "data", "scripts"),
+            ScriptVersionReader ?? new GitScriptVersionReader(appRoot), Path.Combine(appRoot, "data", Yawble.Core.Board.BacklogFiles.Folder));
     }
 
     /// <summary>What importing the package at <paramref name="file"/> would do; nothing is changed. <paramref name="newName"/> is the name chosen in the name step.</summary>

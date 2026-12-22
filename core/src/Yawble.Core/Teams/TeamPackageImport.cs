@@ -557,13 +557,18 @@ public static class TeamPackageImport
 
             Step("merging", 88);
             var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
-            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals);
+            // The items' new ids are known only when the merge has moved them, so their files are put in place inside the merge,
+            // before it commits: a file that cannot be written rolls the whole import back.
+            var attachmentNotes = new List<string>();
+            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
+                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.Secrets);
             var needs = new List<string>();
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             needs.AddRange(restore.NotRestored);
+            needs.AddRange(attachmentNotes);
             // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
             if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
@@ -704,7 +709,8 @@ public static class TeamPackageImport
     /// <summary>
     /// Gives every script of the staging database a key that is free here and a folder of its own under <c>data/scripts</c> holding the
     /// files the package carries for it, so a script is never shared with another team's: editing or deleting it touches no other.
-    /// The first saved version is made only for a script that had one. What it makes is removed again when the import fails.
+    /// A script that had a saved version gets it back as its saved version, and the working files that differed from it are put in place
+    /// unsaved; one that never had one is only its working files. What it makes is removed again when the import fails.
     /// </summary>
     private static void RestoreScripts(PackageFile package, string stagingCs, string connectionString, ImportContext ctx, Created created)
     {
@@ -734,23 +740,80 @@ public static class TeamPackageImport
             created.Folder(folder);
             Directory.CreateDirectory(folder);
             listed.TryGetValue(oldKey, out var item);
-            foreach (var file in (item?["files"] as JsonArray ?? []).OfType<JsonObject>())
+            WriteScriptFiles(package, folder, item?["files"] as JsonArray, "scripts/", oldKey, ctx);
+            // The saved version is committed as it was saved; the working files that differed from it then replace the files of the
+            // folder (a file deleted since the save is gone) and stay unsaved, as on the source.
+            var commit = maker.Make(folder, item?["saved"]?.GetValue<bool>() == true, ctx.Cancel);
+            if (item?["working"] is JsonArray working)
+            {
+                foreach (var entry in Directory.EnumerateFileSystemEntries(folder))
+                {
+                    if (Path.GetFileName(entry).Equals(".git", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (Directory.Exists(entry)) Directory.Delete(entry, recursive: true);
+                    else File.Delete(entry);
+                }
+                WriteScriptFiles(package, folder, working, TeamPackage.ScriptWorkingPrefix, oldKey, ctx);
+            }
+            // The commit it had on the source is not in this folder: the new script has its own first version, or none.
+            staging.Exec("UPDATE scripts SET key = $k, folder = NULL, saved_commit = $c WHERE id = $id;", ("$k", key), ("$c", commit), ("$id", id));
+        }
+    }
+
+    /// <summary>
+    /// Puts the files attached to the package's backlog items in <c>data/backlog/&lt;label&gt;/</c> under each item's new label (its id
+    /// moved by <paramref name="offset"/>), the order file with them. A folder that already holds files, or that is a link or on one, is never
+    /// written into: that item's files are left out and named in <paramref name="notes"/>. What it makes is removed again when the import fails.
+    /// </summary>
+    private static void PlaceBacklogFiles(PackageFile package, ImportContext ctx, Created created, long offset, List<string> notes)
+    {
+        var parent = Path.Combine(ctx.DataDir, Board.BacklogFiles.Folder);
+        foreach (var group in (package.Manifest["backlogFiles"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var label = group["label"]?.GetValue<string>() ?? "";
+            var id = Board.BacklogFiles.LabelId(label) ?? throw new PackageRefusal("bad_file", $"the file holds attachments for an item it does not name: {label}");
+            var newLabel = Board.BoardStore.Label(id + offset);
+            var dest = Path.Combine(parent, newLabel);
+            if (Ops.PathLinks.FirstLink(ctx.DataDir, Path.Combine(Board.BacklogFiles.Folder, newLabel)) is not null
+                || (Directory.Exists(dest) && Directory.EnumerateFileSystemEntries(dest).Any()) || File.Exists(dest))
+            {
+                notes.Add($"The files attached to item {newLabel} were not restored: a folder for it is already there");
+                continue;
+            }
+            if (!Directory.Exists(parent)) created.EmptyFolder(parent);
+            created.Folder(dest);
+            Directory.CreateDirectory(dest);
+            foreach (var file in (group["files"] as JsonArray ?? []).OfType<JsonObject>())
             {
                 ctx.Cancel.ThrowIfCancellationRequested();
-                var path = file["path"]?.GetValue<string>() ?? "";
-                if (path.Split('/', '\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase)))
-                    throw new PackageRefusal("bad_file", $"the file holds a script file inside a .git folder: {path}");
-                var dest = SafeJoin(folder, path);
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                var entry = package.Zip.GetEntry("scripts/" + oldKey + "/" + path) ?? throw new PackageRefusal("bad_file", $"the file lacks scripts/{oldKey}/{path}");
+                var name = file["path"]?.GetValue<string>() ?? "";
+                if (name.Length == 0 || name is "." or ".." || name.IndexOfAny(['/', '\\']) >= 0 || Path.GetFileName(name) != name)
+                    throw new PackageRefusal("bad_file", $"the file holds an attachment with a name that is not a file name: {name}");
+                var entry = package.Zip.GetEntry(TeamPackage.BacklogFilesPrefix + label + "/" + name) ?? throw new PackageRefusal("bad_file", $"the file lacks {TeamPackage.BacklogFilesPrefix}{label}/{name}");
                 using var input = entry.Open();
-                using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+                using var output = new FileStream(Path.Combine(dest, name), FileMode.CreateNew, FileAccess.Write, FileShare.None);
                 input.CopyTo(output);
                 ctx.Bytes?.Invoke(output.Length);
             }
-            var commit = maker.Make(folder, item?["saved"]?.GetValue<bool>() == true, ctx.Cancel);
-            // The commit it had on the source is not in this folder: the new script has its own first version, or none.
-            staging.Exec("UPDATE scripts SET key = $k, folder = NULL, saved_commit = $c WHERE id = $id;", ("$k", key), ("$c", commit), ("$id", id));
+        }
+    }
+
+    /// <summary>Writes the files <paramref name="list"/> names, from the zip's <paramref name="prefix"/> + key folder, into the script's folder.</summary>
+    private static void WriteScriptFiles(PackageFile package, string folder, JsonArray? list, string prefix, string oldKey, ImportContext ctx)
+    {
+        foreach (var file in (list ?? []).OfType<JsonObject>())
+        {
+            ctx.Cancel.ThrowIfCancellationRequested();
+            var path = file["path"]?.GetValue<string>() ?? "";
+            if (path.Split('/', '\\').Any(p => p.Equals(".git", StringComparison.OrdinalIgnoreCase)))
+                throw new PackageRefusal("bad_file", $"the file holds a script file inside a .git folder: {path}");
+            var dest = SafeJoin(folder, path);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            var entry = package.Zip.GetEntry(prefix + oldKey + "/" + path) ?? throw new PackageRefusal("bad_file", $"the file lacks {prefix}{oldKey}/{path}");
+            using var input = entry.Open();
+            using var output = new FileStream(dest, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+            ctx.Bytes?.Invoke(output.Length);
         }
     }
 
@@ -1076,7 +1139,8 @@ public static class TeamPackageImport
     /// Moves the staged team into the real database in one transaction, with its carried approvals restored in it; returns
     /// the team's new id and what was not restored.
     /// </summary>
-    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals)
+    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
+        Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1123,6 +1187,7 @@ public static class TeamPackageImport
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            beforeCommit?.Invoke(offsets);
             tx.Commit();
             return (newTeamId, restore);
         }
@@ -1199,6 +1264,14 @@ public static class TeamPackageImport
                 var key = script?["key"]?.GetValue<string>() ?? "";
                 foreach (var item in script?["files"] as JsonArray ?? [])
                     Check("scripts/" + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+                foreach (var item in script?["working"] as JsonArray ?? [])
+                    Check(TeamPackage.ScriptWorkingPrefix + key + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
+            }
+            foreach (var group in Manifest["backlogFiles"] as JsonArray ?? [])
+            {
+                var label = group?["label"]?.GetValue<string>() ?? "";
+                foreach (var item in group?["files"] as JsonArray ?? [])
+                    Check(TeamPackage.BacklogFilesPrefix + label + "/" + (item?["path"]?.GetValue<string>() ?? ""), item?["sha256"]?.GetValue<string>());
             }
             foreach (var item in Manifest["repos"] as JsonArray ?? [])
                 Check(item?["bundle"]?.GetValue<string>() ?? "", item?["sha256"]?.GetValue<string>());
