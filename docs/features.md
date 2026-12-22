@@ -323,11 +323,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     file, also when a Cursor one is beside it.
   - **Yawble cannot sign you in to Grok (unified) yet.** Signing in to grok 2.x can save a Cursor session, which Yawble
     cannot use. This was seen on grok 2.0.25 on Linux, even with Grok chosen at the sign-in: the new Cursor session
-    replaced the earlier Cursor one, and no Grok (xAI) session was saved. Other 2.x versions were not tried. What works
-    today is Grok 1.0.x with the **Grok (xAI)** agent.
+    replaced the earlier Cursor one, and no Grok (xAI) session was saved. Other 2.x versions were not tried.
     - While Grok (unified) is not signed in, its card in Settings > Agents and the banner over its Terminal or Test session
-      say why (no sign-in, a Cursor account only, expired, not readable, or refused) and that you need Grok 1.0.x with the
-      Grok agent. They have no **Sign in** button for now, in the window or in a remote view.
+      say why (no sign-in, a sign-in Yawble cannot use yet, expired, not readable, or refused). They have no **Sign in**
+      button for now, in the window or in a remote view.
     - The card and the banner check again by themselves: the card when you come back to the window, the banner every few
       seconds.
     - A run never opens a sign-in: a run that finds no Grok sign-in says so instead.
