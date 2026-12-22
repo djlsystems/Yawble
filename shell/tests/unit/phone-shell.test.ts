@@ -683,6 +683,41 @@ describe('the phone top bar keeps the title readable', () => {
     expect(own.index).toBeGreaterThan(css.indexOf('.phone .bar { flex-wrap'));
   });
 
+  /** App in a window this wide on this platform: the bar's and the drawer's top row's computed styles. */
+  async function windowOn(width: number, extra: Partial<YawbleApi>) {
+    setWidth(width);
+    const { w } = await mountApp(extra);
+    return { bar: getComputedStyle(w.get('.main > header.bar').element), brand: getComputedStyle(w.get('[data-test=sidebar] .brand').element) };
+  }
+
+  it('a narrow Mac window keeps the bar and the drawer\'s top row clear of the traffic lights', async () => {
+    const { bar: top, brand } = await windowOn(600, { platform: 'darwin' });
+    expect(top.paddingLeft).toBe('84px');
+    expect(brand.paddingLeft).toBe('76px');
+    expect(brand.position).toBe('sticky');
+    expect(brand.top).toBe('0px');
+    expect(Number(brand.zIndex)).toBeGreaterThan(0);
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/App.vue'), 'utf8');
+    // The bar's rule comes after the ones whose padding it replaces; the row is painted, with the drawer's padding above it.
+    expect(css.indexOf('.own-bar.mac.phone .bar {')).toBeGreaterThan(css.indexOf('.own-bar.phone .bar {'));
+    const row = /\.own-bar\.mac\.phone :deep\(\.brand\) \{[^}]*\}/.exec(css)!;
+    expect(row[0]).toContain('background: var(--side);');
+    expect(row[0]).toContain('box-shadow: 0 -8px 0 var(--side);');
+  });
+
+  it.each<[string, number, Partial<YawbleApi>]>([
+    ['a narrow Windows window', 600, { platform: 'win32' }],
+    ['a narrow Linux window', 600, { platform: 'linux' }],
+    ['a narrow remote view', 600, { remote: true }],
+    ['a narrow remote view that names a Mac', 600, { remote: true, platform: 'darwin' }],
+    ['a Mac window at 760 px', 760, { platform: 'darwin' }],
+    ['a Mac window at 1280 px', 1280, { platform: 'darwin' }],
+  ])('%s gets none of the narrow Mac rules', async (_, width, extra) => {
+    const { bar: top, brand } = await windowOn(width, extra);
+    expect(top.paddingLeft).not.toBe('84px');
+    expect(brand.position).not.toBe('sticky');
+  });
+
   it('on the desktop the bar does not wrap and .grow still pushes the buttons right', async () => {
     const w = await bar(1280);
     const top = w.get('.main > header.bar').element;
