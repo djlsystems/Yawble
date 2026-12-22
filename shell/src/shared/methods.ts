@@ -684,7 +684,8 @@ export const CORE_METHODS = {
   'teams.dataRemoveHomeEntry': m<{ teamId: TeamUid; member: string; path: string }, import('./coreTypes').DataCleanupAnswer>(),
   // Refused (dependencies_missing) while the preview's dependencies miss something, unless goAheadAnyway is true; a
   // ready import sends no goAheadAnyway key. key is the imported team's key; asCopy imports the file as a new team.
-  'teams.importStart': m<{ path: string; name?: string; key?: string; asCopy?: boolean; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean }, { opId: string }>(),
+  // links: what the person chose to link; an entry not in it is left for later, and none chosen sends no links key.
+  'teams.importStart': m<{ path: string; name?: string; key?: string; asCopy?: boolean; goAheadAnyway?: boolean; passphrase?: string; withoutSecrets?: boolean; links?: import('./coreTypes').LinkChoice[] }, { opId: string }>(),
   // Checks a sealed-secrets passphrase against the file without importing: { ok: true }, or the refusal secrets_wrong_key.
   'teams.importCheckPassphrase': m<{ path: string; passphrase: string }, { ok: true }>(),
   'teams.backgroundOps': m<Record<string, never>, { ops: BackgroundOp[] }>(),
@@ -700,6 +701,8 @@ export const CORE_METHODS = {
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
   // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
   'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
+  // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
+  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

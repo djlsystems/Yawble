@@ -1041,8 +1041,11 @@ export interface MissingDependency { kind: DependencyKind; name: string; fix: st
 export interface Dependencies { ready: boolean; missing: MissingDependency[] }
 /** What one open item of the "Ready on this computer" checklist is about. */
 export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked';
-/** One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. */
-export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string }
+/**
+ * One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. link: the
+ * Connection or integration it is about, matched again now (absent for another item, and from an older core).
+ */
+export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null }
 /** teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. */
 export interface ReadyChecklistAnswer { items: ReadyItem[] }
 /**
@@ -2783,6 +2786,40 @@ export interface ScriptExplainChanged extends ScriptExplainAnswer { id: number }
 /** One group of things a team file does not carry: what it is, why, and how many (null when they are not counted). */
 export interface NotCarriedGroup { key: string; label: string; why: string; count: number | null }
 
+/** What a team file's link entry is: a Connection, or one of the sorts of integration. */
+export type LinkType = 'connection' | 'cli' | 'mcp' | 'api' | 'website' | 'email';
+/**
+ * How an entry matches what is on this computer. suggested: one candidate, preselected. choose: candidates the person must
+ * pick from. missing: none. checkByName: an older file, matched by name only. ready: usable by the team already.
+ * viaIntegration: a Connection only integrations use, which bring their own here. The last two have nothing to choose.
+ */
+export type ImportLinkState = 'suggested' | 'choose' | 'missing' | 'checkByName' | 'ready' | 'viaIntegration';
+export interface LinkField { key: string; label: string; secret: boolean }
+/** One Connection or integration the exported team uses, as the file describes it: text from the file, never trusted. */
+export interface LinkEntry {
+  key: string; type: LinkType; name: string;
+  /** One display line; '' when unknown. */
+  service: string;
+  /** Null when it is not known. */
+  account: string | null; fields: LinkField[]; scopes: string[];
+  /** The name of the Connection it uses. */
+  connection: string | null;
+  neededBy: string[]; note: string;
+  /** What was left out because it looked like a secret (address, args, account, note, label). */
+  hidden: string[];
+  /** The original team's own "allow" patterns for it. */
+  rules: string[];
+}
+/** A Connection or integration on this computer an entry could be linked to. works: it works here now. */
+export interface LinkCandidate {
+  id: number; name: string; service: string; account: string | null;
+  match: 'same' | 'otherAccount' | 'unconfirmed' | 'nameOnly'; works: boolean;
+}
+/** An entry with its match. differs: same name and sort but another address, in the core's words. */
+export interface ImportLink extends LinkEntry { state: ImportLinkState; candidates: LinkCandidate[]; suggestedId: number | null; differs: string | null }
+/** The person's choice for one entry; an entry with none is left for later. withRules: take over the original's rules too. */
+export interface LinkChoice { key: string; targetId: number; withRules: boolean }
+
 /**
  * What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a
  * new name, a new key or importing as a copy settles it.
@@ -2815,6 +2852,10 @@ export interface ImportPreviewAnswer {
   /** The package's export profile ("everything" for a legacy package) and the optional parts it carries (absent on an older core). */
   profile?: string;
   parts?: ExportPartChoice[];
+  /** The Connections and integrations the team uses, matched with this computer's (absent on an older core). */
+  links?: ImportLink[];
+  /** The file is from before links: its entries carry names only. */
+  linksOld?: boolean;
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
