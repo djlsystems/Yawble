@@ -52,6 +52,8 @@ can leave the page, or even close the window's page, while the work goes on.
   An export that has left the list before its end was seen is shown as no longer listed, with the path of its file.
 - **The Teams page.** A team being exported shows one line on its tile, or under its row in the Details view: the step, the
   percent when it is known, the time and **Cancel**. Afterwards it shows the result or the error until you **Dismiss** it.
+  A tile shows as many whole lines of a long error as it has room for; **Show all**, there only when some of it is hidden,
+  opens the whole text. The Details view always shows the whole error. Both work the same in a remote view.
 - **The indicator.** The title bar shows a small turning ring beside the Cloud Link indicator while a background export
   or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
   doing now, the bytes written, the percent and the time it has taken. The ring becomes a tick when only finished tasks
