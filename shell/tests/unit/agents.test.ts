@@ -75,7 +75,7 @@ describe('agents screen: detection', () => {
   });
 
   it('both Grok tiles say which Grok CLI is installed, and the agent that cannot run it says why', async () => {
-    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x.";
+    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.";
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '2.0.9',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'unified' };
     const { api } = fakeApi({
@@ -97,7 +97,7 @@ describe('agents screen: detection', () => {
 
     const legacy = w.get('[data-test=agent-cli-grok]');
     expect(legacy.get('[data-test=cli-variant]').text()).toBe('the unified Grok CLI (2.x)');
-    expect(legacy.get('[data-test=cli-problems]').text()).toContain("set the team or member to the 'Grok (unified)' agent");
+    expect(legacy.get('[data-test=cli-problems]').text()).toContain("The 'Grok (unified)' agent is the agent for Grok 2.x");
     expect(legacy.get('[data-test=cli-found]').text()).toBe('Needs Grok 1.0.x');
     expect(legacy.find('[data-test=test-grok]').exists()).toBe(false);
     expect(unified.get('[data-test=cli-found]').text()).toBe('Found');
@@ -108,7 +108,7 @@ describe('agents screen: detection', () => {
   });
 
   it('with only grok 1.0.100 installed, Grok (unified) says it needs Grok 2.x and has no Test or Terminal; Grok (xAI) is Found with Test', async () => {
-    const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
+    const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.";
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '1.0.100',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'legacy',
       signIn: { status: 'signed-in', detail: 'Signed in to Grok.', files: [] } };
