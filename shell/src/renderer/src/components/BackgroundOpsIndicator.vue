@@ -22,18 +22,32 @@ const label = computed(() => {
 });
 watch(() => ops.value.length, (n) => { if (n === 0) open.value = false; });
 
+/** Where the panel hangs: under the mark, its right edge at the mark's, never past the window's edges (as AlertBell.vue). */
+const place = ref<Record<string, string>>({});
+function putPanel() {
+  if (!open.value || !root.value) return;
+  const r = root.value.getBoundingClientRect();
+  const width = Math.min(380, window.innerWidth - 24);
+  const right = Math.min(Math.max(12, window.innerWidth - r.right), window.innerWidth - 12 - width);
+  place.value = { top: `${Math.round(r.bottom + 6)}px`, right: `${Math.round(right)}px`, width: `${width}px` };
+}
+function toggle() {
+  open.value = !open.value;
+  putPanel();
+}
+
 const outside = (e: Event) => { if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false; };
-onMounted(() => document.addEventListener('pointerdown', outside, true));
-onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true));
+onMounted(() => { document.addEventListener('pointerdown', outside, true); window.addEventListener('resize', putPanel); });
+onBeforeUnmount(() => { document.removeEventListener('pointerdown', outside, true); window.removeEventListener('resize', putPanel); });
 </script>
 
 <template>
   <div v-if="ops.length" ref="root" class="bg-ops" data-test="bg-ops">
-    <button class="bg-btn" type="button" data-test="bg-ops-button" :title="label" :aria-label="label" aria-haspopup="true" :aria-expanded="open" @click="open = !open">
+    <button class="bg-btn" type="button" data-test="bg-ops-button" :title="label" :aria-label="label" aria-haspopup="true" :aria-expanded="open" @click="toggle">
       <span v-if="running.length" class="bg-ring" data-test="bg-ops-spinner" aria-hidden="true" />
       <span v-else class="bg-done" data-test="bg-ops-finished" aria-hidden="true">✓</span>
     </button>
-    <div v-if="open" class="bg-list" role="dialog" aria-label="Background tasks" data-test="bg-ops-list">
+    <div v-if="open" class="bg-list" role="dialog" aria-label="Background tasks" data-test="bg-ops-list" :style="place">
       <div v-for="op in ops" :key="op.opId" class="bg-row" :data-state="op.state" data-test="bg-op">
         <div class="bg-head">
           <strong data-test="bg-op-team">{{ op.teamName }}</strong>
@@ -55,11 +69,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside, true)
 @keyframes bg-turn { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .bg-ring { animation: none; border-top-color: var(--state-running); } }
 .bg-done { font-weight: 700; color: var(--state-waiting); }
-.bg-list { position: absolute; top: calc(100% + 6px); right: 0; z-index: 1000; width: min(380px, calc(100vw - 24px)); max-height: min(60vh, 480px); overflow-y: auto;
+/* Its top, right and width come from putPanel; the padding and the border count inside the width. */
+.bg-list { position: fixed; z-index: 1000; box-sizing: border-box; max-height: min(60vh, 480px); overflow-y: auto;
   padding: 6px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--surface); color: var(--ink); box-shadow: 0 8px 24px var(--shadow-menu); }
 .bg-row { display: flex; flex-direction: column; gap: 4px; padding: 8px; }
 .bg-row + .bg-row { border-top: 1px solid var(--line-strong); }
 .bg-head { display: flex; gap: 8px; align-items: baseline; }
+.bg-head strong { min-width: 0; overflow-wrap: anywhere; }
+.bg-kind { flex: none; }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
 </style>
