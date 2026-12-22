@@ -256,7 +256,7 @@ public class SignInTests
         Assert.Equal(SignInStatus.SignedIn, (await Tile()).Status); // nothing refused yet
         Assert.Null((await Tile()).RefusedAt);
 
-        const string reason = "the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it; if this repeats, run 'grok' in your own terminal and sign in";
+        const string reason = "the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it";
         watch.Refused(GrokNow, reason, GrokHome.Parse(auth));
         var refused = await Tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
