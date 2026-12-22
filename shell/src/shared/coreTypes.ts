@@ -917,7 +917,13 @@ export interface HostTaskDef {
 export interface OsCommand { program: string; args: string[] }
 /** One binding: variable `name` takes the secret `field` of Connection `connectionId`; `connectionName` is for display only. */
 /** The core sends connectionId as a string ("7") and accepts a number or a string back; the editor normalises it to a number on load. */
-export interface EnvFromConnection { name: string; connectionId: number | string; field: string; connectionName: string }
+export interface EnvFromConnection {
+  name: string; connectionId: number | string; field: string; connectionName: string;
+  /** True after an import or a move while no Connection is chosen: connectionId is "" and connectionName is the name the file gave. Absent from an older core. */
+  open?: boolean;
+  /** Why an open binding reads nothing, and what to do about it; null when it is not open. It can hold a name from the file: plain text only. */
+  openReason?: string | null;
+}
 /**
  * A host run's state. stopped: the person stopped it while it ran (killedBy 'person'; older cores recorded such a run
  * 'done'). interrupted: the app or the computer stopped while it ran (notRunReason says so).
