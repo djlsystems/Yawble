@@ -477,6 +477,24 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal(EnvValue, target.Env(team.Id)["DB_PASSWORD"]);
     }
 
+    [Fact]
+    public async Task ABackgroundExportWithSecrets_ReportsTheSecretsStepBeforeTheDatabase()
+    {
+        var (source, id) = await SourceWithSecrets();
+        var steps = new List<string>();
+        source.Engine.BackgroundOps.Changed += () =>
+        {
+            lock (steps) foreach (var o in source.Engine.BackgroundOps.List()) if (steps.LastOrDefault() != o.Step) steps.Add(o.Step);
+        };
+        var (opId, _) = await source.Engine.StartExportToAsync(id, Path.Combine(_dir, "steps.yawble-team"), Ct, ExportOptions.Essentials, new ExportSecrets(Pass));
+        await Done(source, opId);
+        lock (steps)
+        {
+            Assert.Contains("secrets", steps);
+            Assert.True(steps.IndexOf("secrets") < steps.IndexOf("database"));
+        }
+    }
+
     private static async Task Done(Pc pc, string opId)
     {
         for (var i = 0; i < 600; i++)

@@ -42,6 +42,15 @@ public class BackgroundPackageOpsTests : IDisposable
 
         public RepoBundleInfo Bundle(string repoPath, string bundleFile) => Bundle(repoPath, bundleFile, "repo", CancellationToken.None);
 
+        public int[] Percents { get; set; } = [];
+
+        public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct, Action<int>? percent)
+        {
+            var info = Bundle(repoPath, bundleFile, repoName, ct);
+            foreach (var p in Percents) percent?.Invoke(p);
+            return info;
+        }
+
         public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct)
         {
             Names.Add(repoName);
@@ -442,6 +451,58 @@ public class BackgroundPackageOpsTests : IDisposable
     }
 
     [Fact]
+    public void TheStepPercent_IsGitsOwn_OnlyInTheRepositoryStep_AndResetsAtEachNewStepOrRepository()
+    {
+        var ops = new PackageOps(TimeProvider.System) { BytesEventInterval = TimeSpan.Zero };
+        var op = ops.Start("export", 1, "Alpha", "x");
+        ops.SetStepPercent(op, 40);
+        Assert.Null(ops.Get(op.Id)!.StepPercent);
+        ops.Update(op, e => { e.Step = "repository"; e.StepDetail = "one"; });
+        Assert.Null(ops.Get(op.Id)!.StepPercent);
+        ops.SetStepPercent(op, 40);
+        Assert.Equal(40, ops.Get(op.Id)!.StepPercent);
+        ops.Update(op, e => { e.Step = "repository"; e.StepDetail = "two"; });
+        Assert.Null(ops.Get(op.Id)!.StepPercent);
+        ops.SetStepPercent(op, 70);
+        ops.Update(op, e => e.Step = "zipping");
+        Assert.Null(ops.Get(op.Id)!.StepPercent);
+    }
+
+    [Fact]
+    public void TheStepPercentEvents_AreThrottledLikeTheByteEvents()
+    {
+        var clock = new ManualClock(new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero));
+        var ops = new PackageOps(clock);
+        var op = ops.Start("export", 1, "Alpha", "x");
+        ops.Update(op, e => e.Step = "repository");
+        var events = 0;
+        ops.Changed += () => events++;
+        for (var p = 1; p <= 50; p++) ops.SetStepPercent(op, p);
+        Assert.Equal(1, events);
+        Assert.Equal(50, ops.Get(op.Id)!.StepPercent);
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        ops.SetStepPercent(op, 51);
+        Assert.Equal(2, events);
+    }
+
+    [Fact]
+    public async Task AnExport_ReportsGitsPercentOnlyWhileTheRepositoryStepRuns_AndNoSecretsStepWithoutSecrets()
+    {
+        var (engine, git, _, id) = await Computer("a", true);
+        git.Percents = [10, 55, 100];
+        var watcher = new Watcher(engine);
+
+        await engine.StartExportToAsync(id, Path.Combine(_dir, "pct.yawble-team"), Ct, ExportOptions.Everything);
+        await watcher.End();
+
+        var seen = watcher.Snapshot();
+        Assert.All(seen.Where(o => o.Step != "repository"), o => Assert.Null(o.StepPercent));
+        Assert.Contains(seen, o => o.Step == "repository" && o.StepPercent == 55);
+        Assert.Equal("repo", seen.First(o => o.StepPercent == 10).StepDetail);
+        Assert.DoesNotContain(seen, o => o.Step == "secrets");
+    }
+
+    [Fact]
     public void ThePercent_IsNullUntilATotalIsKnown_AndNeverReaches100BeforeDone()
     {
         var ops = new PackageOps(TimeProvider.System);
@@ -456,12 +517,12 @@ public class BackgroundPackageOpsTests : IDisposable
     public void TheOpJson_HasTheContractFields()
     {
         var at = new DateTimeOffset(2026, 12, 18, 10, 0, 0, TimeSpan.Zero);
-        var json = TeamRoutes.PackageOpJson(new PackageOpInfo("op1", "export", 7, "Alpha", "running", "repository", "repo", 10, 100, true, 10, at, null, "C:/x.yawble-team", null, null, false));
+        var json = TeamRoutes.PackageOpJson(new PackageOpInfo("op1", "export", 7, "Alpha", "running", "repository", "repo", 10, 100, true, 10, at, null, "C:/x.yawble-team", null, null, false, 42));
 
         var names = json.Select(p => p.Key).Order().ToList();
         Assert.Equal(new[]
         {
-            "bytesWritten", "endedAt", "error", "op", "opId", "path", "percent", "sizeBytes", "startedAt", "state", "step", "stepDetail",
+            "bytesWritten", "endedAt", "error", "op", "opId", "path", "percent", "sizeBytes", "startedAt", "state", "step", "stepDetail", "stepPercent",
             "teamId", "teamName", "teamPaused", "totalBytes", "totalIsEstimate",
         }.Order().ToList(), names);
         Assert.Equal("op1", json["opId"]!.GetValue<string>());
@@ -469,6 +530,10 @@ public class BackgroundPackageOpsTests : IDisposable
         Assert.Equal(7, json["teamId"]!.GetValue<long>());
         Assert.Equal("running", json["state"]!.GetValue<string>());
         Assert.Equal("repo", json["stepDetail"]!.GetValue<string>());
+        Assert.Equal(42, json["stepPercent"]!.GetValue<int>());
+        var none = TeamRoutes.PackageOpJson(new PackageOpInfo("op1", "export", 7, "Alpha", "running", "database", null, 0, null, true, null, at, null, "x", null, null, false));
+        Assert.True(none.ContainsKey("stepPercent"));
+        Assert.Null(none["stepPercent"]);
         Assert.Equal(10, json["bytesWritten"]!.GetValue<long>());
         Assert.Equal(100, json["totalBytes"]!.GetValue<long>());
         Assert.True(json["totalIsEstimate"]!.GetValue<bool>());

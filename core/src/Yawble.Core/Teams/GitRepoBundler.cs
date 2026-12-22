@@ -42,10 +42,13 @@ public sealed class GitRepoBundler : ITeamRepoBundler
     public RepoBundleInfo Bundle(string repoPath, string bundleFile) => Bundle(repoPath, bundleFile, "repo", CancellationToken.None);
 
     /// <inheritdoc />
-    public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct)
+    public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct) => Bundle(repoPath, bundleFile, repoName, ct, null);
+
+    /// <inheritdoc />
+    public RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct, Action<int>? percent)
     {
         var step = new Step("export", repoName, ct);
-        Run(step, repoPath, bundleFile, "bundle", "create", "--progress", bundleFile, "--all");
+        RunWatched(step, repoPath, bundleFile, percent, "bundle", "create", "--progress", bundleFile, "--all");
         Run(step, repoPath, null, "bundle", "verify", bundleFile);
         var heads = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var line in Run(step, repoPath, null, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads").Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -96,17 +99,27 @@ public sealed class GitRepoBundler : ITeamRepoBundler
     /// <summary>The words for the step in the stall message: bundle create is "bundle", bundle verify is "verify".</summary>
     private static string Verb(string[] args) => args[0] == "bundle" && args.Length > 1 ? (args[1] == "create" ? "bundle" : args[1]) : args[0];
 
-    private string Run(Step step, string? cwd, string? watchFile, params string[] args)
+    private string Run(Step step, string? cwd, string? watchFile, params string[] args) => RunWatched(step, cwd, watchFile, null, args);
+
+    private string RunWatched(Step step, string? cwd, string? watchFile, Action<int>? percent, params string[] args)
     {
         step.Ct.ThrowIfCancellationRequested();
         using var child = _starter.Start(cwd, args);
         Sign Look() => new(child.CpuTime, child.OutputChars, FileLength(watchFile));
         var last = Look();
         var lastAt = _clock();
+        var told = -1;
         try
         {
             while (!child.WaitForExit(PollInterval, step.Ct))
             {
+                // Git's own percent is told as it changes; it is no sign of work by itself, the watch below stays as it was.
+                if (percent is not null && child.WritingPercent is { } p && p != told)
+                {
+                    told = p;
+                    try { percent(p); }
+                    catch (Exception e) when (e is not OperationCanceledException) { /* a listener must not change the step */ }
+                }
                 var now = Look();
                 var at = _clock();
                 if (now != last) { last = now; lastAt = at; continue; }

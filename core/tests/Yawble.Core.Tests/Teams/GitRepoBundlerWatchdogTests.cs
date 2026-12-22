@@ -25,6 +25,8 @@ public class GitRepoBundlerWatchdogTests
         public virtual long OutputChars => 0;
         public virtual string Stdout => "";
         public virtual string StderrTail => "";
+        public int? Percent;
+        public int? WritingPercent => Percent;
 
         public virtual bool WaitForExit(TimeSpan limit, CancellationToken ct)
         {
@@ -68,6 +70,57 @@ public class GitRepoBundlerWatchdogTests
     private static FakeChild Idle(FakeClock clock, TimeSpan? exitAt = null) => new(clock, _ => TimeSpan.Zero, _ => 0, exitAt);
 
     private static FakeChild Quick(FakeClock clock, string stdout = "") => new(clock, _ => TimeSpan.Zero, _ => 0, TimeSpan.Zero, 0, stdout);
+
+    private static GitProgressParser Parse(params string[] reads)
+    {
+        var p = new GitProgressParser();
+        foreach (var r in reads) p.Feed(r.ToCharArray(), r.Length);
+        return p;
+    }
+
+    [Fact]
+    public void ThePercentIsReadFromCarriageReturnSeparatedProgress_SplitAcrossReads()
+    {
+        Assert.Null(Parse().Percent);
+        Assert.Null(Parse("Counting objects: 90% (9/10)\r").Percent);
+        Assert.Equal(7, Parse("Writing objects:   7% (7/100)\r").Percent);
+        // The line is not complete until its carriage return arrives, and may be cut anywhere.
+        var split = Parse("Writing objects:  12% (12/100)\rWriting obj", "ects:  3", "4% (34/100)");
+        Assert.Equal(12, split.Percent);
+        split.Feed("\r".ToCharArray(), 1);
+        Assert.Equal(34, split.Percent);
+        Assert.Equal(100, Parse("Writing objects: 100% (5/5), 1 KiB | 1 KiB/s, done.\n").Percent);
+        Assert.Null(Parse("Writing objects: lots\r", "Writing objects: 250%\r").Percent);
+    }
+
+    [Fact]
+    public void GitsPercentIsToldAsItChanges_ThenOnlyWhenItChanges()
+    {
+        var clock = new FakeClock();
+        var told = new List<int>();
+        var starter = new FakeStarter(clock, args =>
+        {
+            var c = new FakeChild(clock, _ => TimeSpan.Zero, t => (long)t.TotalSeconds, TimeSpan.FromSeconds(60), 0, "");
+            if (args[0] == "bundle" && args[1] == "create") c.Percent = 30;
+            return c;
+        });
+        var bundler = Bundler(clock, starter);
+
+        bundler.Bundle("repo-path", "x.bundle", "repo", Ct, told.Add);
+
+        Assert.Equal([30], told);
+    }
+
+    [Fact]
+    public void AGitThatPrintsNothingIsStillStoppedWhateverPercentItHeld()
+    {
+        var clock = new FakeClock();
+        var starter = new FakeStarter(clock, _ => new FakeChild(clock, _ => TimeSpan.Zero, _ => 0, null) { Percent = 50 });
+        var bundler = Bundler(clock, starter);
+
+        Assert.Throws<GitStalledException>(() => bundler.Bundle("repo-path", "x.bundle", "repo", Ct, _ => { }));
+        Assert.True(clock.Now >= TimeSpan.FromMinutes(2) && clock.Now < TimeSpan.FromMinutes(2.5));
+    }
 
     [Fact]
     public void ABundleThatShowsNoProgressForTheTimeoutIsKilledAndFailsWithTheContractText()

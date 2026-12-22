@@ -21,6 +21,9 @@ public interface IGitChild : IDisposable
     /// <summary>How many characters it has printed so far (standard output and error together).</summary>
     long OutputChars { get; }
 
+    /// <summary>The percent of its latest "Writing objects: N%" progress line, or null before it printed one.</summary>
+    int? WritingPercent => null;
+
     /// <summary>All it printed on standard output (read after it ended).</summary>
     string Stdout { get; }
 
@@ -39,6 +42,47 @@ public interface IGitChildStarter
 {
     /// <summary>Starts git with <paramref name="args"/> in <paramref name="cwd"/> (or the current folder).</summary>
     IGitChild Start(string? cwd, IReadOnlyList<string> args);
+}
+
+/// <summary>
+/// Finds git's "Writing objects: N%" progress in what it prints. Git ends a progress line with a carriage return, and a line can
+/// arrive split across reads, so characters are kept until a line ends.
+/// </summary>
+public sealed class GitProgressParser
+{
+    private const string Prefix = "Writing objects:";
+    private readonly StringBuilder _line = new();
+    private int _percent = -1;
+
+    /// <summary>The percent of the latest complete "Writing objects" line, or null.</summary>
+    public int? Percent { get { lock (_line) return _percent < 0 ? null : _percent; } }
+
+    /// <summary>Takes the next characters git printed.</summary>
+    public void Feed(char[] buffer, int count)
+    {
+        lock (_line)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                var ch = buffer[i];
+                if (ch is '\r' or '\n') { Finish(); continue; }
+                if (_line.Length < 200) _line.Append(ch);
+            }
+        }
+    }
+
+    private void Finish()
+    {
+        var line = _line.ToString().Trim();
+        _line.Clear();
+        if (!line.StartsWith(Prefix, StringComparison.Ordinal)) return;
+        var rest = line[Prefix.Length..].TrimStart();
+        var digits = 0;
+        while (digits < rest.Length && char.IsAsciiDigit(rest[digits])) digits++;
+        if (digits == 0 || digits >= rest.Length || rest[digits] != '%' || digits > 3) return;
+        var value = int.Parse(rest.AsSpan(0, digits), System.Globalization.CultureInfo.InvariantCulture);
+        if (value <= 100) _percent = value;
+    }
 }
 
 /// <summary>
@@ -71,22 +115,26 @@ public sealed class ProcessGitChildStarter : IGitChildStarter
         private readonly Task[] _pumps;
         private readonly StringBuilder _stdout = new();
         private readonly StringBuilder _stderr = new();
+        private readonly GitProgressParser _progress = new();
         private long _chars;
 
         public ProcessGitChild(Process p)
         {
             _p = p;
             _exited = p.WaitForExitAsync();
-            _pumps = [Pump(p.StandardOutput, _stdout, keepAll: true), Pump(p.StandardError, _stderr, keepAll: false)];
+            _pumps = [Pump(p.StandardOutput, _stdout, keepAll: true, null), Pump(p.StandardError, _stderr, keepAll: false, _progress)];
         }
 
-        private Task Pump(StreamReader reader, StringBuilder into, bool keepAll) => Task.Run(() =>
+        public int? WritingPercent => _progress.Percent;
+
+        private Task Pump(StreamReader reader, StringBuilder into, bool keepAll, GitProgressParser? parser) => Task.Run(() =>
         {
             var buffer = new char[4096];
             int n;
             while ((n = reader.Read(buffer, 0, buffer.Length)) > 0)
             {
                 Interlocked.Add(ref _chars, n);
+                parser?.Feed(buffer, n);
                 lock (into)
                 {
                     into.Append(buffer, 0, n);
