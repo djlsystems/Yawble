@@ -51,7 +51,7 @@ All of these must be true. The cloud checks them again before every step it send
 
 When the move is done:
 
-- On the new computer the team is there, **paused**, with the import checklist of Import team. Resume it when you
+- On the new computer the team is there, **paused**, with [the import checklist of Import team](export-import-team.md#ready-on-this-computer). Resume it when you
   are ready.
 - Secret values do not move. The team's environment variables arrive by name only, so you enter their values again
   on the new computer.
