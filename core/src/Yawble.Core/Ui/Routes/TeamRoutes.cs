@@ -170,10 +170,25 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         {
             var preview = await bus.ImportPreviewAsync(p.Str("path"), p.OptStr("name"), ct, p.OptStr("key"), p.Flag("asCopy"));
             var json = PreviewJson(preview);
-            json["dependencies"] = (await bus.ImportDependenciesAsync(preview, ct)).ToJson();
+            // A missing Connection names the file's entry that describes it (linkKey), so the screen can offer a choice; it is still listed as missing.
+            var dependencies = await bus.ImportDependenciesAsync(preview, ct);
+            dependencies = dependencies with
+            {
+                Missing = [.. dependencies.Missing.Select(m => m.Kind == Teams.TeamDependencyCheck.Connection ? m with { LinkKey = Teams.TeamLinkMatch.LinkKeyFor(preview.Links, m.Name) } : m)],
+            };
+            json["dependencies"] = dependencies.ToJson();
+            var matches = await bus.ImportLinkMatchesAsync(preview, ct);
+            json["links"] = new JsonArray([.. matches.Select(r => (JsonNode?)Teams.TeamLinkMatch.ToJson(r, preview.Links))]);
+            json["linksOld"] = preview.LinksOld;
             return json;
         });
-        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p), p.Flag("goAheadAnyway"), p.OptStr("key"), p.Flag("asCopy"))));
+        // importApply and importStart also take links?: [{ key, targetId, withRules }], what the person chose for the file's entries (the preview's links).
+        // They are linked after the team is committed, for a copy and a normal import alike, with the same link, checks and audit entry as by hand (a
+        // CLI must already be set up here: nothing is detected or started). A key the file does not have, a repeated key and a targetId that is not
+        // one of the candidates at that moment are refused (bad_link) before anything is imported; a missing Connection whose entry has such a
+        // choice does not refuse the import. An entry with no choice is left for later: it is an item (kind notLinked, with link) in
+        // teams.readyChecklist; so is a link that failed, with the reason in fails. withRules is passed through; the rules are applied by a later step.
+        routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p), p.Flag("goAheadAnyway"), p.OptStr("key"), p.Flag("asCopy"), LinkingOf(p))));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
         routes.Read("teams.packageProgress", (p, ct) => PackageProgressJson(bus.PackageProgressNow));
@@ -193,8 +208,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.importStart", async (p, ct) =>
         {
             var (path, name, goAhead, secrets) = (p.Str("path"), p.OptStr("name"), p.Flag("goAheadAnyway"), ImportSecretsOf(p));
-            var (key, asCopy) = (p.OptStr("key"), p.Flag("asCopy"));
-            return new JsonObject { ["opId"] = await Task.Run(() => bus.StartImport(path, name, goAhead, secrets, key, asCopy), ct) };
+            var (key, asCopy, linking) = (p.OptStr("key"), p.Flag("asCopy"), LinkingOf(p));
+            return new JsonObject { ["opId"] = await Task.Run(() => bus.StartImport(path, name, goAhead, secrets, key, asCopy, linking), ct) };
         });
         routes.Read("teams.backgroundOps", (p, ct) => new JsonObject { ["ops"] = new JsonArray([.. bus.BackgroundOps.List().Select(o => (JsonNode)PackageOpJson(o))]) });
         routes.Change("teams.backgroundOp.cancel", (p, ct) => Task.FromResult<JsonNode?>(new JsonObject { ["cancelled"] = bus.BackgroundOps.Cancel(p.Str("opId")) }));
@@ -231,10 +246,38 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
         // kind secret, signIn, path, programWaiting, cliMissing or notLinked (an integration the original of a copy is offered to and the copy is not). Each item is checked again on every read; empty: nothing to show.
         routes.Read("teams.readyChecklist", async (p, ct) => Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(await TeamIdAsync(p, ct), ct)));
+        // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
+        // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
+        // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.
+        routes.Change("teams.readyLink", async (p, ct) =>
+        {
+            await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct);
+            return new JsonObject { ["ok"] = true };
+        });
+        // What an export of the team would say about the Connections and integrations it uses: { teamId } -> { links: LinkEntry[] }. Read from the database
+        // only (no command, no address, no credential store); every secret left out and named in each entry's hidden.
+        routes.Read("teams.exportLinks", async (p, ct) => Teams.TeamLinks.ToExportJson(await bus.ExportLinksAsync(await TeamIdAsync(p, ct), ct)));
         routes.Read("teams.approvals",async (p, ct) => S(await bus.TeamApprovalsAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
+    }
+
+    /// <summary>The call's <c>links</c> as the choices of an import; none sent is an import that links nothing and lists what is left for later.</summary>
+    private static Teams.ImportLinking LinkingOf(Ipc.RpcArgs p)
+    {
+        if (p["links"] is null) return Teams.ImportLinking.None;
+        if (p["links"] is not JsonArray array) throw new Ipc.RpcException("bad_params", "links is a list of { key, targetId, withRules }");
+        var choices = new List<Teams.LinkChoice>();
+        foreach (var node in array)
+        {
+            if (node is not JsonObject o || o["key"] is not JsonValue k || !k.TryGetValue<string>(out var key) || key.Length == 0
+                || o["targetId"] is not JsonValue t || !t.TryGetValue<long>(out var target)
+                || (o["withRules"] is { } w && !(w is JsonValue wv && wv.TryGetValue<bool>(out _))))
+                throw new Ipc.RpcException("bad_params", "links is a list of { key, targetId, withRules }");
+            choices.Add(new Teams.LinkChoice(key, target, o["withRules"]?.GetValue<bool>() ?? false));
+        }
+        return new Teams.ImportLinking(choices);
     }
 
     /// <summary>One background op as the contract's Op object.</summary>
@@ -246,6 +289,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["endedAt"] = o.EndedAt?.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture), ["path"] = o.Path,
         ["sizeBytes"] = o.SizeBytes, ["error"] = o.Error, ["teamPaused"] = o.TeamPaused,
         ["stepPercent"] = o.StepPercent,
+        ["needs"] = new JsonArray([.. (o.Needs ?? []).Select(n => (JsonNode?)n)]),
     };
     private static JsonObject PackageProgressJson(Teams.PackageProgress? v) => new()
     {

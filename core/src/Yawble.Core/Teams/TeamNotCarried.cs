@@ -23,7 +23,7 @@ internal static class TeamNotCarried
     private static readonly Group[] Groups =
     [
         new("connections", "Connections and integrations",
-            "they belong to this computer and its sign-ins, so the team is connected again on the computer it lands on",
+            "their descriptions are in the file (what each is, its address, its account and your note), but a key, password or token is in the file only when Include secrets is on, and then it is sealed with the passphrase; without it nothing secret leaves this computer and each is connected again on the computer it lands on",
             ["connections"], ["integration", "mcp_", "api", "email_"]),
         new("scriptReports", "What scripts reported and told in their runs",
             "it belongs to runs that happened on this computer",

@@ -152,6 +152,8 @@ function refreshOldIfDue(id: TeamUid) {
 }
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
+/** A checklist item linked: the checklist is read again, as after the person's own action. */
+const readyLinked = () => act(() => Promise.resolve());
 /** Closed as obsolete: off the list at once; the "changed" that follows reads it again (act). */
 function oldClosed(seq: string) { oldDecisions.value = oldDecisions.value.filter((x) => x.seq !== seq); }
 const UID_SHAPE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -541,7 +543,8 @@ defineExpose({ refresh, openDocuments });
     <div v-if="teamRuns.length" class="host-line" data-test="team-host-runs"><span class="muted small">Host runs:</span> <HostRunChips :runs="teamRuns" /></div>
     <p v-if="error || refreshError" class="error" data-test="team-error">{{ error ?? refreshError }}</p>
     <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
-    <ReadyChecklist :items="readyItems" />
+    <!-- Keyed by the team: a choice made for one team's item never stands for another's. -->
+    <ReadyChecklist :key="team.id" :items="readyItems" :team-id="team.id" :api="api" @linked="readyLinked" />
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"
