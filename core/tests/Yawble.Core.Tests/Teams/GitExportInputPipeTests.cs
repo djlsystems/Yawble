@@ -82,7 +82,8 @@ public class GitExportInputPipeTests
         {
             var repo = Repo(dir);
             var bundle = Path.Combine(dir, "out.bundle");
-            var (ended, code) = RunHelper(StandInTask.InheritMode, repo, bundle, TimeSpan.FromSeconds(30));
+            // The test passes by waiting out this limit. Keep it well above a normal bundle (under 1 s), so a slow git does not count as a hang.
+            var (ended, code) = RunHelper(StandInTask.InheritMode, repo, bundle, TimeSpan.FromSeconds(10));
             Assert.False(ended, $"git finished with code {code}: inheriting the input does not hang here");
         }
         finally { try { Directory.Delete(dir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
