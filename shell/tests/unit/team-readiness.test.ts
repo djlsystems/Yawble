@@ -49,7 +49,7 @@ describe('the types', () => {
   it('teams.readyChecklist is a core method answering the checklist', () => {
     expect(Object.keys(CORE_METHODS)).toContain('teams.readyChecklist');
     expectTypeOf<CoreResult<'teams.readyChecklist'>>().toEqualTypeOf<ReadyChecklistAnswer>();
-    expectTypeOf<ReadyItem['kind']>().toEqualTypeOf<'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing'>();
+    expectTypeOf<ReadyItem['kind']>().toEqualTypeOf<'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked'>();
     expectTypeOf<Dependencies['missing'][number]['kind']>()
       .toEqualTypeOf<'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding'>();
     expectTypeOf<HostTaskInfo['waiting']>().toEqualTypeOf<string | null | undefined>();
@@ -63,6 +63,7 @@ describe('the types', () => {
     expect(dependencyKindWords('gpu')).toBe('gpu');
     expect(readyKindWords('programWaiting')).toBe('Program waiting');
     expect(readyKindWords('cliMissing')).toBe('Agent CLI missing');
+    expect(readyKindWords('notLinked')).toBe('Not linked');
     expect(readyKindWords('other')).toBe('other');
   });
 });

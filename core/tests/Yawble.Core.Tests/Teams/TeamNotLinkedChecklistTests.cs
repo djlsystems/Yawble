@@ -251,6 +251,20 @@ public class TeamNotLinkedChecklistTests : IDisposable
     }
 
     [Fact]
+    public async Task ACopysHostProgram_KeepsItsBindingToTheConnection_OnTheComputerOfItsOriginal()
+    {
+        var pc = await NewPc("pc");
+        var alpha = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        const string binding = "[{\"name\":\"K\",\"connectionId\":7,\"field\":\"token\",\"connectionName\":\"Stripe\"}]";
+        pc.Sql("INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, created_at, updated_at, env_from_connections) "
+            + $"VALUES ({alpha}, 'sync', 'r', 'p', '[]', '.', 60, '[]', '[]', 'files', 'x', 'x', '{binding}')");
+
+        var copy = await pc.Engine.ImportTeamAsync(await Export(pc, alpha), "Alpha copy", Ct, goAheadAnyway: true, asCopy: true);
+
+        Assert.Equal(1, pc.Scalar($"SELECT count(*) FROM host_tasks WHERE team_id = {copy.TeamId} AND name = 'sync' AND env_from_connections = '{binding}'"));
+    }
+
+    [Fact]
     public void TheKindsEndWithNotLinked_AndItsJsonShapeIsUnchanged()
     {
         Assert.Equal("notLinked", TeamReadyChecklist.Kinds[^1]);
