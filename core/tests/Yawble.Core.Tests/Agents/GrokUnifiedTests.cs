@@ -318,7 +318,7 @@ public class GrokUnifiedTests
     [InlineData("cloud", "cloud agent")]
     [InlineData("worker", "worker")]
     [InlineData("agent", "agent server")]
-    [InlineData("login", "grok login")]
+    [InlineData("login", "sign-in is not part of a run")]
     [InlineData("logout", "sign out")]
     [InlineData("update", "updates are yours")]
     [InlineData("team", "team settings")]

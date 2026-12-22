@@ -114,17 +114,18 @@ public partial class GrokDetector : AgentCliDetector
         if (KindOf(versionOutput) is not { } kind) return found;
         if (kind == Runs) return found with { Variant = kind };
         var wrong = kind == Unified
-            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: "
-              + "set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x."
+            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). "
+              + "The 'Grok' agent needs Grok 1.0.x. "
+              + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in."
             : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
-              + "Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
+              + "Set the team or member to the 'Grok' agent, which runs 1.0.x.";
         // The other build is installed: no sign-in command for this agent.
         return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong], SignIn = found.SignIn is { } s ? s with { SignInCommand = null } : null };
     }
 
     /// <summary>The unified agent's sign-in command: grok by name when its folder is on the PATH, else its full path quoted.</summary>
     protected override DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) =>
-        Runs == Unified && found.SignIn is { } s && found.LauncherPath is { } launcher
+        GrokSignIn.SignInAvailable && Runs == Unified && found.SignIn is { } s && found.LauncherPath is { } launcher
             ? found with { SignIn = s with { SignInCommand = GrokSignIn.Command(h.Os, onPath ? null : launcher) } }
             : found;
 
@@ -175,9 +176,9 @@ public partial class GrokDetector : AgentCliDetector
 
     public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
         ? "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal. In PowerShell: irm https://x.ai/cli/install.ps1 | iex . "
-          + $"Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
+          + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
         : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
-          + $"Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
+          + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
           + "(not the community 'grok-cli' npm package).";
 }
 
@@ -192,6 +193,6 @@ public sealed class GrokUnifiedDetector : GrokDetector
     protected override string Runs => Unified;
 
     public override string InstallHelp(TargetOs os) =>
-        "Install xAI's Grok CLI 2.x (the unified CLI) yourself, then sign in once: press Sign in in the app, or in your own terminal "
-        + $"{GrokSignIn.LoginWords}. The app uses your Grok (xAI) session (a Cursor sign-in alone is not used). Then reopen this dialog. Official page: https://x.ai/cli";
+        "Install xAI's Grok CLI 2.x (the unified CLI) yourself. Yawble uses only a Grok (xAI) session; a Cursor sign-in is not used. "
+        + $"{GrokSignIn.Middle} Then reopen this dialog. Official page: https://x.ai/cli";
 }
