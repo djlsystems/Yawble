@@ -1079,7 +1079,7 @@ export type LinkAllows = { yawbleAgent?: boolean; teamMoves?: boolean };
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.
- * notifications: how many alerts there are, the info ones too (needsYou counts what waits for the person); older cores omit it.
+ * notifications: how many info items are not dismissed, and only those (needsYou never includes an info item); older cores omit it.
  */
 export interface Overview { changeEvents?: boolean; slots: RunSlots; teams: TeamSummary[]; alerts?: TeamAlert[]; notifications?: number; needsYou?: number; needsReconnect?: number; networkAsks?: number; toolAsks?: number; folderAsks?: number; releaseChecks?: number; stalls?: StallRaiseRow[]; blocked?: NeedsYouBlocked[]; heavy?: LeaseSnapshot; newest?: { kind: string; title: string; team?: string | null; at?: string } | null; hostTasks?: HostTaskRunning[] | null }
 /**
