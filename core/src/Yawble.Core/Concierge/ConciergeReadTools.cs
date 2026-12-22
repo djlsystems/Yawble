@@ -147,7 +147,7 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"    why it needs the person: {guide.Why}");
             sb.AppendLine($"    what resolves it: {guide.Resolves}");
         }
-        if (alerts.Count == 0) sb.AppendLine("Nothing is listed in the bell that needs the person.");
+        if (alerts.Count == 0) sb.AppendLine(notices.Count == 0 ? "Nothing is listed in the bell." : "No ask is listed in the bell.");
         if (counted > alerts.Count)
             sb.AppendLine($"{counted - alerts.Count} more are counted but have no bell row here (failing health checks: use doctor; connections to reconnect: {S(overview, "needsReconnect")}; or past the 50 listed).");
         // What happened and needs no answer: not counted above; alert_dismiss removes one for good.

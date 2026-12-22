@@ -229,9 +229,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // dismissal (the person opened it) closes one for good: its id is unique, so the fingerprint is not compared.
         var notices = (ExtraNotices?.Invoke() ?? [])
             .Where(n => !dismissed.Any(d => d.Kind == n.Kind && d.Id == n.Id))
-            .OrderByDescending(n => n.At).Take(50)
+            .OrderByDescending(n => n.At)
             .Select(n => new NeedsYouItem(n.At, n.Kind, n.Title, n.Team, n.Id, n.Fingerprint, Outcome: n.Outcome)).ToList();
-        var listed = newest.OrderByDescending(n => n.At).Take(50).Concat(notices).OrderByDescending(n => n.At).ToList(); // an info item never pushes an ask out of the 50 rows
+        var listed = newest.OrderByDescending(n => n.At).Take(50).Concat(notices.Take(50)).OrderByDescending(n => n.At).ToList(); // an info item never pushes an ask out of the 50 rows
         var overview = new JsonObject
         {
             ["slots"] = S(await bus.RunSlotsForScreenAsync(ct)),
