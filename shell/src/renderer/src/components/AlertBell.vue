@@ -136,11 +136,12 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 .bell-x { flex: none; width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer; }
 .bell-x:hover, .bell-x:focus-visible { background: var(--hover); color: var(--ink); }
 .bell-dismiss-error { margin: 0 8px 6px; }
-.bell-row { flex: 1; min-width: 0; display: grid; grid-template-columns: 1fr auto; gap: 1px 10px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
+.bell-row { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px 10px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ink);
   text-align: left; cursor: pointer; }
 .bell-row:hover, .bell-row:focus-visible { background: var(--hover); }
 .bell-team { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bell-kind { font-size: 12px; color: var(--state-decision); white-space: nowrap; }
+/* The kind text sits under the name, so the name always has the row's whole width; the kind is never cut (it wraps instead). */
+.bell-kind { font-size: 12px; color: var(--state-decision); min-width: 0; overflow-wrap: anywhere; }
 .bell-waiting { grid-column: 1 / -1; justify-self: start; padding: 0 8px; border-radius: 10px; background: var(--state-decision); color: var(--on-accent); font-size: 11px; font-weight: 700; line-height: 16px; }
 .bell-title { grid-column: 1 / -1; font-size: 13px; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* Finished work: quieter than an ask. A failed one shows its whole reason. */
