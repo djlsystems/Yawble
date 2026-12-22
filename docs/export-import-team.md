@@ -47,10 +47,12 @@ dialog closes at once, so the page stays usable and you can leave it, or even cl
   or import runs. It is hidden when there are none. A click opens a list with one entry per task: the team, what it is
   doing now, the bytes written, the percent and the time it has taken. The ring becomes a tick when only finished tasks
   are left.
-- **The steps.** An export shows *Pausing the team: waiting for N runs*, *Database*, *Documents*, *Member homes*,
+- **The steps.** An export shows *Pausing the team: waiting for N runs*, *Sealing the secrets* (step `secrets`, only when the export includes them), *Database*, *Documents*, *Member homes*,
   *Transcripts*, *Repository <name> bundle* and *Zipping* (it never shows *Checking*). An import shows *Reading the
   file*, *Checking*, *Documents*, *Repository <name> bundle* and *Database*. While the size is only an
-  estimate, the percent reads **about 40%**.
+  estimate, the percent reads **about 40%**. During *Repository <name> bundle* of an export the task also carries
+  `stepPercent`: git's own percent from its "Writing objects: N%" line (an integer 0-100, or null before git prints one
+  and in every other step; it starts again at each repository). It is always present in the task's JSON.
 - **Cancel.** Each running task has a **Cancel** button. It deletes the unfinished `.partial` file and the team stays
   paused. The entry then says the export was cancelled.
 - **When it ends.** A finished export reads **Exported to <path> (<size>). The team stays paused.** with **Open folder**
