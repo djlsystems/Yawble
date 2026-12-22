@@ -1,12 +1,49 @@
 <script setup lang="ts">
+import { ref } from 'vue';
+import BusyLabel from './BusyLabel.vue';
+import LinkChoiceRow from './LinkChoiceRow.vue';
+import { errorText, resolveApi } from '../api';
+import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
 import { readyKindWords } from '../readiness';
-import type { ReadyItem } from '../../../shared/coreTypes';
+import { readOnly } from '../remoteAccess';
+import type { ImportLink, ReadyItem, TeamUid } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
 
 /**
  * The team's "Ready on this computer" checklist (teams.readyChecklist): after an import or a move, what still fails here,
  * each with its fix. Each item goes once it is done; with none left the list is not shown. The team can work meanwhile.
+ * An item about a Connection or integration of the file has the import's link row with a Link button (teams.readyLink);
+ * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row.
  */
-defineProps<{ items: ReadyItem[] }>();
+const props = defineProps<{ items: ReadyItem[]; teamId?: TeamUid; api?: YawbleApi }>();
+const emit = defineEmits<{ linked: [] }>();
+
+const choices = useLinkChoices(() => props.items.flatMap((i) => (i.link ? [i.link] : [])));
+/** The key of the entry being linked: one at a time. */
+const linking = ref<string | null>(null);
+/** The last refusal, beside the row it is about. */
+const refused = ref<{ key: string; text: string } | null>(null);
+
+function pick(link: ImportLink, to: Parameters<typeof choices.setPick>[1]) {
+  if (refused.value?.key === link.key) refused.value = null;
+  choices.setPick(link, to);
+}
+function linkLabel(link: ImportLink): string | undefined {
+  const c = choices.chosenOf(link);
+  return c ? `Link ${link.name} to ${candidateName(c.target)}` : undefined;
+}
+async function doLink(link: ImportLink) {
+  const c = choices.chosenOf(link);
+  if (!c || !props.teamId || linking.value !== null) return;
+  linking.value = link.key;
+  refused.value = null;
+  try {
+    await resolveApi(props.api).call('teams.readyLink', { teamId: props.teamId, key: link.key, targetId: c.target.id, withRules: c.withRules });
+    emit('linked');
+  } catch (e) {
+    refused.value = { key: link.key, text: errorText(e) };
+  } finally { linking.value = null; }
+}
 </script>
 
 <template>
@@ -18,6 +55,12 @@ defineProps<{ items: ReadyItem[] }>();
         <span class="muted">{{ readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ it.name }}</b>
         <div class="small" data-test="ready-fails"><span class="warn">Fails until done:</span> {{ it.fails }}</div>
         <div class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
+        <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" @pick="pick(it.link, $event)">
+          <div v-if="hasChoice(it.link)">
+            <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>
+          </div>
+          <p v-if="refused?.key === it.link.key" class="error small" role="alert" data-test="ready-link-refused">{{ refused.text }}</p>
+        </LinkChoiceRow>
       </li>
     </ul>
   </section>
@@ -31,4 +74,5 @@ li { margin: 4px 0; overflow-wrap: anywhere; }
 .small { font-size: 12px; margin: 1px 0; }
 .muted { color: var(--muted); }
 .warn { color: var(--warn); }
+.link { margin: 4px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
 </style>

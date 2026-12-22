@@ -7,6 +7,8 @@ import { leftOutLine, packageLine } from '../exportTeams';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import DependencyList from './DependencyList.vue';
+import LinkChoiceRow from './LinkChoiceRow.vue';
+import { candidateName, linkSuffix, toChoices, useLinkChoices } from '../linkChoices';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
@@ -64,6 +66,15 @@ const dependenciesShown = ref(false);
 const refused = ref('');
 const canImport = computed(() => !!preview.value?.canImport && !missing.value && !checking.value && !importing.value);
 
+// "Connect this team": what the file's Connections and integrations are linked to here. Only what stands under "Will be
+// linked" beside the Import button is sent. An older core sends no links: no step, and the start has no links key.
+const links = computed(() => (preview.value ? preview.value.links ?? [] : null));
+const linkChoices = useLinkChoices(() => links.value);
+const linkStep = computed(() => !!links.value?.length && !fieldsHidden.value);
+const willLink = computed(() => (linkStep.value ? linkChoices.chosen.value : []));
+// Every button that starts the import says how many it links.
+const andLink = computed(() => linkSuffix(willLink.value.length));
+
 let seq = 0;
 let readPath = '';
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -81,7 +92,7 @@ function clearName() { nameEdited.value = false; name.value = ''; nameStep.value
 function clearCopyAndKey() { copy.value = false; keyEdited.value = false; key.value = ''; keyStep.value = false; }
 
 function fileChanged() {
-  clearName(); clearCopyAndKey(); dependenciesShown.value = false; refused.value = '';
+  clearName(); clearCopyAndKey(); linkChoices.clear(); dependenciesShown.value = false; refused.value = '';
 }
 
 // A typed path keeps the name the person chose, as before; only the dependency state belongs to the old file.
@@ -124,7 +135,7 @@ async function read(repeats = 0) {
     const prior = path.value.trim();
     if (prior !== readPath) {
       newFile.value = true;
-      clearPassphrase(); clearCopyAndKey();
+      clearPassphrase(); clearCopyAndKey(); linkChoices.clear();
       if (!nameEdited.value) clearName();
       readPath = prior;
     }
@@ -215,6 +226,7 @@ async function start(withoutSecrets: boolean) {
       ...(copy.value ? { asCopy: true } : {}),
       ...(goAhead.value ? { goAheadAnyway: true } : {}),
       ...secrets,
+      ...(willLink.value.length ? { links: toChoices(willLink.value) } : {}),
     });
     clearPassphrase();
     // The import runs in the core in the background; the title bar's indicator shows it and says when it ends.
@@ -283,9 +295,19 @@ function notCarriedLine(g: NotCarriedGroup): string {
           <ul v-if="notes.length" class="notes" data-test="import-notes">
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
           </ul>
+          <section v-if="linkStep" class="links-step" aria-labelledby="import-links-title" data-test="import-links">
+            <h4 id="import-links-title">Connect this team</h4>
+            <p class="small muted">The file says which Connections and integrations the team uses. Choose what to link each one to on this computer, or leave it for later.</p>
+            <p v-if="preview.linksOld" class="small warn" data-test="import-links-old">This file is from an older version and gives only their names. Check that each one is the same service.</p>
+            <ul class="links">
+              <li v-for="l in links" :key="l.key">
+                <LinkChoiceRow :link="l" :pick="linkChoices.pickOf(l)" :disabled="importing || newFile" @pick="linkChoices.setPick(l, $event)" />
+              </li>
+            </ul>
+          </section>
           <p v-if="refused" class="error small" data-test="import-dependencies-refused">{{ refused }}</p>
           <DependencyList v-if="dependencies && dependenciesShown" :dependencies="dependencies" :busy="importing" :checking="checking"
-            :hold-go-ahead="!preview.canImport" @recheck="checkAgain" @go-ahead-anyway="goAheadAnyway" />
+            :hold-go-ahead="!preview.canImport" :go-ahead-text="`Go ahead anyway${andLink}`" @recheck="checkAgain" @go-ahead-anyway="goAheadAnyway" />
           <div v-if="needsPassphrase" class="secrets-step" data-test="import-secrets">
             <div class="small" data-test="import-secrets-sealed">Secrets sealed: {{ sealed }}</div>
             <label class="name-step">Passphrase for the secrets
@@ -293,7 +315,7 @@ function notCarriedLine(g: NotCarriedGroup): string {
             </label>
             <div v-if="wrongKey" class="wrong-key" data-test="import-wrong-key">
               <p class="error small">That passphrase is wrong, or the secrets were changed. Try again, or go on without them.</p>
-              <button type="button" data-test="import-without-secrets" :disabled="importing" @click="runImport(true)">Go on without secrets</button>
+              <button type="button" data-test="import-without-secrets" :disabled="importing" @click="runImport(true)">Go on without secrets{{ andLink }}</button>
               <p class="small muted">They will be listed as "set again": you enter them on this computer afterwards.</p>
             </div>
           </div>
@@ -304,10 +326,15 @@ function notCarriedLine(g: NotCarriedGroup): string {
           </div>
           <p v-for="l in preview.leftOut ?? []" :key="l.rule" class="small muted" data-test="import-left-out">{{ leftOutLine(l) }}</p>
         </template>
+        <div v-if="willLink.length" id="import-will-link" class="small" data-test="import-will-link">Will be linked:
+          <ul class="notes">
+            <li v-for="c in willLink" :key="c.link.key"><bdi>{{ c.link.name }}</bdi> to <b><bdi>{{ candidateName(c.target) }}</bdi></b>{{ c.withRules ? ', and allows what the original team could do without asking' : '' }}</li>
+          </ul>
+        </div>
         <div class="row">
           <span class="grow" />
           <button @click="emit('close')">Cancel</button>
-          <button class="primary" data-test="import-apply" :disabled="!canImport || (needsPassphrase && !passphrase)" @click="runImport()"><BusyLabel :busy="importing" text="Starting…">Import</BusyLabel></button>
+          <button class="primary" data-test="import-apply" :disabled="!canImport || (needsPassphrase && !passphrase)" :aria-describedby="willLink.length ? 'import-will-link' : undefined" @click="runImport()"><BusyLabel :busy="importing" text="Starting…">Import{{ andLink }}</BusyLabel></button>
         </div>
     </div>
   </Modal>
@@ -327,4 +354,9 @@ function notCarriedLine(g: NotCarriedGroup): string {
 .copy-step { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .copy-step p { margin: 0; }
 .blocking, .notes, .not-carried { margin: 0; padding-left: 18px; }
+.links-step { display: flex; flex-direction: column; gap: 6px; }
+.links-step h4, .links-step p { margin: 0; }
+.links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.links > li { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.warn { color: var(--warn); }
 </style>

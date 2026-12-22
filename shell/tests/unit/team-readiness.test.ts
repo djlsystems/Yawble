@@ -4,16 +4,18 @@
 // items, each with what fails and its fix; hidden when empty), a program that waits for a dependency ("waiting: ..."),
 // and a program whose approval was carried from another computer and is asked again here with the reasons. Fakes only.
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, expectTypeOf, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import DependencyList from '../../src/renderer/src/components/DependencyList.vue';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
 import TaskAskCard from '../../src/renderer/src/components/TaskAskCard.vue';
 import TasksPanel from '../../src/renderer/src/components/TasksPanel.vue';
 import TeamView from '../../src/renderer/src/components/TeamView.vue';
 import { carriedIntro, dependencyKindWords, readyKindWords } from '../../src/renderer/src/readiness';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import type {
-  Dependencies, HostTaskDef, HostTaskInfo, IntegrationAsk, ReadyChecklistAnswer, ReadyItem, TaskAskDetail,
+  Dependencies, HostTaskDef, HostTaskInfo, ImportLink, IntegrationAsk, ReadyChecklistAnswer, ReadyItem, TaskAskDetail,
 } from '../../src/shared/coreTypes';
+import { chooseLink, importLink } from './link-fixtures';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { CORE_METHODS, type CoreResult } from '../../src/shared/methods';
 
@@ -170,6 +172,83 @@ describe('the Ready on this computer checklist', () => {
       expect(w.text()).not.toContain('Loading the team');
       w.unmount();
     }
+  });
+});
+
+describe('the link row in the Ready box', () => {
+  afterEach(() => applyRemoteAccess('full'));
+  const linkItem = (link: ImportLink): ReadyItem => ({ kind: 'notLinked', name: link.name, fails: 'calls to it fail', fix: 'link it', link });
+  const box = (list: ReadyItem[], link: (p: any) => unknown = () => ({ ok: true })) => {
+    const { api, calls } = fakeApi({ 'teams.readyLink': link });
+    return { w: mount(ReadyChecklist, { props: { items: list, teamId: 'tm3' as any, api } }), calls };
+  };
+
+  it('Link sends the entry, the chosen target and the rules box, then asks for the list again', async () => {
+    const { w, calls } = box([...items, linkItem(importLink({ rules: ['list_*'] }))]);
+    expect(w.findAll('[data-test=link-row]')).toHaveLength(1);
+    const button = w.get('[data-test=ready-link]');
+    expect(button.text()).toBe('Link');
+    expect(button.attributes('aria-label')).toBe('Link Billing to Billing EU (ann@example.com)');
+    await w.get('[data-test=link-with-rules]').setValue(true);
+    await button.trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'teams.readyLink', params: { teamId: 'tm3', key: 'api:3', targetId: 7, withRules: true } }]);
+    expect(w.emitted('linked')).toHaveLength(1);
+  });
+
+  it('nothing chosen holds Link; an entry with nothing to choose has no button', async () => {
+    const { w, calls } = box([linkItem(chooseLink())]);
+    expect(w.get('[data-test=ready-link]').attributes('disabled')).toBeDefined();
+    await w.get('input[data-id="11"]').trigger('change');
+    expect(w.get('[data-test=ready-link]').attributes('disabled')).toBeUndefined();
+    expect(calls).toEqual([]);
+    const none = box([linkItem(importLink({ state: 'missing', candidates: [], suggestedId: null }))]).w;
+    expect(none.get('[data-test=link-missing]').text()).toContain('Not on this computer');
+    expect(none.find('[data-test=ready-link]').exists()).toBe(false);
+  });
+
+  it('a refusal stands on its own row and goes with the next choice; every row is held while one links', async () => {
+    let refuse: (e: Error) => void = () => {};
+    const { w, calls } = box([linkItem(importLink()), linkItem(chooseLink())], () => new Promise((_ok, no) => { refuse = no; }));
+    const buttons = w.findAll('[data-test=ready-link]');
+    await buttons[0].trigger('click');
+    expect(buttons[0].text()).toContain('Linking');
+    for (const f of w.findAll('fieldset')) expect(f.attributes('disabled')).toBeDefined();
+    await buttons[0].trigger('click');
+    expect(calls).toHaveLength(1);
+    refuse(new Error('That API was removed.'));
+    await flushPromises();
+    const rows = w.findAll('[data-test=ready-item]');
+    expect(rows[0].get('[data-test=ready-link-refused]').text()).toBe('That API was removed.');
+    expect(rows[1].find('[data-test=ready-link-refused]').exists()).toBe(false);
+    expect(w.emitted('linked')).toBeUndefined();
+    await rows[0].get('[data-test=link-later] input').trigger('change');
+    expect(w.find('[data-test=ready-link-refused]').exists()).toBe(false);
+  });
+
+  it('a read-only viewer sees the item without the link row', () => {
+    applyRemoteAccess('read');
+    const { w } = box([linkItem(importLink())]);
+    expect(w.findAll('[data-test=ready-item]')).toHaveLength(1);
+    expect(w.find('[data-test=link-row]').exists()).toBe(false);
+    expect(w.find('[data-test=ready-link]').exists()).toBe(false);
+  });
+
+  it("on the team's page: after a link the checklist is read again and the item goes", async () => {
+    let now = [linkItem(importLink())];
+    const { api, calls } = fakeApi({
+      'teams.agents': () => [], 'bus.decisions': () => [], 'integrations.asks': () => [], 'teams.bottleneck': () => ({ bottleneck: null }),
+      'bus.oldDecisions': () => [], 'teams.syncToBase': () => ({ on: false, note: null, behind: null }),
+      'teams.readyChecklist': () => ({ items: now }), 'teams.readyLink': () => { now = []; return { ok: true }; },
+    });
+    const team = { id: 'tm3', name: 'hello-world', repoPath: null, members: 3, running: 1, queued: 0, paused: false, archived: false } as any;
+    const w = mount(TeamView, { props: { team, api, pollMs: 60_000 } });
+    await flushPromises();
+    await w.get('[data-test=ready-link]').trigger('click');
+    await flushPromises();
+    expect(calls.find((c) => c.method === 'teams.readyLink')?.params).toEqual({ teamId: 'tm3', key: 'api:3', targetId: 7, withRules: false });
+    expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+    w.unmount();
   });
 });
 
