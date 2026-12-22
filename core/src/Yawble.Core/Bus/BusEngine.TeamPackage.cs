@@ -18,6 +18,9 @@ public sealed partial class BusEngine
     /// <summary>The part of an export and an import that runs git. Tests give it a fake.</summary>
     public ITeamRepoBundler TeamBundler { get; set; } = new GitRepoBundler();
 
+    /// <summary>Makes the folders of an imported team's scripts; null: git, as the app makes a script's folder.</summary>
+    public IScriptFolderMaker? ScriptFolderMaker { get; set; }
+
     /// <summary>The background exports and imports: the running ones and the finished ones not yet dismissed.</summary>
     public PackageOps BackgroundOps => _backgroundOps ?? Interlocked.CompareExchange(ref _backgroundOps, new PackageOps(_store.Clock), null) ?? _backgroundOps!;
 
@@ -290,7 +293,7 @@ public sealed partial class BusEngine
                 var path = StoredPaths.Whole(teamRoot, r.GetString(1));
                 if (Directory.Exists(path)) repos.Add(new PackageRepo(r.GetString(0), "extra", path));
             }
-        return new ExportSource(teamRoot, Path.Combine(appRoot, "data", "transcripts", TeamRepos.Segment(name)), repos);
+        return new ExportSource(teamRoot, Path.Combine(appRoot, "data", "transcripts", TeamRepos.Segment(name)), repos, Path.Combine(appRoot, "data", "scripts"));
     }
 
     /// <summary>What importing the package at <paramref name="file"/> would do; nothing is changed. <paramref name="newName"/> is the name chosen in the name step.</summary>
@@ -342,6 +345,7 @@ public sealed partial class BusEngine
                 KeyTaken = _store.KeyTaken,
                 FolderTaken = f => _store.FolderTaken(f) || Repos?.FolderOnDisk(f) == true,
                 Bundler = TeamBundler,
+                ScriptFolderMaker = ScriptFolderMaker,
                 BackupDir = Path.Combine(root, "data", "backups"),
                 Clock = _store.Clock,
                 Progress = (step, percent) =>

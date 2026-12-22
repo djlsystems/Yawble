@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Ops;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
@@ -53,7 +54,8 @@ public interface ITeamRepoBundler
 /// <param name="TeamRoot">The team's folder (its documents and its members' homes).</param>
 /// <param name="TranscriptsRoot">The team's folder of run transcripts, or null.</param>
 /// <param name="Repos">The repositories to bundle.</param>
-public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos);
+/// <param name="ScriptsRoot">The folder that holds a folder per script (its key), or null.</param>
+public sealed record ExportSource(string TeamRoot, string? TranscriptsRoot, IReadOnlyList<PackageRepo> Repos, string? ScriptsRoot = null);
 
 /// <summary>Where an export or an import is: <paramref name="Op"/> export or import, <paramref name="Step"/> a short step name, 0 to 100 percent; Step done, failed or cancelled ends it.</summary>
 public sealed record PackageProgress(string Op, string Step, int Percent);
@@ -151,6 +153,8 @@ public static class TeamPackage
                     progress?.Invoke("rows", 30 * done++ / Math.Max(1, tables.Count));
                     if (TeamExportProfile.RowsWhere(t.Name, t.Where, options, startedAt) is not { } where) continue;
                     if (left.Rows.TryGetValue(t.Name, out var leftOutRows)) where = $"({where}) AND NOT ({leftOutRows})";
+                    // A goal comes with a deliverable the package holds: one whose deliverables are all left out stays behind.
+                    if (t.Name == "goals" && left.Rows.TryGetValue("deliverable_goals", out var leftOutGoals)) where = TeamPackageSchema.GoalsWhere(leftOutGoals);
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
@@ -181,6 +185,20 @@ public static class TeamPackage
                     if (kind != lastKind) { lastKind = kind; hooks?.Step?.Invoke(kind, null); }
                     var (sha, size) = CopyEntry(zip, "files/" + relative, absolute, hooks?.Bytes);
                     fileList.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
+                }
+
+                var scriptList = new JsonArray();
+                foreach (var script in ScriptFolderFiles(c, teamId, source.ScriptsRoot))
+                {
+                    var entries = new JsonArray();
+                    foreach (var (relative, absolute) in script.Files)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (LooksLikeCredential(relative)) { excluded.Add(new JsonObject { ["path"] = "scripts/" + script.Key + "/" + relative, ["why"] = "sign-in or secret" }); continue; }
+                        var (sha, size) = CopyEntry(zip, "scripts/" + script.Key + "/" + relative, absolute, hooks?.Bytes);
+                        entries.Add(new JsonObject { ["path"] = relative, ["size"] = size, ["sha256"] = sha });
+                    }
+                    scriptList.Add(new JsonObject { ["key"] = script.Key, ["saved"] = script.Saved, ["files"] = entries });
                 }
 
                 progress?.Invoke("repositories", 70);
@@ -244,6 +262,7 @@ public static class TeamPackage
                     ["schema"] = new JsonObject { ["migrations"] = new JsonArray(AppliedMigrations(c).Select(m => (JsonNode?)m).ToArray()) },
                     ["tables"] = tableList,
                     ["files"] = fileList,
+                    ["scripts"] = scriptList,
                     ["repos"] = repoList,
                     ["secrets"] = secrets,
                     ["bindings"] = bindings,
@@ -271,6 +290,42 @@ public static class TeamPackage
         {
             try { if (Directory.Exists(bundleDir)) Directory.Delete(bundleDir, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>A script the team uses, with the files of its folder (no .git, no link).</summary>
+    private sealed record ScriptFolder(string Key, bool Saved, IReadOnlyList<(string Relative, string Absolute)> Files);
+
+    /// <summary>The scripts the team uses and the files of each one's folder; a script whose folder is not there is carried with no files.</summary>
+    private static List<ScriptFolder> ScriptFolderFiles(SqliteConnection c, long teamId, string? scriptsRoot)
+    {
+        var list = new List<ScriptFolder>();
+        if (!TableExists(c, "scripts") || !TableExists(c, "script_uses")) return list;
+        var rows = c.Query("""
+            SELECT s.key, s.folder, s.saved_commit IS NOT NULL FROM scripts s
+            WHERE s.id IN (SELECT script_id FROM script_uses WHERE team_id = $t) ORDER BY s.key;
+            """, r => (Key: r.GetString(0), Folder: r.IsDBNull(1) ? null : r.GetString(1), Saved: r.GetInt64(2) != 0), ("$t", teamId));
+        foreach (var (key, folder, saved) in rows)
+        {
+            var files = new List<(string, string)>();
+            var root = scriptsRoot is null ? null : System.IO.Path.Combine(scriptsRoot, (folder ?? key).Replace('/', System.IO.Path.DirectorySeparatorChar));
+            if (root is not null && Directory.Exists(root) && !PathLinks.IsLink(root))
+            {
+                void Visit(string dir, string prefix)
+                {
+                    foreach (var file in Directory.EnumerateFiles(dir).Order(StringComparer.Ordinal))
+                        if (!PathLinks.IsLink(file)) files.Add((prefix + System.IO.Path.GetFileName(file), file));
+                    foreach (var sub in Directory.EnumerateDirectories(dir).Order(StringComparer.Ordinal))
+                    {
+                        var name = System.IO.Path.GetFileName(sub);
+                        if ((prefix.Length == 0 && name.Equals(".git", StringComparison.OrdinalIgnoreCase)) || PathLinks.IsLink(sub)) continue;
+                        Visit(sub, prefix + name + "/");
+                    }
+                }
+                Visit(root, "");
+            }
+            list.Add(new ScriptFolder(key, saved, files));
+        }
+        return list;
     }
 
     /// <summary>
