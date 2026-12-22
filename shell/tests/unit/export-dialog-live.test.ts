@@ -5,6 +5,7 @@ import ExportTeamDialog from '../../src/renderer/src/components/ExportTeamDialog
 import type { TeamSummary } from '../../src/shared/coreTypes';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
 import type { BackgroundOp } from '../../src/shared/methods';
+import { scopedCss } from './scoped-css';
 
 // The export dialog after Continue: each team's row follows its own background export (by the op id its start answered)
 // from the shared list, to its end. A scripted fake core that keeps the ops; no file is written.
@@ -180,6 +181,40 @@ describe('the end in the dialog', () => {
     const { go, row } = mountDialog([ALPHA], { dropped: true });
     await go();
     expect(row().find('[data-test=export-gone]').exists()).toBe(true);
+  });
+});
+
+describe('the planned path on a row', () => {
+  it('shows while it runs and while it is being cancelled', async () => {
+    const { go, row, publish } = mountDialog([ALPHA]);
+    await go();
+    expect(row().get('[data-test=export-path]').text()).toBe('C:\\out\\tm1.yawble-team');
+    await publish([op('tm1', { state: 'cancelling' })]);
+    expect(row().find('[data-test=export-path]').exists()).toBe(true);
+  });
+
+  for (const state of ['failed', 'cancelled'] as const) {
+    it(`is not there once the export ${state === 'failed' ? 'failed' : 'was cancelled'}, nor after that end is dismissed elsewhere`, async () => {
+      const { go, row, publish } = mountDialog([ALPHA]);
+      await go();
+      await publish([op('tm1', { ...ENDED, state, error: state === 'failed' ? 'no room on the disk' : null })]);
+      expect(row().find(`[data-test=bg-op-${state}]`).exists()).toBe(true);
+      expect(row().find('[data-test=export-path]').exists()).toBe(false);
+      expect(row().text()).not.toContain('tm1.yawble-team');
+      await publish([]);
+      expect(row().find('[data-test=export-path]').exists()).toBe(false);
+    });
+  }
+
+  it('is as small and muted as the progress line above it', async () => {
+    const { go, row } = mountDialog([ALPHA]);
+    await go();
+    const path = row().get('[data-test=export-path]');
+    const progress = row().get('[data-test=bg-op-progress]');
+    const size = scopedCss('BackgroundOpStatus.vue')(progress.element, 'font-size');
+    expect(size).toBe('12px');
+    expect(scopedCss('ExportTeamDialog.vue')(path.element, 'font-size')).toBe(size);
+    for (const e of [path, progress]) expect(e.classes()).toContain('muted'); // the app-wide muted colour
   });
 });
 
