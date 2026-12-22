@@ -267,7 +267,8 @@ export const CORE_METHODS = {
   // A terminal running the maker's install command; yawble-agent: installed by the core itself.
   'agents.install': m<{ cli: string }, AgentTerminalOpened | AgentInstalled>(),
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
-  // A terminal on the computer running the CLI's own sign-in; the window only (a cloud viewer is refused).
+  // A terminal on the computer running the CLI's own sign-in; the window only (a cloud viewer is refused). Refused while
+  // that sign-in cannot help: agents.detect's signInCommand is null then.
   'agents.signIn': m<{ cli: 'grok-unified' }, AgentSignInOpened>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
   'agents.test': m<{ cli: string; agent?: string | null; model?: string; diagnostic?: boolean }, AgentTestStarted>(),
