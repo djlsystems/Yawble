@@ -9,7 +9,11 @@ namespace Yawble.Core.Teams;
 public sealed record SecretCollection(IReadOnlyList<SecretItem> Items, IReadOnlyList<string> NotReadable);
 
 /// <summary>What <see cref="TeamSecrets.Restore"/> did, by name only: written into this computer's own stores, and to be set again by the person.</summary>
-public sealed record SecretRestore(IReadOnlyList<string> Restored, IReadOnlyList<string> SetAgain);
+public sealed record SecretRestore(IReadOnlyList<string> Restored, IReadOnlyList<string> SetAgain)
+{
+    /// <summary>Names of Connection and sign-in secrets this computer already had a value for, left as they were (a copy never overwrites them).</summary>
+    public IReadOnlyList<string> Kept { get; init; } = [];
+}
 
 /// <summary>
 /// A team's secrets as they leave one computer and arrive on another. The secrets are the team's variables
@@ -64,11 +68,16 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
     /// listed to set again; nothing is written in plain text. One audit line per item.
     /// </summary>
     /// <param name="via">"file" or "move".</param>
-    public SecretRestore Restore(long teamId, IReadOnlyList<SecretItem> items, string carriedBy, string computer, string via)
+    /// <param name="keepExisting">
+    /// True for a copy of a team already here: a Connection secret or sign-in token this computer already holds a value for is left
+    /// as it is (the Connections are the computer's, shared with the original), and named in <see cref="SecretRestore.Kept"/>.
+    /// </param>
+    public SecretRestore Restore(long teamId, IReadOnlyList<SecretItem> items, string carriedBy, string computer, string via, bool keepExisting = false)
     {
         if (via is not (ViaFile or ViaMove)) throw new ArgumentException("via is 'file' or 'move'", nameof(via));
         var restored = new List<string>();
         var again = new List<string>();
+        var kept = new List<string>();
         void Done(SecretItem i) { restored.Add(i.Label); Line("restored", i, carriedBy, computer, via, teamId); }
         void Again(SecretItem i, string why) { again.Add(i.Label); Line("set again (" + why + ")", i, carriedBy, computer, via, teamId); }
 
@@ -94,6 +103,18 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
                 else if (!secretKeys.Contains(i.Ref) || i.Value.Length == 0) Again(i, "no such secret field");
                 else good.Add(i);
             }
+            if (keepExisting && good.Count > 0)
+            {
+                IReadOnlyDictionary<string, string> have;
+                try { have = connections.Secrets(view.Id); }
+                catch (CredentialStoreException) { have = new Dictionary<string, string>(); }
+                foreach (var i in good.Where(i => have.TryGetValue(i.Ref, out var v) && v.Length > 0).ToList())
+                {
+                    good.Remove(i);
+                    kept.Add(i.Label);
+                    Line("kept (already on this computer)", i, carriedBy, computer, via, teamId);
+                }
+            }
             if (good.Count == 0) continue;
             try
             {
@@ -106,7 +127,7 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
                 foreach (var i in good) Again(i, "the credential store did not keep it");
             }
         }
-        return new SecretRestore(restored, again);
+        return new SecretRestore(restored, again) { Kept = kept };
     }
 
     private void RestoreEnv(long teamId, List<SecretItem> envItems, Action<SecretItem> done, Action<SecretItem, string> again)
