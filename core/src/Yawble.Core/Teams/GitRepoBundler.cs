@@ -69,13 +69,14 @@ public sealed class GitRepoBundler : ITeamRepoBundler
     public void Restore(string bundleFile, string destPath, string? fromPart, string? toPart, string repoName, CancellationToken ct)
     {
         var step = new Step("import", repoName, ct);
-        Run(step, null, null, "bundle", "verify", bundleFile);
+        // No "bundle verify" first: it needs a repository to run in, and the core may be started in any folder. The clone checks the
+        // bundle itself: it refuses a damaged one, and one that needs commits it does not hold, and leaves no folder.
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(destPath))!);
         Run(step, null, null, "clone", "--progress", "--no-hardlinks", bundleFile, destPath);
         // A clone of a bundle has the bundle's branches as remote branches: make them local, then drop the bundle as the remote.
-        foreach (var line in Run(step, destPath, null, "for-each-ref", "--format=%(refname:short)", "refs/remotes/origin").Split('\n', StringSplitOptions.RemoveEmptyEntries))
+        foreach (var line in Run(step, destPath, null, "for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            var name = line.Trim()["origin/".Length..];
+            var name = line.Trim();
             if (name == "HEAD") continue;
             var local = Renamed(name, fromPart, toPart);
             if (Run(step, destPath, null, "branch", "--list", local).Trim().Length == 0) Run(step, destPath, null, "branch", local, "origin/" + name);

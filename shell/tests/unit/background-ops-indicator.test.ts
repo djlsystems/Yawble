@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import BackgroundOpsIndicator from '../../src/renderer/src/components/BackgroundOpsIndicator.vue';
 import { bytesText, elapsedText, endText, progressText, stepText } from '../../src/renderer/src/backgroundOps';
@@ -194,6 +196,92 @@ describe('a finished op', () => {
 
   it('a failed op without a reason still says it failed', () => {
     expect(endText(op({ state: 'failed', error: null }))).toBe('Export failed.');
+  });
+});
+
+describe('a finished import', () => {
+  const done: Partial<BackgroundOp> = { op: 'import', teamName: 'Refunds Team (2)', state: 'done', step: 'done', endedAt: new Date().toISOString() };
+  it('says the team is paused when it is, and only that it is imported when it is not', async () => {
+    for (const [teamPaused, text] of [
+      [true, 'Imported Refunds Team (2). It is paused: resume it when you are ready.'],
+      [false, 'Imported Refunds Team (2).'],
+    ] as const) {
+      const { w } = mountIt([op({ ...done, teamPaused })]);
+      await flushPromises();
+      await openIt(w);
+      expect(w.find('[data-test=bg-op-done]').text()).toBe(text);
+      expect(w.find('[data-test=bg-op-resume]').exists()).toBe(teamPaused);
+    }
+  });
+});
+
+// The test DOM has no layout: the mark's box and the window's width are given, the panel's box is read from its style.
+describe('the panel stays inside the window', () => {
+  const innerWidth = window.innerWidth;
+  afterEach(() => { window.innerWidth = innerWidth; });
+
+  /** Opens the panel with the mark at left-right in a window `width` wide. */
+  async function openAt(width: number, left: number, right: number, o: Partial<BackgroundOp> = {}) {
+    window.innerWidth = width;
+    const { w } = mountIt([op(o)]);
+    await flushPromises();
+    const mark = { left, right };
+    w.get('[data-test=bg-ops]').element.getBoundingClientRect = () => new DOMRect(mark.left, 11, mark.right - mark.left, 30);
+    await openIt(w);
+    return { w, mark };
+  }
+  function box(w: VueWrapper) {
+    const s = (w.get('[data-test=bg-ops-list]').element as HTMLElement).style;
+    const right = window.innerWidth - parseFloat(s.right);
+    return { left: right - parseFloat(s.width), right, width: parseFloat(s.width), top: parseFloat(s.top) };
+  }
+
+  const ended = { endedAt: new Date().toISOString(), teamPaused: true };
+  const states: { name: string; o: Partial<BackgroundOp>; buttons: string[] }[] = [
+    { name: 'running', o: { state: 'running' }, buttons: ['bg-op-cancel'] },
+    { name: 'done', o: { ...ended, state: 'done', step: 'done' }, buttons: ['bg-op-resume', 'bg-op-dismiss'] },
+    { name: 'failed', o: { ...ended, state: 'failed', error: 'x'.repeat(300) }, buttons: ['bg-op-resume', 'bg-op-dismiss'] },
+  ];
+  for (const kind of ['import', 'export'] as const) {
+    for (const s of states) {
+      it(`at 375, ${kind} ${s.name}: 12 px clear of both edges, its buttons in it`, async () => {
+        const { w } = await openAt(375, 206, 236, { ...s.o, op: kind });
+        expect(box(w)).toEqual({ left: 12, right: 363, width: 351, top: 47 });
+        const panel = w.get('[data-test=bg-ops-list]');
+        for (const b of s.buttons) expect(panel.find(`[data-test=${b}]`).exists(), b).toBe(true);
+      });
+    }
+  }
+
+  it('at 1280 it is 380 wide with its right edge at the mark\'s; at the window\'s edges it keeps 12 px', async () => {
+    expect(box((await openAt(1280, 1000, 1030)).w)).toEqual({ left: 650, right: 1030, width: 380, top: 47 });
+    expect(box((await openAt(1280, 4, 34)).w)).toMatchObject({ left: 12, right: 392 });
+    expect(box((await openAt(1280, 1248, 1278)).w)).toMatchObject({ left: 888, right: 1268 });
+    expect(box((await openAt(375, 4, 34)).w)).toMatchObject({ left: 12, right: 363 });
+  });
+
+  it('is placed again when the window is resized while it is open, and not after it closed', async () => {
+    const { w, mark } = await openAt(1280, 1000, 1030);
+    window.innerWidth = 375;
+    Object.assign(mark, { left: 206, right: 236 });
+    window.dispatchEvent(new Event('resize'));
+    await flushPromises();
+    expect(box(w)).toMatchObject({ left: 12, right: 363 });
+    await openIt(w); // closes
+    window.dispatchEvent(new Event('resize'));
+    await flushPromises();
+    expect(w.find('[data-test=bg-ops-list]').exists()).toBe(false);
+  });
+
+  it('is fixed to the window, counts its padding in its width, and wraps a long name', () => {
+    const css = readFileSync(resolve(__dirname, '../../src/renderer/src/components/BackgroundOpsIndicator.vue'), 'utf8');
+    const rule = /\.bg-list \{[^}]*\}/.exec(css)![0];
+    expect(rule).toContain('position: fixed');
+    expect(rule).toContain('box-sizing: border-box');
+    expect(rule).not.toMatch(/[\s;](width|right|left):/); // putPanel gives them
+    expect(css).toMatch(/\.bg-head strong \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere/);
+    const status = readFileSync(resolve(__dirname, '../../src/renderer/src/components/BackgroundOpStatus.vue'), 'utf8');
+    expect(status).toMatch(/\.op \{[^}]*min-width: 0;[^}]*overflow-wrap: anywhere/);
   });
 });
 
