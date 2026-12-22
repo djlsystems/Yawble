@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInDetailText, signInModeLabel, wrongBuildLabel } from '../agentClis';
+import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInDetailText, signInModeLabel, signInOffer, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
+import CliSignInAction from './CliSignInAction.vue';
 import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
@@ -36,6 +37,8 @@ const props = withDefaults(defineProps<{
   starting?: 'terminal' | 'test' | null;
   /** Install or Update was clicked and the core is opening the CLI's terminal (Yawble Agent: installing or updating it): that button shows a spinner. */
   updating?: boolean;
+  /** Sign in was clicked and the core is opening its terminal: that button shows a spinner. */
+  signingIn?: boolean;
   /** agents.commandLine's signInMode for this agent ("held" or "copied"); none (an older core, or not loaded): no line. */
   signInMode?: string | null;
   /** The computer's operating system (win32, linux, darwin) for a CLI's own install steps; none (a cloud viewer): all of them. */
@@ -51,6 +54,8 @@ const props = withDefaults(defineProps<{
 }>(), { mayTerminal: true, mayInstall: true, mayChange: true, sessionModels: null, sessionModel: '' });
 const emit = defineEmits<{
   terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [];
+  /** Sign in: a terminal on this computer with the CLI's own sign-in. */
+  signIn: [];
   /** Settings → Cloud Link: to link this computer, or to turn its yawble-agent allowance back on. */
   openLink: [];
   /** The model picked for the next Terminal / Test ("" = the default). */
@@ -63,6 +68,8 @@ const found = computed(() => !!props.detected?.found);
 // Installed, but the other build of its command (Grok 1.0.x for the unified agent): no Terminal or Test, its runs stop.
 const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
 const runnable = computed(() => found.value && !wrongBuild.value);
+// Not signed in, and the app can start the sign-in (Grok (unified)): Sign in, or in a remote view the command to run.
+const offer = computed(() => (props.custom ? null : signInOffer(props.detected)));
 const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
@@ -147,6 +154,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
         :data-status="detected.signIn.status" data-test="cli-signin">{{ signInDetailText(detected.signIn) }}</div>
       <div v-else-if="detected && !found && byApp && !custom" data-test="cli-install-help">{{ appInstallHelp }}</div>
       <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
+      <CliSignInAction v-if="offer" :offer="offer" :remote="remote" :busy="signingIn" @sign-in="emit('signIn')" />
       <!-- Yawble Agent's model calls go to Yawble Cloud only, with the access the Cloud Link gives: one line saying where
            that stands and why, and for not linked / turned off here the way to Settings → Cloud Link. -->
       <div v-if="byApp && !custom" class="key-row" data-test="yawble-model" :data-state="cloud?.state ?? (modelSourceLoading && !source ? 'loading' : 'unknown')">
