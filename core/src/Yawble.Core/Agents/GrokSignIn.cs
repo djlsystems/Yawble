@@ -82,31 +82,65 @@ public static class GrokSignIn
     private static string PowerShellQuote(string s) => "'" + s.Replace("'", "''") + "'";
 
     /// <summary>
-    /// Whether grok's config.toml sets force_cursor_sign_in to true, at the top level or in any table. Without grok's own
-    /// documentation to say which tables it reads, any table counts. Malformed text (an unclosed table header, or the
-    /// key with anything but a bare true) gives false: no note, no failure.
+    /// What one grok config file says about force_cursor_sign_in: the value under [auth] and the value under [grok_com_config]
+    /// (a dotted key at the top level, auth.force_cursor_sign_in or grok_com_config.force_cursor_sign_in, counts the same). The key
+    /// in any other table or at the top level means nothing. Null: not set. Malformed text (an unclosed table header, or the key
+    /// with anything but a bare true or false) gives both null: no note, no failure.
     /// </summary>
-    public static bool ForcesCursor(string? toml)
+    public static (bool? Auth, bool? GrokCom) ForceCursorValues(string? toml)
     {
-        if (string.IsNullOrWhiteSpace(toml)) return false;
-        var found = false;
+        if (string.IsNullOrWhiteSpace(toml)) return (null, null);
+        bool? auth = null, grokCom = null;
+        var table = "";
         foreach (var raw in toml.Split('\n'))
         {
             var line = StripComment(raw).Trim();
             if (line.Length == 0) continue;
             if (line.StartsWith('['))
             {
-                if (!line.EndsWith(']')) return false; // an unclosed table header: the file is not valid TOML
+                if (!line.EndsWith(']')) return (null, null); // an unclosed table header: the file is not valid TOML
+                table = line.Trim('[', ']').Trim();
                 continue;
             }
             var eq = line.IndexOf('=');
             if (eq < 0) continue;
-            if (!string.Equals(line[..eq].Trim(), ForceCursorSetting, StringComparison.Ordinal)) continue;
+            var key = line[..eq].Trim();
+            var owner = key == ForceCursorSetting ? table
+                : table.Length == 0 && key.EndsWith("." + ForceCursorSetting, StringComparison.Ordinal) ? key[..^(ForceCursorSetting.Length + 1)].Trim()
+                : null;
+            if (owner is null) continue;
             var value = line[(eq + 1)..].Trim();
-            if (value == "true") found = true;
-            else if (value != "false") return false; // not a TOML boolean: malformed
+            bool? parsed = value == "true" ? true : value == "false" ? false : null;
+            if (parsed is null) return (null, null); // not a TOML boolean: malformed
+            if (owner == "auth") auth = parsed;
+            else if (owner == "grok_com_config") grokCom = parsed;
         }
-        return found;
+        return (auth, grokCom);
+    }
+
+    /// <summary>Whether one config file alone turns the setting on: [grok_com_config] outranks [auth].</summary>
+    public static bool ForcesCursor(string? toml)
+    {
+        var (auth, grokCom) = ForceCursorValues(toml);
+        return grokCom ?? auth ?? false;
+    }
+
+    /// <summary>
+    /// The file that makes the setting true, from grok's files in order of rank, lowest first (managed_config.toml, config.toml,
+    /// requirements.toml; /etc/grok only off Windows): per table the highest file that sets it wins, and [grok_com_config] from
+    /// any file outranks [auth] from any file. Null when the result is off or unset.
+    /// </summary>
+    public static string? ForcingFile(IEnumerable<(string Path, string? Text)> filesLowestFirst)
+    {
+        (bool Value, string Path)? auth = null, grokCom = null;
+        foreach (var (path, text) in filesLowestFirst)
+        {
+            var (a, g) = ForceCursorValues(text);
+            if (a is { } av) auth = (av, path);
+            if (g is { } gv) grokCom = (gv, path);
+        }
+        var winner = grokCom ?? auth;
+        return winner is { Value: true } w ? w.Path : null;
     }
 
     /// <summary>A line without its # comment (a # inside a quoted string stays).</summary>

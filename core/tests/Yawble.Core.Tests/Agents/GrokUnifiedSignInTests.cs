@@ -131,11 +131,13 @@ public class GrokUnifiedSignInTests
         Unified(auth, h => { if (toml is not null) h.File(Config, toml); }).SignInNote;
 
     [Theory]
-    [InlineData("force_cursor_sign_in = true")]
-    [InlineData("force_cursor_sign_in=true # keep")]
-    [InlineData("model = \"grok-4.5\"\nforce_cursor_sign_in = true\n")]
     [InlineData("[auth]\nforce_cursor_sign_in = true")]
-    [InlineData("[a]\nx = 1\n[a.b]\n  force_cursor_sign_in   =   true\r\n")]
+    [InlineData("[auth]\nforce_cursor_sign_in=true # keep")]
+    [InlineData("model = \"grok-4.5\"\n[auth]\nx = 1\n  force_cursor_sign_in   =   true\r\n")]
+    [InlineData("[grok_com_config]\nforce_cursor_sign_in = true")]
+    [InlineData("auth.force_cursor_sign_in = true")]
+    [InlineData("grok_com_config.force_cursor_sign_in = true")]
+    [InlineData("[auth]\nforce_cursor_sign_in = false\n[grok_com_config]\nforce_cursor_sign_in = true")]
     public void ForceCursorSignIn_On_NamesTheSettingAndItsFile(string toml)
     {
         var note = NoteFor(toml);
@@ -148,14 +150,20 @@ public class GrokUnifiedSignInTests
     [Theory]
     [InlineData(null)]
     [InlineData("")]
-    [InlineData("force_cursor_sign_in = false")]
+    [InlineData("[auth]\nforce_cursor_sign_in = false")]
+    [InlineData("[auth]\nforce_cursor_sign_in = true\n[grok_com_config]\nforce_cursor_sign_in = false")]
+    // Not where the docs put it: the top level and any other table mean nothing.
+    [InlineData("force_cursor_sign_in = true")]
+    [InlineData("model = \"grok-4.5\"\nforce_cursor_sign_in = true\n")]
+    [InlineData("[a]\nx = 1\n[a.b]\n  force_cursor_sign_in   =   true\r\n")]
+    [InlineData("[cli]\nforce_cursor_sign_in = true")]
     [InlineData("# force_cursor_sign_in = true")]
     [InlineData("other_force_cursor_sign_in = true")]
     [InlineData("name = \"force_cursor_sign_in = true\"")]
     // Malformed: no note and no failure.
     [InlineData("[unclosed\nforce_cursor_sign_in = true")]
-    [InlineData("force_cursor_sign_in = ???")]
-    [InlineData("force_cursor_sign_in = \"true\"")]
+    [InlineData("[auth]\nforce_cursor_sign_in = ???")]
+    [InlineData("[auth]\nforce_cursor_sign_in = \"true\"")]
     [InlineData("\0\0\0 not toml")]
     public void ForceCursorSignIn_OffMissingOrMalformed_GivesNoNote(string? toml) => Assert.Null(NoteFor(toml));
 
@@ -164,8 +172,8 @@ public class GrokUnifiedSignInTests
     {
         var host = new FakeHost(TargetOs.Linux, "/home/alice")
             .File("/srv/grok/auth.json", "{\"cursor::session\":{\"key\":\"FAKE\"}}")
-            .File("/srv/grok/config.toml", "force_cursor_sign_in = true")
-            .File("/home/alice/.grok/config.toml", "force_cursor_sign_in = false");
+            .File("/srv/grok/config.toml", "[auth]\nforce_cursor_sign_in = true")
+            .File("/home/alice/.grok/config.toml", "[auth]\nforce_cursor_sign_in = false");
         host.Vars["GROK_HOME"] = "/srv/grok";
         var s = SignInCatalog.GrokUnified(host.Host(), Now);
         Assert.Equal(GrokSignIn.ForceCursorNote("/srv/grok/config.toml") + " " + GrokSignIn.CursorNote, s.SignInNote);
@@ -175,10 +183,49 @@ public class GrokUnifiedSignInTests
     [Fact]
     public void ForceCursorSignIn_SignedIn_StillNamesTheSetting_ButTheTomlIsNeverKeptOrShown()
     {
-        var s = Unified("{" + XaiUsable + "}", h => h.File(Config, "api_key = \"FAKE-secret\"\nforce_cursor_sign_in = true"));
+        var s = Unified("{" + XaiUsable + "}", h => h.File(Config, "api_key = \"FAKE-secret\"\n[auth]\nforce_cursor_sign_in = true"));
         Assert.Equal(GrokSignIn.ForceCursorNote(Config), s.SignInNote);
         Assert.DoesNotContain("FAKE-secret", s.SignInNote);
         Assert.Null(s.Reason);
+    }
+
+    private const string ManagedEtc = "/etc/grok/managed_config.toml";
+    private const string ManagedHome = "/home/alice/.grok/managed_config.toml";
+    private const string RequirementsHome = "/home/alice/.grok/requirements.toml";
+    private const string RequirementsEtc = "/etc/grok/requirements.toml";
+    private const string On = "[auth]\nforce_cursor_sign_in = true";
+    private const string Off = "[auth]\nforce_cursor_sign_in = false";
+
+    [Theory]
+    [InlineData(ManagedEtc)]
+    [InlineData(ManagedHome)]
+    [InlineData(RequirementsHome)]
+    [InlineData(RequirementsEtc)]
+    public void ForceCursorSignIn_InAManagedOrRequirementsFile_NamesThatFile(string file)
+    {
+        var s = Unified("{}", h => h.File(file, On));
+        Assert.Equal(GrokSignIn.ForceCursorNote(file), s.SignInNote);
+    }
+
+    [Fact]
+    public void ForceCursorSignIn_SameTable_TheHigherFileWins_AndGrokComConfigBeatsAuthFromAnyFile()
+    {
+        // config.toml outranks managed_config.toml in one table: the user's false stands.
+        Assert.Null(Unified("{}", h => h.File(ManagedEtc, On).File(Config, Off)).SignInNote);
+        // requirements.toml outranks config.toml.
+        Assert.Equal(GrokSignIn.ForceCursorNote(RequirementsHome), Unified("{}", h => h.File(Config, Off).File(RequirementsHome, On)).SignInNote);
+        // [grok_com_config] in a managed file beats [auth] in requirements.toml.
+        var gcc = "[grok_com_config]\nforce_cursor_sign_in = true";
+        Assert.Equal(GrokSignIn.ForceCursorNote(ManagedEtc), Unified("{}", h => h.File(ManagedEtc, gcc).File(RequirementsHome, Off)).SignInNote);
+        Assert.Null(Unified("{}", h => h.File(Config, On).File(ManagedEtc, "[grok_com_config]\nforce_cursor_sign_in = false")).SignInNote);
+    }
+
+    [Fact]
+    public void ForceCursorSignIn_OnWindows_NoEtcGrokIsRead_AndTheProjectFileNeverCounts()
+    {
+        var host = new FakeHost(TargetOs.Windows, @"C:\Users\alice").File("/etc/grok/managed_config.toml", On);
+        Assert.Null(SignInCatalog.GrokUnified(host.Host(), Now).SignInNote);
+        Assert.Null(Unified("{}", h => h.File("/work/proj/.grok/config.toml", On)).SignInNote);
     }
 
     // ------------------------------------------------------------------ the command

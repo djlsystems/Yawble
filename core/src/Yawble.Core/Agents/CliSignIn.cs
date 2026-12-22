@@ -179,10 +179,18 @@ public static class SignInCatalog
     private static string? GrokUnifiedNote(DetectionHost h, string authFile, bool cursor)
     {
         var parts = new List<string>();
-        var config = h.Combine(h.Parent(authFile) ?? h.Home, "config.toml");
-        if (h.Fs.FileExists(config) && h.Fs.ReadHead(config, GrokAuthReadLimit) is { } bytes
-            && GrokSignIn.ForcesCursor(System.Text.Encoding.UTF8.GetString(bytes)))
-            parts.Add(GrokSignIn.ForceCursorNote(config));
+        var grokHome = h.Parent(authFile) ?? h.Home;
+        // Lowest rank first: managed_config.toml, config.toml, requirements.toml (grok's own files; the macOS device-management
+        // layer cannot be read). /etc/grok is read off Windows only.
+        var candidates = new List<string>();
+        if (h.Os != TargetOs.Windows) candidates.Add("/etc/grok/managed_config.toml");
+        candidates.Add(h.Combine(grokHome, "managed_config.toml"));
+        candidates.Add(h.Combine(grokHome, "config.toml"));
+        candidates.Add(h.Combine(grokHome, "requirements.toml"));
+        if (h.Os != TargetOs.Windows) candidates.Add("/etc/grok/requirements.toml");
+        var files = candidates.Select(p => (p, h.Fs.FileExists(p) && h.Fs.ReadHead(p, GrokAuthReadLimit) is { } bytes
+            ? System.Text.Encoding.UTF8.GetString(bytes) : null));
+        if (GrokSignIn.ForcingFile(files) is { } forcing) parts.Add(GrokSignIn.ForceCursorNote(forcing));
         if (cursor) parts.Add(GrokSignIn.CursorNote);
         return parts.Count == 0 ? null : string.Join(' ', parts);
     }
