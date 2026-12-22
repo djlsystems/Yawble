@@ -683,7 +683,7 @@ export interface DocFile {
   kind: 'markdown' | 'text' | 'image' | 'binary' | 'large'; text?: string; dataUrl?: string;
 }
 /** An integration (integrations.list): one of the person's CLIs, where it is enabled, and its rules. */
-export interface IntegrationInfo {
+export interface IntegrationInfo extends SetupNoteRow {
   name: string; label: string; description: string; known: boolean; enabled: boolean; all: boolean; teams: TeamUid[];
   path: string | null; version: string | null; status: string | null; floors: string[];
   /** The command that signs this CLI in (shown for a terminal login), or null. */
@@ -727,7 +727,7 @@ export interface DiscoverJobData {
 /** An environment variable of a local MCP server: a secret one never carries its value (`set` and a masked `shown` instead). */
 export interface McpEnvView { name: string; secret: boolean; value?: string; set?: boolean; shown?: string | null }
 /** An MCP server added as an integration, local or remote (integrations.mcpList). */
-export interface McpServerInfo {
+export interface McpServerInfo extends SetupNoteRow {
   name: string; command: string; args: string[]; status: string | null; all: boolean; teams: TeamUid[];
   transport: 'stdio' | 'http'; url: string | null;
   auth: McpAuthView | null;
@@ -754,11 +754,13 @@ export interface Connection {
   signedInUntil?: string | null;
   /** The programs agents may run that take a secret from this Connection; removing it stops them starting. Absent from an older core. */
   usedByTasks?: ConnectionTaskUse[];
+  /** The note its exports carry (integrations.setupNote). Absent from an older core. */
+  setupNote?: string;
 }
 /** A program agents may run that takes a secret from a Connection: its team and its name. */
 export interface ConnectionTaskUse { teamId: TeamUid; taskName: string }
 /** A web service added by its URL (integrations.apiList). `signIn` says what to ask for, from the spec's auth; null when the auth is not known yet. */
-export interface ApiRow {
+export interface ApiRow extends SetupNoteRow {
   /** 'website': a site the agents use in a browser window on this computer (six fixed actions); its sign-in is its Connection, never fields. */
   kind: 'http' | 'website';
   name: string; baseUrl: string; docsUrl: string | null; specUrl: string | null; title: string | null;
@@ -777,7 +779,7 @@ export interface ApiRow {
   status: string | null; all: boolean; teams: TeamUid[]; counts: DiscoverChecklistData['counts'] | null;
 }
 /** integrations.emailList: a mailbox (an email account Connection) that scripts on the teams it is turned on for can read. */
-export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: TeamUid[] }
+export interface EmailIntegration { id: number; name: string; kind: 'email'; connectionId: number | null; connection: string | null; enabledAll: boolean; teamIds: TeamUid[]; setupNote?: string }
 /** A team's send policy for one mailbox (core: IntegrationService.EmailSend.cs, SendPolicyJson). recipients: exact addresses and "@domain"
  * rules in lower case; none: the team cannot send through the mailbox. mode 'send' sends at once, 'ask' waits for the person's approval.
  * sentLast24h: the team's sends through the mailbox in the last 24 hours, now (read-only). */
@@ -2791,6 +2793,13 @@ export interface NotCarriedGroup { key: string; label: string; why: string; coun
 
 /** What a team file's link entry is: a Connection, or one of the sorts of integration. */
 export type LinkType = 'connection' | 'cli' | 'mcp' | 'api' | 'website' | 'email';
+/** The longest setup note integrations.setupNote takes. */
+export const SETUP_NOTE_MAX = 500;
+/**
+ * What a row of integrations.list, mcpList and apiList carries for its setup note. id: null for a CLI of the catalog that is
+ * not configured, which has no note. Both are absent from an older core.
+ */
+export interface SetupNoteRow { id?: number | null; setupNote?: string }
 /**
  * How an entry matches what is on this computer. suggested: one candidate, preselected. choose: candidates the person must
  * pick from. missing: none. checkByName: an older file, matched by name only. ready: usable by the team already.

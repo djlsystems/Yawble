@@ -455,6 +455,8 @@ export const CORE_METHODS = {
   'integrations.runWatch': m<{ id: number }, { events: number }>(),
   'integrations.saveChecklist': m<SaveChecklistParams, SaveChecklistResult>(),
   'integrations.saveWatch': m<WatchSaveParams, IntegrationOk>(),
+  // The note for whoever imports a team that uses it: at most SETUP_NOTE_MAX characters, '' clears it. id: the row's own id.
+  'integrations.setupNote': m<{ type: import('./coreTypes').LinkType; id: number; note: string }, { ok: true }>(),
   'integrations.watches': m<{ teamId?: TeamUid }, WatchInfo[]>(),
   'integrations.websiteSignIn': m<{ connectionId: number }, IntegrationOk>(),
   'integrations.websiteSignInDone': m<{ connectionId: number }, IntegrationOk>(),
@@ -672,6 +674,8 @@ export const CORE_METHODS = {
   'teams.pause': m<{ teamId: TeamUid }, { ok: true }>(),
   // Pause and let current work finish: state none | draining | drained; waiting says what a draining team still waits for.
   'teams.exportEstimate': m<{ teamId: TeamUid; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean }, import('./coreTypes').ExportEstimateAnswer>(),
+  // What an export would write about the team's Connections and integrations: descriptions, no sign-ins. A read.
+  'teams.exportLinks': m<{ teamId: TeamUid }, { links: import('./coreTypes').LinkEntry[] }>(),
   // path is optional: the core picks a default file when it is absent (the remote view sends none).
   'teams.exportStart': m<{ teamId: TeamUid; path?: string; profile?: string; parts?: import('./coreTypes').ExportPartChoice[]; includeSecrets?: boolean; passphrase?: string }, { opId: string; path: string }>(),
   'teams.dataDiagnostics': m<{ teamId: TeamUid }, import('./coreTypes').DataDiagnosticsAnswer>(),

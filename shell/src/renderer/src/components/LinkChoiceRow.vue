@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, useId } from 'vue';
-import { hasChoice, linkTypeWords, type LinkPick } from '../linkChoices';
+import { hasChoice, type LinkPick } from '../linkChoices';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
+import LinkFacts from './LinkFacts.vue';
 
 /**
  * One Connection or integration a team file uses, and what to link it to here: one of the candidates the core found, or
@@ -14,11 +15,6 @@ const emit = defineEmits<{ pick: [pick: LinkPick] }>();
 const group = `link-choice-${useId()}`;
 const choice = computed(() => hasChoice(props.link));
 const missing = computed(() => !choice.value && !['ready', 'viaIntegration'].includes(props.link.state));
-// An integration with no sign-in at all has no account to speak of.
-const signsIn = computed(() => props.link.type === 'connection' || !!props.link.connection || props.link.fields.length > 0);
-
-const HIDDEN_WORDS: Record<string, string> = { address: 'the address', args: 'the arguments', account: 'the account', note: 'the note', label: 'a field label' };
-const hiddenLine = computed(() => props.link.hidden.map((h) => (Object.hasOwn(HIDDEN_WORDS, h) ? HIDDEN_WORDS[h] : h)).join(', '));
 
 function matchWords(c: LinkCandidate): string {
   switch (c.match) {
@@ -35,13 +31,7 @@ const setRules = (e: Event) => emit('pick', { targetId: props.pick.targetId, wit
 
 <template>
   <div class="link-row" role="group" :aria-labelledby="`${group}-name`" data-test="link-row" :data-state="link.state">
-    <div :id="`${group}-name`"><span class="muted">{{ linkTypeWords(link.type) }}:</span> <b><bdi data-test="link-name">{{ link.name }}</bdi></b></div>
-    <div class="small" data-test="link-service"><span class="muted">Service:</span> <bdi v-if="link.service">{{ link.service }}</bdi><template v-else>not known</template></div>
-    <div v-if="link.account || signsIn" class="small" data-test="link-account"><span class="muted">Account:</span> <bdi v-if="link.account">{{ link.account }}</bdi><template v-else>not known</template></div>
-    <div v-if="link.connection" class="small" data-test="link-connection"><span class="muted">Uses the Connection:</span> <bdi>{{ link.connection }}</bdi></div>
-    <div v-if="link.neededBy.length" class="small" data-test="link-needed-by"><span class="muted">Needed by:</span> <bdi>{{ link.neededBy.join(', ') }}</bdi></div>
-    <div v-if="link.note" class="small" data-test="link-note"><span class="muted">Note in the file:</span> <bdi>{{ link.note }}</bdi></div>
-    <div v-if="hiddenLine" class="small" data-test="link-hidden"><span class="muted">Left out of the file as a possible secret:</span> <bdi>{{ hiddenLine }}</bdi></div>
+    <LinkFacts :entry="link" :name-id="`${group}-name`" />
     <div v-if="link.differs" class="small warn" data-test="link-differs"><bdi>{{ link.differs }}</bdi></div>
 
     <p v-if="link.state === 'ready'" class="small" data-test="link-ready">Nothing to do: the team can already use this service and account here.</p>
