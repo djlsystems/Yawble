@@ -248,7 +248,8 @@ const entry = Object.freeze({});
 const m = <P, R>(): Method<P, R> => entry;
 
 export const CORE_METHODS = {
-  'alerts.dismiss': m<AlertRef, AlertRef>(),
+  /** opened: an info item cleared by opening it; its row on the Teams page stays. Without it that row goes too. */
+  'alerts.dismiss': m<AlertRef & { opened?: boolean }, AlertRef>(),
   'alerts.dismissed': m<None, AlertRef[]>(),
   'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
