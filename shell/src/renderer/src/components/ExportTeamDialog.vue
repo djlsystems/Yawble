@@ -305,7 +305,8 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
             <strong>{{ r.name }}</strong> <span v-if="!r.op && !r.gone" class="muted">{{ label[r.state] }}</span>
             <BackgroundOpStatus v-if="r.op" :op="r.op" :api="api" variant="dialog" />
             <p v-if="r.gone" class="small gone" data-test="export-gone">This export is no longer listed, so how it ended is not known here. Look for its file:</p>
-            <span v-if="r.state === 'done' && r.path && r.op?.state !== 'done'" class="small muted" data-test="export-path"> {{ r.path }}</span>
+            <!-- Where the file will be: while it runs, and when how it ended is not known. A failed or cancelled export leaves no file. -->
+            <span v-if="r.state === 'done' && r.path && (!r.op || isRunning(r.op))" class="path muted" data-test="export-path"> {{ r.path }}</span>
             <span v-if="r.state === 'failed'" class="error small" data-test="export-error"> {{ r.error }}</span>
           </li>
         </ul>
@@ -330,6 +331,8 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
 .states li { min-width: 0; overflow-wrap: anywhere; }
 .states li + li { border-top: 1px solid var(--line-soft); padding-top: 10px; }
 .gone { margin: 0; }
+/* The size of the progress lines above it (BackgroundOpStatus.vue). */
+.path { font-size: 12px; }
 .profiles, .parts { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .part { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; word-break: break-word; }
 .part-label { flex: 1 1 auto; min-width: 0; }

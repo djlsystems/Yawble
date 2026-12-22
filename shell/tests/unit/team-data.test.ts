@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import TeamData from '../../src/renderer/src/components/TeamData.vue';
 import { cleanupResult } from '../../src/renderer/src/teamDataCleanup';
@@ -789,6 +791,61 @@ describe.each([['desktop', false], ['phone', true]] as const)('Team settings > D
       const help = t.w.get('[data-test=data-largest-help]').text();
       expect(help).toMatch(/pw-browsers.*downloaded again/s);
       expect(help).toMatch(/yawble-runs.*do not come back/s);
+    });
+
+    it('every entry has the same two places: path and size, then the action or note; the status is a third, under them', async () => {
+      stubConfirm(() => true);
+      const t = await openEntries();
+      for (const e of entries()) {
+        const li = t.at('entry', e.path);
+        expect(li.findAll(':scope > .entry-main'), e.path).toHaveLength(1);
+        expect(li.findAll(':scope > .entry-act'), e.path).toHaveLength(1);
+        expect(li.get('.entry-main').text()).toContain(e.path);
+        expect(li.get('.entry-main').find('button, [data-test=data-entry-note]').exists()).toBe(false);
+      }
+      // Deletable: the button is in the action place; sign-in and running: the note is; plain: the place is there and empty.
+      expect(t.at('entry', RUNS).get('.entry-act').find('[data-test=data-entry-delete]').exists()).toBe(true);
+      expect(t.at('entry', 'members/TesterWren/home/.claude').get('.entry-act').get('[data-test=data-entry-note]').text()).toBe('sign-in folder: kept');
+      expect(t.at('entry', 'members/DeveloperJennifer/home/pw-browsers').get('.entry-act').get('[data-test=data-entry-note]').text()).toBe('Running: delete when it is idle');
+      expect(t.at('entry', 'members/TesterWren/notes').get('.entry-act').text()).toBe('');
+      // The note's own classes carry the no-wrap and the wrap rules.
+      expect(t.at('entry', 'members/TesterWren/home/.claude').get('[data-test=data-entry-note]').classes()).toContain('note-kept');
+      expect(t.at('entry', 'members/DeveloperJennifer/home/pw-browsers').get('[data-test=data-entry-note]').classes()).toContain('note-running');
+      // The status line is the entry's own child after both places, never inside them.
+      await t.press(RUNS);
+      t.core.running = [running('TesterWren', { kinds: ['homeEntry'], removedBytes: 2 * MB, removedEntries: 3 })];
+      await t.tick();
+      const li = t.at('entry', RUNS);
+      expect(li.findAll(':scope > .entry-status')).toHaveLength(1);
+      expect(li.find('.entry-main .entry-status, .entry-act .entry-status').exists()).toBe(false);
+      const kids = li.findAll(':scope > *');
+      expect(kids).toHaveLength(3);
+      expect([kids[0].classes(), kids[1].classes(), kids[2].classes()]).toEqual([expect.arrayContaining(['entry-main']), expect.arrayContaining(['entry-act']), expect.arrayContaining(['entry-status'])]);
+    });
+
+    describe('the phone layout is in the rules', () => {
+      const vue = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamData.vue'), 'utf8').replace(/\r\n/g, '\n');
+      const rule = (sel: string) => vue.match(new RegExp(`^${sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`, 'm'))?.[1] ?? '';
+      it('an entry is a two-column grid: the path column can shrink, the action column is its own', () => {
+        expect(rule('.largest li')).toMatch(/display: grid/);
+        expect(rule('.largest li')).toMatch(/grid-template-columns: minmax\(0, 1fr\) auto/);
+        expect(rule('.entry-main')).toMatch(/min-width: 0/);
+        expect(rule('.entry-act')).toMatch(/justify-self: end/);
+      });
+      it('sign-in folder: kept never wraps; the Running note may, inside its own column', () => {
+        expect(rule('.note-kept')).toMatch(/white-space: nowrap/);
+        expect(rule('.note-running')).toMatch(/white-space: normal/);
+        expect(rule('.entry-act')).toMatch(/max-width: 14em/);
+      });
+      it('the status line takes the whole row under the entry and a long path wraps inside its column', () => {
+        expect(rule('.entry-status')).toMatch(/grid-column: 1 \/ -1/);
+        expect(rule('.path')).toMatch(/word-break: break-all/);
+        expect(rule('.largest td')).toMatch(/white-space: normal/);
+      });
+      it('no phone-only height rule: Delete keeps the app-wide 44 px phone button height', () => {
+        expect(vue).not.toMatch(/\.entry-act[^{]*\{[^}]*(height|min-height)/);
+        expect(vue).not.toMatch(/\.largest[^{]*button[^{]*\{[^}]*height/);
+      });
     });
 
     it('a read-only view disables it', async () => {

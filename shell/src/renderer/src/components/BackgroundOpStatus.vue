@@ -32,7 +32,7 @@ async function openFolder() {
 <template>
   <div class="op" :class="variant" :data-op-state="op.state" data-test="bg-op-status">
     <template v-if="running">
-      <div v-if="variant === 'line'" class="line small">
+      <div v-if="variant === 'line'" class="run-line small">
         <span class="line-text" data-test="bg-op-line">{{ runningLine(op) }}&nbsp;· <span class="elapsed" data-test="bg-op-elapsed">{{ elapsed }}</span></span>
         <button v-if="!remote" type="button" class="act" data-test="bg-op-cancel" :aria-label="`Cancel the export of ${op.teamName}`" :disabled="op.state === 'cancelling' || waiting" @click.stop="act('teams.backgroundOp.cancel')">Cancel</button>
       </div>
@@ -63,15 +63,17 @@ async function openFolder() {
 .op p { margin: 0; }
 .bar { width: 100%; height: 8px; }
 .elapsed { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+/* The running line's row. Not named "line": that is the variant's class on the root, a column whose children stay left-aligned. */
+.run-line { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
 .line-text { flex: 1 1 12em; min-width: 0; }
-.acts { display: flex; gap: 8px; flex-wrap: wrap; }
+.acts { flex: none; display: flex; gap: 8px; flex-wrap: wrap; }
 .act { align-self: flex-start; }
+.run-line .act { align-self: center; }
 .op.line .act { font-size: 12px; padding: 2px 8px; }
 .bad { color: var(--bad); }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
-/* On a team's tile a long error scrolls by itself, so the tile's buttons and deliverables keep their place. */
-.op.line .end { max-height: 6em; overflow-y: auto; }
+/* On a team's tile a long error scrolls by itself, and only it gives way when the tile is short: the buttons keep their size. */
+.op.line > p { flex: 0 1 auto; min-height: 0; max-height: 6em; overflow-y: auto; }
 @media (max-width: 759.98px) { .act, .op.line .act { min-height: 44px; } }
 </style>
