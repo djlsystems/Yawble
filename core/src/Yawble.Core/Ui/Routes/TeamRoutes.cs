@@ -272,7 +272,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["counts"] = new JsonObject(v.Counts.Select(c => KeyValuePair.Create(c.Key, (JsonNode?)c.Value))),
         ["repos"] = new JsonArray([.. v.Repos.Select(r => (JsonNode?)new JsonObject { ["name"] = r.Name, ["role"] = r.Role, ["remoteUrl"] = r.RemoteUrl })]),
         ["secrets"] = new JsonArray([.. v.Secrets.Select(s => (JsonNode?)s)]),
-        ["notCarried"] = new JsonArray([.. v.NotCarried.Select(s => (JsonNode?)s)]),
+        ["notCarried"] = new JsonArray([.. v.NotCarried.Select(g => (JsonNode?)new JsonObject { ["key"] = g.Key, ["label"] = g.Label, ["why"] = g.Why, ["count"] = g.Count })]),
         ["exportedAt"] = v.ExportedAt,
         ["bytes"] = v.Bytes,
         ["leftOut"] = LeftOutJson(v.LeftOut),

@@ -203,7 +203,7 @@ public class TeamDataDiagnosticsTests : IDisposable
         Assert.Equal(("documents", "Documents", 0L), (documents.Key, documents.Label, documents.Bytes));
         Assert.Empty(documents.Detail);
         Assert.Equal(0, estimate.Bytes);
-        Assert.Equal(["team and members", "skills and lessons", "settings", "backlog", "open deliverables", "scripts and triggers", "host programs", "team variable names"],
+        Assert.Equal(["team and members", "skills and lessons", "settings", "backlog", "goals", "open deliverables", "scripts and triggers", "host programs", "team variable names"],
             TeamExportProfile.EssentialsNotCounted);
     }
 

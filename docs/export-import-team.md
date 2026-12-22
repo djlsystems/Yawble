@@ -86,8 +86,15 @@ can leave the page, or even close the window's page, while the work goes on.
 
 ### What the file holds
 
-- The team, its members and their settings, the Board, the backlog items, the deliverables, the messages and the run
-  history.
+- The team, its members and their settings, the Board, the deliverables, the messages and the run history.
+- The team's **backlog**: the items whose team is this team. A link of an item to a deliverable or a team that is not in
+  the file is cleared; the item stays.
+- The **goals** of the carried deliverables, with the link of each deliverable to its goal.
+- The **scripts** the team uses: each script with its files (the folder `data/scripts/<key>`, without its `.git`
+  history and without a file that looks like a sign-in), the team's use of it, its limits and the values it saved. Its
+  run history comes only with the *Script-run history* part. A script's files are listed in the manifest on their own,
+  each with a hash that the import checks like every other part. A script is carried as its files as they are now: on
+  the other computer its first saved version is those files, and only a script that had a saved version gets one.
 - The team's documents, and each member's home folder.
 - The transcripts of the team's runs.
 - The team's main repository and each writable extra repository. Each one is a git bundle with all its branches, so the
@@ -117,7 +124,27 @@ can leave the page, or even close the window's page, while the work goes on.
   Work a member has not committed is not in the file.
 - No read-only reference repositories.
 - Nothing that belongs to the computer itself, such as its settings, its Connections or its policy.
-- The import preview lists any part of the database the file leaves out, under **Not carried**.
+- The import preview lists what the file leaves out, under **Not carried**: one line per group, written as
+  *label (count): why*. A group appears only when the team has rows in it, and the count is how many. No table name is
+  shown. The groups are:
+  - **Connections and integrations**: they belong to this computer and its sign-ins, so the team is connected again on
+    the computer it lands on;
+  - **What scripts reported and told in their runs**: it belongs to runs that happened on this computer;
+  - **Script debugging and code chat**: breakpoints, explanations and the chat about a script's code stay with the
+    original script;
+  - **Run queue and wakes**: nothing is waiting or resumed on another computer, so the team starts paused with an
+    empty queue;
+  - **Members' working copies**: they are rebuilt from the team's repositories;
+  - **Folder bindings and program approvals**: folders are chosen again, and each host program is checked before its
+    first run;
+  - **Old team keys**: an old key belongs to the organization's reservations;
+  - **The setup checklist**: the computer it lands on writes its own;
+  - **Which deliverable each backlog item started**: the items come, but what they started stays on this computer;
+  - **Roles and the hire list**: roles are shared by the whole computer.
+
+  A file made before the counts were written shows the same groups with no count. A file made before scripts, backlog
+  and goals were carried shows a note, *This file was made before scripts, backlog and goals were carried. Export the
+  team again to carry them.* It does not block the import.
 
 ### If an export fails
 
@@ -184,13 +211,47 @@ because it is the same team.
 
 The import never merges a file into a team that is already here.
 
+### Import as a copy
+
+When the team in the file is already here, the dialog offers **Import as a copy**. A copy is a new team made from the
+file, next to the team that is here. The team that is here is not touched: its rows, files, repository, variables and
+Connections are the same before and after, and deleting the copy leaves it whole.
+
+**What the copy gets of its own**
+- A new identity, so the two teams are never taken for one.
+- A new **team key**. The dialog's *Team key* field holds a free suggestion, which you can keep or type over. A key is 2
+  to 10 letters and digits starting with a letter, in any letter case, and it must not be the key of a team here or an
+  old key of one. The check runs as you type.
+- A new name (the same name rules as in the name step), its own folder under the app's data, its own copy of each
+  repository with its branches renamed to the new name's branch part, and its own transcripts folder. A folder that
+  already holds files is never written into.
+- A new value for every text key the original holds here (a Concierge conversation, a run's record), and everything that
+  refers to one follows, so the copy's rows never point at the original's.
+- Its own scripts: a script is never shared between teams, so each script of the copy gets a key that is free here
+  (`sorter` becomes `sorter-2` when `sorter` is taken) and a folder of its own. Editing or deleting it never touches
+  the original's.
+- Its own backlog items. A goal the copy's deliverables belong to is linked to the goal of the same name that is
+  already here, in any letter case, and is not changed; a goal that is missing is made.
+
+**What starts paused.** The copy is paused until you resume it: its triggers start nothing and no member runs. Whatever
+state the original was in, the copy lands paused and not pausing.
+
+**What is dropped.** The copy does not share the original's links with the organization, email and integrations: connect
+it there again. A copy leaves a Connection or sign-in already on this computer as it is: a value the file carries for a
+Connection that exists here does not replace the one here, and the import says it kept it. The team's own variables
+are restored as for any import.
+
+A copy does not turn off the checks of the name step: the same name as a team here is still refused, with a suggestion
+such as **Alpha (2)**.
+
 ### Files the import refuses
 
 The import is blocked, with the reason, when:
 - the file is missing;
 - the file is not a Yawble team file;
 - the file is damaged, because a part is missing or does not match its hash;
-- the file was made by a newer Yawble ("This file was made by a newer Yawble. Update Yawble on this computer first.").
+- the file was made by a newer Yawble ("This file was made by a newer Yawble. Update Yawble on this computer first.");
+- a script's file in it does not match its hash.
 
 A file from an older Yawble is brought up to date during the import.
 
@@ -199,7 +260,7 @@ A file from an older Yawble is brought up to date during the import.
 - **Cancel** in the Import team dialog closes it. Choosing and previewing a file change nothing, so there is nothing to
   undo.
 - An import adds the team in one step at the end. If it fails part-way, there is no new team, no new row in the
-  database and no new team folder. The indicator's entry shows the reason and you can try again.
+  database, no new team folder and no new script folder. The indicator's entry shows the reason and you can try again.
 - **Cancel** on a running task in the indicator stops it the same way (see [The background run](#the-background-run)).
 - An export that fails or does not finish pausing leaves no file under the name you chose (see
   [If an export fails](#if-an-export-fails)).
