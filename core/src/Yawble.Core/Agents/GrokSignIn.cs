@@ -41,32 +41,49 @@ public static class GrokSignIn
     /// The one wording of how to sign in with the terminal, for every core text that names `grok login`. No double quote and no
     /// backtick: an install window runs it inside a quoted argument.
     /// </summary>
-    public const string LoginWords =
-        "run 'grok login' with GROK_SIGN_IN_CHOOSER=1 set (PowerShell: $env:GROK_SIGN_IN_CHOOSER='1'; grok login. macOS and Linux: GROK_SIGN_IN_CHOOSER=1 grok login) "
-        + "and choose Grok, not Cursor";
+    public const string LoginWords = "run 'grok login' and sign in with your Grok (xAI) account";
 
-    /// <summary>The ending of every unified message that asks for a Grok sign-in.</summary>
-    public const string PressSignIn = "Yawble needs your Grok (xAI) account: press Sign in and choose Grok.";
+    private static readonly AsyncLocal<bool?> s_signInAvailable = new();
 
-    public const string CursorOnlyText = "You are signed in to Grok with a Cursor account. " + PressSignIn;
+    /// <summary>
+    /// Whether the app's own sign-in can help a Grok (unified) person. Off: grok 2.x saves a Cursor sign-in, which Yawble cannot use,
+    /// so no Sign in command is offered and agents.signIn opens nothing. A test sets it for its own flow.
+    /// </summary>
+    public static bool SignInAvailable
+    {
+        get => s_signInAvailable.Value ?? false;
+        set => s_signInAvailable.Value = value;
+    }
 
-    public const string NoneText = "You are not signed in to Grok. " + PressSignIn;
+    /// <summary>What agents.signIn says while <see cref="SignInAvailable"/> is off.</summary>
+    public const string SignInUnavailable =
+        "Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use. To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
 
-    public const string ExpiredText = "Your Grok (xAI) sign-in has expired and cannot be renewed. " + PressSignIn;
+    /// <summary>What a person needs today.</summary>
+    public const string Need = "To use Grok in Yawble now, you need Grok 1.0.x with the Grok agent.";
 
-    public const string UnreadableText = "Grok's sign-in file is empty or is not a sign-in grok can read. " + PressSignIn;
+    /// <summary>The middle sentence of every unified message but cursor-only.</summary>
+    public const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
 
-    public static string RefusedText(string reason) => $"The app's last Grok request was refused: {reason}. {PressSignIn}";
+    public const string CursorOnlyText = "You are signed in to Grok. Yawble cannot use this kind of sign-in (a Cursor account) yet. " + Need;
+
+    public const string NoneText = "You are not signed in to Grok. " + Middle + " " + Need;
+
+    public const string ExpiredText = "Your Grok (xAI) sign-in has expired and cannot be renewed. " + Middle + " " + Need;
+
+    public const string UnreadableText = "Grok's sign-in file is empty or is not a sign-in grok can read. " + Middle + " " + Need;
+
+    public static string RefusedText(string reason) => $"The app's last Grok request was refused: {reason}. {Middle} {Need}";
 
     public const string CursorNote =
-        "Your Cursor sign-in is kept in the same file. Signing in to Grok may replace it (not confirmed by Grok's own documentation).";
+        "Your Cursor sign-in is kept in the same file. On grok 2.0.25 a new sign-in replaced it with another Cursor sign-in, even with Grok chosen.";
 
     /// <summary>The Grok setting that hides Grok from the sign-in.</summary>
     public const string ForceCursorSetting = "force_cursor_sign_in";
 
     /// <summary>The note for the setting: its name, the file it is in, and that Grok is not offered until it is off.</summary>
     public static string ForceCursorNote(string file) =>
-        $"Grok's setting {ForceCursorSetting} is on in {file}: Grok is not offered at sign-in until you turn it off.";
+        $"Grok's setting {ForceCursorSetting} is on in {file}: grok's sign-in opens Cursor's page.";
 
     /// <summary>
     /// The exact command to type in this system's shell. <paramref name="path"/> is null when grok is on PATH; else the full
