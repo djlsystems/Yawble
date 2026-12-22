@@ -624,11 +624,15 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 .app.phone { grid-template-columns: minmax(0, 1fr); height: 100dvh; }
 /* Embedded in the cloud page: no sidebar column, the screens take the full width. */
 .app.embed { grid-template-columns: minmax(0, 1fr); }
-.phone .bar { gap: 2px; min-height: var(--bar-h);
+/* The bar wraps: when the buttons (and a narrow desktop window's menus) leave the title under its 60 px, the last ones go
+   to a second row at the right, all still in the bar and tap-sized. The title takes the first row's free space, not .grow. */
+.phone .bar { flex-wrap: wrap; justify-content: flex-end; gap: 2px; min-height: var(--bar-h);
   padding: calc(4px + env(safe-area-inset-top, 0px)) calc(6px + env(safe-area-inset-right, 0px)) 4px calc(4px + env(safe-area-inset-left, 0px)); }
-.own-bar.phone .bar { height: auto; }
+/* The padding above replaced .own-bar's: keep clear of the window controls here too. */
+.own-bar.phone .bar { height: auto; padding-right: calc(6px + 100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)); }
+.phone .bar > .grow { display: none; }
 .menu-btn { width: 44px; height: 44px; flex: none; color: var(--ink); }
-.phone .title { flex: 0 1 auto; min-width: 0; padding-left: 2px; }
+.phone .title { flex: 1 1 60px; min-width: 60px; padding-left: 2px; }
 .phone .pill { min-width: 44px; justify-content: center; }
 .phone .pill .pill-text { display: none; }
 .phone .gear { min-width: 44px; min-height: 44px; justify-content: center; }
