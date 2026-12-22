@@ -456,6 +456,138 @@ describe('Import team: as a copy, the key and what is not carried', () => {
   });
 });
 
+describe('Import team: when it says "Reading the file"', () => {
+  const OTHER = 'C:\\x\\other.yawble-team';
+  const reading = (w: VueWrapper) => w.find('[data-test=import-reading]').exists();
+  const click = async (w: VueWrapper, t: string) => { await w.get(`[data-test=${t}]`).trigger('click'); await flushPromises(); };
+  const typePath = async (w: VueWrapper, p: string) => { await w.get('[data-test=import-path]').setValue(p); await w.get('[data-test=import-path]').trigger('change'); await flushPromises(); };
+  // Every preview waits until the test answers it; `answer` settles the newest one.
+  function slow() {
+    const open: { p: any; ok: (r: ImportPreviewAnswer) => void; fail: (e: Error) => void }[] = [];
+    const d = mountDialog((p) => new Promise<ImportPreviewAnswer>((ok, fail) => { open.push({ p, ok, fail }); }));
+    const answer = async (r: Partial<ImportPreviewAnswer> | Error) => {
+      const q = open.at(-1)!;
+      if (r instanceof Error) q.fail(r); else q.ok({ ...base, finalName: q.p.name ?? 'Alpha', ...r });
+      await flushPromises();
+    };
+    return { ...d, open, answer };
+  }
+  const bothTaken: Partial<ImportPreviewAnswer> = {
+    canImport: false, suggestedName: 'Alpha (2)', suggestedKey: 'ALP2',
+    issues: [clash.issues[0], { code: 'key_taken', message: 'The key ALP is used by another team here.', blocking: true }],
+  };
+  // A file read and shown, with the name and the key fields.
+  async function shown() {
+    const d = slow();
+    await click(d.w, 'import-pick');
+    expect(reading(d.w)).toBe(true);
+    await d.answer(bothTaken);
+    expect(reading(d.w)).toBe(true); // the filled-in name is asked about: still the first read
+    await d.answer(bothTaken);
+    expect(reading(d.w)).toBe(false);
+    return d;
+  }
+
+  it('not for a key or a name edit, from the first letter to the answer, while Import is held', async () => {
+    const { w, open, answer } = await shown();
+    for (const [field, text] of [['import-key', 'NEW'], ['import-name', 'Beta']]) {
+      const before = open.length;
+      await w.get(`[data-test=${field}]`).setValue(text);
+      expect(reading(w), field).toBe(false);
+      expect(applyDisabled(w), field).toBe(true);
+      await settle();
+      expect(open, field).toHaveLength(before + 1); // the question is out
+      expect(reading(w), field).toBe(false);
+      expect(applyDisabled(w), field).toBe(true);
+      await answer({});
+      expect(applyDisabled(w), field).toBe(false);
+    }
+  });
+
+  it('not for Import as a copy, Don\'t import as a copy or Check again', async () => {
+    const { w, open, answer } = slow();
+    const here = { ...already, copyAvailable: true, dependencies: missingGit.dependencies };
+    await click(w, 'import-pick');
+    await answer(here);
+    for (const [button, r] of [['dependency-recheck', here], ['import-as-copy', { asCopy: true }], ['import-copy-back', here]] as const) {
+      const before = open.length;
+      await click(w, button);
+      expect(open, button).toHaveLength(before + 1);
+      expect(reading(w), button).toBe(false);
+      await answer(r);
+    }
+  });
+
+  it('back for a new file, picked or typed, until its own answer, also when the key is typed meanwhile', async () => {
+    for (const how of ['pick', 'type']) {
+      const { w, open, answer } = await shown();
+      if (how === 'pick') await click(w, 'import-pick'); else await typePath(w, OTHER);
+      expect(reading(w), how).toBe(true);
+      await answer(bothTaken); // the new file's name is asked about too; its key field is there meanwhile
+      expect(reading(w), how).toBe(true);
+      const older = open.at(-1)!;
+      await w.get('[data-test=import-key]').setValue('NEW');
+      expect(reading(w), how).toBe(true);
+      older.ok({ ...base });
+      await flushPromises();
+      expect(reading(w), how).toBe(true); // that answer was dropped
+      await settle();
+      expect(open.at(-1)!.p.key, how).toBe('NEW');
+      expect(reading(w), how).toBe(true);
+      await answer({});
+      expect(reading(w), how).toBe(false);
+    }
+  });
+
+  it('a key check that takes along a path still being typed reads a new file, and says so', async () => {
+    const { w, open, answer } = slow();
+    await click(w, 'import-pick');
+    await answer({ issues: [{ code: 'key_taken', message: 'New key.', blocking: false }], suggestedKey: 'ALP2' });
+    const path = w.get('[data-test=import-path]');
+    (path.element as HTMLInputElement).value = OTHER;
+    await path.trigger('input'); // typed, with no change event yet
+    await w.get('[data-test=import-key]').setValue('NEW');
+    await settle();
+    expect(open.at(-1)!.p.path).toBe(OTHER);
+    expect(reading(w)).toBe(true);
+    await answer({});
+    expect(reading(w)).toBe(false);
+  });
+
+  it('gone after a failure and when the path is emptied; a check with no preview shows it', async () => {
+    const { w, answer } = await shown();
+    await typePath(w, OTHER);
+    await answer(new Error('The file cannot be read.'));
+    expect(w.get('[data-test=import-failure]').text()).toBe('The file cannot be read.');
+    expect(reading(w)).toBe(false);
+    await w.get('[data-test=import-path]').trigger('keydown', { key: 'Enter' }); // the same path again, nothing shown yet
+    expect(reading(w)).toBe(true);
+    await typePath(w, '');
+    expect(reading(w)).toBe(false);
+  });
+
+  it('the key field keeps one line of room under it, whether it says something or not', async () => {
+    const { w } = await shown();
+    const css = scopedCss('ImportTeamDialog.vue');
+    const note = () => w.get('[data-test=import-key-note]');
+    const error = note().get('[data-test=import-key-error]');
+    expect(w.get('[data-test=import-key]').attributes('aria-describedby')).toBe(error.attributes('id'));
+    await w.get('[data-test=import-key]').setValue('NEW');
+    expect(note().find('[data-test=import-key-checking]').exists()).toBe(true);
+    expect(css(note().element, 'display')).toBe('block');
+    expect(css(note().element, 'min-height')).toBe('1.4em'); // one line at its line-height
+    expect(css(note().element, 'line-height')).toBe('1.4');
+  });
+
+  it('the room is there with nothing to say', async () => {
+    const { w, answer } = slow();
+    await click(w, 'import-pick');
+    await answer({ issues: [{ code: 'key_taken', message: 'New key.', blocking: false }], suggestedKey: 'ALP2' });
+    expect(w.get('[data-test=import-key-note]').text()).toBe('');
+    expect(w.get('[data-test=import-key]').attributes('aria-describedby')).toBeUndefined();
+  });
+});
+
 describe('Import team: what this computer is missing', () => {
   const pickIn = async (w: VueWrapper) => { await w.get('[data-test=import-pick]').trigger('click'); await flushPromises(); };
   const held = (w: VueWrapper, t: string) => (w.get(`[data-test=${t}]`).element as HTMLButtonElement).disabled;
