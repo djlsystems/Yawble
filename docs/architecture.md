@@ -321,7 +321,13 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     alone, with no button, command or note (`signInNote`). One switch for this and all the words are in `GrokSignIn.cs`.
     `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
     `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
-    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For both Grok agents
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. On Windows grok 2.x cannot run
+    in the sandbox yet, so there `grok-unified` works with no grok: `agents.detect` answers `notOnThisSystem: true` for it,
+    installed or not, with the reason in `wrongAgent` (found) or `installHelp` (not found). Its runs and its Terminal or
+    Test session are refused with that reason, and so are `agents.signIn`, `agents.install` and `agents.checkForUpdates`
+    (`unavailable`). The agent for Windows is `grok` with Grok 1.0.x; its install command names the release
+    (`GrokDetector.WindowsInstall`: `$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex`), as xAI's
+    installer otherwise gives its latest stable one. For both Grok agents
     `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
     only entries whose every id, model and name is a `grok-*` id, and a request whose `model` is not one is refused
     (403) before it goes upstream.

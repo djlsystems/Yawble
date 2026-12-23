@@ -8,27 +8,28 @@ namespace Yawble.Core.Tests.Agents;
 /// <summary>
 /// With only the legacy grok 1.0.x installed, the "Grok (unified)" agent is not ready: its readiness says the installed
 /// version and that it needs Grok 2.x, while the "Grok" agent stays ready. With 2.x installed it is the other way round.
+/// On Linux: on Windows the unified agent never runs (<see cref="GrokNotOnWindowsTests"/>).
 /// Fakes only: a scripted 'grok --version', no grok, no network.
 /// </summary>
 public class GrokLegacyOnlyReadinessTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static FakeHost WindowsGrok(string versionOutput)
+    private static FakeHost LinuxGrok(string versionOutput)
     {
-        var f = new FakeHost(TargetOs.Windows, @"C:\Users\u")
-            .File(@"C:\Users\u\.grok\bin\grok.exe", FakeHost.Pe)
-            .File(@"C:\Users\u\.grok\auth.json", SignInTests.GrokAuthJson)
-            .OnPath(@"C:\Users\u\.grok\bin");
-        f.Vars["LOCALAPPDATA"] = @"C:\Users\u\AppData\Local";
+        var f = new FakeHost(TargetOs.Linux, "/home/u")
+            .File("/home/u/.grok/downloads/grok-x", FakeHost.Elf)
+            .Link("/home/u/.grok/bin/grok", "../downloads/grok-x")
+            .File("/home/u/.grok/auth.json", SignInTests.GrokAuthJson)
+            .OnPath("/home/u/.grok/bin", "/usr/bin");
         f.VersionOutput = versionOutput;
         return f;
     }
 
     private static async Task<(AgentChoice Legacy, AgentChoice Unified, DetectedCli UnifiedCli)> Readiness(string versionOutput)
     {
-        var legacy = await new GrokDetector().DetectAsync(WindowsGrok(versionOutput).Host(), Ct);
-        var unified = await new GrokUnifiedDetector().DetectAsync(WindowsGrok(versionOutput).Host(), Ct);
+        var legacy = await new GrokDetector().DetectAsync(LinuxGrok(versionOutput).Host(), Ct);
+        var unified = await new GrokUnifiedDetector().DetectAsync(LinuxGrok(versionOutput).Host(), Ct);
         return (AgentReadiness.Of(AgentClis.Grok, legacy), AgentReadiness.Of(AgentClis.GrokUnified, unified), unified);
     }
 

@@ -315,6 +315,14 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     CLI can run. The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI
     is installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
     says which agent to choose.
+  - **On Windows, Grok (unified) does not work yet**: grok 2.x cannot run in the Windows sandbox. Use the **Grok (xAI)**
+    agent with Grok 1.0.x there. Its **Install** runs xAI's PowerShell installer for a fixed 1.0.x release:
+    `$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex`.
+    - The Grok (unified) card, and the card of an agent of your own based on it, says **Not on Windows yet** and why,
+      whichever Grok is installed, or none. It has no **Test**, **Terminal**, **Install**, **Update** or **Sign in**.
+    - The Concierge's agent pickers show it as "Not on Windows yet" and it cannot be picked there. The other agent lists
+      (a new team, the hire list, Member settings) still offer it; a member set to it does not start, and its run says why.
+    - **Settings > Health** lists it as `not on Windows yet: grok-unified`: not a ready agent, and not a warning.
   - Both use Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
     of the model list and refuses a request for one.
   - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: the gateway adds the session to each model

@@ -85,6 +85,34 @@ describe('a new chat and the saved Concierge default agent', () => {
     expect(await sentCli(fakeCore('codex'))).not.toHaveProperty('cli');
   });
 
+  it('the picker says "Not on Windows yet" for Grok (unified) there, found or not, and for an agent based on it', async () => {
+    const wrongAgent = 'Grok (unified) does not work on Windows.';
+    const unified = { cliId: 'grok-unified', signIn: { status: 'signed-in', detail: null }, problems: [], installHelp: wrongAgent };
+    for (const [detected, reason] of [
+      [{ ...unified, found: true, wrongAgent, notOnThisSystem: true }, 'Not on Windows yet'],
+      [{ ...unified, found: false, wrongAgent: null, notOnThisSystem: true }, 'Not on Windows yet'],
+      [{ ...unified, found: true, wrongAgent }, 'Wrong CLI version'], // a core without the field
+      [{ ...unified, found: false, wrongAgent: null }, 'Not installed'],
+    ] as const) {
+      const core = fakeCore('claude');
+      const answer = core.api.call;
+      core.api.call = (async (method: string, params?: Record<string, unknown>) => {
+        if (method === 'agents.detect') return [{ cliId: 'claude', found: true, signIn: { status: 'signed-in', detail: null } }, detected];
+        if (method === 'agentProfiles.list') return [{ id: 5, name: 'My Grok', baseCli: 'grok-unified', custom: true, defaultModel: '' }];
+        if (method === 'agents.models') return { models: [], source: 'builtin' };
+        return (answer as (m: string, p?: Record<string, unknown>) => Promise<unknown>)(method, params);
+      }) as YawbleApi['call'];
+      const w = mount(App, { props: { api: core.api, pollMs: 60_000 }, attachTo: document.body });
+      await flushPromises();
+      await w.get('[data-test=concierge-agent-picker]').trigger('click');
+      await flushPromises();
+      const options = [...document.querySelectorAll<HTMLOptionElement>('[data-test=concierge-agent] option')].map((o) => [o.text.trim(), o.disabled]);
+      expect(options).toEqual([['Claude Code', false], [`Grok (unified) (${reason})`, true], [`My Grok (my agent) (${reason})`, true]]);
+      w.unmount();
+      document.body.innerHTML = '';
+    }
+  });
+
   it('does not send cli to an older defaults endpoint either', async () => {
     expect(await sentCli(fakeCore(null, ['claude', 'grok'], true))).not.toHaveProperty('cli');
   });

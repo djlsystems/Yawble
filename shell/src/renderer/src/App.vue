@@ -15,7 +15,7 @@ import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePol
 import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
-import { cliLabel } from './agentClis';
+import { agentAvailability, cliLabel } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
 import NeedsYouBanners from './components/NeedsYouBanners.vue';
 import ReleaseChecklists from './components/ReleaseChecklists.vue';
@@ -201,8 +201,7 @@ async function loadAgents() {
     agents.value = found.map((c) => ({
       id: c.cliId,
       label: cliLabel(c.cliId),
-      ready: !!c.found && !c.wrongAgent && c.signIn?.status === 'signed-in',
-      unavailableReason: !c.found ? 'Not installed' : c.wrongAgent ? 'Wrong CLI version' : c.signIn?.status !== 'signed-in' ? 'Not signed in' : null,
+      ...agentAvailability(c),
     }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {

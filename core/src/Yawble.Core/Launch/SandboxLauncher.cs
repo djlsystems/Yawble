@@ -888,6 +888,9 @@ public sealed class SandboxLauncher(
     {
         var id = cli.Id();
         string Root(string p) => host.Canonicalize is { } c ? c(p) : p;
+        // An agent that cannot run on this system: installed or not, the run stops here with that reason.
+        if (!forProbe && detected?.NotOnThisSystemReason is { } notHere)
+            throw new ArgumentException($"This member's agent is '{cli.DisplayName()}'. {notHere}");
         if (detected is null || !detected.Found || detected.ExecutablePath is null)
         {
             if (forProbe)

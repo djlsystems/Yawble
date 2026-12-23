@@ -115,6 +115,12 @@ describe('the code concierge pane', () => {
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
   });
 
+  it('an agent that is not on Windows yet says so in the picker, not that it is not signed in', async () => {
+    const { w } = await pane(fake(), { agents: [...agents, { id: 'grok-unified', label: 'Grok (unified)', ready: false, unavailableReason: 'Not on Windows yet' }] });
+    const options = w.get('[data-test=script-code-agent]').findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined]);
+    expect(options.slice(-2)).toEqual([['Grok (not signed in)', true], ['Grok (unified) (Not on Windows yet)', true]]);
+  });
+
   it('the agent and model pickers sit on their own row below the title, not in the title row with the hide button', async () => {
     const { w } = await pane();
     const head = w.get('header.head');

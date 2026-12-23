@@ -113,10 +113,15 @@ public class RealHostDetectionTests
         Assert.Empty(ConfigInsideGrants(Cli("claude", [P(".local", "share", "claude", "versions")], [P(".claude"), P(".claude.json")])));
     }
 
-    private static async Task<(DetectedCli Grok, DetectedCli Unified)> DetectFake(string? versionOutput)
+    private static async Task<(DetectedCli Grok, DetectedCli Unified)> DetectFake(string? versionOutput, TargetOs os = TargetOs.Linux)
     {
-        var host = new FakeHost(TargetOs.Windows, @"C:\Users\u");
-        if (versionOutput is not null)
+        var host = new FakeHost(os, os == TargetOs.Windows ? @"C:\Users\u" : "/home/u");
+        if (versionOutput is not null && os != TargetOs.Windows)
+        {
+            host.File("/home/u/.grok/downloads/grok-x", FakeHost.Elf).Link("/home/u/.grok/bin/grok", "../downloads/grok-x").OnPath("/home/u/.grok/bin", "/usr/bin");
+            host.VersionOutput = versionOutput;
+        }
+        else if (versionOutput is not null)
         {
             host.File(@"C:\Users\u\.grok\bin\grok.exe", FakeHost.Pe).OnPath(@"C:\Users\u\.grok\bin");
             host.VersionOutput = versionOutput;
@@ -140,6 +145,21 @@ public class RealHostDetectionTests
         var (grok, unified) = await DetectFake(GrokUnifiedTests.UnifiedVersion);
         Assert.NotNull(grok.WrongAgent);
         Assert.Null(unified.WrongAgent);
+        Assert.Empty(BuildFaults(grok, unified));
+    }
+
+    [Fact]
+    public async Task OnWindows_TheUnifiedAgentIsAlwaysWrong_AndTheRuleHolds()
+    {
+        var (grok, unified) = await DetectFake(GrokUnifiedTests.UnifiedVersion, TargetOs.Windows);
+        Assert.NotNull(grok.WrongAgent);
+        Assert.NotNull(unified.WrongAgent);
+        Assert.Empty(BuildFaults(grok, unified));
+        Assert.NotEmpty(BuildFaults(grok, unified with { WrongAgent = null, Problems = [] }));
+
+        (grok, unified) = await DetectFake(GrokUnifiedTests.LegacyVersion, TargetOs.Windows);
+        Assert.Null(grok.WrongAgent);
+        Assert.NotNull(unified.WrongAgent);
         Assert.Empty(BuildFaults(grok, unified));
     }
 
@@ -195,12 +215,17 @@ public class RealHostDetectionTests
 
     /// <summary>
     /// When grok was found and its version read, exactly one of the two Grok agents has no WrongAgent and the other has
-    /// one; each one's Problems follow <see cref="ProblemFaults"/>.
+    /// one; each one's Problems follow <see cref="ProblemFaults"/>. Where the unified agent cannot run on the system
+    /// (Windows), it always has one, whatever the other has.
     /// </summary>
     internal static IReadOnlyList<string> BuildFaults(DetectedCli grok, DetectedCli unified)
     {
         var faults = ProblemFaults(grok).Concat(ProblemFaults(unified)).ToList();
-        if (grok.Found && unified.Found && !string.IsNullOrWhiteSpace(grok.Version) && !string.IsNullOrWhiteSpace(unified.Version)
+        if (unified.NotOnThisSystem)
+        {
+            if (unified.Found && unified.WrongAgent is null) faults.Add("grok-unified cannot run on this system, but has no WrongAgent");
+        }
+        else if (grok.Found && unified.Found && !string.IsNullOrWhiteSpace(grok.Version) && !string.IsNullOrWhiteSpace(unified.Version)
             && (grok.WrongAgent is null) == (unified.WrongAgent is null))
             faults.Add($"exactly one agent must have WrongAgent set, but grok has {(grok.WrongAgent is null ? "none" : "one")} and grok-unified has {(unified.WrongAgent is null ? "none" : "one")}");
         return faults;
