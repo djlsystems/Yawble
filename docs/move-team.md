@@ -59,6 +59,9 @@ When the move is done:
 
 - On the new computer the team is there, **paused**, with [the import checklist of Import team](export-import-team.md#ready-on-this-computer). Resume it when you
   are ready.
+- When the move left something for you to know, such as what was not restored, the team's page there also has a folded
+  line such as **2 things to know about this move from <computer>**. Open it for the list; it stays until you choose
+  **Dismiss**.
 - Without **Include secrets**, no secret value has moved. The team's environment variables arrive by name only, so you
   enter their values again on the new computer. With it, the dialog says how many secrets were carried and how many you
   must set again.
