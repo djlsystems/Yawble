@@ -135,6 +135,31 @@ describe('the Ready on this computer checklist', () => {
     expect(w.text()).not.toContain('another computer');
   });
 
+  describe('an agent Yawble does not offer', () => {
+    const notice = 'Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.';
+    const hidden = { cli: 'grok-unified', name: 'Grok (unified)', notice, switchTo: { cli: 'grok', name: 'Grok Build (xAI)' } };
+    const headings = async (list: ReadyItem[], answers: Record<string, (p: any) => unknown>) => {
+      const { api, calls } = fakeApi(answers);
+      const w = mount(ReadyChecklist, { props: { items: list, api } });
+      await flushPromises();
+      return { rows: w.findAll('[data-test=ready-item]').map((r) => r.text()), calls };
+    };
+    const cli = (name: string): ReadyItem => ({ kind: 'cliMissing', name, fails: 'Ada cannot run', fix: notice });
+
+    it('is headed "Agent not offered" with its name, whether the item has its id or its name; a missing CLI stays missing', async () => {
+      const { rows } = await headings([cli('grok-unified'), cli('Grok (unified)'), cli('codex')], { 'agents.notOffered': () => [hidden] });
+      expect(rows[0]).toMatch(/^Agent not offered: Grok \(unified\)/);
+      expect(rows[1]).toMatch(/^Agent not offered: Grok \(unified\)/);
+      expect(rows[0]).toContain(`Fix: ${notice}`);
+      expect(rows[2]).toMatch(/^Agent CLI missing: codex/);
+    });
+
+    it('an older core without agents.notOffered: as before; with no agent item it is not asked', async () => {
+      expect((await headings([cli('grok-unified')], {})).rows[0]).toMatch(/^Agent CLI missing: grok-unified/);
+      expect((await headings(items, {})).calls).toEqual([]);
+    });
+  });
+
   it('is hidden when empty', () => {
     const w = mount(ReadyChecklist, { props: { items: [] } });
     expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
