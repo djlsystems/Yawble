@@ -8,6 +8,7 @@ the parts fit together, see [Architecture](architecture.md).
   - [Run in development](#run-in-development)
 - [Test](#test)
   - [The full run](#the-full-run)
+  - [Running every window test](#running-every-window-test)
   - [Run folders](#run-folders)
   - [Single suites, and fast core tests](#single-suites-and-fast-core-tests)
   - [Slow tests, result files and timings](#slow-tests-result-files-and-timings)
@@ -106,8 +107,10 @@ YAWBLE_INSTALL_DIR=$PWD/packaging/stage/<rid> npm --prefix shell start
 
 ## Test
 
-In this repository, developers and testers run `scripts\test.ps1 -Changed` ([Test only what changed](#test-only-what-changed));
-the full suite runs at release.
+In this repository, developers and testers run `scripts\test.ps1 -Changed` ([Test only what changed](#test-only-what-changed)).
+A release runs the full core suite and the shell's typecheck and unit tests, not every step ([Tests at release](#tests-at-release)).
+The window tests (e2e) are not part of a release: every spec runs only when someone starts the full run or the `e2e` step
+([Running every window test](#running-every-window-test)).
 
 ### The full run
 
@@ -136,6 +139,18 @@ It runs the same steps as `scripts/test-all.sh` (`build`, `core`, `bridge`, `cod
 the table is `scripts/test-steps.ps1`). Every chosen step runs; the exit code is the first failing step's. A package
 without `node_modules` gets `npm ci` first.
 
+### Running every window test
+
+Nothing runs all the e2e specs by itself: not `-Changed`, and not a release. Start them with one of these:
+
+```powershell
+pwsh scripts/test.ps1 -Only e2e                    # every spec, on this checkout
+pwsh scripts/test-ref.ps1 -Ref <commit> -Only e2e  # every spec of a commit, in its own worktree
+```
+
+The full run above (`scripts/test-all.sh`, or `scripts/test.ps1` with no `-Only` and no `-Changed`) includes them, and so
+does `npm run test:e2e` in `shell/`.
+
 ### Run folders
 
 Each `scripts/test.ps1` run is recorded in a run folder under `~/yawble-runs/test-runs` (or `YAWBLE_TEST_RUNS`), named
@@ -160,8 +175,8 @@ dotnet test --project core/tests/Yawble.Core.Tests                              
 ```
 
 Every class in the `RealSandboxCollection` and `RealSandboxGuardrailCollection` collections, `CoreProcessTests`,
-`CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. `scripts/release.ps1` runs the plain full
-command, so the release check includes them.
+`CoreKillRestartTests` and `ReleaseCoreTestSwitchesTests` carry the trait. When `scripts/release.ps1` runs the core suite
+it runs it in full, these classes included.
 
 ### Slow tests, result files and timings
 
@@ -251,8 +266,8 @@ each class's `why` is the rule that picked it: `covers <file>` (the map), `type:
 
 A changed C# file that the map lists under more than 20 classes selects only the covering classes whose test file names
 a type the file declares, plus its `<FileStem>Tests` classes and the always-run set. If none match, all covering classes
-run. A line per narrowed file shows how many were skipped; those run at release (`selection.json` fields `narrowed`,
-`narrowedLines`):
+run. A line per narrowed file shows how many were skipped; those run with the full core suite at release (`selection.json`
+fields `narrowed`, `narrowedLines`):
 
 ```
 core/src/Yawble.Core/Bus/BusEngine.cs: covered by 240 classes, ran 31 that name its types; the rest run at release
@@ -277,14 +292,16 @@ widen the selection. The release refreshes the map when it is due
 
 ### Window tests under -Changed
 
-The `e2e` step under `-Changed` is skipped or narrowed to the changed specs, never run whole: every spec runs only at
-release (`selection.json` field `e2e` with `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`):
+The `e2e` step under `-Changed` is skipped or narrowed to the changed specs, never run whole. After a change to the shell
+that may affect the window, run every spec yourself ([Running every window test](#running-every-window-test)). The choice
+is in `selection.json`, field `e2e`, with `mode`, `specs` and `why`; the run prints `e2e <mode>  <why>`:
 
 - **specs**: `*.spec.ts` files under `shell/tests/e2e` were added, changed or renamed: `playwright test` runs just
   those specs, whatever else changed. A listed spec not on disk is dropped (the log names it).
 - **skip**: everything else. With no changed file the specs depend on (docs, `shell/tests/unit`, `core`, `bridge`,
   `scripts`, ...), or only removed spec files, the reason is `no changed file the e2e specs depend on`. A change that
-  may reach the specs, but is not a spec, names the file and says `the e2e specs run at release (or -Only e2e)`:
+  may reach the specs, but is not a spec, names the file and says `the e2e specs run at release (or -Only e2e)`. That
+  message is not accurate: a release does not run them, only `-Only e2e` or a full run does. The changes it covers:
   - `shell app code changed: shell/src/...`;
   - `shell configuration, build or other file changed: ...` (the shell's package, lock, vite, tsconfig and Playwright
     config, any other file under `shell/` outside `tests/unit`);
@@ -354,6 +371,17 @@ The full core run is recorded through the host program `desktop-core-ref`: `scri
 
 ## Tests at release
 
+`scripts/release.ps1` runs these steps of `scripts/test.ps1`, in this order, before it tags anything: `build`,
+`release-functions`, `core`, `typecheck` and `shell`. It stops at the first that fails, with one exception: up to 3 failed
+core tests are run once more alone, and the release goes on if they then pass. `core` is skipped with `-SkipCore` or when a
+passed run covers it (below).
+
+It does not run `bridge`, `codebrowser-dotnet`, `sandbox-gate`, `script-tests`, `code-browser`, `fuses`, `lint`,
+`shell-build` or `e2e`. To have those covered for a commit, run them before the release: `scripts/test.ps1`, or
+`scripts/test-ref.ps1 -Ref <commit>`, with no `-Only`. The macOS and Linux builds of a release
+(`scripts/release-platform.mjs`) run no test suite: they check the built app instead
+([Release and deploy programs](host-tasks-release.md)).
+
 ### Reusing a passed core run
 
 Core is not rerun when a recorded pass already covers it. `scripts/release.ps1 -CoreProgram <name>` reads the passed-runs
@@ -369,7 +397,8 @@ on <commit>, <why>)`, or `(last: none, no run recorded)` when there is no last r
 file, or an unknown result, also runs core, with one line saying why.
 
 The order is: `-SkipCore "<reason>"` wins, then `-RunCore` (core runs), then a matching entry, else core runs. Without
-`-CoreProgram` there is no lookup (given `-PassedRunsFile` alone, one line says so).
+`-CoreProgram` the `YAWBLE_CORE_PROGRAM` environment variable gives the name; with neither there is no lookup (given
+`-PassedRunsFile` alone, one line says so).
 
 Two routes give the file:
 
