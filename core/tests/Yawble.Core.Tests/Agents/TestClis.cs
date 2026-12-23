@@ -57,7 +57,18 @@ internal static class TestClis
 
     public static DetectedCli Found(string cliId, string executable, IReadOnlyList<string> readOnly, IReadOnlyList<string> config,
         string kind = "native", string? version = null) =>
-        new(cliId, true, executable, executable, version ?? (cliId == "claude" ? "2.1.318" : "1.0.77"), kind, readOnly, config, [], "");
+        new(cliId, true, executable, executable, version ?? (cliId == "claude" ? "2.1.318" : "1.0.77"), kind, readOnly, config, [], "")
+        {
+            // Grok runs on the person's own sign-in held by the gateway: the run checks it is there before it starts.
+            SignIn = cliId != "grok" || config.Count == 0 ? null : GrokSignedIn(config[0]),
+        };
+
+    private static CliSignIn GrokSignedIn(string configFolder)
+    {
+        var file = configFolder.TrimEnd('/', '\\') + (configFolder.Contains('\\') ? '\\' : '/') + "auth.json";
+        return new CliSignIn(SignInStatus.SignedIn, "signed in", [new CliSignInFile(file, SignInAccess.ReadOnly, true, "Grok")],
+            new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = file });
+    }
 
     public static DetectedCli Missing(string cliId) =>
         new(cliId, false, null, null, null, "other", [], [], ["not found on PATH"], $"Install {cliId} from its vendor.");

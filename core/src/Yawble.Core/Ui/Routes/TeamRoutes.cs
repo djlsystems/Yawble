@@ -321,6 +321,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         ["bytes"] = v.Bytes,
         ["leftOut"] = LeftOutJson(v.LeftOut),
         ["profile"] = v.Profile,
+        // What a file from before the one Grok agent has of the former two, before and after: information, it blocks nothing.
+        ["agentMoves"] = new JsonArray([.. v.AgentMoves.Select(m => (JsonNode?)new JsonObject
+        {
+            ["kind"] = m.Kind, ["name"] = m.Name, ["fromAgent"] = m.FromAgent, ["toAgent"] = m.ToAgent, ["fromModel"] = m.FromModel, ["toModel"] = m.ToModel,
+        })]),
         ["secretsSealed"] = v.SecretsSealed,
         ["parts"] = new JsonArray([.. v.Parts.Select(p => (JsonNode?)new JsonObject
         {

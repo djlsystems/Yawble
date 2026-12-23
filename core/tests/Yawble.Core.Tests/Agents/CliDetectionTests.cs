@@ -231,7 +231,7 @@ public class CliDetectionTests
             .Link("/home/u/.local/bin/grok", "/home/u/.grok/bin/grok")
             .File("/home/u/.grok/auth.json", SignInTests.GrokAuthJson)
             .OnPath("/home/u/.local/bin", "/usr/bin");
-        f.VersionOutput = "grok 1.0.77 (50ca579fa996)";
+        f.VersionOutput = "grok 2.0.9 (50ca579fa996, public 1.0.77) [unified]";
 
         var g = await Grok(f);
 
@@ -241,7 +241,7 @@ public class CliDetectionTests
         Assert.Equal("native", g.InstallKind);
         Assert.Equal(["/home/u/.grok/downloads"], g.ReadOnlyFolders);
         Assert.Equal(["/home/u/.grok"], g.ConfigFolders);
-        Assert.Equal("1.0.77", g.Version);
+        Assert.Equal("2.0.9", g.Version);
         Assert.Empty(g.Problems);
         var probe = Assert.Single(f.Probes);
         Assert.Equal(["--no-auto-update", "--version"], probe.Arguments);
@@ -510,7 +510,7 @@ public class CliDetectionTests
         var registry = new CliDetectorRegistry(CliDetectorRegistry.Default, f.Host);
 
         var first = await registry.DetectAllAsync(Ct);
-        Assert.Equal(["claude", "grok", "grok-unified", "codex", "copilot", "antigravity", "yawble-agent"], first.Select(d => d.CliId));
+        Assert.Equal(["claude", "grok", "codex", "copilot", "antigravity", "yawble-agent"], first.Select(d => d.CliId));
         Assert.All(first, d => Assert.False(d.Found));
 
         f.File("/usr/bin/claude", FakeHost.Elf); // installed while the app is open

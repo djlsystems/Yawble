@@ -65,10 +65,17 @@ const sessionDefault = computed(() => (props.defaultModel ? `Its default (${prop
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
-// Installed, but the other build of its command (Grok 1.0.x for the unified agent): no Terminal or Test, its runs stop.
+// Installed, but in a version the agent cannot run (Grok 1.0.x): no Terminal, Test or Update (the core's
+// reason says how to update), its runs stop.
 const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
 const runnable = computed(() => found.value && !wrongBuild.value);
-// Not signed in, and the app can start the sign-in (Grok (unified)): Sign in, or in a remote view the command to run.
+// The core's problems; its reason for a version the agent cannot run stands among them, and is shown even if it does not.
+const problems = computed(() => {
+  const list = props.detected?.problems ?? [];
+  const why = wrongBuild.value ? props.detected!.wrongAgent! : null;
+  return why && !list.includes(why) ? [why, ...list] : list;
+});
+// Not signed in, and the app can start the sign-in (Grok): Sign in, or in a remote view the command to run.
 const offer = computed(() => (props.custom ? null : signInOffer(props.detected)));
 const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
@@ -131,7 +138,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       </template>
       <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
       <button class="small-btn" data-test="tile-model" v-change :disabled="!changeOk" @click="emit('model')">Model</button>
-      <button v-if="!custom && found" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
+      <button v-if="!custom && runnable" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
         :title="byApp ? 'Downloads the newest release from Yawble Cloud when it is newer than this one' : undefined"
         @click="emit('update')"><BusyLabel :busy="!!updating" :text="byApp ? 'Updating…' : 'Opening…'">Update</BusyLabel></button>
       <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
@@ -174,8 +181,8 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>
       <div v-else class="muted" data-test="tile-default-model">Default model: {{ defaultModel || "the CLI's default" }}</div>
-      <ul v-if="detected?.problems.length" class="problems" data-test="cli-problems">
-        <li v-for="p in detected.problems" :key="p" class="warn">{{ p }}</li>
+      <ul v-if="problems.length" class="problems" data-test="cli-problems">
+        <li v-for="p in problems" :key="p" class="warn">{{ p }}</li>
       </ul>
     </div>
   </article>

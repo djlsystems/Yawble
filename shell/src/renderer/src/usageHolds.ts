@@ -3,7 +3,7 @@ import { ref } from 'vue';
 import { USAGE_HOLDS, USAGE_HOLD_RESUME, type AgentCard, type TeamLimitWait, type UsageHold } from '../../shared/coreTypes';
 import { localClock } from './faces/faces';
 import type { YawbleApi } from '../../shared/ipc';
-import { cliLabel } from './agentClis';
+import { canonicalCli, cliLabel } from './agentClis';
 import { sendsChangeEvents } from './usePoll';
 
 // The team-level usage-limit wait, read from the core's holds (bus.usageHolds) and shown in the same words on the team
@@ -87,8 +87,11 @@ export const needsPerson = (h: Pick<UsageHold, 'actionRequired'>) => h.actionReq
 /** The holds that affect a team: its own members' holds, and an agent-account hold from any team whose account a member of this team uses. */
 export function holdsForTeam(holds: UsageHold[], team: string, agentsInTeam?: string[]): UsageHold[] {
   const agents = agentsInTeam ?? teamAgents.value[team.toLowerCase()] ?? [];
-  return holds.filter((h) => h.active && (holdTeam(h) === team || (h.scope === 'agent' && !!h.agent && agents.includes(h.agent))));
+  return holds.filter((h) => h.active && (holdTeam(h) === team || (h.scope === 'agent' && agents.some((a) => sameAgent(a, h.agent)))));
 }
+
+/** Whether two agent ids are one agent (an older id of Grok is Grok). */
+export const sameAgent = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && canonicalCli(a) === canonicalCli(b);
 
 /** The agents each team's members use (by lower-case team name), so the sidebar dot and the Teams list agree with the team page. */
 export const teamAgents = ref<Record<string, string[]>>({});
@@ -110,7 +113,7 @@ export async function loadTeamAgents(api: YawbleApi, teams: { id: TeamUid; name:
 
 /** The hold that speaks for a member: its own, or its agent account's. */
 export function holdForMember(holds: UsageHold[], qualified: string, agent?: string | null): UsageHold | null {
-  return holds.find((h) => h.active && (h.scope === 'member' ? h.member.toLowerCase() === qualified.toLowerCase() : !!agent && h.agent === agent)) ?? null;
+  return holds.find((h) => h.active && (h.scope === 'member' ? h.member.toLowerCase() === qualified.toLowerCase() : sameAgent(h.agent, agent))) ?? null;
 }
 
 /** Of several holds, the one the header shows: the one that needs a person first, then the soonest reset. */

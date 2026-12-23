@@ -38,7 +38,7 @@ public class MacRunTempAndLocalhostTests
 
     [Theory]
     [InlineData(CredentialMode.ClaudeSubscription)]
-    [InlineData(CredentialMode.GrokLogin)]
+    [InlineData(CredentialMode.GrokGatewaySignIn)]
     public void AMacRunGetsItsOwnShortTempFolder(CredentialMode mode)
     {
         var compiled = Compile(Mac(mode));
@@ -217,9 +217,8 @@ public class MacRunTempAndLocalhostTests
 
     [Theory]
     [InlineData(CredentialMode.ClaudeSubscription, RunKind.Headless)]
-    [InlineData(CredentialMode.GrokLogin, RunKind.Headless)]
-    [InlineData(CredentialMode.GrokLogin, RunKind.Interactive)]
-    [InlineData(CredentialMode.GrokHostSignIn, RunKind.Headless)]
+    [InlineData(CredentialMode.GrokGatewaySignIn, RunKind.Headless)]
+    [InlineData(CredentialMode.GrokGatewaySignIn, RunKind.Interactive)]
     public void OffTheCompiledMacRequestHasNoIngressAllow(CredentialMode mode, RunKind kind)
     {
         var run = PolicyFixtures.Run(TargetOs.MacOS, mode, kind);

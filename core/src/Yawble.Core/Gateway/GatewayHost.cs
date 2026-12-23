@@ -272,7 +272,7 @@ public sealed record RunGatewaySpec(
 
     public static IReadOnlySet<string> VhostsFor(string cli, GrokMode grokMode) => cli switch
     {
-        "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
+        "grok" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },
         // Codex, Copilot, Antigravity: their own hosts by CONNECT (AgentPresets.PassthroughHosts); no model vhost.
         "codex" or "copilot" or "antigravity" => new HashSet<string>(StringComparer.OrdinalIgnoreCase),
         // Yawble Agent: its own model host (the configured upstream), never Claude's.

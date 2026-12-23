@@ -267,4 +267,49 @@ public sealed class PolicyViewTests
         Assert.Null(Yawble.Core.Link.RemoteAccess.Refusal("policy.view", null, Yawble.Core.Link.RemoteAccess.Read));
         Assert.True(Yawble.Core.Provenance.AuditLog.IsReadOnly("policy.view"));
     }
+
+    [Theory]
+    [InlineData("""{"agents.allowed":{"grok":["grok-4.7"]}}""", true, "grok-4.7", "grok-4.6")]
+    [InlineData("""{"agents.allowed":{"grok-unified":["grok-4.7"]}}""", true, "grok-4.7", "grok-4.6")]
+    [InlineData("""{"agents.allowed":{"Grok-Unified":["grok-4.7"]}}""", true, "grok-4.7", "grok-4.6")]
+    [InlineData("""{"agents.allowed":{"claude":["*"]}}""", false, null, null)]
+    public void OneGrok_EitherKeyAllowsGrok_AnyLetterCase_AndTheOldIdIsAskedAboutAsGrok(string settings, bool allowed, string? okModel, string? refusedModel)
+    {
+        using var dir = new TempDir();
+        var v = ViewOf(settings, dir.Path).View;
+        Assert.Equal(allowed, v.IsAgentAllowed(AgentCli.Grok));
+        Assert.Equal(allowed, v.IsAgentAllowed("grok-unified"));
+        Assert.Equal(allowed, v.IsAgentAllowed("GROK-UNIFIED"));
+        if (okModel is null) return;
+        Assert.True(v.IsModelAllowed("grok", okModel));
+        Assert.True(v.IsModelAllowed("grok-unified", okModel));
+        Assert.False(v.IsModelAllowed("grok", refusedModel));
+        Assert.False(v.IsModelAllowed("grok-unified", refusedModel));
+        Assert.Equal(["grok"], v.Describe()["allowed"]!.AsObject().Select(k => k.Key).ToArray());
+    }
+
+    [Theory]
+    [InlineData("""{"agents.allowed":{"grok":["grok-4.6"],"grok-unified":["grok-4.7"]}}""")]
+    [InlineData("""{"agents.allowed":{"grok-unified":["grok-4.7"],"grok":["grok-4.6"]}}""")]
+    [InlineData("""{"agents.allowed":{"GROK-UNIFIED":["grok-4.7"],"grok":["grok-4.6"]}}""")]
+    public void OneGrok_WithBothKeys_TheGrokUnifiedListWins_InAnyOrder(string settings)
+    {
+        using var dir = new TempDir();
+        var v = ViewOf(settings, dir.Path).View;
+        Assert.True(v.IsModelAllowed("grok", "grok-4.7"));
+        Assert.False(v.IsModelAllowed("grok", "grok-4.6"));
+        Assert.Equal("""{"grok":["grok-4.7"]}""", v.Describe()["allowed"]!.ToJsonString());
+    }
+
+    [Fact]
+    public void OneGrok_TheDefaultNamingGrokUnified_IsGrok_AndTheStoredFileIsNotRewritten()
+    {
+        using var dir = new TempDir();
+        const string settings = """{"agents.allowed":{"grok-unified":["grok-4.7"]},"agents.default":{"agent":"Grok-Unified","model":"grok-4.7"}}""";
+        var (v, store) = ViewOf(settings, dir.Path);
+        Assert.Equal(new PolicyDefault("grok", "grok-4.7"), v.Default());
+        Assert.Equal("grok-4.7", v.DefaultModelFor(AgentCli.Grok));
+        Assert.True(v.Describe()["compliance"]!["defaultAllowed"]!.GetValue<bool>());
+        Assert.Equal(JsonNode.Parse(settings)!.ToJsonString(), store.Current!.Settings.ToJsonString());
+    }
 }

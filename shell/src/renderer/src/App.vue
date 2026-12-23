@@ -4,7 +4,7 @@
 import {
   BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, ImportTeamDialog, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
-  YuriRequestDialog, OrgActionPrompt, TeamKeyClashDialog, TeamKeyNotice,
+  YuriRequestDialog, OrgActionPrompt, TeamKeyClashDialog, TeamKeyNotice, AgentMoveDialog,
 } from './lazy';
 import { skillLink } from './skillLink';
 import { withTeamId } from './teamRows';
@@ -15,7 +15,7 @@ import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePol
 import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
-import { cliLabel } from './agentClis';
+import { cliLabel, oneGrok, oneGrokProfiles } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
 import NeedsYouBanners from './components/NeedsYouBanners.vue';
 import ReleaseChecklists from './components/ReleaseChecklists.vue';
@@ -45,7 +45,7 @@ import { theme } from './theme';
 import AlertBell from './components/AlertBell.vue';
 import HostRunsIndicator from './components/HostRunsIndicator.vue';
 import BackgroundOpsIndicator from './components/BackgroundOpsIndicator.vue';
-import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissAlerts, dismissedAlerts, isInfo, loadDismissed, opensNeedsYou, opensGit, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
+import { alertCounts, alertsOf, blockedMembersByTeam, bindAlertApi, dismissAlerts, dismissedAlerts, isInfo, loadDismissed, opensDetails, opensNeedsYou, opensGit, opensCard, cardIdOf, bindAlertOpener, shownAlerts, withoutDismissed } from './teamAlerts';
 import { AlertSound, readAlertSound, writeAlertSound } from './alertSound';
 import type { AgentOption } from './components/Composer.vue';
 import { installTapTitles, usePhone } from './phone';
@@ -197,7 +197,7 @@ async function loadConversations() {
 
 async function loadAgents() {
   try {
-    const found = await api.call('agents.detect');
+    const found = oneGrok(await api.call('agents.detect'));
     agents.value = found.map((c) => ({
       id: c.cliId,
       label: cliLabel(c.cliId),
@@ -206,7 +206,7 @@ async function loadAgents() {
     }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
-    const rows = await api.call('agentProfiles.list');
+    const rows = oneGrokProfiles(await api.call('agentProfiles.list'));
     customAgents.value = rows.filter((r) => r.custom).map((r) => ({ name: r.name, baseCli: r.baseCli }));
   } catch { customAgents.value = []; /* an older core: built-ins only */ }
 }
@@ -236,9 +236,12 @@ function setAlertSound(on: boolean) {
  * A thing chosen in the bell's list: its team's page. A blocked or stalled deliverable opens Needs You on the board at
  * its team, where its Reply, Nudge, Extend and Close are; one of no team (or of a team that is gone) opens Needs You for all.
  * An info item (finished work) opens the Teams page, where its result's own row stays, and leaves the bell; a viewer who
- * may not clear it still gets the page.
+ * may not clear it still gets the page. The notice of moved agents opens its details where the person is and stays in the
+ * bell until it is closed.
  */
+const agentMove = shallowRef<TeamAlert | null>(null);
 function openAlert(a: TeamAlert) {
+  if (opensDetails(a)) { agentMove.value = a; return; }
   if (isInfo(a)) { go('teams'); void dismissAlerts([a], { opened: true }).catch(() => { /* it stays in the bell */ }); return; }
   const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
   // A card left out of Done: the board at its team with that card open (no cardId: just the team's board).
@@ -552,6 +555,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 
     <NewTeamDialog v-if="dialog === 'newTeam'" :api="api" @close="dialog = null" @created="created" />
     <ImportTeamDialog v-if="dialog === 'importTeam'" :api="api" @close="dialog = null; void refresh()" />
+    <AgentMoveDialog v-if="agentMove" :alert="agentMove" @close="agentMove = null" />
     <TeamManageDialog v-if="manageTeam" :api="api" :team="manageTeam" @close="manageTeam = null" @changed="refresh"
       @deleted="manageTeam = null; refresh()" />
     <LinkDialog v-if="dialog === 'link'" :api="api" @close="dialog = null" @changed="link = $event" />

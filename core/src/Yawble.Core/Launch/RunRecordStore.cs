@@ -42,7 +42,10 @@ public sealed class RunRecordStore(string connectionString, TimeProvider? clock 
     public string? LastVersion(string cli)
     {
         using var c = Open();
-        return c.Scalar("SELECT cli_version FROM run_records WHERE cli = $c AND cli_version IS NOT NULL ORDER BY id DESC LIMIT 1;", ("$c", cli)) as string;
+        // Records written while the one Grok agent had two ids keep the old one: both are Grok.
+        var other = Policy.AgentClis.Canonical(cli) == Policy.AgentClis.Grok ? Policy.AgentClis.GrokUnified : cli;
+        return c.Scalar("SELECT cli_version FROM run_records WHERE cli IN ($c, $o) AND cli_version IS NOT NULL ORDER BY id DESC LIMIT 1;",
+            ("$c", Policy.AgentClis.Canonical(cli)), ("$o", other)) as string;
     }
 
     /// <summary>The newest records first, optionally one member's.</summary>
