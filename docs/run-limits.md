@@ -1,8 +1,8 @@
 # Run limits
 
 Every sandboxed run (a member's or the Manager's headless run, an interactive session, a script's run) lives under the
-same rules on Windows, Linux and macOS. No rule depends on the operating system; only how a run's processes are found
-and ended, and the one call that lowers a run's priority, are written per OS.
+same rules on Windows, Linux and macOS, with one more rule on Windows: the kernel memory hold (below). How a run's
+processes are found and ended, and the one call that lowers a run's priority, are written per OS.
 
 A run has no memory, CPU or process cap of its own. Instead:
 
@@ -18,7 +18,7 @@ default: 60% of this computer's physical memory (16384 MB of memory: 9830 MB).
 - A run starts only while the memory all live sandboxed runs use together is below this budget. Otherwise it stays
   queued with the reason `waiting for memory (X GB of Y GB in use)`, and starts once memory frees: when a run ends, or
   at the next refresh.
-- One run can always start when no run is going, so a small budget never stalls everything.
+- This budget always lets one run start when no run is going, so a small budget never stalls everything.
 - It is a start gate, not a kill: a running run is never stopped because of it.
 - Host runs are not counted and not gated.
 - The value must be at least 1 GB (`Memory for agent runs must be at least 1 GB.`) and at most this computer's memory
@@ -27,6 +27,25 @@ default: 60% of this computer's physical memory (16384 MB of memory: 9830 MB).
 `policy.getGlobal` answers with two computed fields beside it in `app`: `runMemoryDefaultMb` (the default on this
 computer) and `machineMemoryMb` (this computer's memory). They are never stored and are ignored when sent back. The
 machine's memory is read in one place, `core/src/Yawble.Core/Policy/RunMemoryBudget.cs`.
+
+## The kernel memory hold (Windows)
+
+Windows keeps some of its own data in memory called the kernel paged pool. When it has grown too large, a restart of the
+computer clears it. The app measures it once a minute and compares it with two values in the global policy (Settings >
+Guardrails > Limits), each a percent of this computer's memory:
+
+| Setting | Field | Default | What it does |
+| --- | --- | --- | --- |
+| Kernel memory warning | `app.kernelPoolWarnPercent` | 25 | Warns. |
+| Kernel memory hold | `app.kernelPoolHoldPercent` | 40 | No queued run starts, not even when no run is going. |
+
+- Both are 5 to 95, and the warning must be below the hold.
+- A held run stays queued with the reason
+  `held: the kernel paged pool is X GB (N% of RAM, hold at H%); a reboot clears it, or Run anyway in Needs You`.
+- **Run anyway** lets runs start until the pool has fallen below the hold, or until the app restarts.
+- A run that is already going is never stopped because of it.
+
+The code is `core/src/Yawble.Core/Ops/KernelMemoryWatchdog.cs`.
 
 ## Priority
 
@@ -58,7 +77,7 @@ raised limit admits queued runs at once, a lowered one never stops a running run
 
 ## Heavy work
 
-A full build, a whole test suite or an image build takes the heavy-work lease first. `app.heavyWorkAtOnce` (1 to 8,
+A full build, a whole test suite or an image build takes the heavy-work lease first. `app.heavyWorkAtOnce` (1 to 16,
 default 1) is how many runs hold it at once. A run that asks while it is busy joins an ordered queue and is answered at
 once with its place; it is told when the lease is its own. A holder keeps it for at most 30 minutes, and gives it back
 when its step or its run ends. Script runs take the same lease, in the same queue.

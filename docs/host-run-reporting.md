@@ -1,5 +1,8 @@
 # Host run reporting
 
+This is an internal contract, for people who work on Yawble's code. Sections 1 and 2 are also for anyone who writes a
+program that Yawble runs.
+
 How a program that runs on the person's computer (a host program) tells the app how far it is and how it ended, and where
 the person and the team read it. Nothing here is required: a program that prints nothing special and writes no results
 file is shown exactly as before (state, exit code, log tail).

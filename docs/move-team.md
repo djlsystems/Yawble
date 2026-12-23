@@ -30,16 +30,22 @@ All of these must be true. The cloud checks them again before every step it send
 ## Move a team
 
 1. In the cloud web, open **Settings > Teams**. Each team you may move has a **Move team** button.
-2. In the dialog, choose the computer under **Move to**. The list holds only your other computers that are online,
-   have Team moves on and are not waiting for approval. When there is just one, it is already chosen. When there is
-   none, the dialog says why.
-3. Click **Move**. Before the move starts, the old computer answers a preview of the team (its size, its running
-   work and its repositories), and the cloud asks the chosen computer whether it already has the team. Then the move
-   starts.
-4. The dialog shows each step, with a progress bar and a count where the step has one:
-   - **Requested**, **Checking both computers**
+2. The dialog shows how much data the team has. Under **What to bring**, choose what comes along:
+   - **Essentials** always come: the team, its members, skills, lessons, settings, backlog, open deliverables (pieces of
+     work), documents, scripts and repositories.
+   - You can add closed and expired deliverables, run transcripts, script-run history, host-run records and logs, each
+     for all time or for the last days you give, and large files in the members' home folders.
+3. Choose the computer under **Move to**. The list holds only your other computers that are online, have Team moves on
+   and are not waiting for approval. When there is just one, it is already chosen. When there is none, the dialog says
+   why.
+4. An Org Admin can also tick **Include secrets** (see [Secrets](#secrets)). It is off unless you tick it.
+5. Click **Continue**. The cloud asks the chosen computer whether it already has the team. Then the move starts.
+6. The dialog shows each step, with a progress bar and a count where the step has one:
+   - **Requested**, **Checking both computers**: this includes whether the new computer has what the team needs, such as
+     an agent, a sign-in or a tool. If something is missing, the dialog says **Waiting: the new computer is missing
+     something** and lists it. Nothing is paused yet. Fix it and choose **Check again**, or choose **Go ahead anyway**.
    - **Pausing the team**: the team stops starting new work, and the move waits until its running work has finished.
-   - **Packing the team**: the same package as Export.
+   - **Packing the team**: the same kind of package as Export makes, with what you chose to bring.
    - **Sending to the cloud**: the package goes up in encrypted parts. A part that fails is sent again.
    - **Receiving on the new computer**: each part is checked as it arrives. A damaged part is fetched again.
    - **Unpacking**: the same import as Import team. If the team's name is taken on that computer, the suggested
@@ -47,7 +53,7 @@ All of these must be true. The cloud checks them again before every step it send
    - **Checking the copy**: the team must be there and paused.
    - **Moved: the copy is the team now**, **Switching the new team on**, **Archiving the old team**,
      **Cleaning up**, **Done**.
-5. You may close the dialog with **Hide**. The move goes on without it.
+7. You may close the dialog with **Hide**. The move goes on without it.
 
 When the move is done:
 
@@ -56,14 +62,26 @@ When the move is done:
 - When the move left something for you to know, such as what was not restored, the team's page there also has a folded
   line such as **2 things to know about this move from <computer>**. Open it for the list; it stays until you choose
   **Dismiss**.
-- Secret values do not move. The team's environment variables arrive by name only, so you enter their values again
-  on the new computer.
+- Without **Include secrets**, no secret value has moved. The team's environment variables arrive by name only, so you
+  enter their values again on the new computer. With it, the dialog says how many secrets were carried and how many you
+  must set again.
 - On the old computer the team is **archived**, and its Teams page marks it **Moved to <computer>** with the time of
   the move. Its files stay there until you delete the team.
 - Each team writes the move in its own audit: **moved out to <computer>** on the old computer, **moved in from
   <computer>** on the new one. A move that is refused is written with the refusal sentence. The cloud's Activity lists
   each move's start, commit, end, cancel, failure and roll-back, and each computer logs every step in its Cloud Link
   log.
+
+## Secrets
+
+By default a move carries no secret. **Include secrets**, which only an Org Admin can tick, also moves the values of the
+team's environment variables, the secrets of the Connections it uses and the sign-in tokens of its integrations.
+
+- The old computer encrypts them for the new computer only, with a key made for this move. The cloud carries them but
+  cannot read them.
+- The key that opens them stays in the new computer's memory and is never saved.
+- A secret that cannot be put in place on the new computer is counted as one to set again.
+- A Connection or sign-in secret that the new computer already has a value for is left as it is.
 
 ## Cancel
 

@@ -22,7 +22,7 @@ page is about the shape a release or deploy job should have, so that the request
   choice must be a parameter or a variable; every sign-in (`az login`, `gh auth login`) must already be done, or come
   from a Connection.
 - **A time limit.** 10 to 7200 seconds; 10 minutes when the request gives none. Give a deploy that builds an image in
-  a registry enough (30 to 60 minutes): the asker can ask for it, and you can change it under **Advanced**. The
+  a registry enough (an hour or more): the asker can ask for it, and you can change it under **Advanced**. The
   program and everything it started is stopped at the limit.
 - **A small environment.** A program gets only the basic variables (`PATH`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
   `TEMP`, `ProgramFiles`, ...; `TERM=dumb`, `CI=1`, `NO_COLOR=1` are set; `YAWBLE_HOST_TASK` is the task's name and `YAWBLE_TEAM` the team's name), plus **a secret from a Connection**: a
@@ -58,7 +58,8 @@ You can also press **Run now** on the entry: the same checks, no request.
 
 ## Example: the Yawble desktop release
 
-The repository's `scripts/release.ps1` checks that the checkout is clean and on `origin/main`, runs the suites, tags
+The repository's `scripts/release.ps1` checks that the checkout is clean and on `origin/main`, runs the release's test
+suites ([which ones](development.md#tests-at-release)), tags
 `v<yyyy.mm.dd.N>`, pushes the tag, builds the signed Windows installer (`packaging/build.mjs --sign`) and publishes
 the GitHub release with `Yawble-Setup-<version>-x64.exe` and `SHA256SUMS`. It takes no input; `-DryRun` checks and
 tests only, `-TagOnly` stops after the tag.
@@ -112,10 +113,12 @@ In the yawble-cloud repository, two steps make a deploy:
    section 5) and `scripts/deploy.ps1`'s error message also give the command.
 2. **`scripts/deploy.ps1`**: checks the tree is clean and on `origin/main`, checks the screens image exists (and stops,
    printing the step 1 command, if not), prints the rollback command, builds `yawble-cloud:<short sha>` in the
-   registry `djlacr` with `az acr build`, rolls the container app `yawble-cloud` (resource group `yawble-cloud`) onto
-   it and waits for `https://cloud.yawble.ai/api/health` to answer the new version. `-Version <yyyy.mm.dd.N>`
-   ships with that desktop release, `-Release` is a cloud-only release, `-DryRun` prints what it would do. It takes
-   no input.
+   registry `djlacr` with `az acr build`, runs the database migration job `yawble-cloud-migrate` on that image, and
+   only when the job ends **Succeeded** rolls the container app `yawble-cloud` (resource group `yawble-cloud`) onto the
+   image and waits for `https://cloud.yawble.ai/api/health` to answer the new version. When the job fails or does not
+   end in time, the app stays on the version it runs. `-Version <yyyy.mm.dd.N>` ships with that desktop release and
+   `-Release` is a cloud-only release; both tag the yawble-cloud repository and push the tag. `-DryRun` prints what it
+   would do. It takes no input.
 
 (`scripts/build-remote-ui.ps1` builds the screens into `remote-ui/` locally, for development; it is not part of a
 deploy.)
@@ -131,7 +134,7 @@ goes into the request.
 | Program | `pwsh` |
 | Arguments | `-NoProfile`, `-File`, `scripts/deploy.ps1` |
 | Runs in | the repository `yawble-cloud`, folder `.` |
-| Time limit | `2400` (the script waits up to 20 minutes for the image build and 5 for the new revision) |
+| Time limit | `4200` (the script waits up to 20 minutes for the image build, 35 for the migration job and 5 for the new revision) |
 | Name | `deploy-cloud` |
 | Extra files whose change asks you again (Advanced) | `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json` |
 | What to check after it ran (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
@@ -155,7 +158,7 @@ registry check first.
 | Program | `pwsh` |
 | Arguments | `-NoProfile`, `-File`, `scripts/deploy-with-screens.ps1` (with `-Version`, `<yyyy.mm.dd.N>` or `-Release` as for `deploy-cloud`) |
 | Runs in | the repository `yawble-cloud`, folder `.` |
-| Time limit | `3600` (a screens image build, then the deploy's image build and rollout) |
+| Time limit | `7200` (a screens image build, then the deploy's image build, migration job and rollout) |
 | Name | `deploy-cloud-with-screens` |
 | Extra files whose change asks you again (Advanced) | `scripts/deploy.ps1`, `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json`, `remote-ui-build/**` |
 | What to check after it ran (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
