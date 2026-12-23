@@ -30,9 +30,6 @@ public static class AgentClis
 
     public static bool IsOffered(this AgentCli cli) => IsOffered(cli.Id());
 
-    /// <summary>Whether <paramref name="id"/> is a built-in agent that is not offered (a custom agent's name is not).</summary>
-    public static bool IsNotOfferedBuiltIn(string? id) => NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
-
     /// <summary>
     /// Who uses an agent that is not offered, then the notice: "Ada uses Grok (unified). Yawble does not offer ...", or for a
     /// custom agent based on it (<paramref name="custom"/>, its name) "Ada uses My Grok, which is based on Grok (unified). ...".

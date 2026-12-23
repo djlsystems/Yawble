@@ -192,6 +192,30 @@ describe('the Ready on this computer checklist', () => {
       expect((await depends({}, list)).rows[0]).toMatch(/^Agent CLI: grok-unified/);
       expect((await depends({}, missing.missing)).calls).toEqual([]);
     });
+
+    const customUses = `Ada uses My Grok, which is based on Grok (unified). ${notice}`;
+    const next = 'Checking again does not change this. Go ahead anyway, then switch the agent once the team is here.';
+
+    it('a custom agent based on it has the same heading with its own name, and the sentence once, in both lists', async () => {
+      const answers = { 'agents.notOffered': () => [hidden] };
+      const { rows: ready } = await headings([{ ...cli('My Grok'), fails: customUses }], answers);
+      expect(ready[0]).toMatch(/^Agent not offered: My Grok/);
+      expect(ready[0].endsWith(customUses)).toBe(true);
+      expect(ready[0].split(notice)).toHaveLength(2);
+      expect(ready[0]).not.toMatch(/Fails until done|Fix:/);
+      const { rows: check } = await depends(answers, [{ kind: 'cli', name: 'My Grok', fix: customUses }]);
+      expect(check[0]).toMatch(/^Agent not offered: My Grok/);
+      expect(check[0].endsWith(customUses)).toBe(true);
+      expect(check[0].split(notice)).toHaveLength(2);
+    });
+
+    it('the import\'s check says that checking again does not help under the built-in only, not under a custom agent or another item', async () => {
+      const { rows } = await depends({ 'agents.notOffered': () => [hidden] }, [
+        { kind: 'cli', name: 'grok-unified', fix: uses }, { kind: 'cli', name: 'My Grok', fix: customUses },
+        { kind: 'cli', name: 'codex', fix: 'install the codex CLI (Ada uses it)' }, ...missing.missing,
+      ]);
+      expect(rows.map((r) => r.includes(next))).toEqual([true, false, false, false, false, false]);
+    });
   });
 
   it('is hidden when empty', () => {

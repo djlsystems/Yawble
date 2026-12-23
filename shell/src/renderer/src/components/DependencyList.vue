@@ -13,7 +13,8 @@ import type { YawbleApi } from '../../../shared/ipc';
  * team comes over with open items; its "Ready on this computer" checklist lists them). Nothing missing: one line says so.
  * busy: every button held; checking: Check again shows the spinner; holdGoAhead: only Go ahead anyway held (something
  * else, such as a name that is taken, still blocks); goAheadText: that button's words, when it does more (it also links).
- * An agent Yawble does not offer is listed by its name as "Agent not offered": its fix is who uses it and the notice.
+ * An agent Yawble does not offer is listed by its name as "Agent not offered": its fix is who uses it and the notice. For
+ * a built-in one a line says that checking again does not help; a custom agent based on one can be switched before the import.
  */
 const props = defineProps<{ dependencies: Dependencies; busy?: boolean; checking?: boolean; holdGoAhead?: boolean; goAheadText?: string; api?: YawbleApi }>();
 const emit = defineEmits<{ (e: 'recheck'): void; (e: 'goAheadAnyway'): void }>();
@@ -34,6 +35,7 @@ watch(() => props.dependencies.missing.some(isCliItem), async (any) => {
         <li v-for="(d, i) in dependencies.missing" :key="`${d.kind}:${d.name}:${i}`" data-test="dependency-item" :data-kind="d.kind">
           <span class="muted">{{ notOfferedItem(d, notOffered) ? NOT_OFFERED_WORDS : dependencyKindWords(d.kind) }}:</span> <b class="name" data-test="dependency-name">{{ notOfferedItem(d, notOffered)?.name ?? d.name }}</b>
           <div class="small fix" data-test="dependency-fix">{{ d.fix }}</div>
+          <div v-if="notOfferedItem(d, notOffered)?.custom === false" class="small fix" data-test="dependency-not-offered-next">Checking again does not change this. Go ahead anyway, then switch the agent once the team is here.</div>
         </li>
       </ul>
       <div class="row">
