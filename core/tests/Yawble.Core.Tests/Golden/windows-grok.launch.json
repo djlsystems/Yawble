@@ -23,7 +23,7 @@
         "host": "grok.yawble.internal",
         "kind": "model",
         "upstream": "https://cli-chat-proxy.grok.com",
-        "credential": "grok-login",
+        "credential": "host-sign-in-held-by-gateway",
         "allowedPaths": [
           "GET /v1/user",
           "GET /v1/settings",
@@ -37,7 +37,7 @@
   "seeds": [
     {
       "path": "C:\\Users\\alice\\AppData\\Local\\Yawble\\teams\\alpha\\members\\dev1\\home\\.grok\\config.toml",
-      "content": "[mcp_servers.bus]\ncommand = 'C:\\Program Files\\Yawble\\resources\\bin\\yawble-bridge.exe'\nargs = []\n"
+      "content": "[mcp_servers.bus]\ncommand = 'C:\\Program Files\\Yawble\\resources\\bin\\yawble-bridge.exe'\nargs = []\n\n[model.\"grok-4.7\"]\nbase_url = \"http://grok.yawble.internal/v1\"\nenv_key = \"YAWBLE_RUN_TOKEN\"\n\n[model.\"grok-4.6\"]\nbase_url = \"http://grok.yawble.internal/v1\"\nenv_key = \"YAWBLE_RUN_TOKEN\"\n\n[model.\"grok-4.5\"]\nbase_url = \"http://grok.yawble.internal/v1\"\nenv_key = \"YAWBLE_RUN_TOKEN\"\n"
     }
   ],
   "loosened": [],

@@ -71,7 +71,6 @@ internal static class PolicyFixtures
     {
         AgentCli.Claude => "native",
         AgentCli.Grok => "grok",
-        AgentCli.GrokUnified => "grok-unified",
         var other => other.Id(),
     };
 
@@ -103,7 +102,7 @@ internal static class PolicyFixtures
         var config = cli switch
         {
             AgentCli.Claude => new[] { H(".claude"), H(".claude.json") },
-            AgentCli.Grok or AgentCli.GrokUnified => [H(".grok")],
+            AgentCli.Grok => [H(".grok")],
             AgentCli.Codex => [H(".codex")],
             AgentCli.Copilot => [H(".copilot")],
             AgentCli.YawbleAgent => [H(".yawble-agent")],
@@ -151,22 +150,6 @@ internal static class PolicyFixtures
                 ro = ["/opt/homebrew/Caskroom/claude-code/2.1.318"];
                 break;
             case "grok" when w:
-                // xAI's install.ps1: grok.exe COPIED to ~\.grok\bin (inside the config folder), MinGit in %LOCALAPPDATA%.
-                exe = H(".grok", "bin", "grok.exe");
-                ro = [H(".grok", "bin"), H("AppData", "Local", "grok", "git", "2.47.1")];
-                kind = "native";
-                extra = [H(".grok", "auth.json"), H(".grok", "config.toml"), H(".grok", "sessions", "s1.jsonl"),
-                         H("AppData", "Local", "grok", "git", "2.47.1", "cmd", "git.exe")];
-                break;
-            case "grok":
-                var file = os == TargetOs.MacOS ? "grok-1.0.77-macos-aarch64" : "grok-1.0.77-linux-x86_64";
-                exe = H(".grok", "downloads", file);
-                ro = [H(".grok", "downloads")];
-                kind = "native";
-                extra = [H(".grok", "auth.json"), H(".grok", "config.toml"), H(".grok", "bin", "grok"),
-                         H(".grok", "bundled", "rg"), H(".grok", "sessions", "s1.jsonl")];
-                break;
-            case "grok-unified" when w:
                 // The unified CLI 2.x: xAI's agent-host binary, copied to ~\.grok\bin as grok.exe and agent-host.exe; its daemon
                 // state and install markers are in ~\.grok too.
                 exe = H(".grok", "bin", "grok.exe");
@@ -175,7 +158,7 @@ internal static class PolicyFixtures
                 extra = [H(".grok", "bin", "agent-host.exe"), H(".grok", "auth.json"), H(".grok", "config.toml"), H(".grok", "unified-install-secret"),
                          H(".grok", "agent-host", "grok-mcp", "mcp-auth.json"), H("AppData", "Local", "grok", "git", "2.47.1", "cmd", "git.exe")];
                 break;
-            case "grok-unified":
+            case "grok":
                 exe = H(".grok", "downloads", os == TargetOs.MacOS ? "agent-host-2.0.9-macos-aarch64" : "agent-host-2.0.9-linux-x86_64");
                 ro = [H(".grok", "downloads")];
                 kind = "native";

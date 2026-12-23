@@ -26,7 +26,7 @@ public class YawbleAgentLaunchTests
         Assert.Equal("yawble-agent", AgentClis.YawbleAgent);
         Assert.Equal("yawble-agent", AgentCli.YawbleAgent.Id());
         Assert.Equal("Yawble Agent", AgentCli.YawbleAgent.DisplayName());
-        Assert.Equal(["claude", "grok", "grok-unified", "codex", "copilot", "antigravity", "yawble-agent"], AgentClis.Ids);
+        Assert.Equal(["claude", "grok", "codex", "copilot", "antigravity", "yawble-agent"], AgentClis.Ids);
         foreach (var spelled in new[] { "yawble-agent", "YAWBLE-AGENT", "Yawble-Agent", "  yawble-agent ", "\tYawble-AGENT\n" })
             Assert.Equal(AgentCli.YawbleAgent, AgentClis.Parse(spelled));
         foreach (var wrong in new[] { "yawble", "yawble_agent", "yawbleagent", "yawble agent", "yawble-agent2" })
