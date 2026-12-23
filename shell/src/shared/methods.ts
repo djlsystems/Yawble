@@ -269,7 +269,7 @@ export const CORE_METHODS = {
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),
   // A terminal on the computer running the CLI's own sign-in; the window only (a cloud viewer is refused). Refused while
   // that sign-in cannot help: agents.detect's signInCommand is null then.
-  'agents.signIn': m<{ cli: 'grok-unified' }, AgentSignInOpened>(),
+  'agents.signIn': m<{ cli: 'grok' }, AgentSignInOpened>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
   'agents.test': m<{ cli: string; agent?: string | null; model?: string; diagnostic?: boolean }, AgentTestStarted>(),
   'agents.testSessions': m<None, AgentTestSession[]>(),
