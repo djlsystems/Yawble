@@ -1,10 +1,29 @@
 # Features
 
-A short reference to what Yawble does. Yawble is a desktop app that runs teams of AI coding agents, using the agent
-CLIs you already installed. It is agent-agnostic: each member picks its own CLI and model, and different agents work
-side by side in one team. Each agent run is isolated in its own sandbox (Microsoft's MXC sandbox).
+The reference to what Yawble does, screen by screen. Yawble is a desktop app that runs teams of AI coding agents, using
+the agent CLIs you already installed. It is agent-agnostic: each member picks its own CLI and model, and different
+agents work side by side in one team. Each agent run is isolated in its own sandbox (Microsoft's MXC sandbox).
 
-The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban board**, **Monitor** and **Logs**, and the run-slots line at its bottom. **Settings** is the gear button at the top right, just right of the theme switch (on a phone, at the right of the top bar); **File > Settings** and Ctrl+, open it too.
+This page is long and meant to be searched, not read from top to bottom. Contents:
+
+- [Teams and members](#teams-and-members): teams, keys, roles, hiring, the team page, stalled and expiring deliverables, lessons
+- [Agent CLIs](#agent-clis): the agent CLIs, models and sign-in
+- [Sandbox and policy](#sandbox-and-policy): what a run may reach; network, tool, folder and program requests; limits
+- [Concierge](#concierge): the chat that acts for you
+- [Goals](#goals)
+- [Board, Backlog and Documents](#board-backlog-and-documents), [Monitor](#monitor) and [Logs](#logs)
+- [Repositories and git](#repositories-and-git)
+- [Integrations](#integrations), [Triggers](#triggers), [Scripts](#scripts) and [Companion](#companion)
+- [Updates](#updates), [Backups and doctor](#backups-and-doctor), [Guardrail check](#guardrail-check) and [Cloud org dashboard](#cloud-org-dashboard) (with the [Kill Switch](#kill-switch))
+- [Settings](#settings) and [Limits](#limits)
+
+How the pieces relate: a **backlog item** is work you want done, kept until you dispatch it. A **deliverable** is one
+piece of work given to a team's Manager: you tell the Manager, or you dispatch a backlog item (which starts a
+deliverable), and it stays open until it is completed, closed or expired. The Manager splits a deliverable into
+**cards**: a card is the Kanban board's view of what one member is doing for it, one per member per piece of work. A
+**goal** groups deliverables under a name of your own.
+
+The sidebar has **Concierge**, **Teams**, **Goals**, **Deliverables**, **Backlog**, **Kanban board**, **Scripts**, **Documents**, **Monitor** and **Logs**, and the run-slots line at its bottom. **Settings** is the gear button at the top right, just right of the theme switch (on a phone, at the right of the top bar); **File > Settings** and Ctrl+, open it too.
 
 While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list, headed "Notifications (n)": one list, newest first, with each thing that waits and each piece of finished work, each with its team. Choosing one opens that team's page. The n counts every listed item, asks and finished work, and is the bell's number. The bell is purple only while at least one ask waits; when only finished work is listed it shows quiet, with no purple and no pulse; when nothing is listed it is gone. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list; those marks count the asks, and with finished work only they are quiet and say "1 notification". A finished export or import is not something that waits: it is a notice that needs no answer, never in the tray or the Yawble needs you notification, and makes no sound. The x and Clear all remove it for good, also from the Teams page; clicking it opens the Teams page and removes it from the bell only, so its row there keeps Open folder and the full error.
 
@@ -86,7 +105,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     computer now.
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
   - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
-    - **Count** (1 to 20): hire this many of the role.
+    - **Count** (1 to 40): hire this many of the role.
     - **Ratio**: one of this role for every N (1 to 10) busy members of another role on the same list, for example one
       Tester per 3 Developers.
     - Count and ratio are exclusive, a ratio needs both its role and its number, and its role must be another row of the
@@ -198,7 +217,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   member of its team running or queued, no ask, host task approval, host task run or script run of the team pending, no
   question or blocked report waiting on the person, no wake (wake_me) or automatic resume due within the grace period,
   the team not paused, and a run slot free. One that stays so for the grace period (5 minutes by default, kept on this
-  computer, 1 to 240) gets a nudge for its Manager in its thread: "Deliverable N has nothing in motion: ...". At most 2
+  computer, 1 to 240) gets a nudge for its Manager in its thread: "Deliverable N has nothing in motion: ...". At most 4
   nudges per deliverable in 2 hours. After that, or when the Manager's run after a nudge leaves the same dead end, it is
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
@@ -452,7 +471,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - **Several hosts in one request**: `request_host` takes a list (`hosts`), up to 100 hosts in one call, and they
     are one item. Each entry is read as a host name: case and a trailing dot are normalised, a URL is read as its host
     (https://x.com/a is x.com), a repeat counts once, an empty entry is skipped; a port, a path without a scheme, an IP
-    address, a private or vendor name is refused with its reason and not asked. More than 50 refuses the whole call.
+    address, a private or vendor name is refused with its reason and not asked. More than 100 refuses the whole call.
     A host already allowed for the member, or denied for it in the last 24 hours, is not asked again.
   - **Hosts named on a card**: the Manager can list the hosts a card's work needs (`board` plan or edit with
     `hosts`, checked the same way; edit replaces the list). When the Manager tells a member that card, the hosts not
@@ -524,8 +543,9 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     with plain http on port 80, GET or POST. It states the known gap: `oneocsp.microsoft.com` is not listed, so its
     checks (outside `/pki/`) are refused like any other plain-http request. When the list cannot be read, it says so in one line instead of
     showing an empty list.
-  - **Limit:** at most five different hosts wait per member at once, counted by host even when they are one grouped
-    item. A repeat of a host already waiting only counts up.
+  - **Limit:** at most 10 requests wait per member at once. A host asked alone is one request; the hosts of one
+    `request_host` list, or of one card, are together one request of up to 100 hosts. A repeat of a host already waiting
+    only counts up. Past the limit a new host is refused with the limit and when a place frees (when you answer one).
   - **Domain allows in the policy editors:** the global allowed hosts (Settings > Guardrails) and a member's Loosen…
     block take an exact host or one leading `*.` over a registrable domain (`*.digicert.com`), and show the core's own
     reason under an entry it refuses (`*.com`, `*.github.io`, `a.*.b`). The team's allow list shows a domain allow with
@@ -623,6 +643,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   team). A line says exactly what the approval gives. **Approve** grants what was asked; a read-write request also
   offers **Approve read-only**; never more than was asked. **Deny** closes it and the agent is told. An approval
   applies from the next run, and the team's Manager is told to retry.
+  - The Concierge can ask for a folder for you: tell it which team (and member or script) needs which folder, and it
+    raises a folder request in **Needs you** ("The Concierge asks, for <member>, ..."). You approve it there for that
+    member, the whole team or all teams; the Concierge cannot approve it, add a team folder or remove one. It can tell
+    you which folders a team has and which requests are waiting.
 - **Allow localhost (macOS)** is a per-team setting on the team's **Network** tab, off by default. Its warning reads:
   "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev
   servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a
@@ -679,7 +703,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - a stored host list (global, a member's override or loosen block) that holds a host the floor refuses still
     launches: that host is skipped, with a note in the run's effective policy. Saving a list with such a host is
     refused;
-  - no IP addresses or wildcards;
+  - no IP addresses, and no wildcard except one leading `*.` over a registrable domain in a domain allow
+    (`*.digicert.com`; see Domain allows under Network approvals);
   - no grant may reach the app's data folder;
   - timeouts at most 24 hours.
 - Limits on what an agent sends through its tools, so a member caught in a loop cannot fill the database. They are
@@ -772,7 +797,7 @@ public https sites that are not on their allowlist, without a network request fo
 - Its `backlog_add` needs a type, one of Fix, Feature, Infrastructure, Research or Other (the tool lists what each
   means, and the Concierge picks the type that best fits the work); `backlog_edit` can change it. `backlog_list` and
   `backlog_item` show it next to the state, e.g. `B006 [pending] [Fix] …`. A paired companion app gets the same
-  tools, and the `yawble` command line has `backlog add --type T …` (needed) and `backlog edit <B> --type T`; its
+  tools, and the `yawble-companion` command line has `backlog add --type T …` (needed) and `backlog edit <B> --type T`; its
   help lists the types. An unknown type is refused with "type must be one of: Fix, Feature, Infrastructure, Research,
   Other".
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
@@ -800,10 +825,6 @@ public https sites that are not on their allowlist, without a network request fo
   selected and offers every goal and Unassigned. A filter that hides a ticked row unticks it.
 - A goal's time is the calendar time its deliverables cover together, each from its first message to its end (or now
   while it is open): two deliverables worked side by side for an hour count one hour.
-- The Concierge can ask for a folder for you: tell it which team (and member or script) needs which folder, and it
-  raises a folder request in **Needs you** ("The Concierge asks, for <member>, ..."). You approve it there for that
-  member, the whole team or all teams; the Concierge cannot approve it, add a team folder or remove one. It can tell
-  you which folders a team has and which requests are waiting.
 - The Concierge can list goals, create and rename them, and assign deliverables to them when you ask (it may propose
   goal names from what the teams work on). It deletes a goal only after your yes. Paired companion apps have the same
   tools: listing at the read level, saving and assigning at the act level, deleting at the destructive level (you
@@ -1378,7 +1399,7 @@ command with its values filled in, and each run records the values it ran with. 
 result is posted in that chat and the Concierge then says
 what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
-after eight such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
+after 16 such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
 undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
 waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, at this
 computer only, with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
@@ -1647,8 +1668,8 @@ when none is found, or with the version it found when that is older. Where the a
   you from the editor. A trigger, a tell or an agent runs the last saved version, never the working files, and
   nothing until the script is saved once.
 - **One run at a time** per team that uses the script. A trigger that fires while that team's run goes is recorded as skipped; a folder trigger's
-  changes are kept and run as one run when the going run ends. At most four scripts run at once, apart from the
-  agents' run limit; **Script runs at once** in Settings > Scripts sets another number from 1 to 32. A run over the
+  changes are kept and run as one run when the going run ends. By default 8 scripts run at once, apart from the
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number (the field takes 1 to 16). A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
   going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
   does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
@@ -1656,8 +1677,8 @@ when none is found, or with the version it found when that is older. Where the a
 - **No timeout** unless the script has one; the time it waits on an agent, on your approval, on a host task or for
   the heavy-work lease does not count. No run goes longer than 30
   days.
-- **After the app restarts**, a run a trigger or a tell started begins again from the top (at most three times in a
-  row); a run from the editor does not. A request for your approval that a run left waiting is withdrawn; the run
+- **After the app restarts**, a run a trigger or a tell started begins again from the top (at most 6 times in a
+  row, then it fails); a run from the editor does not. A request for your approval that a run left waiting is withdrawn; the run
   that begins again asks again. A script keeps its place with saved values.
 - **Three failed runs in a row** on a team put one decision in Needs you, from the script's member on that team.
 - **`script.json`** names the script, its main file (`main.js` unless it says otherwise), the trigger kinds it
@@ -1682,7 +1703,7 @@ when none is found, or with the version it found when that is older. Where the a
   - `reply` is the shape the agent's answer must have, such as `{ tobacco: 'string', confidence: 'number' }`; the
     answer is read as JSON and checked, and a mismatch fails the call naming the field.
   - `attach` takes full paths of files in the team's documents or in folders granted to the script or its team.
-  - A run sends at most 20 tells.
+  - A run sends at most 20 tells by default (the script's setting on a team, 0 to 1000).
   - **Settings > Scripts > Scripts may tell other teams** (on by default) turned off refuses a tell to another
     team, with that reason.
   - A mailbox is called by its name in Settings > Integrations with `list`, `get`, `search`, `thread`, `markRead` or
@@ -1865,8 +1886,8 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   runs the new `install.sh` over the same folder and starts Yawble again; it writes what it did to `<data>/logs/update.log`. This works for an `install.sh` install that you
   may change (the default `~/.local/opt/yawble`). A system-wide install in `/opt`, or a run from source, gets a link
   to the release page.
-- On macOS the release's file is `Yawble-<version>-mac-<arch>.zip` for the Mac's architecture (arm64, or x64 when
-  the release has it), listed in `SHA256SUMS-mac`, which must carry a valid signature by the same publisher key in
+- On macOS the release's file is `Yawble-<version>-mac-<arch>.zip` for the Mac's architecture. Yawble is built for Apple
+  silicon only, so that is `Yawble-<version>-mac-arm64.zip`, listed in `SHA256SUMS-mac`, which must carry a valid signature by the same publisher key in
   `SHA256SUMS-mac.sig`. A release without the zip for this Mac, `SHA256SUMS-mac` or its signature is not offered. The
   zip's SHA-256 must match that list. It is then unpacked into a folder only you can open (`<data>/updates/mac-staging`):
   it must hold one `Yawble.app` with nothing in it (a file or a link) that leads outside it, and that bundle must pass
@@ -1889,7 +1910,10 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 
 ## Backups and doctor
 
-- **Backups** (Settings > General) copy the app's database:
+- **Backups** (Settings > General) copy the app's database only: teams, members, cards, messages, settings and logs
+  held in it. They do not copy the teams' git repositories and the members' working copies (the work is in git; see
+  [Repositories and git](#repositories-and-git)), the teams' documents folders, the run transcript files, or the
+  secrets and sign-ins in this computer's credential store. They are made:
   - daily, before an update, and on **Back up now**;
   - 7 daily backups are kept by default, plus 5 before-update and 5 manual ones.
   - The backups together take at most three times the database's size, or 2 GB when that is more. Over that, the
@@ -1975,14 +1999,14 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 
 | Tab | What it has |
 |---|---|
-| General | **Keep running when the window is closed** (Yawble stays in the tray), **Start Yawble when I sign in to this computer**, Backups |
+| General | Three sub-tabs: **Updates**, **Running** (**Keep running when the window is closed**, so Yawble stays in the tray, and **Start Yawble when I sign in to this computer**) and **Backups** |
 | Agents | Detected CLIs and custom agents |
 | Concierge | **Default agent** for new Concierge conversations: an agent, or **First available on this computer** (the first CLI that is installed and signed in) |
 | Teams | **Default agents** for new teams (the Manager's name and agent, and optional members, each ticked **On new teams** or offered as a one-click add), and **Member names**: the list new members' first names come from, with **Generate** for a country |
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit, including the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
-| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (8 by default, 1 to 32): how many script runs go at the same time |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (8 by default, 1 to 16 in the field): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |
@@ -2006,7 +2030,7 @@ decides, when the window passes (a time or seconds), or never in this run.
 | --- | --- | --- |
 | Runs at once (`app.maxConcurrentAgents`) | 8 | 1 to 64; a value the person already set stays |
 | Heavy work at once (`app.heavyWorkAtOnce`) | up to 16 | the most the setting may take; the default is still 1 |
-| Script runs at once | 8 | 1 to 32 (Settings > Scripts) |
+| Script runs at once | 8 | 1 to 16 in the field (Settings > Scripts) |
 | A script's restarts after the app closed | 6 | then it fails |
 | Bus writes per member | 200 a minute, 600 in 10 minutes | reads are never counted |
 | Waiting network requests per member | 10 | a place frees when the person answers |
