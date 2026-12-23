@@ -2,6 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
+import { agentAvailability } from '../../src/renderer/src/agentClis';
 import type { DetectedCli } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
@@ -137,6 +138,78 @@ describe('agents screen: detection', () => {
     expect(legacy.get('[data-test=cli-found]').classes()).toContain('ok');
     expect(legacy.find('[data-test=test-grok]').exists()).toBe(true);
     expect(legacy.find('[data-test=terminal-grok]').exists()).toBe(true);
+  });
+
+  describe('Grok (unified) on Windows (notOnThisSystem)', () => {
+    const WHY = "Grok 2.x cannot run in the Windows sandbox yet, so Grok (unified) does not work on Windows. A computer with Grok 1.0.x uses the 'Grok Build (xAI)' agent.";
+    const mine = { id: 5, name: 'My Grok', baseCli: 'grok-unified', custom: true, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
+    // What the core answers there: found, the reason is wrongAgent and in problems too; not found, it is the install help.
+    const refusedFound = offered({}, { installHelp: WHY, wrongAgent: WHY, problems: ['its folder is not on your PATH', WHY], notOnThisSystem: true });
+    const refusedMissing: DetectedCli = { ...grokMissing, cliId: 'grok-unified', installHelp: WHY, wrongAgent: null, notOnThisSystem: true };
+    const times = (text: string, part: string) => text.split(part).length - 1;
+
+    for (const [what, cli] of [['found', refusedFound], ['found and signed in', { ...signedIn(), ...refusedFound, signIn: signedIn().signIn }], ['not found', refusedMissing]] as const) {
+      it(`${what}: the chip, the reason once and nothing to start, install, update or sign in to, also on an agent based on it`, async () => {
+        const { api } = fakeApi({ 'agentProfiles.list': () => [mine], 'agents.detect': () => [cli] });
+        const w = mount(AgentsDialog, { props: { api } });
+        await flushPromises();
+        for (const tile of [w.get('[data-test=agent-cli-grok-unified]'), w.get('[data-test="agent-custom-My Grok"]')]) {
+          const chip = tile.get('[data-test=cli-found]');
+          expect(chip.text()).toBe('Not on Windows yet');
+          expect(chip.classes()).toContain('missing');
+          expect(tile.get('[data-test=cli-not-here]').text()).toBe(WHY);
+          expect(times(tile.text(), WHY)).toBe(1);
+          for (const old of ['Not found', 'Needs Grok', 'not installed']) expect(tile.text(), old).not.toContain(old);
+          for (const id of ['test-grok-unified', 'terminal-grok-unified', 'tile-install-btn', 'tile-update', 'cli-signin-action', 'cli-signin-btn', 'cli-signin', 'cli-install-help'])
+            expect(tile.find(`[data-test=${id}]`).exists(), id).toBe(false);
+          // What is only read or set stays.
+          for (const id of ['tile-cmd', 'tile-model', 'tile-duplicate']) expect(tile.find(`[data-test=${id}]`).exists(), id).toBe(true);
+          // Another problem of the install is still listed; nothing is listed when the reason was all there was.
+          expect(tile.findAll('[data-test=cli-problems] li').map((l) => l.text())).toEqual(cli.found ? ['its folder is not on your PATH'] : []);
+        }
+        expect(w.get('[data-test="agent-custom-My Grok"] [data-test=tile-chip]').text()).toBe('My agent · based on Grok (unified)');
+        w.unmount();
+      });
+    }
+
+    it('false, or a core without the field: the tile is as before', async () => {
+      const wrong = 'grok 1.0.100 is installed; Grok (unified) needs Grok 2.x.';
+      for (const flag of [{}, { notOnThisSystem: false }]) {
+        const show = async (cli: DetectedCli) => {
+          const { api } = fakeApi({ 'agentProfiles.list': () => [mine], 'agents.detect': () => [{ ...cli, ...flag }] });
+          const w = mount(AgentsDialog, { props: { api } });
+          await flushPromises();
+          return { tile: w.get('[data-test=agent-cli-grok-unified]'), custom: w.get('[data-test="agent-custom-My Grok"]') };
+        };
+        const found = await show(offered());
+        expect(found.tile.get('[data-test=cli-found]').text()).toBe('Found');
+        expect(found.tile.find('[data-test=test-grok-unified]').exists()).toBe(true);
+        expect(found.tile.find('[data-test=tile-update]').exists()).toBe(true);
+        expect(found.tile.find('[data-test=cli-signin-btn]').exists()).toBe(true);
+        expect(found.tile.find('[data-test=cli-not-here]').exists()).toBe(false);
+        expect(found.custom.find('[data-test=cli-found]').exists()).toBe(false);
+
+        const other = await show(offered({}, { wrongAgent: wrong, problems: [wrong] }));
+        expect(other.tile.get('[data-test=cli-found]').text()).toBe('Needs Grok 2.x');
+        expect(other.tile.get('[data-test=cli-problems]').text()).toBe(wrong);
+
+        const missing = await show({ ...grokMissing, cliId: 'grok-unified' });
+        expect(missing.tile.get('[data-test=cli-found]').text()).toBe('Not found');
+        expect(missing.tile.get('[data-test=cli-install-help]').text()).toBe(grokMissing.installHelp);
+        expect(missing.custom.get('[data-test=cli-install-help]').text()).toContain('Grok (unified) is not installed: ');
+      }
+    });
+
+    it('the pickers\' reason: "Not on Windows yet" before any other, and as before without the field', () => {
+      const no = (unavailableReason: string) => ({ ready: false, unavailableReason });
+      expect(agentAvailability(refusedFound)).toEqual(no('Not on Windows yet'));
+      expect(agentAvailability({ ...refusedFound, signIn: signedIn().signIn })).toEqual(no('Not on Windows yet'));
+      expect(agentAvailability(refusedMissing)).toEqual(no('Not on Windows yet'));
+      expect(agentAvailability({ ...refusedMissing, notOnThisSystem: undefined })).toEqual(no('Not installed'));
+      expect(agentAvailability({ ...refusedFound, notOnThisSystem: undefined })).toEqual(no('Wrong CLI version'));
+      expect(agentAvailability(offered())).toEqual(no('Not signed in'));
+      expect(agentAvailability(signedIn())).toEqual({ ready: true, unavailableReason: null });
+    });
   });
 
   it('the Command line dialog shows what the sandbox gets for the CLI', async () => {

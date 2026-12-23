@@ -352,6 +352,8 @@ export interface DetectedCli {
   variant?: 'legacy' | 'unified' | string | null;
   /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */
   wrongAgent?: string | null;
+  /** This agent cannot run on that computer's system, its CLI installed or not (Grok (unified) on Windows): the reason is wrongAgent when found, installHelp when not. Absent from an older core. */
+  notOnThisSystem?: boolean;
 }
 
 /** agents.commandLine (core Agents/AgentInfoRpc.cs): the exact argv per run kind, per-run values as placeholders, env var NAMES only. */
