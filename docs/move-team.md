@@ -81,7 +81,10 @@ team's environment variables, the secrets of the Connections it uses and the sig
   cannot read them.
 - The key that opens them stays in the new computer's memory and is never saved.
 - A secret that cannot be put in place on the new computer is counted as one to set again.
-- A Connection or sign-in secret that the new computer already has a value for is left as it is.
+- A Connection's secret and an integration's sign-in token go into the Connection of the same name on the new computer.
+  A value that Connection already has there is **replaced** by the moved one, for every team that uses the Connection.
+  The old value is not kept, so a move cancelled or failed after that does not bring it back.
+- When the new computer has no Connection of that name, the move does not make one: its secret is one to set again.
 
 ## Cancel
 

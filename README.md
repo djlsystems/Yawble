@@ -95,7 +95,7 @@ Yawble Agent, which the app can install and update for you.
 - One of these systems:
   - **Windows 11** 24H2 (build 26100.9278) or later. Newer Windows releases have their own minimum build, listed in
     [Deploying Yawble](docs/deploying.md#requirements); the installer checks it.
-  - **macOS 15** or later, on Apple silicon.
+  - **macOS** on Apple silicon.
   - **Linux** (x64) with bubblewrap 0.5.0 or later and slirp4netns. Yawble checks that both are there, not which version.
 - At least one agent from the table above, installed and signed in.
 - `git` 2.38 or later. When it is missing or too old the window says so. On Windows with winget, its **Install Git**

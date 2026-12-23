@@ -115,10 +115,11 @@ In the yawble-cloud repository, two steps make a deploy:
    printing the step 1 command, if not), prints the rollback command, builds `yawble-cloud:<short sha>` in the
    registry `djlacr` with `az acr build`, runs the database migration job `yawble-cloud-migrate` on that image, and
    only when the job ends **Succeeded** rolls the container app `yawble-cloud` (resource group `yawble-cloud`) onto the
-   image and waits for `https://cloud.yawble.ai/api/health` to answer the new version. When the job fails or does not
-   end in time, the app stays on the version it runs. `-Version <yyyy.mm.dd.N>` ships with that desktop release and
-   `-Release` is a cloud-only release; both tag the yawble-cloud repository and push the tag. `-DryRun` prints what it
-   would do. It takes no input.
+   image. It then waits up to 5 minutes for the latest ready revision to run the new image, and stops with an error if
+   it does not. Last, it makes one request to `https://cloud.yawble.ai/api/health` and only warns when the version
+   there is not the new one. When the migration job fails or does not end in time, the app stays on the version it
+   runs. `-Version <yyyy.mm.dd.N>` ships with that desktop release and `-Release` is a cloud-only
+   release; both tag the yawble-cloud repository and push the tag. `-DryRun` prints what it would do. It takes no input.
 
 (`scripts/build-remote-ui.ps1` builds the screens into `remote-ui/` locally, for development; it is not part of a
 deploy.)
