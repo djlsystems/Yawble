@@ -168,6 +168,53 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
+    public async Task Preview_OfASourceFromBeforeTheOneGrok_AsksOnceAboutGrok_AndOneWithTheMarkIsTakenAsItIs()
+    {
+        var s = await NewTarget(seedSource: (cs, _) =>
+        {
+            using var c = Db.Open(cs);
+            c.Exec("""
+                UPDATE members SET cli = 'grok';
+                INSERT INTO member_settings (member_id, model, updated_at) SELECT id, 'typed', 'then' FROM members WHERE name = 'Ada'
+                ON CONFLICT (member_id) DO UPDATE SET model = excluded.model;
+                """);
+        });
+        var probe = new FakeDependencyProbe();
+        s.Target.DependencyProbe = probe;
+        var sourceLink = new TeamMoveLink(new TeamMoveSource(s.Source, new NoSourceCloud(), Path.Combine(_dir, "src-state")), () => true);
+        var targetLink = new TeamMoveLink(new TeamMoveSource(s.Target, new NoSourceCloud(), Path.Combine(_dir, "tgt-src-state")), () => true, null, s.Move);
+        async Task<List<string>> Asked(JsonNode needs)
+        {
+            probe.Asked.Clear();
+            var answer = await targetLink.HandleAsync(new JsonObject
+            {
+                ["type"] = "teams.movePreview", ["id"] = "2", ["teamUid"] = s.Uid, ["role"] = "target", ["needs"] = needs, ["repoNames"] = new JsonArray(),
+            }, Ct);
+            Assert.True(answer["ok"]!.GetValue<bool>());
+            return [.. probe.Asked];
+        }
+
+        var asSource = await sourceLink.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "1", ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
+        var needs = asSource["needs"]!.AsObject();
+        Assert.True(needs["oneGrok"]!.GetValue<bool>());
+
+        // This version's source: its "grok" is the one Grok, and the model is the person's.
+        probe.InstalledClis.Add("grok");
+        probe.SignedInClis.Add("grok");
+        Assert.Equal(["cli:grok", "signin:grok", "model:grok/typed"], await Asked(needs.DeepClone()));
+
+        // An older source sends no mark and can name either former Grok.
+        var old = needs.DeepClone().AsObject();
+        old.Remove("oneGrok");
+        old["agents"]!.AsArray().Add(new JsonObject { ["member"] = "Bo", ["cli"] = "grok-unified" });
+        Assert.Equal(["cli:grok", "signin:grok", "model:grok/grok-4.7"], await Asked(old.DeepClone()));
+
+        probe.InstalledClis.Clear();
+        var missing = (await s.Move.PreviewAsync(s.Uid, null, Ct, needs: TeamNeeds.Parse(old.ToJsonString())))["dependencies"]!["missing"]!.AsArray();
+        Assert.Equal("grok", Assert.Single(missing)!["name"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task Import_WhileSomethingIsMissing_FailsTheMoveBeforeImporting()
     {
         var s = await NewTarget();
