@@ -110,12 +110,12 @@ onBeforeUnmount(() => window.removeEventListener('focus', onDefaultsChanged));
   </div>
   <Modal v-if="open" title="Change Concierge agent / model" @close="close">
     <form class="form" @submit.prevent="save">
-      <p v-if="defaults?.fallbackReason" data-test="concierge-saved-selection">Saved: {{ defaults.savedAgent || 'Default' }} · {{ defaults.savedModel || 'Default' }}. {{ defaults.fallbackReason }}</p>
+      <p v-if="defaults?.fallbackReason" data-test="concierge-saved-selection">Saved: {{ defaults.savedAgent ? cliLabel(defaults.savedAgent) : 'Default' }} · {{ defaults.savedModel || 'Default' }}. {{ defaults.fallbackReason }}</p>
       <p v-if="running">Changes apply to the next turn.</p>
       <p v-if="error" class="error" data-test="concierge-agent-error">{{ error }}</p>
       <label>Agent
         <select v-model="agent" v-autofocus :disabled="saving" data-test="concierge-agent" @change="onAgent">
-          <option v-if="agent && !agentChoices.some(a => a.id === agent)" :value="agent" disabled>{{ agent }} (unavailable on this computer)</option>
+          <option v-if="agent && !agentChoices.some(a => a.id === agent)" :value="agent" disabled>{{ cliLabel(agent) }} (unavailable on this computer)</option>
           <option v-for="a in agentChoices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ` (${a.unavailableReason || 'Unavailable'})` }}</option>
         </select>
       </label>

@@ -5,7 +5,7 @@
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import { notHereLabel } from '../agentClis';
+import { cliLabel, notHereLabel } from '../agentClis';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
@@ -63,7 +63,7 @@ const lastId = computed(() => messages.value.filter((m) => m.role === 'assistant
 const html = (s: string) => renderMarkdown(s);
 /** The picker's choices: the agents found here, and the picked one when it is not among them (a custom agent). */
 const choices = computed(() => (agent.value && !props.agents.some((a) => a.id === agent.value)
-  ? [{ id: agent.value, label: agent.value, ready: true }, ...props.agents] : props.agents));
+  ? [{ id: agent.value, label: cliLabel(agent.value), ready: true }, ...props.agents] : props.agents));
 
 // The picked agent's models, from where every model picker reads them (the agent profiles and agents.models).
 const agentModels = useAgentModels(props.api);

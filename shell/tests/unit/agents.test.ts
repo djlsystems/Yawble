@@ -108,7 +108,7 @@ describe('agents screen: detection', () => {
     expect(w.get('[data-test=agent-cli-claude]').find('[data-test=cli-variant]').exists()).toBe(false);
   });
 
-  it('with only grok 1.0.100 installed, Grok (unified) says it needs Grok 2.x and has no Test or Terminal; Grok (xAI) is Found with Test', async () => {
+  it('with only grok 1.0.100 installed, Grok (unified) says it needs Grok 2.x and has no Test or Terminal; Grok Build (xAI) is Found with Test', async () => {
     const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.";
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '1.0.100',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'legacy',
@@ -811,12 +811,11 @@ describe('Yawble Agent wherever an agent is picked', () => {
     expect(m.modelsOf('yawble-agent')).toEqual([{ model: 'gpt-5.2', from: 'cli', hint: 'from yawble-agent models' }, { model: 'grok-4', from: 'cli', hint: '' }]);
   });
 
-  it('the backlog pickers (bulk bar, dispatch) offer it last', async () => {
-    const { readFileSync } = await import('node:fs');
-    for (const f of ['src/renderer/src/board/BacklogBulkBar.vue', 'src/renderer/src/board/BacklogDispatch.vue']) {
-      const select = /<select v-model="[^"]*newTeam\.cli">(.*?)<\/select>/.exec(readFileSync(f, 'utf8'))![1];
-      expect(select.endsWith('<option value="yawble-agent">Yawble Agent</option>')).toBe(true);
-    }
+  it('the backlog\'s new team picker (bulk bar, dispatch) offers it last', async () => {
+    const { default: NewTeamAgentSelect } = await import('../../src/renderer/src/board/NewTeamAgentSelect.vue');
+    const w = mount(NewTeamAgentSelect, { props: { api: fakeApi(quiet).api, modelValue: '' } });
+    await flushPromises();
+    expect(w.findAll('option').at(-1)!.text()).toBe('Yawble Agent');
   });
 });
 

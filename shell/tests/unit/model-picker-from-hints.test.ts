@@ -221,9 +221,9 @@ describe('the member pill', () => {
     expect(agentPillTitle('codex', { name: 'gpt-6.1-sol', source: 'settings', at: null })).toBe("codex/gpt-6.1-sol\nFrom your Codex settings");
   });
 
-  it('names the CLI without its maker for each agent', () => {
+  it('names the CLI without its maker for each agent, Grok Build (xAI) by its whole name', () => {
     expect(agentPillTitle('claude', { name: 'opus', source: 'settings', at: null })).toBe('claude/opus\nFrom your Claude Code settings');
-    expect(agentPillTitle('grok', { name: 'grok-4', source: 'settings', at: null })).toBe('grok/grok-4\nFrom your Grok settings');
+    expect(agentPillTitle('grok', { name: 'grok-4', source: 'settings', at: null })).toBe('grok/grok-4\nFrom your Grok Build (xAI) settings');
     expect(agentPillTitle('mycli', { name: 'm1', source: 'settings', at: null })).toBe('mycli/m1\nFrom your mycli settings');
   });
 });
