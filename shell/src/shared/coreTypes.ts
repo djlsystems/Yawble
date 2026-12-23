@@ -2889,18 +2889,6 @@ export interface ImportPreviewAnswer {
   links?: ImportLink[];
   /** The file is from before links: its entries carry names only. */
   linksOld?: boolean;
-  /** What a file from before the one Grok agent has of the former two, as the import will store it; empty for a later file (absent on an older core). */
-  agentMoves?: ImportAgentMove[];
-}
-
-/** One member, hire list entry, script or Concierge chat of an imported file that moves to the one Grok agent. The agents are stored ids or a custom agent's name. */
-export interface ImportAgentMove {
-  kind: string;
-  name: string | null;
-  fromAgent: string | null;
-  toAgent: string | null;
-  fromModel: string | null;
-  toModel: string | null;
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */
