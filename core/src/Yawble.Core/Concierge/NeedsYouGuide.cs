@@ -37,8 +37,6 @@ public static class NeedsYouGuide
             "Fix the failing lines the checklist names (or ask the Concierge to set the computer up); it clears when every line is ok."),
         ["package"] = new("Nothing waits on the person: a background export or import of a team ended, done or failed, and this only tells them (a failed one says why).",
             "No answer is needed. Dismiss it (that also removes it from the Teams page), or open it to see the result on the Teams page."),
-        ["agentMove"] = new("Nothing waits on the person: Grok became one agent in an update, and this lists the members and settings that were moved to it.",
-            "No answer is needed. Open it in the bell to read what changed; it stays until it is closed, and closing it removes the list for good."),
         ["action"] = new("The Concierge (or a paired client) prepared a change that needs the person's yes before it runs.",
             "Approve or refuse the plan under the bell; nothing runs until then."),
         ["kernelMemoryWarn"] = new("Windows' kernel paged pool is large for this computer's RAM; the watchdog warns once per app start.",
