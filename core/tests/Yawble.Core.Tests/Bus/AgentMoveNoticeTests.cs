@@ -145,6 +145,34 @@ public sealed class AgentMoveNoticeTests
         Assert.Empty(rig.Log);
     }
 
+    [Fact]
+    public async Task TheOneTheMigrationWrites_IsShown_Closed_AndStaysGoneAfterARestart()
+    {
+        await using var rig = new Rig("""
+            INSERT INTO teams (id, name, created_at) VALUES (1, 'Alpha', 'then');
+            INSERT INTO members (id, team_id, name, role, cli, created_at) VALUES (1, 1, 'Ada', 'member', 'grok-unified', 'then');
+            INSERT INTO member_settings (member_id, model, updated_at) VALUES (1, 'grok-4-fast', 'then');
+            """);
+
+        var row = Assert.Single(await rig.Rows());
+        Assert.Equal("Grok is one agent now: 1 member was moved", row["title"]!.GetValue<string>());
+        Assert.Equal(["Agent: Grok (unified) → Grok (2.x)", "Model: grok-4-fast → grok-4.7"], Changes(row["details"]!["groups"]!.AsArray(), "Member: Ada"));
+
+        await rig.Dismiss(row["id"]!.GetValue<string>());
+        Assert.Empty(await rig.Rows());
+        await rig.Restart();
+        Assert.Empty(await rig.Rows());
+    }
+
+    [Fact]
+    public async Task ANewDatabase_HasNone()
+    {
+        await using var rig = new Rig("");
+
+        Assert.Empty(await rig.Rows());
+        Assert.Empty(rig.Log);
+    }
+
     [Theory]
     [InlineData("{ not json")]
     [InlineData("null")]
@@ -192,8 +220,27 @@ public sealed class AgentMoveNoticeTests
 
         public Rig() => Start();
 
+        /// <summary>
+        /// A database the app's own migrations bring up to date at this start: one from before the move with
+        /// <paramref name="seed"/> in it, or, when that is empty, a new one.
+        /// </summary>
+        public Rig(string seed)
+        {
+            File.Delete(_db.Path);
+            if (seed.Length > 0)
+            {
+                Agents.Profiles.BeforeOneGrok.CopyTo(_db.Path);
+                using var c = new Microsoft.Data.Sqlite.SqliteConnection(_db.ConnectionString);
+                c.Open();
+                Tests.Storage.TeamLinkTests.Exec(c, seed);
+            }
+            Start();
+        }
+
         private void Start()
         {
+            // As the app does at every start; a database that is up to date is left alone.
+            Yawble.Core.Storage.SchemaMigrator.Migrate(_db.ConnectionString);
             Bus = new BusEngine(_db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false, Log = l => { lock (Log) if (l.Contains(AgentMoveNotice.Key, StringComparison.Ordinal)) Log.Add(l); } });
             var terminals = new TerminalHub(new AppEvents());
             var windows = OperatingSystem.IsWindows();
