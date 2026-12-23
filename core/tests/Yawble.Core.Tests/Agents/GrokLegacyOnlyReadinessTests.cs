@@ -6,33 +6,32 @@ using Xunit;
 namespace Yawble.Core.Tests.Agents;
 
 /// <summary>
-/// With grok 1.0.x installed, the one Grok agent is not ready: its readiness says the installed version, that Yawble needs
-/// Grok 2.x and how to update (xAI's installer for this system, https://x.ai/cli). With 2.x installed it is ready.
+/// With only the legacy grok 1.0.x installed, the "Grok (unified)" agent is not ready: its readiness says the installed
+/// version and that it needs Grok 2.x, while the "Grok" agent stays ready. With 2.x installed it is the other way round.
+/// On Linux: on Windows the unified agent never runs (<see cref="GrokNotOnWindowsTests"/>).
 /// Fakes only: a scripted 'grok --version', no grok, no network.
 /// </summary>
 public class GrokLegacyOnlyReadinessTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static FakeHost WindowsGrok(string versionOutput)
+    private static FakeHost LinuxGrok(string versionOutput)
     {
-        var f = new FakeHost(TargetOs.Windows, @"C:\Users\u")
-            .File(@"C:\Users\u\.grok\bin\grok.exe", FakeHost.Pe)
-            .File(@"C:\Users\u\.grok\auth.json", SignInTests.GrokAuthJson)
-            .OnPath(@"C:\Users\u\.grok\bin");
-        f.Vars["LOCALAPPDATA"] = @"C:\Users\u\AppData\Local";
+        var f = new FakeHost(TargetOs.Linux, "/home/u")
+            .File("/home/u/.grok/downloads/grok-x", FakeHost.Elf)
+            .Link("/home/u/.grok/bin/grok", "../downloads/grok-x")
+            .File("/home/u/.grok/auth.json", SignInTests.GrokAuthJson)
+            .OnPath("/home/u/.grok/bin", "/usr/bin");
         f.VersionOutput = versionOutput;
         return f;
     }
 
-    private static async Task<(AgentChoice Choice, DetectedCli Cli)> Readiness(string versionOutput)
+    private static async Task<(AgentChoice Legacy, AgentChoice Unified, DetectedCli UnifiedCli)> Readiness(string versionOutput)
     {
-        var cli = await new GrokDetector().DetectAsync(WindowsGrok(versionOutput).Host(), Ct);
-        return (AgentReadiness.Of(AgentClis.Grok, cli), cli);
+        var legacy = await new GrokDetector().DetectAsync(LinuxGrok(versionOutput).Host(), Ct);
+        var unified = await new GrokUnifiedDetector().DetectAsync(LinuxGrok(versionOutput).Host(), Ct);
+        return (AgentReadiness.Of(AgentClis.Grok, legacy), AgentReadiness.Of(AgentClis.GrokUnified, unified), unified);
     }
-
-    public const string WindowsWrongAgent =
-        "grok 1.0.100 is installed; Yawble needs Grok 2.x. To update, run xAI's installer: irm https://x.ai/cli/install.ps1 | iex (see https://x.ai/cli).";
 
     [Theory]
     [InlineData("grok 1.0.100 (a43f92cc35ed) [stable]")]
@@ -45,34 +44,19 @@ public class GrokLegacyOnlyReadinessTests
     // A [unified] marker on a line with no version names nothing.
     [InlineData("[unified]\ngrok 1.0.100 (a43f92cc35ed)")]
     [InlineData("grok [unified]\ngrok 1.0.100 (a43f92cc35ed)")]
-    public async Task Grok100Installed_NeedsGrok2x_WithTheWayToUpdate(string output)
+    public async Task OnlyLegacy100Installed_UnifiedNeedsGrok2x_LegacyReady(string output)
     {
-        var (choice, cli) = await Readiness(output);
+        var (legacy, unified, cli) = await Readiness(output);
 
         Assert.True(cli.Found);
         Assert.Equal(GrokDetector.Legacy, cli.Variant);
-        Assert.False(choice.Ready);
-        Assert.Equal(WindowsWrongAgent, choice.Detail);
-        Assert.Equal(cli.WrongAgent, choice.Detail);
+        Assert.False(unified.Ready);
+        Assert.Equal("grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.", unified.Detail);
+        Assert.Equal(cli.WrongAgent, unified.Detail);
         Assert.Contains(cli.WrongAgent!, cli.Problems);
-        // No button that cannot help: no sign-in command, and nothing says 1.0.x is something to install or sign in to.
-        Assert.Null(cli.SignIn!.SignInCommand);
-        Assert.DoesNotContain("Grok (unified)", choice.Detail);
-        Assert.DoesNotContain("grok update", choice.Detail);
-        Assert.DoesNotContain("grok login", choice.Detail);
-    }
 
-    [Theory]
-    [InlineData("grok 1.0.100 (a43f92cc35ed) [stable]", false)]
-    [InlineData("grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]", true)]
-    public async Task TheUpdateWordsNameTheInstallerOfThisSystem(string output, bool ready)
-    {
-        var f = new FakeHost(TargetOs.Linux, "/home/u").File("/home/u/.grok/bin/grok", FakeHost.Elf).File("/home/u/.grok/auth.json", SignInTests.GrokAuthJson).OnPath("/home/u/.grok/bin");
-        f.VersionOutput = output;
-        var cli = await new GrokDetector().DetectAsync(f.Host(), Ct);
-        Assert.Equal(ready, AgentReadiness.Of(AgentClis.Grok, cli).Ready);
-        if (ready) Assert.Null(cli.WrongAgent);
-        else Assert.Equal("grok 1.0.100 is installed; Yawble needs Grok 2.x. To update, run xAI's installer: curl -fsSL https://x.ai/cli/install.sh | bash (see https://x.ai/cli).", cli.WrongAgent);
+        Assert.True(legacy.Ready, legacy.Detail);
+        Assert.Contains("1.0.100", legacy.Detail);
     }
 
     [Theory]
@@ -80,35 +64,43 @@ public class GrokLegacyOnlyReadinessTests
     [InlineData("grok 2.0.9 (a43f92cc35ed, public 1.0.100)")]
     [InlineData("grok 1.0.100 (x) [unified]")]
     [InlineData("grok 4.0.0 is available\ngrok 2.0.9 (a43f92cc35ed, public 1.0.100)")]
-    public async Task Grok2xInstalled_IsReady(string output)
+    public async Task Grok2xInstalled_UnifiedReady_LegacyNot(string output)
     {
-        var (choice, cli) = await Readiness(output);
+        var (legacy, unified, cli) = await Readiness(output);
 
-        Assert.True(choice.Ready, choice.Detail);
+        Assert.True(unified.Ready, unified.Detail);
         Assert.Null(cli.WrongAgent);
-        Assert.DoesNotContain("needs Grok 2.x", choice.Detail);
+        Assert.DoesNotContain("needs Grok 2.x", unified.Detail);
+
+        Assert.False(legacy.Ready);
+        Assert.StartsWith("The Grok CLI on this computer is ", legacy.Detail);
+        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
+            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", legacy.Detail);
+        Assert.DoesNotContain("press Sign in", legacy.Detail);
+        Assert.DoesNotContain("grok login", legacy.Detail);
     }
 
     [Fact]
-    public async Task UnknownVersion_DoesNotRefuseOnTheBuild()
+    public async Task UnknownVersion_RefusesNeitherAgentOnTheBuild()
     {
-        var (choice, cli) = await Readiness("not grok at all");
+        var (legacy, unified, cli) = await Readiness("not grok at all");
         Assert.Null(cli.WrongAgent);
-        Assert.True(choice.Ready, choice.Detail);
+        Assert.True(unified.Ready, unified.Detail);
+        Assert.True(legacy.Ready, legacy.Detail);
     }
 
     [Fact]
     public void Of_TheWrongBuildWinsOverTheSignIn_ButNotOverNotInstalled()
     {
-        var wrong = WindowsWrongAgent;
-        var signedOut = new DetectedCli(AgentClis.Grok, true, "grok", "grok", "1.0.100", "native", [], [], [wrong], "")
+        var wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x.";
+        var signedOut = new DetectedCli(AgentClis.GrokUnified, true, "grok", "grok", "1.0.100", "native", [], [], [wrong], "")
         { WrongAgent = wrong, SignIn = null };
-        Assert.Equal(new AgentChoice(AgentClis.Grok, false, wrong), AgentReadiness.Of(AgentClis.Grok, signedOut));
+        Assert.Equal(new AgentChoice(AgentClis.GrokUnified, false, wrong), AgentReadiness.Of(AgentClis.GrokUnified, signedOut));
 
         var missing = signedOut with { Found = false };
-        Assert.Equal("not installed on this computer", AgentReadiness.Of(AgentClis.Grok, missing).Detail);
+        Assert.Equal("not installed on this computer", AgentReadiness.Of(AgentClis.GrokUnified, missing).Detail);
 
         // An empty reason is no reason: the sign-in decides as before.
-        Assert.Equal("the app does not know how to use its sign-in", AgentReadiness.Of(AgentClis.Grok, signedOut with { WrongAgent = "" }).Detail);
+        Assert.Equal("the app does not know how to use its sign-in", AgentReadiness.Of(AgentClis.GrokUnified, signedOut with { WrongAgent = "" }).Detail);
     }
 }

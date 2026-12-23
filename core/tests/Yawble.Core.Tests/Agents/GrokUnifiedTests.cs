@@ -15,7 +15,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Agents;
 
 /// <summary>
-/// The Grok agent (grok 2.x): telling grok 2.x from 1.0.x, the run's
+/// The "Grok (unified)" agent (grok 2.x) beside the 1.0.x "Grok" agent: telling the two CLIs apart, the run's
 /// arguments, variables and seeded config, the refused flags and commands, the isolation from the person's own
 /// folders, and the refusal of a run whose agent does not match the CLI installed. Fakes only: no grok, no network.
 /// </summary>
@@ -75,18 +75,18 @@ public class GrokUnifiedTests
     }
 
     [Fact]
-    public async Task WindowsGrokExeThatIsAgentHost_IsTheGrokAgentsCli()
+    public async Task WindowsGrokExeThatIsAgentHost_IsTheUnifiedAgentsCli_AndTheLegacyAgentIsToldWhy()
     {
         var f = WindowsGrok(UnifiedVersion);
 
-        var unified = await new GrokDetector().DetectAsync(f.Host(), Ct);
-        Assert.Equal(AgentClis.Grok, unified.CliId);
+        var unified = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
+        Assert.Equal(AgentClis.GrokUnified, unified.CliId);
         Assert.True(unified.Found);
         Assert.Equal(@"C:\Users\u\.grok\bin\grok.exe", unified.ExecutablePath);
         Assert.Equal("2.0.9", unified.Version);
         Assert.Equal(GrokDetector.Unified, unified.Variant);
-        Assert.Null(unified.WrongAgent);
-        Assert.Empty(unified.Problems);
+        Assert.Equal(GrokUnifiedDetector.NotOnWindows, unified.WrongAgent);
+        Assert.Equal([GrokUnifiedDetector.NotOnWindows], unified.Problems);
         // The bin folder is granted whole, read-only: grok.exe and agent-host.exe beside it.
         Assert.Equal([@"C:\Users\u\.grok\bin", @"C:\Users\u\AppData\Local\grok\git"], unified.ReadOnlyFolders);
         var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\u");
@@ -104,33 +104,49 @@ public class GrokUnifiedTests
         Assert.Equal(SignInStatus.SignedIn, unified.SignIn!.Status);
         Assert.Contains("xAI/Grok session", unified.SignIn.Detail);
 
+        var legacy = await new GrokDetector().DetectAsync(WindowsGrok(UnifiedVersion).Host(), Ct);
+        Assert.True(legacy.Found);
+        Assert.Equal(GrokDetector.Unified, legacy.Variant);
+        Assert.NotNull(legacy.WrongAgent);
+        Assert.Contains("2.0.9", legacy.WrongAgent);
+        Assert.Contains("needs Grok 1.0.x, the version that works on Windows", legacy.WrongAgent);
+        Assert.Contains(legacy.WrongAgent, legacy.Problems);
+        // The legacy detector still finds the program: the keeper runs the person's own grok, whichever build it is.
+        Assert.Equal(@"C:\Users\u\.grok\bin\grok.exe", legacy.ExecutablePath);
     }
 
     [Fact]
-    public async Task TheLegacyCli_IsRefused_WithWhatIsInstalledAndHowToUpdate()
+    public async Task TheLegacyCli_IsTheGrokAgentsCli_AndTheUnifiedAgentIsToldWhy()
     {
         var legacy = await new GrokDetector().DetectAsync(WindowsGrok(LegacyVersion).Host(), Ct);
         Assert.Equal("1.0.100", legacy.Version);
         Assert.Equal(GrokDetector.Legacy, legacy.Variant);
-        Assert.NotNull(legacy.WrongAgent);
-        Assert.Contains("1.0.100", legacy.WrongAgent);
-        Assert.Contains("Yawble needs Grok 2.x", legacy.WrongAgent);
-        Assert.Contains("irm https://x.ai/cli/install.ps1 | iex", legacy.WrongAgent);
-        Assert.Contains("https://x.ai/cli", legacy.WrongAgent);
-        Assert.DoesNotContain("grok update", legacy.WrongAgent);
-        Assert.Contains(legacy.WrongAgent, legacy.Problems);
-        Assert.Null(legacy.SignIn!.SignInCommand);
+        Assert.Null(legacy.WrongAgent);
+        Assert.Empty(legacy.Problems);
+        Assert.DoesNotContain("xAI/Grok session", legacy.SignIn!.Detail); // the legacy tile's words are unchanged
+
+        var unified = await new GrokUnifiedDetector().DetectAsync(WindowsGrok(LegacyVersion).Host(), Ct);
+        Assert.Equal("1.0.100", unified.Version);
+        Assert.Equal(GrokDetector.Legacy, unified.Variant);
+        Assert.NotNull(unified.WrongAgent);
+        Assert.Contains("'Grok Build (xAI)' agent", unified.WrongAgent);
+        Assert.Contains(unified.WrongAgent, unified.Problems);
     }
 
     [Theory]
     [InlineData("﻿grok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]")]
     [InlineData("WARNING: config v9.9.9 is deprecated\r\nWARNING: grok 2.1.0 is available\r\n\r\ngrok 2.0.9 (a43f92cc35ed, public 1.0.100) [unified]\r\n")]
-    public async Task A2xVersionOutput_WithABomOrWarningLinesFirst_StillNamesTheBuild(string output)
+    public async Task A2xVersionOutput_WithABomOrWarningLinesFirst_StillNamesTheBuild_AndTheLegacyAgentIsRefused(string output)
     {
-        var unified = await new GrokDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
+        var unified = await new GrokUnifiedDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
         Assert.Equal(("2.0.9", GrokDetector.Unified), (unified.Version, unified.Variant));
-        Assert.Null(unified.WrongAgent);
-        Assert.Empty(unified.Problems);
+        Assert.Equal([GrokUnifiedDetector.NotOnWindows], unified.Problems);
+
+        var legacy = await new GrokDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
+        Assert.Equal(GrokDetector.Unified, legacy.Variant);
+        Assert.NotNull(legacy.WrongAgent);
+        Assert.Contains("2.0.9", legacy.WrongAgent);
+        Assert.Contains(legacy.WrongAgent, legacy.Problems);
     }
 
     [Fact]
@@ -139,7 +155,7 @@ public class GrokUnifiedTests
         var found = await new GrokDetector().DetectAsync(WindowsGrok("WARNING: something\r\nnothing else 2.0.9\r\n").Host(), Ct);
         Assert.Null(found.Variant);
         Assert.Null(found.WrongAgent);
-        Assert.Contains(found.Problems, p => p.Contains("does not look like xAI's Grok CLI", StringComparison.Ordinal));
+        Assert.Contains(found.Problems, p => p.Contains("does not look like xAI's Grok Build CLI", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -151,62 +167,61 @@ public class GrokUnifiedTests
             .File("/home/u/.grok/auth.json", SignInTests.GrokAuthJson)
             .OnPath("/home/u/.grok/bin", "/usr/bin");
         f.VersionOutput = UnifiedVersion;
-        var g = await new GrokDetector().DetectAsync(f.Host(), Ct);
+        var g = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
         Assert.Equal("/home/u/.grok/downloads/agent-host-2.0.9-linux-x86_64", g.ExecutablePath);
         Assert.Equal(["/home/u/.grok/downloads"], g.ReadOnlyFolders);
         Assert.Null(g.WrongAgent);
     }
 
     [Fact]
-    public async Task AFailedVersionProbe_NamesNoBuild_AndRefusesNeitherAgent()
+    public async Task AFailedVersionProbe_NamesNoBuild_AndOnWindowsRefusesOnlyTheUnifiedAgent()
     {
         var f = WindowsGrok("not grok at all");
-        var g = await new GrokDetector().DetectAsync(f.Host(), Ct);
+        Assert.Null((await new GrokDetector().DetectAsync(f.Host(), Ct)).WrongAgent);
+        var g = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
         Assert.Null(g.Variant);
-        Assert.Null(g.WrongAgent);
-        Assert.Contains(g.Problems, p => p.Contains("does not look like xAI's Grok CLI"));
+        Assert.Equal(GrokUnifiedDetector.NotOnWindows, g.WrongAgent);
+        Assert.Contains(g.Problems, p => p.Contains("does not look like xAI's Grok Build CLI"));
     }
 
     [Fact]
-    public void OneGrokAgentIsDetected_AndKnownById_AndTheOldIdReadsAsIt()
+    public void BothGrokAgentsAreDetected_AndKnownById()
     {
-        Assert.Single(CliDetectorRegistry.Default, d => d.CliId == "grok");
-        Assert.DoesNotContain(CliDetectorRegistry.Default, d => d.CliId == "grok-unified");
-        Assert.Equal(AgentCli.Grok, AgentClis.Parse("grok-unified"));
-        Assert.Equal(AgentCli.Grok, AgentClis.Parse("  Grok-Unified "));
-        Assert.Equal(AgentCli.Grok, AgentClis.Parse("GrokUnified"));
-        Assert.Equal("grok", AgentCli.Grok.Id());
-        Assert.Equal("Grok", AgentCli.Grok.DisplayName());
+        Assert.Contains(CliDetectorRegistry.Default, d => d.CliId == "grok" && d is not GrokUnifiedDetector);
+        Assert.Contains(CliDetectorRegistry.Default, d => d.CliId == "grok-unified" && d is GrokUnifiedDetector);
+        Assert.Equal(AgentCli.GrokUnified, AgentClis.Parse("grok-unified"));
+        Assert.Equal("grok-unified", AgentCli.GrokUnified.Id());
+        Assert.Equal("Grok (unified)", AgentCli.GrokUnified.DisplayName());
+        Assert.Equal("grok-unified", Yawble.Core.Agents.Profiles.AgentProfileStore.BuiltInName(AgentCli.GrokUnified));
         Assert.Equal("grok", Yawble.Core.Agents.Profiles.AgentProfileStore.BuiltInName(AgentCli.Grok));
-        Assert.DoesNotContain("grok-unified", AgentClis.Ids);
-        Assert.Equal(AgentCli.Grok, Yawble.Core.Agents.Profiles.AgentProfileStore.BuiltIn(" GROK-UNIFIED "));
-        Assert.Equal(AgentCli.Grok, Yawble.Core.Agents.Profiles.AgentProfileStore.BuiltIn("GrokUnified"));
-        Assert.Equal("grok", AgentClis.Canonical(" Grok-Unified "));
-        Assert.Equal("claude", AgentClis.Canonical(" claude "));
+        Assert.Equal(AgentClis.Ids.ToList().IndexOf("grok") + 1, AgentClis.Ids.ToList().IndexOf("grok-unified"));
+        Assert.True(AgentCli.GrokUnified.IsGrok());
         Assert.True(AgentCli.Grok.IsGrok());
         Assert.False(AgentCli.Codex.IsGrok());
-        Assert.Equal(["grok-4.7", "grok-4.6", "grok-4.5"], ModelCatalog.Known(AgentCli.Grok));
+        Assert.Equal(["grok-4.7", "grok-4.6", "grok-4.5"], ModelCatalog.Known(AgentCli.GrokUnified));
     }
+
     // ================================================================ the preset
 
-    private static RunLayout Layout(TargetOs os) => PolicyFixtures.Layout(os, AgentCli.Grok);
+    private static RunLayout Layout(TargetOs os) => PolicyFixtures.Layout(os, AgentCli.GrokUnified);
 
     [Fact]
-    public void TheModeIsGatewayHeld_AndBelongsToTheGrokAgent()
+    public void TheModeIsGatewayHeld_AndBelongsToTheUnifiedAgent()
     {
+        Assert.Equal(CredentialMode.GrokUnifiedGatewaySignIn, AgentPresets.HostSignInMode(AgentCli.GrokUnified));
         Assert.Equal(CredentialMode.GrokGatewaySignIn, AgentPresets.HostSignInMode(AgentCli.Grok));
-        Assert.Equal(CredentialMode.GrokGatewaySignIn, AgentPresets.HostSignInMode(AgentCli.Grok));
-        Assert.Equal(AgentCli.Grok, AgentPresets.CliOf(CredentialMode.GrokGatewaySignIn));
-        Assert.True(AgentPresets.IsGatewayHeld(CredentialMode.GrokGatewaySignIn));
-        Assert.False(AgentPresets.IsHostSignIn(CredentialMode.GrokGatewaySignIn));
-        Assert.Equal(AgentPresets.SignInHeld, AgentPresets.SignInMode(CredentialMode.GrokGatewaySignIn));
-        Assert.Empty(AgentPresets.PassthroughHosts(CredentialMode.GrokGatewaySignIn));
-        // The gateway serves the same Grok host with the person's session, as before.
-        var model = AgentPresets.Vhosts(CredentialMode.GrokGatewaySignIn).Single(v => v.Kind == "model");
+        Assert.Equal(AgentCli.GrokUnified, AgentPresets.CliOf(CredentialMode.GrokUnifiedGatewaySignIn));
+        Assert.True(AgentPresets.IsGatewayHeld(CredentialMode.GrokUnifiedGatewaySignIn));
+        Assert.False(AgentPresets.IsHostSignIn(CredentialMode.GrokUnifiedGatewaySignIn));
+        Assert.Equal(AgentPresets.SignInHeld, AgentPresets.SignInMode(CredentialMode.GrokUnifiedGatewaySignIn));
+        Assert.Empty(AgentPresets.PassthroughHosts(CredentialMode.GrokUnifiedGatewaySignIn));
+        // The gateway serves the same Grok host with the person's session, as for the legacy agent.
+        var model = AgentPresets.Vhosts(CredentialMode.GrokUnifiedGatewaySignIn).Single(v => v.Kind == "model");
         Assert.Equivalent(AgentPresets.Vhosts(CredentialMode.GrokGatewaySignIn).Single(v => v.Kind == "model"), model, strict: true);
         Assert.Equal("grok.yawble.internal", model.Host);
         Assert.Equal("host-sign-in-held-by-gateway", model.Credential);
-        Assert.Contains(Vhosts.Grok, RunGatewaySpec.VhostsFor("grok", Yawble.Core.Credentials.GrokMode.Session));
+        Assert.Contains(Vhosts.Grok, RunGatewaySpec.VhostsFor("grok-unified", Yawble.Core.Credentials.GrokMode.Session));
+        Assert.Equal(RunGatewaySpec.VhostsFor("grok", Yawble.Core.Credentials.GrokMode.Session), RunGatewaySpec.VhostsFor("grok-unified", Yawble.Core.Credentials.GrokMode.Session));
     }
 
     [Theory]
@@ -215,7 +230,7 @@ public class GrokUnifiedTests
     [InlineData(TargetOs.MacOS)]
     public void TheEnvironment_IsTheExternalAuthRoute_WithThe2xSwitchesOff(TargetOs os)
     {
-        var env = AgentPresets.Environment(Layout(os), CredentialMode.GrokGatewaySignIn, "run-token-x");
+        var env = AgentPresets.Environment(Layout(os), CredentialMode.GrokUnifiedGatewaySignIn, "run-token-x");
         Assert.Equal("0", env["GROK_CLOUD_AGENTS"]);
         Assert.Equal("0", env["GROK_CURSOR_RELAY_LOGIN"]);
         Assert.Equal("0", env["GROK_SIGN_IN_CHOOSER"]);
@@ -231,30 +246,40 @@ public class GrokUnifiedTests
         foreach (var k in new[] { "XAI_API_KEY", "GROK_CODE_XAI_API_KEY", "GROK_AUTH", "GROK_AUTH_PATH" }) Assert.False(env.ContainsKey(k), k);
         Assert.DoesNotContain(env.Values, v => v.Contains("cursor", StringComparison.OrdinalIgnoreCase));
 
-        Assert.Equal("grok-4.5", AgentPresets.Environment(Layout(os), CredentialMode.GrokGatewaySignIn, "t", "grok-4.5")["GROK_DEFAULT_MODEL"]);
+        Assert.Equal("grok-4.5", AgentPresets.Environment(Layout(os), CredentialMode.GrokUnifiedGatewaySignIn, "t", "grok-4.5")["GROK_DEFAULT_MODEL"]);
     }
 
     [Fact]
-    public void TheArguments_NameTheModelAlways()
+    public void TheLegacyAgentsEnvironment_HasNoneOfThe2xVariables()
+    {
+        var legacy = AgentPresets.Environment(PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Grok), CredentialMode.GrokGatewaySignIn, "t", "grok-4.7");
+        foreach (var k in new[] { "GROK_CLOUD_AGENTS", "GROK_CURSOR_RELAY_LOGIN", "GROK_SIGN_IN_CHOOSER", "GROK_DISABLE_EXPERIMENTS", "GROK_DEFAULT_MODEL", AgentPresets.GrokAuthJsonVariable })
+            Assert.False(legacy.ContainsKey(k), k);
+        var seed = Assert.Single(AgentPresets.Seeds(PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Grok), CredentialMode.GrokGatewaySignIn));
+        Assert.DoesNotContain("[model.", seed.Content);
+    }
+
+    [Fact]
+    public void TheArguments_AreTheLegacyOnes_WithTheModelAlwaysNamed()
     {
         var l = Layout(TargetOs.Windows);
-        var argv = AgentPresets.Arguments(l, CredentialMode.GrokGatewaySignIn, RunKind.Headless, "do it", "sess-1", null);
+        var argv = AgentPresets.Arguments(l, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, "do it", "sess-1", null);
         Assert.Equal([AgentPresets.RunnerPath(l), .. l.CliCommand,
             "--no-auto-update", "--session-id", "sess-1", "-p", "do it", "--output-format", "json", "--always-approve", "--model", "grok-4.7"], argv);
-        var withModel = AgentPresets.Arguments(l, CredentialMode.GrokGatewaySignIn, RunKind.Headless, "do it", "sess-1", "grok-4.6");
+        var withModel = AgentPresets.Arguments(l, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, "do it", "sess-1", "grok-4.6");
         Assert.Equal(["--model", "grok-4.6"], withModel.TakeLast(2));
-        var interactive = AgentPresets.Arguments(l, CredentialMode.GrokGatewaySignIn, RunKind.Interactive, null, "sess-1", null);
+        var interactive = AgentPresets.Arguments(l, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Interactive, null, "sess-1", null);
         Assert.Equal(["--no-auto-update", "--session-id", "sess-1", "--model", "grok-4.7"], interactive.Skip(2));
         // Linux: no yawble-run in front.
         var linux = Layout(TargetOs.Linux);
-        Assert.Equal(linux.CliCommand[0], AgentPresets.Arguments(linux, CredentialMode.GrokGatewaySignIn, RunKind.Headless, "p", "s", null)[0]);
+        Assert.Equal(linux.CliCommand[0], AgentPresets.Arguments(linux, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, "p", "s", null)[0]);
     }
 
     [Fact]
     public void TheSeededConfig_PointsEveryGrokModelAtTheGateway_WithTheRunTokenAsItsKey()
     {
         var l = Layout(TargetOs.Windows);
-        var seed = Assert.Single(AgentPresets.Seeds(l, CredentialMode.GrokGatewaySignIn));
+        var seed = Assert.Single(AgentPresets.Seeds(l, CredentialMode.GrokUnifiedGatewaySignIn));
         Assert.Equal(AgentPresets.Join(l, AgentPresets.GrokHome(l), "config.toml"), seed.Path);
         Assert.StartsWith($"[mcp_servers.bus]\ncommand = '{AgentPresets.BridgePath(l)}'\nargs = []\n", seed.Content);
         foreach (var model in new[] { "grok-4.7", "grok-4.6", "grok-4.5" })
@@ -282,10 +307,10 @@ public class GrokUnifiedTests
                      new ArgvCustomization([], ["--verbose-ish", flag + (flag.StartsWith("--") ? "=x" : "x")], []),
                  })
         {
-            var problems = AgentPresets.ValidateCustomization(AgentCli.Grok, custom);
+            var problems = AgentPresets.ValidateCustomization(AgentCli.GrokUnified, custom);
             Assert.Contains(problems, p => p.Contains(flag));
         }
-        Assert.True(AgentPresets.LockedFlags(AgentCli.Grok).ContainsKey(flag));
+        Assert.True(AgentPresets.LockedFlags(AgentCli.GrokUnified).ContainsKey(flag));
     }
 
     [Theory]
@@ -308,20 +333,22 @@ public class GrokUnifiedTests
                      new ArgvCustomization([], [command], []),
                  })
         {
-            var problems = AgentPresets.CustomizationProblems(AgentCli.Grok, custom);
+            var problems = AgentPresets.CustomizationProblems(AgentCli.GrokUnified, custom);
             var p = Assert.Single(problems, p => p.Reason.Contains("grok's own"));
             Assert.Contains(reason, p.Reason);
         }
-        // As a flag's attached value it is no command.
-        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Grok, new ArgvCustomization([], ["--system-prompt=" + command], [])));
+        // As a flag's attached value it is no command; the legacy agent is unchanged.
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.GrokUnified, new ArgvCustomization([], ["--system-prompt=" + command], [])));
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Grok, new ArgvCustomization([command], [], [])));
     }
 
     [Fact]
     public void AllowedArguments_StayAllowed()
     {
-        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Grok,
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.GrokUnified,
             new ArgvCustomization(["--rules=strict"], ["--disable-web-search", "--max-turns=40"], ["--no-auto-update"])));
-        Assert.True(AgentPresets.LockedFlags(AgentCli.Grok).ContainsKey("--yolo"));
+        // The legacy agent's locked list is unchanged: --yolo was never one of its flags.
+        Assert.False(AgentPresets.LockedFlags(AgentCli.Grok).ContainsKey("--yolo"));
     }
 
     // ================================================================ isolation
@@ -332,7 +359,7 @@ public class GrokUnifiedTests
     [InlineData(TargetOs.MacOS)]
     public void TheRunReadsNoneOfThePersonsClaudeOrGrokConfig(TargetOs os)
     {
-        var run = PolicyFixtures.Run(os, CredentialMode.GrokGatewaySignIn);
+        var run = PolicyFixtures.Run(os, CredentialMode.GrokUnifiedGatewaySignIn);
         var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run);
         Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
         var l = run.Layout;
@@ -373,7 +400,7 @@ public class GrokUnifiedTests
     [Fact]
     public void AMissingSwitch_IsCaughtByTheInvariants()
     {
-        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn);
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn);
         var env = new Dictionary<string, string>(AgentPresets.Environment(run.Layout, run.Credential, run.RunToken));
         Assert.Empty(SandboxRequestInvariants.CheckCredentials(env, run));
         env.Remove("GROK_CLOUD_AGENTS");
@@ -389,28 +416,23 @@ public class GrokUnifiedTests
     public void TheFinalAnswer_IsSeenOnOneLine_OrPrettyPrinted()
     {
         const string oneLine = "{\"text\":\"OK.\",\"stopReason\":\"end_turn\",\"sessionId\":\"s\",\"usage\":{\"input_tokens\":1}}\n";
-        var unified = new FinalAnswer(AgentCli.Grok);
+        var unified = new FinalAnswer(AgentCli.GrokUnified);
         unified.Write(Encoding.UTF8.GetBytes("working...\n"));
         Assert.Null(unified.At);
         unified.Write(Encoding.UTF8.GetBytes(oneLine));
         Assert.NotNull(unified.At);
-        Assert.True(FinalAnswer.Detects(AgentCli.Grok));
+        Assert.True(FinalAnswer.Detects(AgentCli.GrokUnified));
 
-        var pretty = new FinalAnswer(AgentCli.Grok);
+        var pretty = new FinalAnswer(AgentCli.GrokUnified);
         pretty.Write(Encoding.UTF8.GetBytes("{\n  \"text\": \"OK.\",\n  \"stopReason\": \"end_turn\"\n}\n"));
         Assert.NotNull(pretty.At);
 
-        // Output printed by 1.0.x (an object over several lines, with num_turns) still reads.
-        const string oldForm = "{\n  \"text\": \"Old OK.\",\n  \"num_turns\": 2,\n  \"usage\": {}\n}\n";
-        var old = new FinalAnswer(AgentCli.Grok);
-        old.Write(Encoding.UTF8.GetBytes(oldForm));
-        Assert.NotNull(old.At);
-        var oldOutput = new ConciergeOutput(AgentCli.Grok);
-        oldOutput.Write(Encoding.UTF8.GetBytes(oldForm));
-        Assert.True(oldOutput.HasFinal);
-        Assert.Equal("Old OK.", oldOutput.Text);
+        // The legacy agent keeps its own rule: a one-line object is not its summary.
+        var legacy = new FinalAnswer(AgentCli.Grok);
+        legacy.Write(Encoding.UTF8.GetBytes(oneLine));
+        Assert.Null(legacy.At);
 
-        var output = new ConciergeOutput(AgentCli.Grok);
+        var output = new ConciergeOutput(AgentCli.GrokUnified);
         output.Write(Encoding.UTF8.GetBytes(oneLine));
         Assert.True(output.HasFinal);
         Assert.Equal("OK.", output.Text);
@@ -418,7 +440,8 @@ public class GrokUnifiedTests
 
     // ================================================================ the launcher
 
-    private static async Task<LaunchKit> KitWith(string version, string? wrong)
+    [Fact]
+    public async Task ATeamOnTheWrongGrokAgent_StopsBeforeTheRun_WithTheReason_AndTheRightOneRuns()
     {
         var root = Directory.CreateTempSubdirectory("yawble-grok2-").FullName;
         var home = Path.Combine(root, "machine", "home");
@@ -431,36 +454,23 @@ public class GrokUnifiedTests
         var auth = Path.Combine(home, ".grok", "auth.json");
         var signedIn = new CliSignIn(SignInStatus.SignedIn, "signed in", [new CliSignInFile(auth, SignInAccess.ReadOnly, true, "Grok")],
             new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = auth });
+        // The computer has grok 2.x: the legacy agent cannot run it, the unified one can.
         var clis = new FakeCliDetector(
             TestClis.Found("claude", exe, [bin], []),
-            TestClis.Found("grok", exe, [bin], config, version: version) with
-            {
-                Variant = wrong is null ? GrokDetector.Unified : GrokDetector.Legacy, WrongAgent = wrong, SignIn = signedIn,
-            });
-        var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes());
+            TestClis.Found("grok", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, WrongAgent = "The Grok CLI on this computer is 2.0.9, the unified CLI." },
+            TestClis.Found("grok-unified", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
+        await using var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes());
         kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
-        return kit;
-    }
+        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok-unified", ct: Ct);
 
-    [Fact]
-    public async Task AGrok100Computer_StopsBeforeTheRun_WithTheReason()
-    {
-        const string wrong = "grok 1.0.100 is installed; Yawble needs Grok 2.x. To update, run xAI's installer: curl -fsSL https://x.ai/cli/install.sh | bash (see https://x.ai/cli).";
-        await using var kit = await KitWith("1.0.100", wrong);
         await kit.Bus.PersonTellAsync("alpha", "dev2", "hello", ct: Ct);
         var failed = await kit.OutcomeAsync("dev2");
         Assert.Equal(MessageTypes.Failed, failed.Type);
         var reason = System.Text.Json.JsonDocument.Parse(failed.Payload).RootElement.GetProperty("reason").GetString()!;
         Assert.Contains("agent is 'Grok'", reason);
-        Assert.Contains(wrong, reason);
+        Assert.Contains("the unified CLI", reason);
         Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, "dev2"));
-    }
 
-    [Fact]
-    public async Task AGrok2xComputer_RunsTheGrokAgent_WithTheSwitchesOffAndTheModelNamed()
-    {
-        await using var kit = await KitWith("2.0.9", null);
-        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok", ct: Ct);
         await kit.Bus.PersonTellAsync("alpha", "dev3", "hello", ct: Ct);
         await Wait.UntilAsync(() => kit.Backend.Requests.Any(r => LaunchKit.IsFor(r.Json, "dev3")), "dev3's run");
         var request = JsonNode.Parse(kit.Backend.Requests.First(r => LaunchKit.IsFor(r.Json, "dev3")).Json)!.AsObject();

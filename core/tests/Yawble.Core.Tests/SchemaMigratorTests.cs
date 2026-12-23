@@ -117,8 +117,12 @@ public class SchemaMigratorTests
     /// </summary>
     private static readonly string[] KnownLateSharedNumbers = ["0115"];
 
-    /// <summary>Numbers no migration uses: 0116 was skipped when the second 0115 landed and nothing shipped under it.</summary>
-    private static readonly int[] KnownMissingNumbers = [116];
+    /// <summary>
+    /// Numbers no migration uses, and none may take. 0116 was skipped when the second 0115 landed and nothing shipped
+    /// under it. 0122 was on main for a short time and taken out again before any release; a developer's database may
+    /// have run it, so the number is retired and the next migration is 0123.
+    /// </summary>
+    private static readonly int[] KnownMissingNumbers = [116, 122];
 
     [Fact]
     public void EachMigrationHasItsOwnNumber_ExceptTheKnownSharedOnes()
@@ -271,7 +275,6 @@ public class SchemaMigratorTests
         "0119_team_ready_not_linked",
         "0120_setup_note",
         "0121_team_ready_link_entry",
-        "0122_one_grok_agent",
     ];
 
     /// <summary>

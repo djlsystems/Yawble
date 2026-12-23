@@ -7,12 +7,12 @@ import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import { alertPrompt, discussWithConcierge } from '../conciergeDiscuss';
-import { alertSays, canDismiss, dismissAlerts, isInfo, notificationsSay, offersRunAnyway, opensDetails, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
+import { alertSays, canDismiss, dismissAlerts, isInfo, notificationsSay, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while there is a notification:
 // purple while something waits for the person, quiet with info items (finished work) only. A click lists them, newest
 // first, each with its team; choosing one opens that team's page (one with no team opens Needs you on the board, an info
-// item the Teams page, the notice of moved agents its details). An info item has a Close, and Clear all closes the finished work listed. In the app's window the list has a Sound switch: whether something new that
+// item the Teams page). An info item has a Close, and Clear all closes every one listed. In the app's window the list has a Sound switch: whether something new that
 // waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view). The kernel memory
 // hold has Run anyway under it (ops.kernelMemoryOverride, when an api is given); it goes away with the next overview.
 const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null; api?: YawbleApi | null }>();
@@ -35,8 +35,6 @@ async function dismiss(list: TeamAlert[]) {
   try { await dismissAlerts(list); } catch (e) { dismissError.value = errorText(e); open.value = true; }
 }
 const infoItems = computed(() => props.alerts.filter(isInfo));
-/** What Clear all closes: finished work. The notice of moved agents is the only record of its list, so it has its own Close only. */
-const clearable = computed(() => infoItems.value.filter((a) => !opensDetails(a)));
 const asks = computed(() => props.alerts.length - infoItems.value.length);
 const says = computed(() => notificationsSay(props.alerts.length));
 const closeSays = (a: TeamAlert) => (isInfo(a) ? 'Close' : 'Remove this notification');
@@ -93,8 +91,8 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
     <div v-if="open" class="bell-list" role="menu" data-test="alert-list" :style="place">
       <p class="bell-head">
         <span class="bell-says" data-test="alert-head">{{ says }}</span>
-        <button v-if="clearable.length" class="bell-clear" type="button" data-test="alert-clear-all"
-          title="Close every finished item. What needs you stays." @click="dismiss(clearable)">Clear all</button>
+        <button v-if="infoItems.length" class="bell-clear" type="button" data-test="alert-clear-all"
+          title="Close every finished item. What needs you stays." @click="dismiss(infoItems)">Clear all</button>
         <button v-if="sound != null" class="bell-sound" type="button" role="switch" :aria-checked="sound" data-test="alert-sound"
           :title="sound ? 'A sound plays when something new needs you. Click to turn it off.' : 'No sound plays when something new needs you. Click to turn it on.'"
           @click="emit('sound', !sound)">Sound {{ sound ? 'on' : 'off' }}</button>

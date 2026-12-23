@@ -2,7 +2,7 @@ using Yawble.Core.Policy;
 
 namespace Yawble.Core.Agents;
 
-/// <summary>Why the Grok agent has no usable Grok sign-in: <see cref="CliSignIn.Reason"/> for grok. Null when signed in.</summary>
+/// <summary>Why the Grok (unified) agent has no usable Grok sign-in: <see cref="CliSignIn.Reason"/> for grok-unified. Null when signed in.</summary>
 public static class GrokSignInReason
 {
     /// <summary>No auth.json, or one with no sign-in in it (`{}`).</summary>
@@ -22,7 +22,7 @@ public static class GrokSignInReason
 }
 
 /// <summary>
-/// The words and commands of the Grok sign-in. grok 2.x opens Cursor's page on `grok login` unless
+/// The words and commands of the Grok (unified) sign-in. grok 2.x opens Cursor's page on `grok login` unless
 /// GROK_SIGN_IN_CHOOSER=1 is set, which makes it offer Grok; every text that sends the person to `grok login` uses
 /// <see cref="LoginWords"/>, so they all say the same.
 /// </summary>
@@ -46,7 +46,7 @@ public static class GrokSignIn
     private static readonly AsyncLocal<bool?> s_signInAvailable = new();
 
     /// <summary>
-    /// Whether the app's own sign-in can help a Grok person. Off: grok 2.x saves a Cursor sign-in, which Yawble cannot use,
+    /// Whether the app's own sign-in can help a Grok (unified) person. Off: grok 2.x saves a Cursor sign-in, which Yawble cannot use,
     /// so no Sign in command is offered and agents.signIn opens nothing. A test sets it for its own flow.
     /// </summary>
     public static bool SignInAvailable
@@ -59,7 +59,7 @@ public static class GrokSignIn
     public const string SignInUnavailable =
         "Yawble's Sign in cannot help with Grok 2.x yet: it saves a Cursor sign-in, which Yawble cannot use.";
 
-    /// <summary>The middle sentence of every message but cursor-only.</summary>
+    /// <summary>The middle sentence of every unified message but cursor-only.</summary>
     public const string Middle = "Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.";
 
     public const string CursorOnlyText = "You are signed in to Grok. Yawble cannot use this kind of sign-in yet.";

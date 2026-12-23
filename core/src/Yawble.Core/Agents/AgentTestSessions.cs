@@ -87,10 +87,11 @@ public sealed class AgentTestSessions(
         model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         if (model is not null && !AgentModels.IsValidModel(model))
             throw new RpcException("bad_params", "model must be a model name (letters, digits and . _ : / @ -, at most 128)");
-        var cli = AgentClis.Canonical(cliId) switch
+        var cli = cliId switch
         {
             "claude" => AgentCli.Claude,
             "grok" => AgentCli.Grok,
+            "grok-unified" => AgentCli.GrokUnified,
             "codex" => AgentCli.Codex,
             "copilot" => AgentCli.Copilot,
             "antigravity" => AgentCli.Antigravity,
@@ -196,6 +197,7 @@ public sealed class AgentTestSessions(
     private async Task<JsonObject> LaunchAsync(AgentCli cli, string cliId, string channel, Profiles.ResolvedAgent? custom, string? model, bool diagnostic, CancellationToken ct)
     {
         var detected = await detector.DetectOneAsync(cliId, ct);
+        if (detected?.NotOnThisSystemReason is { } notHere) throw new RpcException("unavailable", notHere);
         if (detected is not { Found: true }) throw new RpcException("not_found", $"{cliId} is not installed on this computer");
         if (launcher is null) throw new RpcException("unavailable", launcherProblem ?? "the sandbox launcher is not available on this computer");
 

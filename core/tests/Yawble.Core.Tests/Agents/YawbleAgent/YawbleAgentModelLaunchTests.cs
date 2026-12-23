@@ -33,7 +33,7 @@ public sealed class YawbleAgentModelLaunchTests
         public CredentialMode? ModeFor(AgentCli cli) => cli switch
         {
             AgentCli.Claude => CredentialMode.ClaudeSubscription,
-            AgentCli.Grok => CredentialMode.GrokGatewaySignIn,
+            AgentCli.Grok => CredentialMode.GrokLogin,
             _ => AgentPresets.HostSignInMode(cli),
         };
 

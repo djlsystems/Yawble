@@ -139,8 +139,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         return new JsonObject
         {
             ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
-            // oneGrok: this computer's "grok" is the one Grok agent. The target takes a preview without it as one from before that.
-            ["needs"] = JsonNode.Parse((p.Needs with { OneGrok = true }).ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
+            ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
     }
 

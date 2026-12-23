@@ -109,29 +109,7 @@ public static class CatalogJson
             var name = Str(e, "name", 200);
             models.Add(new CatalogEntry(agent, id, name.Length > 0 ? name : id, Str(e, "maker", 100), tier, state, price, blended, Str(e, "description", 1000), alias));
         }
-        OneGrok(agents, models);
         return new CatalogDocument(schema, version, generatedAt, agents, models);
-    }
-
-    /// <summary>
-    /// The catalog may list the one Grok agent under two ids. It is read as one "grok": the "grok-unified" rows describe the 2.x agent
-    /// and win; rows of the old "grok" stay only when they say a model is retired or deprecated (so a stored name still reads as gone).
-    /// With no "grok-unified" rows nothing changes. The catalog file on disk is not rewritten.
-    /// </summary>
-    private static void OneGrok(List<CatalogAgent> agents, List<CatalogEntry> models)
-    {
-        var hasUnified = models.Any(x => x.Agent == Policy.AgentClis.GrokUnified) || agents.Any(x => x.Id == Policy.AgentClis.GrokUnified);
-        if (!hasUnified) return;
-        var unified = models.Where(x => x.Agent == Policy.AgentClis.GrokUnified).Select(x => x with { Agent = Policy.AgentClis.Grok }).ToList();
-        var ids = unified.Select(x => x.Id).ToHashSet(StringComparer.Ordinal);
-        var kept = models.Where(x => x.Agent == Policy.AgentClis.Grok && x.State != "active" && !ids.Contains(x.Id)).ToList();
-        models.RemoveAll(x => x.Agent is Policy.AgentClis.Grok or Policy.AgentClis.GrokUnified);
-        models.AddRange(unified);
-        models.AddRange(kept);
-        var entry = agents.FirstOrDefault(x => x.Id == Policy.AgentClis.Grok)
-            ?? (agents.FirstOrDefault(x => x.Id == Policy.AgentClis.GrokUnified) is { } u ? u with { Id = Policy.AgentClis.Grok } : new CatalogAgent(Policy.AgentClis.Grok, "Grok", "api"));
-        agents.RemoveAll(x => x.Id is Policy.AgentClis.Grok or Policy.AgentClis.GrokUnified);
-        agents.Add(entry with { Name = "Grok" });
     }
 
     /// <summary>A string property, cut to <paramref name="max"/> characters; empty when missing or not a string.</summary>

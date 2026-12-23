@@ -168,7 +168,7 @@ public sealed class ModelListSourcesTests : IDisposable
         Assert.Contains("gpt-6.1-terra", (await catalog.ListAsync(AgentCli.Codex, false, Ct)).Models);
         Assert.Contains("gpt-6.1-sol", (await catalog.ListAsync(AgentCli.Codex, false, Ct)).Models);
         Assert.Contains("grok-4.7", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
-        Assert.Contains("grok-4.6", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
+        Assert.Contains("grok-4.7-build-fast", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
         Assert.Contains("gemini-3.8-flash-medium", (await catalog.ListAsync(AgentCli.Antigravity, false, Ct)).Models);
         // grok-4-fast is gone: retired, never listed.
         Assert.DoesNotContain("grok-4-fast", (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);

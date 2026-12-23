@@ -221,8 +221,6 @@ On the **Teams** page, click **Import team** at the top, next to **New team**. A
    - anything that blocks the import, in red;
    - notes on what you will need to do afterwards: environment variable values to enter again, folders to choose again,
      and a key that is already taken here, in which case the team gets a new key;
-   - **Grok is one agent now**, when the file was made before that and the team uses Grok (see
-     [A file from before the one Grok agent](#a-file-from-before-the-one-grok-agent));
    - **Connect this team**, when the team uses Connections or integrations (see [Connect this team](#connect-this-team)).
 3. **Import.** The button says how many Connections and integrations will be linked, for example **Import and link 3**, and
    they are named above it. **Import** is enabled only when nothing blocks the import. It starts the import in the background
@@ -245,27 +243,6 @@ On this computer:
 - Its members' clones are rebuilt from the repositories in the file.
 - Its transcripts go with the other teams' transcripts.
 - Before anything is added to the database, the database is copied to `data/backups/before-import-<date>-<time>.db`.
-
-### A file from before the one Grok agent
-
-Yawble used to have two Grok agents: one for Grok 1.0.x and **Grok (unified)** for Grok 2.x. Now there is one, **Grok**,
-which runs Grok 2.x. A file made before that is changed as it comes in; the file itself is not touched.
-
-- The preview lists each member, hire list entry, script and Concierge chat that moves, with its agent and model before and
-  after. A member of the old Grok is listed even when its model stays, because it runs another program from now on. The list
-  is information: it blocks nothing.
-- A model that Grok 2.x does not have becomes `grok-4.7`. For Grok (unified), only the retired `grok-4-fast` is replaced and
-  any other model is kept. A model that was not set stays not set.
-- A member's sign-in choice becomes the default one.
-- A member on a custom agent keeps that agent's name. When this computer has a custom agent of that name based on Grok, a
-  retired model is replaced and the sign-in choice becomes the default one. Otherwise nothing about the member changes.
-- The check of what this computer lacks asks once, about Grok. Grok needs Grok 2.x here and a Grok (xAI) sign-in that Yawble
-  can use.
-- When the import is done, its list of what there is to know has one line that says what moved. The bell gets no notice of
-  its own for it.
-- What the team's earlier runs and chat messages say they ran on is history and is not changed.
-
-A file made after the change arrives as it is. A [move between computers](move-team.md) follows the same rules.
 
 ### Connect this team
 

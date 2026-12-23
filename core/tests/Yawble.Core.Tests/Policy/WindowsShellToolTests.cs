@@ -93,7 +93,8 @@ public class WindowsShellToolTests
     }
 
     [Theory]
-    [InlineData(CredentialMode.GrokGatewaySignIn)]
+    [InlineData(CredentialMode.GrokHostSignIn)]
+    [InlineData(CredentialMode.GrokLogin)]
     [InlineData(CredentialMode.CodexHostSignIn)]
     [InlineData(CredentialMode.CopilotHostSignIn)]
     public void OtherCliPresetsOnWindowsAreUnchanged(CredentialMode mode)
@@ -171,6 +172,8 @@ public class WindowsShellToolTests
 
     [Theory]
     [InlineData("PSModulePath")]
+    [InlineData("psmodulepath")]
+    [InlineData("PSMODULEPATH")]
     public void Bypass_ATeamVariableCannotSetPSModulePathInAnyCase(string name)
     {
         Assert.True(TeamEnv.Reserved(name));

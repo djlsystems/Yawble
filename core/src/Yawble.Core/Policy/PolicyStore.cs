@@ -71,6 +71,7 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         Credential = layout.Cli switch
         {
             AgentCli.Claude => CredentialMode.ClaudeSubscription,
+            AgentCli.Grok => CredentialMode.GrokLogin,
             var other => AgentPresets.HostSignInMode(other),
         },
         Kind = RunKind.Headless,
