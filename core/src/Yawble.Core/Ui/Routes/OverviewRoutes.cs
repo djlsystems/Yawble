@@ -17,13 +17,13 @@ internal sealed class OverviewRoutes(BusEngine bus)
 
     /// <summary>
     /// Things that happened and need no answer (a finished export or import), for the bell's notifications: its kind (one of
-    /// <see cref="InfoKinds"/>), id, fingerprint, outcome ("done" or "failed"), a title, its team's name and when. They are never counted in
-    /// needsYou and never named as newest.
+    /// <see cref="InfoKinds"/>), id, fingerprint, outcome ("done", "failed" or null for one that is no finished work), a title, its team's
+    /// name and when. They are never counted in needsYou and never named as newest.
     /// </summary>
     public Func<IEnumerable<Notice>>? ExtraNotices { get; set; }
 
-    /// <summary>One notification that needs no answer.</summary>
-    public sealed record Notice(DateTimeOffset At, string Kind, string Title, string? Team, string Id, string Fingerprint, string Outcome);
+    /// <summary>One notification that needs no answer; Details is what the window shows when it is opened there (null: it opens a page).</summary>
+    public sealed record Notice(DateTimeOffset At, string Kind, string Title, string? Team, string Id, string Fingerprint, string? Outcome, JsonObject? Details = null);
 
     /// <summary>
     /// Whether this core publishes <see cref="Ui.ChangeEvents"/>. app.overview then says changeEvents: true, and a
@@ -43,7 +43,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // or warning shows again). It approves, denies and answers nothing. alerts.dismissed lists what is kept:
         // [{ kind, id, fingerprint }]. An info kind (a finished export or import) is closed for good: without opened it is
         // taken off the Teams page too and nothing is kept; with opened: true (the person clicked it) the dismissal is kept
-        // and the Teams page row stays.
+        // and the Teams page row stays. The notice of moved agents (agentMove) is deleted without opened; opened leaves it.
         routes.Change("alerts.dismiss", async (p, ct) =>
         {
             var d = await bus.DismissAlertAsync(p.OneOf("kind", BusStore.DismissableKinds), AlertId(p), p.OptStr("fingerprint") ?? "", p.Flag("opened"), ct);
@@ -230,7 +230,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         var notices = (ExtraNotices?.Invoke() ?? [])
             .Where(n => !dismissed.Any(d => d.Kind == n.Kind && d.Id == n.Id))
             .OrderByDescending(n => n.At)
-            .Select(n => new NeedsYouItem(n.At, n.Kind, n.Title, n.Team, n.Id, n.Fingerprint, Outcome: n.Outcome)).ToList();
+            .Select(n => new NeedsYouItem(n.At, n.Kind, n.Title, n.Team, n.Id, n.Fingerprint, Outcome: n.Outcome, Details: n.Details)).ToList();
         var listed = newest.OrderByDescending(n => n.At).Take(50).Concat(notices.Take(50)).OrderByDescending(n => n.At).ToList(); // an info item never pushes an ask out of the 50 rows
         var overview = new JsonObject
         {
@@ -254,8 +254,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
             ["notifications"] = notices.Count,
             // Each question and request waiting for the person, newest first (at most 50), and after them up to 50 notifications
             // that need no answer: { kind, id, fingerprint, title, team, teamId, at, info, outcome }. info is true for those
-            // notifications; outcome is "done" or "failed" for them and null for the rest. The window's bell lists them and marks their teams.
-            ["alerts"] = new JsonArray([.. listed.Select(n => (JsonNode)new JsonObject
+            // notifications; outcome is "done" or "failed" for finished work and null for the rest. The window's bell lists them and marks
+            // their teams. An agentMove row also has details, what the window shows when it is opened (AgentMoveNotice.Details).
+            ["alerts"] = new JsonArray([.. listed.Select(n => (JsonNode)WithDetails(n.Details, new JsonObject
             {
                 ["kind"] = n.Kind,
                 ["id"] = n.Id,
@@ -269,7 +270,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["cardId"] = n.CardId,
                 ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Uid,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            })]),
+            }))]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["cardId"] = top.CardId, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
@@ -410,21 +411,32 @@ internal sealed class OverviewRoutes(BusEngine bus)
     /// <summary>The alert kind of a finished background export or import (done or failed) not yet dismissed.</summary>
     internal const string PackageKind = "package";
 
+    /// <summary>The alert kind of the notice that lists what the move to the one Grok agent changed.</summary>
+    internal const string AgentMoveKind = "agentMove";
+
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null);
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null,
+        JsonObject? Details = null);
+
+    /// <summary>The alert row, with its details when it has any.</summary>
+    private static JsonObject WithDetails(JsonObject? details, JsonObject row)
+    {
+        if (details is not null) row["details"] = details;
+        return row;
+    }
 
     /// <summary>
     /// The kinds that are notifications, not asks: something happened and nothing waits on the person. They are listed in
     /// the bell, counted in "notifications" and never in needsYou. A later informational kind is one more entry here.
     /// </summary>
-    internal static readonly IReadOnlyList<string> InfoKinds = [PackageKind];
+    internal static readonly IReadOnlyList<string> InfoKinds = [PackageKind, AgentMoveKind];
 
     /// <summary>Whether this alert kind is a notification that needs no answer.</summary>
     internal static bool IsInfo(string kind) => InfoKinds.Contains(kind);
 
     /// <summary>Every kind app.overview's alerts can carry: each needs a why and a what-resolves-it in <see cref="Concierge.NeedsYouGuide"/>.</summary>
     internal static readonly IReadOnlyList<string> AlertKinds = ["question", "program", "approval", "host", "tool", "folder", "release", "sync",
-        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, "action", PackageKind, Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
+        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, "action", PackageKind, AgentMoveKind, Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
 
     /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
     private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",

@@ -1108,10 +1108,20 @@ public sealed class CoreServices : IAsyncDisposable
                 foreach (var e in conciergeApprovals.Pending()) alerts.Add((e.Asked, "action", $"{e.Tool}: {e.Plan.Split('\n', 2)[0].Trim()}", e.Team));
             return alerts;
         };
-        // A finished export or import is a notification: its id is the op's, its fingerprint the time it ended.
-        Window.ExtraNotices = () => Bus.PackageBellEntries().Select(PackageNotice);
+        // A finished export or import is a notification: its id is the op's, its fingerprint the time it ended. So is what
+        // the move to the one Grok agent changed, until the person closes it.
+        Window.ExtraNotices = () => BellNotices(Bus);
         // A state change or Run anyway: the screens read the overview again.
         kernelMemory.StateChanged += _ => Changes.Overview();
+    }
+
+    /// <summary>Everything the bell tells without asking: the finished exports and imports, and the notice of moved agents.</summary>
+    internal static IEnumerable<Yawble.Core.Ui.Routes.OverviewRoutes.Notice> BellNotices(Yawble.Core.Bus.BusEngine bus)
+    {
+        var notices = bus.PackageBellEntries().Select(PackageNotice).ToList();
+        if (bus.MoveNoticeNow() is { } m)
+            notices.Add(new(m.At, Yawble.Core.Ui.Routes.OverviewRoutes.AgentMoveKind, m.Title, null, m.Id, m.Id, null, m.Details()));
+        return notices;
     }
 
     /// <summary>A finished background export or import as a notification: its id is the op's, its fingerprint the time it ended.</summary>
