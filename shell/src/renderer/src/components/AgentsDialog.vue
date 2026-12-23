@@ -422,8 +422,6 @@ async function saved(message: string) {
   await loadAgents();
 }
 
-/** agentProfiles.changeBase's params, with the answer to its refusal: the same field agentProfiles.delete takes. */
-type ChangeBase = AgentProfileChangeBaseParams & { removeConflictingGrants?: boolean };
 /** The custom agent whose switch is being saved. */
 const switching = ref<number | null>(null);
 
@@ -433,15 +431,14 @@ async function switchBase(p: AgentProfileRow, to: AgentSwitch) {
   switching.value = p.id;
   notice.value = null;
   error.value = null;
-  const params: ChangeBase = { id: p.id, baseCli: to.cli, defaultModel: to.model };
+  const params: AgentProfileChangeBaseParams = { id: p.id, baseCli: to.cli, defaultModel: to.model };
   try {
     try { await api.call('agentProfiles.changeBase', params); }
     catch (e) {
       // Members on the agent hold grants the new CLI would refuse: nothing changed. Cancel leaves it so.
       if (errorCode(e) !== 'cli_guardrail') throw e;
       if (!await confirmDialog({ message: errorText(e), okLabel: 'Remove the conflicting grants', danger: true })) return;
-      const again: ChangeBase = { ...params, removeConflictingGrants: true };
-      await api.call('agentProfiles.changeBase', again);
+      await api.call('agentProfiles.changeBase', { ...params, removeConflictingGrants: true });
     }
     notice.value = `${p.name} is now based on ${titleOf(to.cli)}.`;
     await loadAgents();

@@ -86,7 +86,7 @@ describe('a new chat and the saved Concierge default agent', () => {
   });
 
   it('with an older core that still lists Grok (unified), the picker says why it cannot run, in the same words on Windows, and so for an agent based on it', async () => {
-    const wrongAgent = 'Grok (unified) does not work on Windows.';
+    const wrongAgent = 'Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.';
     const unified = { cliId: 'grok-unified', signIn: { status: 'signed-in', detail: null }, problems: [], installHelp: wrongAgent };
     for (const [detected, reason] of [
       [{ ...unified, found: true, wrongAgent, notOnThisSystem: true }, 'Wrong CLI version'],

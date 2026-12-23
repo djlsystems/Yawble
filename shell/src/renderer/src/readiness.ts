@@ -22,10 +22,15 @@ export function readyKindWords(kind: string): string {
 
 /**
  * The agent an item is about when Yawble does not offer it (agents.notOffered), by its id or its name; null for any other
- * item. Its kind is cliMissing, but nothing is missing: the row says "Agent not offered", with the agent's name.
+ * item. Its kind is that of an agent CLI (cliMissing on the checklist, cli in an import's check), but nothing is missing:
+ * the row says "Agent not offered", with the agent's name.
  */
 export function notOfferedItem(item: { kind: string; name: string }, notOffered: readonly NotOfferedAgent[]): NotOfferedAgent | null {
-  return item.kind === 'cliMissing' ? notOffered.find((a) => a.cli === item.name || a.name === item.name) ?? null : null;
+  return isCliItem(item) ? notOffered.find((a) => a.cli === item.name || a.name === item.name) ?? null : null;
+}
+/** Whether an item is about an agent CLI: only then is agents.notOffered worth asking. */
+export function isCliItem(item: { kind: string }): boolean {
+  return item.kind === 'cliMissing' || item.kind === 'cli';
 }
 export const NOT_OFFERED_WORDS = 'Agent not offered';
 

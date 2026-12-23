@@ -323,7 +323,8 @@ is not listed. The team can work while items are open.
 - A team that uses the **Grok (unified)** agent (Grok 2.x) keeps that setting, and the box has an **Agent not offered** item
   for it, whether or not a Grok CLI is installed here. It says who uses the agent, and: "Yawble does not offer Grok 2.x yet.
   Switch to Grok Build (xAI), which uses Grok 1.0.x." The switch is one click where the agent is set (see
-  [Agent CLIs](features.md#agent-clis)). The item goes when no member of the team uses that agent.
+  [Agent CLIs](features.md#agent-clis)). The item goes when no member of the team uses that agent. The import's own check
+  lists it with the same words; choose **Go ahead anyway** there and switch after the import.
 - A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
   it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and

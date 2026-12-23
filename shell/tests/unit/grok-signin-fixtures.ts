@@ -8,6 +8,14 @@ type SignIn = NonNullable<DetectedCli['signIn']>;
 export const COMMAND = "& 'C:\\Users\\alice\\.grok\\bin\\grok.exe' login";
 export const NOTE = 'Grok is signed in with a Cursor account on this computer; signing in here may replace it.';
 
+/** The core's sentences about the two Grok builds (core: Policy/AgentClis.cs, Agents/GrokDetector.cs). */
+export const NOT_OFFERED = 'Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.';
+export const ONLY_1X = `grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. ${NOT_OFFERED}`; // macOS and Linux; Windows: NOT_OFFERED
+export const only2x = (command: string) =>
+  `Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer (grok 2.0.9). To install Grok 1.0.x, run in a terminal: ${command}`;
+export const INSTALL_WINDOWS = 'irm https://x.ai/cli/install.ps1 | iex';
+export const INSTALL_POSIX = 'curl -fsSL https://x.ai/cli/install.sh | bash';
+
 const CANNOT_HELP = 'Signing in to Grok 2.x can save a Cursor sign-in, which Yawble cannot use yet.';
 export const CURSOR_ONLY = 'You are signed in to Grok. Yawble cannot use this kind of sign-in yet.';
 export const REFUSED = `The app's last Grok request was refused: xAI refused it. ${CANNOT_HELP}`;

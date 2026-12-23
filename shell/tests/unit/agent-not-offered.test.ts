@@ -340,6 +340,16 @@ describe('a custom agent based on an agent that is not offered', () => {
     }
   });
 
+  it('with only grok 1.0.x installed on macOS or Linux: what is installed is said beside the sentence, which is there once', async () => {
+    const wrongAgent = `grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. ${NOTICE}`;
+    const { w } = await agents({}, { ...cli, version: '1.0.100', variant: 'legacy', wrongAgent, problems: [wrongAgent] });
+    const card = w.get(CARD);
+    expect(card.get('[data-test=not-offered-notice]').text()).toBe(NOTICE);
+    expect(card.findAll('[data-test=cli-problems] li').map((l) => l.text())).toEqual(['grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x.']);
+    expect(card.text().split(NOTICE)).toHaveLength(2);
+    expect(card.find(`[data-test=terminal-${HIDDEN}]`).exists()).toBe(false);
+  });
+
   it('the click moves it to the other base with its model, and the card changes', async () => {
     const { w, writes } = await agents();
     await click(w, `${CARD} [data-test=not-offered-switch]`);

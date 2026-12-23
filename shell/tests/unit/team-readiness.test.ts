@@ -144,19 +144,53 @@ describe('the Ready on this computer checklist', () => {
       await flushPromises();
       return { rows: w.findAll('[data-test=ready-item]').map((r) => r.text()), calls };
     };
-    const cli = (name: string): ReadyItem => ({ kind: 'cliMissing', name, fails: 'Ada cannot run', fix: notice });
+    // The core's own words (Teams/TeamReadyChecklist.cs, Teams/TeamDependencyCheck.cs).
+    const uses = `Ada uses Grok (unified). ${notice}`;
+    const cli = (name: string): ReadyItem => ({ kind: 'cliMissing', name, fails: uses, fix: 'switch to Grok Build (xAI)' });
+    const codex: ReadyItem = { kind: 'cliMissing', name: 'codex', fails: 'Ada cannot run: the codex CLI is not installed', fix: 'install the codex CLI' };
 
-    it('is headed "Agent not offered" with its name, whether the item has its id or its name; a missing CLI stays missing', async () => {
-      const { rows } = await headings([cli('grok-unified'), cli('Grok (unified)'), cli('codex')], { 'agents.notOffered': () => [hidden] });
-      expect(rows[0]).toMatch(/^Agent not offered: Grok \(unified\)/);
-      expect(rows[1]).toMatch(/^Agent not offered: Grok \(unified\)/);
-      expect(rows[0]).toContain(`Fix: ${notice}`);
+    it('is headed "Agent not offered" with its name, whether the item has its id or its name, and says who and what to do once; a missing CLI stays missing', async () => {
+      const { rows } = await headings([cli('grok-unified'), cli('Grok (unified)'), codex], { 'agents.notOffered': () => [hidden] });
+      for (const row of rows.slice(0, 2)) {
+        expect(row).toMatch(/^Agent not offered: Grok \(unified\)/);
+        expect(row.endsWith(uses)).toBe(true);
+        expect(row).not.toMatch(/Fails until done|Fix:/);
+        expect(row.match(/switch to Grok Build/gi)).toHaveLength(1);
+      }
       expect(rows[2]).toMatch(/^Agent CLI missing: codex/);
+      expect(rows[2]).toContain('Fails until done: Ada cannot run: the codex CLI is not installed');
+      expect(rows[2]).toContain('Fix: install the codex CLI');
+    });
+
+    it('with other words from the core the fix stays', async () => {
+      const { rows } = await headings([{ ...cli('grok-unified'), fails: 'Ada cannot run' }], { 'agents.notOffered': () => [hidden] });
+      expect(rows[0]).toContain('Fails until done: Ada cannot run');
+      expect(rows[0]).toContain('Fix: switch to Grok Build (xAI)');
     });
 
     it('an older core without agents.notOffered: as before; with no agent item it is not asked', async () => {
-      expect((await headings([cli('grok-unified')], {})).rows[0]).toMatch(/^Agent CLI missing: grok-unified/);
+      const { rows } = await headings([cli('grok-unified')], {});
+      expect(rows[0]).toMatch(/^Agent CLI missing: grok-unified/);
+      expect(rows[0]).toContain('Fix: switch to Grok Build (xAI)');
       expect((await headings(items, {})).calls).toEqual([]);
+    });
+
+    const depends = async (answers: Record<string, (p: any) => unknown>, list: Dependencies['missing']) => {
+      const { api, calls } = fakeApi(answers);
+      const w = mount(DependencyList, { props: { dependencies: { ready: false, missing: list }, api } });
+      await flushPromises();
+      return { rows: w.findAll('[data-test=dependency-item]').map((r) => r.text()), calls };
+    };
+
+    it('an import\'s check names it the same way, with the sentence once; an agent CLI that is missing is as before', async () => {
+      const list: Dependencies['missing'] = [{ kind: 'cli', name: 'grok-unified', fix: uses }, { kind: 'cli', name: 'codex', fix: 'install the codex CLI (Ada uses it)' }];
+      const { rows } = await depends({ 'agents.notOffered': () => [hidden] }, list);
+      expect(rows[0]).toMatch(/^Agent not offered: Grok \(unified\)/);
+      expect(rows[0].split(notice)).toHaveLength(2);
+      expect(rows[0]).not.toContain('grok-unified');
+      expect(rows[1]).toMatch(/^Agent CLI: codex/);
+      expect((await depends({}, list)).rows[0]).toMatch(/^Agent CLI: grok-unified/);
+      expect((await depends({}, missing.missing)).calls).toEqual([]);
     });
   });
 

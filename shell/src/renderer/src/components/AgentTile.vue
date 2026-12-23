@@ -71,11 +71,13 @@ const found = computed(() => !!props.detected?.found);
 const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
 const runnable = computed(() => found.value && !wrongBuild.value);
 // The core's reason for a wrong build is among the problems; it is shown even when it is not. The notice's sentence is
-// not repeated.
+// not repeated, also where the reason ends with it.
 const problems = computed(() => {
   const list = props.detected?.problems ?? [];
   const why = wrongBuild.value ? props.detected?.wrongAgent : null;
-  return (why && !list.includes(why) ? [why, ...list] : list).filter((p) => p !== props.notOffered?.notice);
+  const all = why && !list.includes(why) ? [why, ...list] : list;
+  const said = props.notOffered?.notice;
+  return said ? all.map((p) => p.replace(said, '').trim()).filter(Boolean) : all;
 });
 // Not signed in, and the app can start the sign-in (Grok (unified)): Sign in, or in a remote view the command to run.
 const offer = computed(() => (props.custom ? null : signInOffer(props.detected)));
