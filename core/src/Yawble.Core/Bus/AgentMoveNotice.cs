@@ -85,6 +85,24 @@ public sealed record AgentMoveNotice(string Id, DateTimeOffset At, IReadOnlyList
             })]),
     };
 
+    /// <summary>How many moved things <see cref="ImportLine"/> names; the import's preview listed them all.</summary>
+    private const int NamedInALine = 20;
+
+    /// <summary>What an import says it moved, in one line: the counts, each by name with what changed besides the agent, and what Grok needs here.</summary>
+    public static string ImportLine(IReadOnlyList<AgentMoveItem> items)
+    {
+        static string One(AgentMoveItem i)
+        {
+            var line = What(i);
+            var (from, to) = (Text(i.FromModel), Text(i.ToModel));
+            if (from != to) line += $", model {from ?? "not set"} → {to ?? "not set"}";
+            return i.CredentialReset ? line + ", sign-in choice reset to the default" : line;
+        }
+        var named = string.Join("; ", items.Take(NamedInALine).Select(One));
+        var more = items.Count > NamedInALine ? $"; and {items.Count - NamedInALine} more" : "";
+        return $"{new AgentMoveNotice("", default, items).Title} ({named}{more}). {NeedsText}";
+    }
+
     private static string What(AgentMoveItem i)
     {
         var label = i.Kind switch
