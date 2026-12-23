@@ -404,7 +404,8 @@ public sealed class CoreServices : IAsyncDisposable
 #endif
         Window = new Yawble.Core.Ui.UiRpc(Bus, Policies, Layouts,
             new Yawble.Core.Ui.ModelCredentials(Credentials, _grokHome, _grokKeeper, yawbleAgent: _yawbleAgent),
-            new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper),
+            new Yawble.Core.Ui.HostPaneTerminals(Terminals, HostCliPath, _grokKeeper,
+                name => Yawble.Core.Agents.HostCli.WrongAgent(Clis, name)),
             interactive,
             Terminals,
             Yawble.Core.Policy.RunMemoryBudget.MachineMemoryMb(),
