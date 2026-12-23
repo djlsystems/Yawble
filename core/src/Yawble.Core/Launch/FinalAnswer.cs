@@ -39,7 +39,7 @@ public sealed class FinalAnswer
     }
 
     /// <summary>Whether this CLI's headless output has a final-answer marker this class knows.</summary>
-    public static bool Detects(AgentCli cli) => cli is AgentCli.Claude or AgentCli.Grok or AgentCli.Antigravity or AgentCli.YawbleAgent;
+    public static bool Detects(AgentCli cli) => cli is AgentCli.Claude or AgentCli.Grok or AgentCli.GrokUnified or AgentCli.Antigravity or AgentCli.YawbleAgent;
 
     /// <summary>When the final answer was seen; null until then.</summary>
     public DateTimeOffset? At
@@ -87,8 +87,7 @@ public sealed class FinalAnswer
         if (!_cli.IsGrok()) return;
         if (_object is null)
         {
-            // Grok 2.x prints the summary object on one line; 1.0.x output (an object over several lines) reads below.
-            if (line.Length > 1 && line[0] == '{' && line[^1] == '}'
+            if (_cli == AgentCli.GrokUnified && line.Length > 1 && line[0] == '{' && line[^1] == '}'
                 && IsObjectWith(line, root => root.TryGetProperty("usage", out _) || root.TryGetProperty("stopReason", out _)))
             {
                 _at = _clock.GetUtcNow();
@@ -102,7 +101,7 @@ public sealed class FinalAnswer
         var text = _object.ToString();
         _object = null;
         if (IsObjectWith(text, root => root.TryGetProperty("num_turns", out _) || root.TryGetProperty("usage", out _)
-            || root.TryGetProperty("stopReason", out _)))
+            || _cli == AgentCli.GrokUnified && root.TryGetProperty("stopReason", out _)))
             _at = _clock.GetUtcNow();
     }
 

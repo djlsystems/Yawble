@@ -1,4 +1,4 @@
-using Yawble.Core.Sandboxing;
+﻿using Yawble.Core.Sandboxing;
 using Yawble.Core.Policy;
 
 namespace Yawble.Core.Agents.Profiles;
@@ -35,7 +35,7 @@ public static class AgentResolvers
     /// <summary>The stored form of a name: a built-in's lower-case id, or the custom agent's name as saved. Null when unknown.</summary>
     public static string? Canonical(this IAgentResolver? resolver, string? name)
     {
-        var id = AgentClis.Canonical(name);
+        var id = (name ?? "").Trim();
         return resolver is null ? (AgentClis.Ids.Contains(id.ToLowerInvariant()) ? id.ToLowerInvariant() : null) : resolver.Find(id)?.Name;
     }
 }

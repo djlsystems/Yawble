@@ -111,7 +111,7 @@ public abstract partial class AgentCliDetector
         }
 
         var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);
-        return WithVersionOutput(h, WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
+        return WithVersionOutput(WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
         {
             SignIn = SignIn(h),
         }, launcherOnPath), output);
@@ -124,7 +124,7 @@ public abstract partial class AgentCliDetector
     /// A found CLI, completed from what its --version printed (null when the probe failed): which build it is, and whether
     /// this agent can run it. Unchanged by default.
     /// </summary>
-    protected virtual DetectedCli WithVersionOutput(DetectionHost h, DetectedCli found, string? versionOutput) => found;
+    protected virtual DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput) => found;
 
     /// <summary>
     /// A read-only grant must never be the home folder, anything above it, a filesystem root, or a config folder (or

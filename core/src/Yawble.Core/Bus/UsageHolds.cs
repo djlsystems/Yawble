@@ -46,13 +46,13 @@ public static class UsageLimitPolicy
     public const string AgentScope = "agent", MemberScope = "member";
 
     /// <summary>The longest unknown wait, per agent CLI: its provider's own usage window, as its documentation describes it.</summary>
-    public static TimeSpan AgentWindow(string? agent) => (agent is null ? null : Policy.AgentClis.Canonical(agent)) switch
+    public static TimeSpan AgentWindow(string? agent) => agent switch
     {
         "claude" => TimeSpan.FromHours(5),       // the plan's five-hour session window
         "codex" => TimeSpan.FromHours(5),        // the primary window (x-codex-primary-window-minutes 300)
         "antigravity" => TimeSpan.FromHours(5),  // the quota refresh window
         "copilot" => TimeSpan.FromHours(1),
-        "grok" => TimeSpan.FromHours(2),
+        "grok" or "grok-unified" => TimeSpan.FromHours(2),
         "yawble-agent" => TimeSpan.FromHours(1),
         _ => TimeSpan.FromHours(5),
     };
