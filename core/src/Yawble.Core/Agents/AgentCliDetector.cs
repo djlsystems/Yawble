@@ -90,7 +90,7 @@ public abstract partial class AgentCliDetector
         }
 
         if (program is null)
-            return new DetectedCli(CliId, false, null, null, null, "other", [], config, problems, InstallHelp(h.Os)) { SignIn = SignIn(h) };
+            return new DetectedCli(CliId, false, null, null, null, "other", [], config, problems, InstallHelp(h.Os)) { SignIn = SignIn(h), NotOnThisSystem = NotOnThisSystem(h.Os) };
 
         problems.AddRange(program.Problems);
         var layout = SharedLayout(h, program) ?? NativeLayout(h, program) ?? OtherLayout(h, program);
@@ -111,9 +111,10 @@ public abstract partial class AgentCliDetector
         }
 
         var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);
-        return WithVersionOutput(WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
+        return WithVersionOutput(h, WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
         {
             SignIn = SignIn(h),
+            NotOnThisSystem = NotOnThisSystem(h.Os),
         }, launcherOnPath), output);
     }
 
@@ -124,7 +125,10 @@ public abstract partial class AgentCliDetector
     /// A found CLI, completed from what its --version printed (null when the probe failed): which build it is, and whether
     /// this agent can run it. Unchanged by default.
     /// </summary>
-    protected virtual DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput) => found;
+    protected virtual DetectedCli WithVersionOutput(DetectionHost h, DetectedCli found, string? versionOutput) => found;
+
+    /// <summary>This agent cannot run on that operating system, installed or not (<see cref="DetectedCli.NotOnThisSystem"/>).</summary>
+    protected virtual bool NotOnThisSystem(TargetOs os) => false;
 
     /// <summary>
     /// A read-only grant must never be the home folder, anything above it, a filesystem root, or a config folder (or
