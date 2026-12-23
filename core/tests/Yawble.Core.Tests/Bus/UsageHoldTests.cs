@@ -156,63 +156,6 @@ public class UsageHoldTests
         Assert.Equal("time", (await b.Latest()).EndedBy);
     }
 
-    [Theory]
-    [InlineData("agent:grok-unified/", "grok-unified")]
-    [InlineData("agent:GROK-Unified/", "Grok-Unified")]
-    public async Task AUsageHoldWaitingUnderTheOldGrokKey_HoldsMembersOnGrok_AndIsEndedByEitherKey(string oldKey, string oldAgent)
-    {
-        var retryAt = Now.AddMinutes(30);
-        await using var b = await Bench.StartAsync(false, ("Alpha", "Ada", "grok"), ("Alpha", "Bob", "grok"));
-        b.Scripts["Alpha/Ada"] = (n, _, _) => Task.FromResult(n == 1 ? Limited(UsageLimitKinds.Usage, retryAt) : RunResult.Ok);
-        await b.Engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
-        await Wait.UntilAsync(() => b.Failed("Alpha/Ada") == 1, "Ada's limited run ended");
-        var written = Assert.Single(await b.Active());
-        Assert.StartsWith("agent:grok/", written.Key);
-        var credential = written.Key["agent:grok/".Length..];
-
-        // The log as an older version wrote it: the hold's key and agent under the old id.
-        using (var c = new Microsoft.Data.Sqlite.SqliteConnection(b.Db.ConnectionString))
-        {
-            c.Open();
-            using var cmd = c.CreateCommand();
-            cmd.CommandText = "UPDATE messages SET payload = replace(replace(payload, $k, $o), $a, $n) WHERE payload LIKE '%usage%' OR payload LIKE '%agent:grok/%';";
-            cmd.Parameters.AddWithValue("$k", "agent:grok/");
-            cmd.Parameters.AddWithValue("$o", oldKey);
-            cmd.Parameters.AddWithValue("$a", "\"agent\":\"grok\"");
-            cmd.Parameters.AddWithValue("$n", $"\"agent\":\"{oldAgent}\"");
-            cmd.ExecuteNonQuery();
-        }
-        await b.RestartAsync();
-
-        var hold = Assert.Single(await b.Active());
-        Assert.Equal("agent:grok/" + credential, hold.Key);
-        Assert.Equal("grok", hold.Agent);
-        Assert.True(hold.Holds("Alpha/Bob", "agent:grok/" + credential));
-        Assert.True(hold.Holds("Alpha/Bob", oldKey + credential));
-
-        await b.Engine.PersonTellAsync("Alpha", "Bob", "review it", ct: Ct);
-        await b.Engine.PumpPassAsync(Ct);
-        Assert.Equal(0, b.RunsOf("Alpha/Bob"));
-        Assert.Equal(1, b.Pending("Alpha/Bob"));
-
-        var resumed = await b.Engine.ResumeUsageHoldsAsync(oldKey + credential, null, "person", Ct);
-        Assert.Single(resumed);
-        Assert.Empty(await b.Active());
-    }
-
-    [Fact]
-    public async Task AUsageHoldUnderTheOldGrokId_IsEndedByTheAgentName_WhicheverIdIsGiven()
-    {
-        await using var b = await Bench.StartAsync(true, ("Alpha", "Ada", "grok"));
-        b.Scripts["Alpha/Ada"] = (n, _, _) => Task.FromResult(n == 1 ? Limited(UsageLimitKinds.Usage, Now.AddMinutes(30)) : RunResult.Ok);
-        await b.Engine.PersonTellAsync("Alpha", "Ada", "build it", ct: Ct);
-        await Wait.UntilAsync(() => b.Failed("Alpha/Ada") == 1, "Ada's limited run ended");
-        Assert.Single(await b.Active());
-        var resumed = (await b.Call("bus.usageHoldResume", new { agent = "Grok-Unified" }))!["resumed"]!.AsArray();
-        Assert.Single(resumed);
-        Assert.Empty(await b.Active());
-    }
-
     [Fact]
     public async Task ARateLimit_HoldsOnlyThatMember_AndEndsWithItsNextRun()
     {

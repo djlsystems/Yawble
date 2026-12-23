@@ -233,8 +233,6 @@ public sealed class AgentInfoRpc(
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
                 if (found is not { Found: true, ExecutablePath: { } exe })
                     throw new RpcException("unavailable", $"{cli.Id()} is not installed on this computer");
-                // The program that is installed is not the agent Yawble runs: the update command would only update the wrong one.
-                if (found.WrongAgent is { Length: > 0 } wrongAgent) throw new RpcException("unavailable", wrongAgent);
                 if (cli == AgentCli.YawbleAgent)
                 {
                     // No terminal: the newest version is read from Yawble Cloud's release list; agents.update installs it.

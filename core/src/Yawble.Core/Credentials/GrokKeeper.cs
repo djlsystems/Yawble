@@ -219,8 +219,6 @@ public sealed class GrokKeeper : IAsyncDisposable
     public ProcessStartInfo LoginStartInfo(bool deviceAuth)
     {
         var psi = StartInfo(deviceAuth ? ["login", "--device-auth"] : ["login"]);
-        // grok 2.x offers the Cursor account on login unless it is told to offer Grok (xAI) too.
-        psi.Environment[Agents.GrokSignIn.ChooserVariable] = "1";
         psi.RedirectStandardInput = psi.RedirectStandardOutput = psi.RedirectStandardError = false;
         return psi;
     }

@@ -139,7 +139,7 @@ public class GrokUnifiedTests
         var found = await new GrokDetector().DetectAsync(WindowsGrok("WARNING: something\r\nnothing else 2.0.9\r\n").Host(), Ct);
         Assert.Null(found.Variant);
         Assert.Null(found.WrongAgent);
-        Assert.Contains(found.Problems, p => p.Contains("does not look like xAI's Grok CLI", StringComparison.Ordinal));
+        Assert.Contains(found.Problems, p => p.Contains("does not look like xAI's Grok Build CLI", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -164,7 +164,7 @@ public class GrokUnifiedTests
         var g = await new GrokDetector().DetectAsync(f.Host(), Ct);
         Assert.Null(g.Variant);
         Assert.Null(g.WrongAgent);
-        Assert.Contains(g.Problems, p => p.Contains("does not look like xAI's Grok CLI"));
+        Assert.Contains(g.Problems, p => p.Contains("does not look like xAI's Grok Build CLI"));
     }
 
     [Fact]

@@ -3,7 +3,7 @@ using Yawble.Core.Policy;
 namespace Yawble.Core.Agents;
 
 /// <summary>
-/// xAI's Grok CLI (https://x.ai/cli), NOT the community grok-cli on npm (@vibe-kit/grok-cli), which also
+/// xAI's Grok Build CLI (https://x.ai/cli), NOT the community grok-cli on npm (@vibe-kit/grok-cli), which also
 /// installs a 'grok' command. Layouts, from xAI's own installers (install.sh / install.ps1):
 /// <list type="bullet">
 /// <item>macOS/Linux (curl -fsSL https://x.ai/cli/install.sh | bash): the binary is downloaded to
@@ -26,8 +26,7 @@ namespace Yawble.Core.Agents;
 /// Two builds answer to 'grok': the 1.0.x CLI ("grok 1.0.100 (a43f92cc35ed) [stable]") and the 2.x CLI, xAI's
 /// agent-host binary, which the installer also copies to ~/.grok/bin/grok.exe beside agent-host.exe ("grok 2.0.9
 /// (a43f92cc35ed, public 1.0.100) [unified]"). The app runs only 2.x: <see cref="KindOf"/> tells which build it is, and
-/// a 1.0.x program is reported with <see cref="DetectedCli.WrongAgent"/> (it needs Grok 2.x).
-/// </para>
+/// a 1.0.x program is reported with <see cref="DetectedCli.WrongAgent"/> (it needs Grok 2.x)./// </para>
 /// </summary>
 public partial class GrokDetector : AgentCliDetector
 {
@@ -160,13 +159,13 @@ public partial class GrokDetector : AgentCliDetector
 
     protected override string? NotThisCli(DetectionHost h, ResolvedProgram p) =>
         h.Segments(p.Executable).Any(s => s.Equals("node_modules", StringComparison.OrdinalIgnoreCase))
-            ? $"The 'grok' at {p.Launcher} is the community grok-cli from npm, not xAI's Grok CLI. The app does not run it."
+            ? $"The 'grok' at {p.Launcher} is the community grok-cli from npm, not xAI's Grok Build CLI. The app does not run it."
             : null;
 
     protected override string? CheckVersionOutput(string stdout) =>
         VersionLine(stdout) is { } line && line.StartsWith("grok ", StringComparison.OrdinalIgnoreCase)
             ? null
-            : "Its --version output does not look like xAI's Grok CLI ('grok <version> ...').";
+            : "Its --version output does not look like xAI's Grok Build CLI ('grok <version> ...').";
 
     public override string InstallHelp(TargetOs os) =>
         $"Install xAI's Grok CLI 2.x yourself: {InstallCommand(os)} . Yawble uses only a Grok (xAI) session already on this computer; a Cursor sign-in is not used. "
