@@ -251,7 +251,7 @@ public class AgentProfileTests
         await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = "claude", ["model"] = "opus" }, Ct);
         var history = (await rpc.DispatchAsync("agentProfiles.history", new() { ["agent"] = "claude" }, Ct))!.AsArray();
         Assert.Equal("opus", (string?)history[0]!["effectiveModel"]);
-        Assert.Equal(8, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
+        Assert.Equal(AgentClis.OfferedIds.Count + 1, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
     }
 
     [Fact]
@@ -262,10 +262,12 @@ public class AgentProfileTests
         var rpc = new AgentProfileRpc(store, log);
         var rows = (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Select(r => r!.AsObject()).ToList();
         var builtIns = rows.Where(r => !(bool)r["custom"]!).ToList();
-        Assert.Equal(AgentClis.Ids.Order(), builtIns.Select(r => (string)r["baseCli"]!).Order());
+        Assert.Equal(AgentClis.OfferedIds.Order(), builtIns.Select(r => (string)r["baseCli"]!).Order());
         Assert.All(builtIns, r => Assert.Equal((string?)r["name"], (string?)r["baseCli"]));
         Assert.Contains(builtIns, r => (string?)r["baseCli"] == "yawble-agent");
-        Assert.Contains(builtIns, r => (string?)r["baseCli"] == "grok-unified");
+        Assert.DoesNotContain(builtIns, r => (string?)r["baseCli"] == "grok-unified");
+        // The store itself still knows every built-in: the resolver, hiring and the Concierge read it.
+        Assert.Contains(store.Choices(), a => a.BaseCli == AgentCli.GrokUnified && !a.Custom);
 
         // A duplicate of each sends its base CLI's id too, and that id is what the RPC's own calls take back.
         foreach (var id in new[] { "yawble-agent", "grok-unified" })
@@ -287,9 +289,10 @@ public class AgentProfileTests
         await using var kit = await Yawble.Core.Tests.Launch.LaunchKit.StartAsync();
         var info = new Yawble.Core.Agents.AgentInfoRpc(kit.Launcher, kit.Defaults, new Yawble.Core.Agents.ModelCatalog(), kit.Clis, kit.Records,
             new Yawble.Core.Launch.SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        Assert.DoesNotContain("grok-unified", sent); // not offered; agents.models still answers for it
         foreach (var id in new[] { "yawble-agent", "grok-unified" })
         {
-            Assert.Contains(id, sent);
+            if (id != "grok-unified") Assert.Contains(id, sent);
             var models = await info.DispatchAsync("agents.models", new() { ["cli"] = id }, Ct);
             Assert.NotNull(models!["models"]);
         }

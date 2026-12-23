@@ -17,6 +17,7 @@ public class AuditClassificationTests
     /// <summary>The calls that change something, and so are audited.</summary>
     private static readonly HashSet<string> Changes = new(StringComparer.Ordinal)
     {
+        "agentProfiles.changeBase",
         "agentProfiles.delete",
         "agentProfiles.duplicate",
         "agentProfiles.setDefaultModel",

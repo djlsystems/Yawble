@@ -126,10 +126,15 @@ public class GrokNotOnWindowsTests
     public async Task AgentsDetect_CarriesTheField()
     {
         var clis = new FakeCliDetector(await Unified(TargetOs.Windows, null), await Unified(TargetOs.Linux, null));
-        var answer = (await new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], agents: clis).DispatchAsync("agents.detect", null, Ct))!.AsArray();
-        Assert.True(answer[0]!["notOnThisSystem"]!.GetValue<bool>());
-        Assert.False(answer[1]!["notOnThisSystem"]!.GetValue<bool>());
-        Assert.False(answer[0]!.AsObject().ContainsKey("notOnThisSystemReason"));
+        var dispatcher = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], agents: clis);
+        // The not-offered agent is not in agents.detect, but agents.notOffered with detect: true carries its detection.
+        var offered = (await dispatcher.DispatchAsync("agents.detect", null, Ct))!.AsArray();
+        Assert.Empty(offered);
+        var answer = (await dispatcher.DispatchAsync("agents.notOffered", new() { ["detect"] = true }, Ct))!.AsArray();
+        var detected = answer[0]!["detected"]!.AsObject();
+        Assert.Equal("grok-unified", detected["cliId"]!.GetValue<string>());
+        Assert.True(detected["notOnThisSystem"]!.GetValue<bool>());
+        Assert.False(detected.ContainsKey("notOnThisSystemReason"));
     }
 
     // ================================================================ what is refused

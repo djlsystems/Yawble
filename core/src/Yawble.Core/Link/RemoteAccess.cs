@@ -149,7 +149,7 @@ public static class RemoteAccess
             "git.commitRange", "git.mergePreview", "git.deletePreview", "git.mergeDiff",
             "core.getInfo", "sandbox.getAvailableBackends", "sandbox.getPlatformSupport", "scheduler.getState",
             "guardrail.get",
-            "agents.detect", "agents.testSessions", "agents.commandLine", "agents.defaultModels", "agents.models", "agents.resolveModel",
+            "agents.detect", "agents.notOffered", "agents.testSessions", "agents.commandLine", "agents.defaultModels", "agents.models", "agents.resolveModel",
             "agents.runRecords", "agents.versionStatus",
             "runs.list",
             // Each going run's processes and memory now (ending a run, runs.stop, is a change).
@@ -281,7 +281,7 @@ public static class RemoteAccess
             "updates.check", "updates.download", "updates.setAuto", "updates.installer",
             // Update automatically is a setting of this computer's window: the call is refused to any viewer even at full access.
             "updates.setAutoRestart", "updates.windowInput", "updates.autoNotNow", "updates.autoRestartNow", "updates.autoBegin", "updates.autoDismiss",
-            "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.setDefaultModel", "agentProfiles.delete",
+            "agentProfiles.duplicate", "agentProfiles.update", "agentProfiles.changeBase", "agentProfiles.setDefaultModel", "agentProfiles.delete",
             "logs.prune", "logs.setRetention",
             // The pieces of a file for a call that changes something: as that call, never for a read-only viewer.
             "uploads.begin", "uploads.chunk", "uploads.cancel",

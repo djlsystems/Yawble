@@ -3,6 +3,7 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Yawble.Core.Guardrail;
 using Yawble.Core.Launch;
+using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
 
 namespace Yawble.Core.Ipc;
@@ -129,6 +130,7 @@ public sealed class RpcDispatcher(
             "guardrail.stop" => StopGuardrailAsync(parameters),
             // The Agents dialog: every supported CLI as installed on this host right now (no cache), and its Test.
             "agents.detect" => DetectAgentsAsync(ct),
+            "agents.notOffered" => NotOfferedAgentsAsync(parameters, ct),
             "agents.test" => TestAgentAsync(parameters, ct),
             "agents.stopTest" => StopAgentTestAsync(parameters),
             "agents.testSessions" => AgentTestSessionsList(),
@@ -328,8 +330,39 @@ public sealed class RpcDispatcher(
         return new JsonObject { ["path"] = path, ["present"] = File.Exists(path) };
     }
 
+    /// <summary>What the Agents dialog shows: every agent that is offered. A not-offered one is still found by the core's own detection.</summary>
     private async Task<JsonNode?> DetectAgentsAsync(CancellationToken ct) =>
-        Serialize(await (agents ?? throw new RpcException("unavailable", "CLI detection is not wired in this core")).DetectAllAsync(ct));
+        Serialize((await (agents ?? throw new RpcException("unavailable", "CLI detection is not wired in this core")).DetectAllAsync(ct))
+            .Where(d => AgentClis.IsOffered(d.CliId)).ToList());
+
+    /// <summary>
+    /// agents.notOffered {detect?} -> [{cli, name, notice, switchTo: {cli, name}, detected?}]: the built-ins Yawble does not offer, with the
+    /// words to show and the agent to switch to. detected (the detection of that CLI here) only with detect: true.
+    /// </summary>
+    private async Task<JsonNode?> NotOfferedAgentsAsync(JsonObject? p, CancellationToken ct)
+    {
+        var detect = p?["detect"] switch
+        {
+            null => false,
+            JsonValue v when v.TryGetValue<bool>(out var b) => b,
+            _ => throw new RpcException("bad_params", "detect must be true or false"),
+        };
+        var found = detect ? await (agents ?? throw new RpcException("unavailable", "CLI detection is not wired in this core")).DetectAllAsync(ct) : [];
+        var rows = new JsonArray();
+        foreach (var id in AgentClis.NotOffered)
+        {
+            var row = new JsonObject
+            {
+                ["cli"] = id,
+                ["name"] = AgentClis.Parse(id).DisplayName(),
+                ["notice"] = AgentClis.NotOfferedNotice,
+                ["switchTo"] = new JsonObject { ["cli"] = AgentClis.SwitchTo, ["name"] = AgentClis.Parse(AgentClis.SwitchTo).DisplayName() },
+            };
+            if (detect && found.FirstOrDefault(d => string.Equals(d.CliId, id, StringComparison.OrdinalIgnoreCase)) is { } d) row["detected"] = Serialize(d);
+            rows.Add(row);
+        }
+        return rows;
+    }
 
     private Agents.AgentTestSessions AgentTests() =>
         agentTests ?? throw new RpcException("unavailable", "the agent test is not wired in this core");

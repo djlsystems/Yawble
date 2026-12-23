@@ -29,7 +29,11 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
     private JsonNode Dispatch(string method, RpcArgs p) => method switch
     {
         // Every agent one can choose (built-ins with their default model, then the custom ones).
-        "agentProfiles.list" => new JsonArray([.. store.Choices().Select(Json)]),
+        // A built-in that is not offered is left out; a custom agent based on it stays. (The store's own list is not filtered:
+        // the resolver, hiring and the Concierge read it too and must still find the agent.)
+        "agentProfiles.list" => new JsonArray([.. store.Choices().Where(a => a.Custom || a.BaseCli.IsOffered()).Select(Json)]),
+        // A custom agent based on a not-offered built-in moves to an offered one, keeping its name and arguments.
+        "agentProfiles.changeBase" => Json(store.ChangeBase(Id(p), Cli(p), p.OptFilled("defaultModel"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
         "agentProfiles.duplicate" => Json(store.Duplicate(Cli(p), p.Filled("name"), p.OptFilled("defaultModel"))),
         "agentProfiles.update" => Json(store.Update(Id(p), p.Filled("name"), p.OptFilled("defaultModel") ?? "", Strings(p, "argsBefore"), Strings(p, "argsAfter"),
             Strings(p, "removedArgs"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
