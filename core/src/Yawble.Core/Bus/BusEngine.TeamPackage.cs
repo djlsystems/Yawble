@@ -329,6 +329,7 @@ public sealed partial class BusEngine
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway, linking), ct);
         var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy);
+        await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
         if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
@@ -443,7 +444,7 @@ public sealed partial class BusEngine
             BackgroundOps.Update(op, e => { e.TeamId = result.TeamId; e.TeamName = result.Name; });
             BackgroundOps.End(op, "done", null, size, teamPaused: true, result.Needs);
             Log($"import {result.Name}: done, {size} bytes read, {Seconds(watch)}");
-            foreach (var line in PackageOps.LimitNeeds(result.Needs)) Log($"import {result.Name}: needs: {line}");
+            LogImportNeeds(result.Name, PackageOps.LimitNeeds(result.Needs));
         }
         catch (OperationCanceledException)
         {
@@ -455,6 +456,12 @@ public sealed partial class BusEngine
             BackgroundOps.End(op, "failed", e.Message, null, false);
             Log($"import {label}: failed after {Seconds(watch)}: {e.Message}");
         }
+    }
+
+    /// <summary>Writes an import's lines, already cut, to the core log: one entry each (an import from a file and a move alike).</summary>
+    internal void LogImportNeeds(string teamName, IReadOnlyList<string> lines)
+    {
+        foreach (var line in lines) Log($"import {teamName}: needs: {line}");
     }
 
     /// <summary>The refusal text when another team's branch part is this name's, else null. Under the gate.</summary>

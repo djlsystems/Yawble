@@ -48,8 +48,9 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
   `taskkill`, `cmd`, `powershell`, `pwsh`, `msiexec`, `schtasks`, `icacls` and similar.
 - The app finds the program, its version, and whether it is signed in (using the CLI's own status command).
-- **Login via terminal** opens a terminal window on this computer where you run the CLI's own sign-in (Windows).
-  Agents never run a sign-in.
+- **Login via terminal** opens a terminal window on this computer where you run the CLI's own sign-in. When the app
+  cannot open a terminal, it says which command to run in your own. In a remote view the button is not offered: the
+  view names the command to run on the computer instead. Agents never run a sign-in.
 - Calls never go through a shell. Arguments are passed as a list, stdin is closed, there is no prompt, a call is
   stopped after 2 minutes, and output is cut at 64 KB.
 - `git` as an integration only reads your checkout (log, status, diff, show, blame and similar). Every command that
@@ -152,9 +153,9 @@ Each team has its own **send policy** per mailbox (`email_send_policies`):
 
 | Field | Default | Meaning |
 |---|---|---|
-| `recipients` | `[]` | Who the team may send to: exact addresses (`releases@example.com`) and domains (`@partner.example`). Compared without case. A domain allows that exact domain only: `@example.com` does not allow `x@sub.example.com` or `x@example.com.evil.test`. **No recipients: nothing can be sent.** |
+| `recipients` | `[]` | Who the team may send to: exact addresses (`releases@example.com`) and domains (`@partner.example`). Compared without case. A domain allows that exact domain only: `@example.com` does not allow `x@sub.example.com` or `x@example.com.evil.test`. **No recipients: nothing can be sent.** At most 400 addresses and domains per team and mailbox. |
 | `mode` | `send` | `send` sends at once; `ask` waits for the person's approval in **Needs you** (like a web API action that asks first). It is approved once; there is no "always". |
-| `dailyCap` | 50 (1 to 1000) | The team's sends through this mailbox in the last 24 hours. |
+| `dailyCap` | 100 (1 to 1000) | The team's sends through this mailbox in the last 24 hours. |
 | `runCap` | 20 (1 to 100) | One script run's sends through this mailbox. |
 | `maxAttachmentBytes` | 20 MB (0 to 25 MB) | All of one send's files together; 0 attaches nothing. |
 
@@ -325,7 +326,8 @@ needs the real machine. An agent cannot run such a program. It asks you, and you
   outcome (exit code, the end of the output, the log's path) goes back to whoever asked, and is recorded.
 - **Refused before it reaches you.** A shell with an inline command, a folder that is not the team's, a program or
   folder that is not there, a repository that is not on its base branch or not clean, a secret that cannot be read,
-  the same command again within 10 minutes of **Don't allow**, and more than 5 requests from one team in an hour.
+  the same command again within 10 minutes of **Don't allow**, and a team that already has 10 requests waiting for
+  you (counted over the last hour).
 
 **Settings > Integrations > Programs agents may run** lists, per team, what you allowed. A team's own programs are
 also on that team's **Settings > Programs** tab: the same list for that team alone, with no Team picker, the same
@@ -523,12 +525,13 @@ Connection.
 
 ### How secrets are kept
 
-- Secret values are kept only in the operating system's credential store: Windows Credential Manager, the macOS
-  Keychain, or the Secret Service on Linux. On Linux without a Secret Service, they go in a file only your account
-  can read, and the app warns you once.
+- Secret values are kept in the operating system's credential store: Windows Credential Manager, the macOS
+  Keychain, or the Secret Service on Linux. The one exception is Linux with no Secret Service running (no keyring):
+  there they go in a file that only your account can read, protected by its file permissions alone, and the app
+  warns you once. Setting `YAWBLE_CREDENTIAL_STORE=file` makes any system use that file.
 - The database holds a Connection's name, kind, non-secret fields and status. It never holds a secret.
-- Screens show a secret masked: the first and last four characters of a long value, at most the last two of a
-  shorter one, and dots otherwise. A value is never shown in full again after you save it. To change it, paste a
+- Screens show a secret masked: the first and last four characters of a value of 16 characters or more, the last two
+  of one of 8 to 15, and dots only for a shorter one. A value is never shown in full again after you save it. To change it, paste a
   new one.
 - Before any text reaches an agent, a log or a call record, every known secret is removed and replaced with
   `[redacted]`. This covers each value as written and in its JSON-escaped and URL-encoded forms, and the
@@ -588,15 +591,19 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
   `screenshot` returns an image.
 - For an asked call: that it waits for your approval, and later the outcome.
 
-Agents never see a Connection, a secret, a session, a rule they could change, or your sign-in to any CLI.
+Agents never see a Connection, a secret, a session, a rule they could change, or your sign-in to a CLI of the
+integrations. They run their own agent CLI with its own sign-in, and one case is the exception: Antigravity on Windows
+keeps its sign-in in Windows Credential Manager, which a sandbox cannot read, so at each launch the app writes that
+sign-in, with the real tokens, into the member's own home as `.gemini/antigravity-cli/antigravity-oauth-token`, and the
+agent can read it. The app removes the file when the run ends (see [Architecture](architecture.md)).
 
 ## Over Cloud Link
 
 A remote viewer through [Cloud Link](cloud-link.md) with full access (an Org Admin, or a Workgroup Owner or Workgroup
 Member of the computer's workgroup) can do here what the window does: see integrations, approve or decline requests,
 answer network requests, see and change Connections and the secrets programs take from them, sign in (OAuth, website
-logins, MCP server sign-ins, a terminal to sign a CLI in; each finished on the computer, where the browser or terminal
-opens), add, remove or discover APIs, import and change MCP servers, set up programs agents may run, add CLIs, and
+logins and MCP server sign-ins, each finished on the computer, where the browser opens; for a CLI the view names the
+command to run on the computer), add, remove or discover APIs, import and change MCP servers, set up programs agents may run, add CLIs, and
 **Install** a tool an agent asked for. A Workgroup Visitor sees integrations and changes nothing (see
 [What people may do from the browser](cloud-link.md#what-people-may-do-from-the-browser)).
 

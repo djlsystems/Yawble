@@ -43,7 +43,8 @@ What each person sets up for themselves:
 
 - **Agent CLIs** (Claude Code, Codex, Grok Build (xAI), GitHub Copilot, Antigravity): installed and signed in to by each
   person, or deployed by IT where their makers offer an all-users install. Yawble finds them on PATH and in each maker's
-  install folders. Grok Build (xAI) needs Grok CLI 1.0.x; Grok 2.x is not supported yet.
+  install folders. Grok Build (xAI) needs Grok CLI 1.0.x; Grok 2.x is not supported yet. Yawble Agent is the exception:
+  the app installs and updates it for the person, when they ask.
 - **Sign-ins and connections:** kept in that person's Windows Credential Manager.
 
 ## Requirements
@@ -59,14 +60,14 @@ What each person sets up for themselves:
 
   A release newer than these is accepted. The installer reads the PC's build (`CurrentBuild` and `UBR` under
   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion`) and stops on an older one, silent installs too (exit code 2),
-  saying which build it needs. Doctor's Sandbox line shows the build, and a run on an older build does not start: it
+  saying which build it needs. The Sandbox line in **Settings > Health** shows the build, and a run on an older build does not start: it
   says the same. The builds come from `windows-builds.json` in the source, which follows Microsoft's sandbox
   (microsoft/mxc) list.
 - **git** 2.38 or later on PATH. Git for Windows deployed by IT for all users is found as it is.
 
 ## Updates
 
-By default Yawble checks GitHub Releases on start and every 6 hours, downloads a newer installer to
+By default Yawble checks GitHub Releases a minute after it starts and every 6 hours, downloads a newer installer to
 `%LOCALAPPDATA%\Yawble\data\updates`, keeps it only if its SHA-256 matches `SHA256SUMS` and it is signed by DJL Systems,
 Inc., and offers **Restart to update**:
 
@@ -152,14 +153,61 @@ keeps it, and the uninstall refuses while Yawble runs.
 
 ## Network
 
-On the computer itself, Yawble reaches:
+Everything below goes out from the computer; Yawble opens no port to the network. Except where a row says otherwise,
+connections use HTTPS (port 443).
 
-- **GitHub Releases** (`api.github.com`, `github.com` and the download host it redirects to), for its update checks,
-  unless the policy above turns them off.
-- **The agents' model and sign-in services**, through a gateway Yawble runs on the computer for each agent run (the
-  sandbox gives agents no other network path). The hosts are the agent CLIs' own, such as `api.anthropic.com`.
-- **Hosts the person allows** in Settings > Guardrails, for agents (package registries, for example).
-- **`cloud.yawble.ai`**, only if the person turns on the Cloud Link.
+### What the app itself contacts
+
+| Host | When | Can it be turned off? |
+|---|---|---|
+| `api.github.com`, `github.com` and the download host it redirects to | Update check: a minute after the app starts, then every 6 hours, and when someone checks by hand | Yes: **Settings > General > Updates > Check for updates automatically**, or the `UpdateChecks` policy above, which also stops checks by hand |
+| `cloud.yawble.ai` (`/api/catalog/models`) | The list of agent models: at start when the saved copy is over 24 hours old, then about once a day. It sends no sign-in and needs no Yawble Cloud account | No setting. Blocking the host is safe for this: the app keeps its saved list, or the one it was built with |
+| `cloud.yawble.ai` (`/api/agent/releases/latest`, `/agent/download/`) | Yawble Agent's versions: when **Settings > Agents** opens or someone checks for updates; the download only on install or update | No setting. When blocked, Yawble Agent cannot be installed or updated from the app |
+| `cloud.yawble.ai`, or the site the person links to | Cloud Link: a connection kept open while the computer is linked | Yes: it is off until the person links the computer, and ends when they detach it |
+| Microsoft (Windows only) | The Windows sandbox reports each agent run to Microsoft: four diagnostic events about its start, end, errors and exit code, with no commands, file paths, user names or program output ([details](architecture.md#what-the-sandbox-sends)) | No: neither a Yawble setting nor Windows' diagnostic-data setting stops them |
+| Each repository's origin | Fetching, and by default pushing after each agent run and opening pull requests ([what is pushed](../README.md#what-happens-to-your-repository)). It uses the address and port of the origin | Pushing: yes, per team, **Pause and archive > Pushing**. Pull requests: **Repositories > Pull requests** |
+
+Integrations and Connections contact the services the person sets them up for. **Install
+Git**, and the install command of an agent, download from their makers when the person starts them.
+
+### What agent runs contact
+
+The sandbox gives an agent one way to the network: a gateway that Yawble runs on the computer for each run.
+
+| Host | When | Can it be turned off? |
+|---|---|---|
+| The model service of the agent in use (next table) | While that agent runs | Only by not using that agent |
+| The certificate-check hosts below, over plain HTTP (port 80) | When a program in a run checks whether a site's certificate was revoked | No setting |
+| Hosts the person allows, in **Settings > Guardrails**, for a team or for a member (package registries, for example) | When an agent uses them | Yes: the list is empty at first |
+| Any public website, read-only | When an agent reads the web | Yes: **Read the web** is set per team and is off at first |
+
+| Agent | Model service |
+|---|---|
+| Claude Code | `api.anthropic.com` |
+| Codex | `chatgpt.com` |
+| Grok Build (xAI) | `cli-chat-proxy.grok.com` |
+| GitHub Copilot | `api.githubcopilot.com`, and `api.github.com` to check the sign-in |
+| Antigravity | `cloudcode-pa.googleapis.com`, `*.rep.googleapis.com`, `aiplatform.googleapis.com`, `www.googleapis.com`, `oauth2.googleapis.com` |
+| Yawble Agent | The Yawble Cloud site the computer is linked to |
+
+**Sign-in renewal.** When a sign-in is about to expire, Yawble runs the person's own Claude Code, Codex or Grok program
+outside the sandbox, sometimes with one very short prompt, so that it renews its sign-in. That program then contacts
+its maker's own hosts, which can be more than those in the table. An agent's program also does so when the person signs
+in or uses it outside Yawble.
+
+**Certificate-check hosts.** These are built in:
+
+- `*.lencr.org`
+- `ocsp.digicert.com`, `crl3.digicert.com`, `crl4.digicert.com`, `cacerts.digicert.com`
+- `*.amazontrust.com`
+- `ocsp.globalsign.com`, `ocsp2.globalsign.com`, `crl.globalsign.com`, `secure.globalsign.com`
+- `*.pki.goog`
+- `ocsp.sectigo.com`, `crl.sectigo.com`, `crt.sectigo.com`
+- `ocsp.usertrust.com`, `crl.usertrust.com`, `crt.usertrust.com`
+- `ocsp.comodoca.com`, `crl.comodoca.com`, `crt.comodoca.com`
+- `ocsp.entrust.net`, `crl.entrust.net`, `aia.entrust.net`
+- `*.ocsp.identrust.com`, `validation.identrust.com`, `apps.identrust.com`
+- `*.microsoft.com` (only addresses under `/pki/`), `ocsp.msocsp.com`
 
 ## Smart App Control and SmartScreen
 

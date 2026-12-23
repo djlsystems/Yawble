@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -22,6 +23,13 @@ public interface ITeamMoveTargetCloud
 
     /// <summary>move.ready: the result of staging and verifying.</summary>
     void Ready(MoveReady ready);
+}
+
+/// <summary>What the person should know about a move that brought a team here: the source computer's name and the import's lines.</summary>
+public sealed record MoveNotes(string From, IReadOnlyList<string> Lines)
+{
+    /// <summary>As <c>teams.readyChecklist</c> answers it: <c>{from, lines}</c>.</summary>
+    public JsonObject ToJson() => new() { ["from"] = From, ["lines"] = new JsonArray([.. Lines.Select(l => (JsonNode?)l)]) };
 }
 
 /// <summary>
@@ -81,7 +89,19 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         public Task Task { get; set; } = Task.CompletedTask;
     }
 
-    private sealed record Record(string MoveId, string State, string? Team, string? Uid, string? From = null);
+    private sealed record Record(string MoveId, string State, string? Team, string? Uid, string? From = null)
+    {
+        /// <summary>The team the import made here, when it ended (null before, and in a record of an older version).</summary>
+        public long? TeamId { get; init; }
+
+        /// <summary>When the import ended.</summary>
+        public DateTimeOffset? At { get; init; }
+
+        /// <summary>What the import said the person should know, until they dismiss it. It stays on this computer: no cloud message carries it.</summary>
+        public IReadOnlyList<string> Lines { get; init; } = [];
+    }
+
+    private const string UnknownComputer = "another computer";
 
     /// <summary>How often progress goes to the cloud; tests set it to zero.</summary>
     public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -102,7 +122,14 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         try
         {
             if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
-            return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>(), o["from"]?.GetValue<string>());
+            return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>(), o["from"]?.GetValue<string>())
+            {
+                // Read leniently: a missing or odd value here never makes the move itself unreadable.
+                TeamId = o["teamId"] is JsonValue t && t.TryGetValue<long>(out var teamId) ? teamId : null,
+                At = o["at"] is JsonValue a && a.TryGetValue<string>(out var text)
+                    && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
+                Lines = o["lines"] is JsonArray lines ? [.. lines.Select(n => n is JsonValue v && v.TryGetValue<string>(out var line) ? line : "").Where(l => l.Length > 0)] : [],
+            };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
     }
@@ -111,13 +138,18 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     {
         Directory.CreateDirectory(stateDir);
         var tmp = FileOf(r.MoveId) + ".tmp";
-        File.WriteAllText(tmp, new JsonObject { ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid, ["from"] = r.From }.ToJsonString());
+        File.WriteAllText(tmp, new JsonObject
+        {
+            ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid, ["from"] = r.From,
+            ["teamId"] = r.TeamId, ["at"] = r.At?.ToString("O", CultureInfo.InvariantCulture), ["lines"] = new JsonArray([.. r.Lines.Select(l => (JsonNode?)l)]),
+        }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
 
     private Record SetState(Record r, string state)
     {
-        var next = r with { State = state };
+        // A move that failed or was cancelled removed its team: there is nothing left to know about it.
+        var next = r with { State = state, Lines = state is Failed or Restored ? [] : r.Lines };
         Save(next);
         return next;
     }
@@ -267,11 +299,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // Checked just above: the import does not ask again. It writes the team's "Ready on this computer" checklist.
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var held = SecretsKeyOf(rec.MoveId);
-            var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? "another computer");
+            var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
             var result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);
-            rec = rec with { Team = result.Name };
+            // The lines are kept with the move: the person may open this computer long after the import.
+            rec = rec with { Team = result.Name, TeamId = result.TeamId, At = DateTimeOffset.UtcNow, Lines = PackageOps.LimitNeeds(result.Needs) };
             Save(rec);
+            engine.LogImportNeeds(result.Name, rec.Lines);
             cloud.Progress(rec.MoveId, "importing", 100, 100, null);
             ct.ThrowIfCancellationRequested();
 
@@ -295,7 +329,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var code = e is MoveRefusal m ? m.Code : e is BusRefusal b ? b.Code : "failed";
             await RemoveStagedAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false);
             SetState(rec, Failed);
-            MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? "another computer") + " failed: " + (e is MoveRefusal or BusRefusal ? e.Message : code));
+            MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: " + (e is MoveRefusal or BusRefusal ? e.Message : code));
             cloud.Ready(new MoveReady(rec.MoveId, false, 0, [code]));
         }
         finally
@@ -341,12 +375,51 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     public string Activate(string moveId)
     {
         CheckId(moveId);
-        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
-        if (rec.State == Active) return Active;
-        if (rec.State != Staged) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not staged");
-        SetState(rec, Active);
-        MoveAudit.Record(engine, rec.Team ?? "", "teams.movedIn", "moved in from " + (rec.From ?? "another computer"));
+        Record rec;
+        lock (_lock)
+        {
+            rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+            if (rec.State == Active) return Active;
+            if (rec.State != Staged) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not staged");
+            SetState(rec, Active);
+        }
+        MoveAudit.Record(engine, rec.Team ?? "", "teams.movedIn", "moved in from " + (rec.From ?? UnknownComputer));
         return Active;
+    }
+
+    /// <summary>
+    /// The things to know about the move that brought this team here, until they are dismissed; null when there are none. The
+    /// team is matched by its uid and its id here; the same team deleted and imported again gets none (its import clears them, as
+    /// it can have the same id). With several moves, the newest. A record that cannot be read is passed over.
+    /// </summary>
+    public MoveNotes? NotesOf(string teamUid, long teamId) =>
+        WithLines(teamUid, teamId).OrderByDescending(r => r.At ?? DateTimeOffset.MinValue).FirstOrDefault() is { } rec
+            ? new MoveNotes(rec.From ?? UnknownComputer, rec.Lines) : null;
+
+    /// <summary>Clears those lines for good, in every move that brought this team here (an older move's do not come up instead). Safe to repeat.</summary>
+    public void DismissNotes(string teamUid, long teamId)
+    {
+        lock (_lock)
+            foreach (var rec in WithLines(teamUid, teamId)) Save(rec with { Lines = [] });
+    }
+
+    private List<Record> WithLines(string teamUid, long teamId)
+    {
+        var found = new List<Record>();
+        if (!Guid.TryParse(teamUid, out var uid)) return found;
+        string[] files;
+        try { files = Directory.Exists(stateDir) ? Directory.GetFiles(stateDir, "in-*.json") : []; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return found; }
+        foreach (var file in files)
+        {
+            var id = Path.GetFileNameWithoutExtension(file)["in-".Length..];
+            if (!MoveIdShape().IsMatch(id)) continue;
+            Record? rec;
+            try { rec = Load(id); }
+            catch (Exception e) when (e is not OutOfMemoryException) { continue; }
+            if (rec is { State: Active, Lines.Count: > 0 } && rec.TeamId == teamId && Guid.TryParse(rec.Uid, out var g) && g == uid) found.Add(rec);
+        }
+        return found;
     }
 
     /// <summary>

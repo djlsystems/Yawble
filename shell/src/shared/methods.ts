@@ -715,6 +715,8 @@ export const CORE_METHODS = {
   'teams.quiet': m<{ teamId: TeamUid }, TeamQuiet>(),
   // What still fails for the team on this computer (after an import or a move), each checked again now; empty: nothing.
   'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
+  // Clears the checklist's moveNotes for good; safe to repeat.
+  'teams.moveNotesDismiss': m<{ teamId: TeamUid }, { ok: true }>(),
   // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
   'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
