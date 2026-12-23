@@ -338,7 +338,7 @@ test.describe('a new chat starts on the saved Concierge default', () => {
 
     // An existing chat (c2, made on claude): the picker is the computer's saved selection, so it still shows the saved default.
     await page.locator('[data-test=sidebar] [data-test=chat-item]').filter({ hasText: 'A long chat title' }).first().click();
-    await expect(composerAgent(page)).toContainText('Grok (xAI) · Default');
+    await expect(composerAgent(page)).toContainText('Grok Build (xAI) · Default');
     expect(errors).toEqual([]);
     await ctx.close();
   });

@@ -540,7 +540,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 
         <div v-if="open" class="item-side" data-test="backlog-item-side">
         <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
-          v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
+          v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :api="api" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
           :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType"
           @close="openId = null" @open-team="(id: TeamUid) => emit('openTeam', id)" @board="(id: TeamUid | null) => emit('board', id)"
           @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">

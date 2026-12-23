@@ -7,7 +7,9 @@ import { agentDefaultLabel } from '../agentArgs';
 import { errorText } from '../api';
 import { vAutofocus } from '../autofocus';
 import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
+import { notOfferedOf, useNotOffered, type AgentSwitch } from '../notOffered';
 import Modal from './Modal.vue';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import { conciergeDefaults as defaults, rememberConciergeDefaults } from '../conciergeDefault';
 
 const props = defineProps<{ api: YawbleApi; agents: { id: string; label: string; ready: boolean; unavailableReason?: string | null }[]; running?: boolean }>();
@@ -17,13 +19,14 @@ const error = ref('');
 const agent = ref('');
 const model = ref('');
 const profiles = ref<AgentProfileRow[]>([]);
+const notOffered = useNotOffered(props.api);
 const models = ref<ModelOption[]>([]);
 let modelList: AgentModelList | null = null;
 let loadVersion = 0;
 let defaultsVersion = 0;
 const agentChoices = computed(() => {
   const builtin = props.agents.map((a) => ({ ...a }));
-  const custom = profiles.value.filter((p) => p.custom && !builtin.some((a) => a.id === p.name)).map((p) => {
+  const custom = profiles.value.filter((p) => p.custom && !builtin.some((a) => a.id === p.name) && !notOfferedOf(p.name, notOffered.value, profiles.value)).map((p) => {
     const base = builtin.find((a) => a.id === p.baseCli);
     return {
       id: p.name,
@@ -41,7 +44,10 @@ const label = computed(() => {
 });
 const fallbackNote = computed(() => defaults.value?.fallbackReason ? `Using a fallback: ${defaults.value.fallbackReason}` : '');
 const agentDefault = computed(() => profiles.value.find(p => p.name === agent.value)?.defaultModel ?? '');
+/** The selected agent is one that is not offered: the notice says so, not "unavailable" (it may well run here). */
+const selectedNotOffered = computed(() => !!notOfferedOf(agent.value, notOffered.value, profiles.value));
 const selectedAgentUnavailable = computed(() => {
+  if (selectedNotOffered.value) return null;
   const choice = agentChoices.value.find(a => a.id === agent.value);
   return choice ? choice.unavailableReason : agent.value ? 'Unavailable on this computer' : null;
 });
@@ -98,6 +104,14 @@ async function save() {
     open.value = false;
   } catch (e) { error.value = errorText(e); } finally { saving.value = false; }
 }
+/** The notice's button: the agent and its model are all this dialog has, so it saves them at once. */
+async function switchAgent(to: AgentSwitch) {
+  if (saving.value) return;
+  agent.value = to.cli;
+  model.value = to.model;
+  void loadModels();
+  await save();
+}
 function onDefaultsChanged() { if (!saving.value) void refresh(); }
 onMounted(() => { void refresh(); window.addEventListener('focus', onDefaultsChanged); });
 onBeforeUnmount(() => window.removeEventListener('focus', onDefaultsChanged));
@@ -110,12 +124,12 @@ onBeforeUnmount(() => window.removeEventListener('focus', onDefaultsChanged));
   </div>
   <Modal v-if="open" title="Change Concierge agent / model" @close="close">
     <form class="form" @submit.prevent="save">
-      <p v-if="defaults?.fallbackReason" data-test="concierge-saved-selection">Saved: {{ defaults.savedAgent || 'Default' }} · {{ defaults.savedModel || 'Default' }}. {{ defaults.fallbackReason }}</p>
+      <p v-if="defaults?.fallbackReason" data-test="concierge-saved-selection">Saved: {{ defaults.savedAgent ? cliLabel(defaults.savedAgent) : 'Default' }} · {{ defaults.savedModel || 'Default' }}. {{ defaults.fallbackReason }}</p>
       <p v-if="running">Changes apply to the next turn.</p>
       <p v-if="error" class="error" data-test="concierge-agent-error">{{ error }}</p>
       <label>Agent
         <select v-model="agent" v-autofocus :disabled="saving" data-test="concierge-agent" @change="onAgent">
-          <option v-if="agent && !agentChoices.some(a => a.id === agent)" :value="agent" disabled>{{ agent }} (unavailable on this computer)</option>
+          <option v-if="agent && !agentChoices.some(a => a.id === agent)" :value="agent" disabled>{{ cliLabel(agent) }}{{ selectedNotOffered ? '' : ' (unavailable on this computer)' }}</option>
           <option v-for="a in agentChoices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ` (${a.unavailableReason || 'Unavailable'})` }}</option>
         </select>
       </label>
@@ -127,6 +141,7 @@ onBeforeUnmount(() => window.removeEventListener('focus', onDefaultsChanged));
           <option v-for="o in models" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
         </select>
       </label>
+      <NotOfferedNotice :api="api" :agent="agent" :model="model" :profiles="profiles" :disabled="saving" @switch="switchAgent" />
       <div class="actions"><button type="button" :disabled="saving" @click="close">Cancel</button><button class="primary" :disabled="saving" type="submit">Save</button></div>
     </form>
   </Modal>

@@ -51,7 +51,7 @@ public class GrokLegacyOnlyReadinessTests
         Assert.True(cli.Found);
         Assert.Equal(GrokDetector.Legacy, cli.Variant);
         Assert.False(unified.Ready);
-        Assert.Equal("grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.", unified.Detail);
+        Assert.Equal("grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.", unified.Detail);
         Assert.Equal(cli.WrongAgent, unified.Detail);
         Assert.Contains(cli.WrongAgent!, cli.Problems);
 
@@ -73,9 +73,8 @@ public class GrokLegacyOnlyReadinessTests
         Assert.DoesNotContain("needs Grok 2.x", unified.Detail);
 
         Assert.False(legacy.Ready);
-        Assert.StartsWith("The Grok CLI on this computer is ", legacy.Detail);
-        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
-            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", legacy.Detail);
+        Assert.StartsWith("Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer", legacy.Detail);
+        Assert.Contains("To install Grok 1.0.x, run in a terminal: ", legacy.Detail);
         Assert.DoesNotContain("press Sign in", legacy.Detail);
         Assert.DoesNotContain("grok login", legacy.Detail);
     }
@@ -92,7 +91,7 @@ public class GrokLegacyOnlyReadinessTests
     [Fact]
     public void Of_TheWrongBuildWinsOverTheSignIn_ButNotOverNotInstalled()
     {
-        var wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x.";
+        var wrong = "grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x.";
         var signedOut = new DetectedCli(AgentClis.GrokUnified, true, "grok", "grok", "1.0.100", "native", [], [], [wrong], "")
         { WrongAgent = wrong, SignIn = null };
         Assert.Equal(new AgentChoice(AgentClis.GrokUnified, false, wrong), AgentReadiness.Of(AgentClis.GrokUnified, signedOut));

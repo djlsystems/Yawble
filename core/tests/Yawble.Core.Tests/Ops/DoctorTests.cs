@@ -244,30 +244,43 @@ public class DoctorTests : IDisposable
     [InlineData(false, SignInStatus.SignedIn)] // a sign-in file left behind by an uninstalled CLI
     public async Task An_agent_not_on_this_system_has_its_own_part_and_never_counts_or_warns(bool found, string? signIn)
     {
-        var unified = Cli("grok-unified", found, signIn) with { NotOnThisSystem = true };
+        var unified = Cli("copilot", found, signIn) with { NotOnThisSystem = true };
 
         var beside = await Check(Doctor(a: new FakeAgents(Cli("claude", true, SignInStatus.SignedIn), unified)), "agents");
         Assert.Equal("ok", beside.Status);
-        Assert.Equal("ready: claude; not on Windows yet: grok-unified", beside.Detail);
+        Assert.Equal("ready: claude; not on Windows yet: copilot", beside.Detail);
 
         var alone = await Check(Doctor(a: new FakeAgents(unified)), "agents");
         Assert.Equal("fail", alone.Status);
-        Assert.Equal("not on Windows yet: grok-unified", alone.Detail);
+        Assert.Equal("not on Windows yet: copilot", alone.Detail);
+    }
+
+    [Fact]
+    public async Task The_agent_that_is_not_offered_is_left_out_whatever_its_state()
+    {
+        foreach (var signIn in new string?[] { SignInStatus.SignedIn, SignInStatus.NotSignedIn, null })
+            foreach (var here in new[] { false, true })
+            {
+                var hidden = Cli("grok-unified", true, signIn) with { NotOnThisSystem = here };
+                var check = await Check(Doctor(a: new FakeAgents(Cli("claude", true, SignInStatus.SignedIn), hidden)), "agents");
+                Assert.Equal("ok", check.Status);
+                Assert.Equal("ready: claude", check.Detail);
+            }
     }
 
     [Fact]
     public async Task An_agent_not_on_this_system_leaves_the_other_agents_parts_as_they_are()
     {
-        var unified = Cli("grok-unified", true, SignInStatus.SignedIn);
+        var unified = Cli("copilot", true, SignInStatus.SignedIn);
         DetectedCli[] others = [Cli("claude", true, SignInStatus.SignedIn), Cli("grok", true, null), Cli("codex", false, null)];
 
         var refused = await Check(Doctor(a: new FakeAgents([.. others, unified with { NotOnThisSystem = true }])), "agents");
         Assert.Equal("warn", refused.Status); // grok is not signed in
-        Assert.Equal("ready: claude; installed, not signed in: grok; not installed: codex; not on Windows yet: grok-unified", refused.Detail);
+        Assert.Equal("ready: claude; installed, not signed in: grok; not installed: codex; not on Windows yet: copilot", refused.Detail);
 
         var plain = await Check(Doctor(a: new FakeAgents([.. others, unified])), "agents");
         Assert.Equal("warn", plain.Status);
-        Assert.Equal("ready: claude, grok-unified; installed, not signed in: grok; not installed: codex", plain.Detail);
+        Assert.Equal("ready: claude, copilot; installed, not signed in: grok; not installed: codex", plain.Detail);
     }
 
     [Fact]

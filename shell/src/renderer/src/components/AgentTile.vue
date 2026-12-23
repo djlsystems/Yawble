@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { appInstallHelp, cliVariantLabel, installable, installedByApp, notHereLabel, notHereReason, signInDetailText, signInModeLabel, signInOffer, wrongBuildLabel } from '../agentClis';
+import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInDetailText, signInModeLabel, signInOffer, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import CliSignInAction from './CliSignInAction.vue';
 import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
-import type { AgentTestSession, AgentVersionStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
+import type { AgentTestSession, AgentVersionStatus, DetectedCli, NotOfferedAgent, YawbleAgentCredentials } from '../../../shared/coreTypes';
 import { vChange } from '../remoteAccess';
 import AgentModelPicker from './AgentModelPicker.vue';
 import type { ModelOption } from '../modelOptions';
@@ -51,6 +51,8 @@ const props = withDefaults(defineProps<{
   sessionModels?: ModelOption[] | null;
   /** The model picked for the next Terminal / Test ("" = the agent's default). */
   sessionModel?: string;
+  /** A custom agent based on a built-in that is not offered: its notice is in the slot, and no copy of it is made. */
+  notOffered?: NotOfferedAgent | null;
 }>(), { mayTerminal: true, mayInstall: true, mayChange: true, sessionModels: null, sessionModel: '' });
 const emit = defineEmits<{
   terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [];
@@ -65,14 +67,18 @@ const sessionDefault = computed(() => (props.defaultModel ? `Its default (${prop
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
-// The agent does not run on this system, its CLI installed or not: the core's reason, once (it is in problems too), and
-// nothing to start, install, update or sign in to.
-const notHere = computed(() => !!props.detected?.notOnThisSystem);
-const notHereWhy = computed(() => notHereReason(props.detected));
-const problems = computed(() => (props.detected?.problems ?? []).filter((p) => p !== notHereWhy.value));
-// Installed, but the other build of its command (Grok 1.0.x for the unified agent): no Terminal or Test, its runs stop.
-const wrongBuild = computed(() => found.value && !notHere.value && !!props.detected?.wrongAgent);
-const runnable = computed(() => found.value && !notHere.value && !wrongBuild.value);
+// Installed, but the other build of its command (Grok 2.x for Grok Build (xAI)): no Terminal or Test, its runs stop.
+const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
+const runnable = computed(() => found.value && !wrongBuild.value);
+// The core's reason for a wrong build is among the problems; it is shown even when it is not. The notice's sentence is
+// not repeated, also where the reason ends with it.
+const problems = computed(() => {
+  const list = props.detected?.problems ?? [];
+  const why = wrongBuild.value ? props.detected?.wrongAgent : null;
+  const all = why && !list.includes(why) ? [why, ...list] : list;
+  const said = props.notOffered?.notice;
+  return said ? all.map((p) => p.replace(said, '').trim()).filter(Boolean) : all;
+});
 // Not signed in, and the app can start the sign-in (Grok (unified)): Sign in, or in a remote view the command to run.
 const offer = computed(() => (props.custom ? null : signInOffer(props.detected)));
 const terminalOk = computed(() => props.mayTerminal);
@@ -115,8 +121,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
     <header class="bar">
       <h3>{{ title }}</h3>
       <span v-if="custom" class="chip mine" data-test="tile-chip">My agent · based on {{ baseTitle }}</span>
-      <span v-if="notHere" class="chip missing" data-test="cli-found">{{ notHereLabel }}</span>
-      <span v-else-if="!custom" class="chip" :class="runnable ? 'ok' : 'missing'" data-test="cli-found" :data-wrong-build="wrongBuild || undefined">{{ wrongBuild ? wrongBuildLabel(cliId) : found ? 'Found' : 'Not found' }}</span>
+      <span v-if="!custom" class="chip" :class="runnable ? 'ok' : 'missing'" data-test="cli-found" :data-wrong-build="wrongBuild || undefined">{{ wrongBuild ? wrongBuildLabel(cliId) : found ? 'Found' : 'Not found' }}</span>
       <span v-if="version?.changed" class="warn small" data-test="version-changed">
         Version changed since the last run: {{ version.lastRun }} → {{ version.detected }}
       </span>
@@ -137,17 +142,18 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       </template>
       <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
       <button class="small-btn" data-test="tile-model" v-change :disabled="!changeOk" @click="emit('model')">Model</button>
-      <button v-if="!custom && found && !notHere" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
+      <button v-if="!custom && found" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
         :title="byApp ? 'Downloads the newest release from Yawble Cloud when it is newer than this one' : undefined"
         @click="emit('update')"><BusyLabel :busy="!!updating" :text="byApp ? 'Updating…' : 'Opening…'">Update</BusyLabel></button>
-      <button v-if="!custom && !found && !notHere && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
+      <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
         :title="byApp ? 'Downloads it from Yawble Cloud, checks it and installs it' : 'Opens a terminal that runs the maker\'s own install command'"
         @click="emit('install')"><BusyLabel :busy="!!updating" :text="byApp ? 'Installing…' : 'Opening…'">Install</BusyLabel></button>
-      <button class="small-btn" data-test="tile-duplicate" v-change :disabled="!changeOk" @click="emit('duplicate')">Duplicate</button>
+      <button v-if="!notOffered" class="small-btn" data-test="tile-duplicate" v-change :disabled="!changeOk" @click="emit('duplicate')">Duplicate</button>
       <button v-if="custom" class="small-btn" data-test="tile-edit" v-change :disabled="!changeOk" @click="emit('edit')">Edit</button>
       <button v-if="custom" class="small-btn danger" data-test="tile-delete" v-change :disabled="!changeOk" @click="emit('remove')">Delete</button>
     </header>
     <div class="body small">
+      <slot />
       <div v-if="found && detected" class="muted" data-test="tile-install">
         <span class="mono" data-test="cli-path" :title="detected.launcherPath ?? ''">{{ detected.executablePath }}</span>
         · version <strong data-test="cli-version">{{ detected.version ?? 'unknown' }}</strong>
@@ -155,12 +161,11 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
         <template v-if="variant"> · installed: <span data-test="cli-variant" :data-variant="detected.variant">{{ variant }}</span></template>
         <template v-if="detected.launcherPath && detected.launcherPath !== detected.executablePath"> · started as <span class="mono">{{ detected.launcherPath }}</span></template>
       </div>
-      <div v-if="notHere" class="warn" data-test="cli-not-here">{{ notHereWhy }}</div>
       <!-- The core's sign-in check, in its own words: signed in (and how agents use it), or how to sign in. -->
-      <div v-else-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
+      <div v-if="found && !custom && detected?.signIn?.detail" :class="detected.signIn.status === 'signed-in' ? 'muted' : 'warn'"
         :data-status="detected.signIn.status" data-test="cli-signin">{{ signInDetailText(detected.signIn) }}</div>
       <div v-else-if="detected && !found && byApp && !custom" data-test="cli-install-help">{{ appInstallHelp }}</div>
-      <div v-else-if="detected && !found" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
+      <div v-else-if="detected && !found && !notOffered" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
       <CliSignInAction v-if="offer" :offer="offer" :remote="remote" :busy="signingIn" @sign-in="emit('signIn')" />
       <!-- Yawble Agent's model calls go to Yawble Cloud only, with the access the Cloud Link gives: one line saying where
            that stands and why, and for not linked / turned off here the way to Settings → Cloud Link. -->

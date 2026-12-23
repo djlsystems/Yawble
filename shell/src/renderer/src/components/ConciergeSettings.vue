@@ -5,7 +5,9 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/coreTypes';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
-import { useAgentOptions } from '../agentOptions';
+import { cliLabel } from '../agentClis';
+import { useAgentChoices } from '../agentOptions';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import { conciergeDefaults, rememberConciergeDefaults } from '../conciergeDefault';
 import { watch } from 'vue';
 import { readOnly } from '../remoteAccess';
@@ -19,7 +21,7 @@ import { conciergeTips } from '../settingsTips';
 // retrospectives), as Team settings shows a team's: how many, the last write, and a link to read or edit them.
 const props = defineProps<{ api?: YawbleApi }>();
 const api = resolveApi(props.api);
-const agentOptions = useAgentOptions(api);
+const { options: agentOptions, profiles } = useAgentChoices(api);
 
 const loaded = ref(false);
 const value = ref<string | null>(null);
@@ -58,14 +60,15 @@ onMounted(async () => {
 });
 onBeforeUnmount(() => window.removeEventListener('focus', reloadDefaults));
 
-async function pick(next: string | null) {
+/** Saves the agent; the notice's button names the model that goes with it too ('' = the agent's default). */
+async function pick(next: string | null, model?: string) {
   const before = value.value;
   value.value = next;
   error.value = null;
   saved.value = false;
   saving.value = true;
   try {
-    const applied = await api.call('concierge.setDefaults', { defaultAgent: next });
+    const applied = await api.call('concierge.setDefaults', { defaultAgent: next, ...(model === undefined ? {} : { model: model || null }) });
     rememberConciergeDefaults(applied);
     defaults.value = applied;
     value.value = applied.defaultAgent ?? null;
@@ -104,10 +107,11 @@ function onChange(e: Event) {
       <select :value="value ?? ''" data-test="concierge-default-agent" :disabled="readOnly || saving" @change="onChange">
         <option value="">First available on this computer</option>
         <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-        <option v-if="value && !agentOptions.some((o) => o.id === value)" :value="value">{{ value }}</option>
+        <option v-if="value && !agentOptions.some((o) => o.id === value)" :value="value">{{ cliLabel(value) }}</option>
       </select>
       <span v-if="saved" class="muted small" data-test="concierge-defaults-saved">Saved</span>
     </label>
+    <NotOfferedNotice v-if="loaded" class="notice" :api="api" :agent="value" :model="defaults?.savedModel" :profiles="profiles" :disabled="saving" @switch="(to) => pick(to.cli, to.model)" />
     <ConciergeNotesSettings v-if="defaults?.notesLimit" :api="api" :defaults="defaults" @changed="(d) => (defaults = d)" />
     <div v-if="lessons" class="lessons" data-test="concierge-lessons">
       <h3>Lessons</h3>
@@ -129,6 +133,7 @@ function onChange(e: Event) {
 h3 { margin: 0 0 12px; font-size: 15px; }
 .field { display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; max-width: 520px; }
 .field select { max-width: 100%; }
+.notice { max-width: 520px; margin-top: 6px; }
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 12px; }
 .error { color: var(--bad); }

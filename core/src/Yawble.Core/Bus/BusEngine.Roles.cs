@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Yawble.Core.Agents.Profiles;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 using static Yawble.Core.Bus.HiringRules;
@@ -100,7 +101,10 @@ public sealed partial class BusEngine
     /// <summary>What the Manager may hire: the team's hire list with each row's agent readiness, and every agent's readiness.</summary>
     internal async Task<HiringOffer> HiringOfferAsync(RunContext run, CancellationToken ct)
     {
-        var agents = await HiringAsync(ct);
+        // The rows are looked up in every agent (a row that already names a not-offered agent keeps its readiness); the agents
+        // listed are only the ones offered.
+        var lookup = await HiringLookupAsync(ct);
+        var agents = (IReadOnlyList<AgentChoice>)[.. lookup.Where(c => AgentResolver.RunsOfferedCli(c.Cli))];
         var snapshot = await WithGate(() =>
         {
             var list = _store.HireList(run.Member.TeamId).Select(r => (Row: r, Job: _store.Role(r.Role)?.Job ?? "")).ToList();
@@ -110,7 +114,7 @@ public sealed partial class BusEngine
         }, ct);
         var rows = snapshot.List.Select(x =>
         {
-            var ready = agents.FirstOrDefault(a => string.Equals(a.Cli, x.Row.Agent, StringComparison.OrdinalIgnoreCase));
+            var ready = lookup.FirstOrDefault(a => string.Equals(a.Cli, x.Row.Agent, StringComparison.OrdinalIgnoreCase));
             return new HiringRow(x.Row.Role, x.Job, x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer", x.Row.Setting);
         }).ToList();
         var members = snapshot.Existing.Select(m => new HiringMember(m.Name, m.HireRole ?? m.Role, m.Cli, m.Model,

@@ -5,6 +5,7 @@ import type { TeamSummary } from '../../../shared/coreTypes';
 import Icon from './Icon.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useImageAttachments, type AttachedImage } from '../imageAttachments';
+import { cliLabel } from '../agentClis';
 import { usePhone } from '../phone';
 import { draftOf, keepDraft } from '../conciergeDrafts';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -49,7 +50,7 @@ const pickersOpen = ref(false);
 watch(pickersOpen, (open) => emit('pickers', open));
 const pickersTitle = computed(() => {
   const team = props.teams.find((t) => t.id === props.teamId)?.name ?? 'All teams';
-  const agent = props.agents.find((a) => a.id === props.cli)?.label ?? props.cli;
+  const agent = props.agents.find((a) => a.id === props.cli)?.label ?? cliLabel(props.cli);
   return `Team: ${team} · Agent: ${agent}`;
 });
 function pickTeam(e: Event) { const v = (e.target as HTMLSelectElement).value; emit('update:teamId', v || null); }
