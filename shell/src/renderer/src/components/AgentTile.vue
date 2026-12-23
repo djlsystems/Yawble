@@ -65,7 +65,8 @@ const sessionDefault = computed(() => (props.defaultModel ? `Its default (${prop
 
 const kinds: Record<string, string> = { native: 'official installer', npm: 'npm', homebrew: 'Homebrew', winget: 'WinGet', other: 'other' };
 const found = computed(() => !!props.detected?.found);
-// Installed, but in a version the agent cannot run (Grok 1.0.x): no Terminal or Test, its runs stop.
+// Installed, but in a version the agent cannot run (Grok 1.0.x): no Terminal, Test or Update (the core's
+// reason says how to update), its runs stop.
 const wrongBuild = computed(() => found.value && !!props.detected?.wrongAgent);
 const runnable = computed(() => found.value && !wrongBuild.value);
 // The core's problems; its reason for a version the agent cannot run stands among them, and is shown even if it does not.
@@ -137,7 +138,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       </template>
       <button class="small-btn" data-test="tile-cmd" @click="emit('commandLine')">Command line</button>
       <button class="small-btn" data-test="tile-model" v-change :disabled="!changeOk" @click="emit('model')">Model</button>
-      <button v-if="!custom && found" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
+      <button v-if="!custom && runnable" class="small-btn" data-test="tile-update" v-change :disabled="updating || !installOk" :aria-busy="updating"
         :title="byApp ? 'Downloads the newest release from Yawble Cloud when it is newer than this one' : undefined"
         @click="emit('update')"><BusyLabel :busy="!!updating" :text="byApp ? 'Updating…' : 'Opening…'">Update</BusyLabel></button>
       <button v-if="!custom && !found && !loading && installable.includes(cliId)" class="primary small-btn" data-test="tile-install-btn" v-change :disabled="updating || !installOk" :aria-busy="updating"
