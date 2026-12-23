@@ -384,7 +384,7 @@ type Dialog =
   | { kind: 'cmd'; tile: Tile }
   | { kind: 'model'; tile: Tile }
   | { kind: 'edit'; mode: 'new' | 'edit'; baseCli: string; initial: AgentDraft }
-  | { kind: 'delete'; profile: AgentProfileRow; error: string | null; inUse: boolean; busy: boolean };
+  | { kind: 'delete'; profile: AgentProfileRow; error: string | null; inUse: boolean; busy: boolean; switchError?: string | null };
 const dialog = ref<Dialog | null>(null);
 // The editor made an agent (agentProfiles.duplicate) even if its save then failed: closing it reloads the list, so the
 // tiles show it and the next Duplicate picks a name that is still free.
@@ -475,7 +475,26 @@ async function remove(moveToBase: boolean, removeConflictingGrants = false) {
     // In use: the core names the members; offer to move them to the base agent. Any other error is only shown.
     d.error = errorText(e);
     d.inUse = isInUse(d.error);
+    // A base that is not offered is no place to move them to: only who uses the agent is kept of the core's sentence.
+    if (d.inUse && deletingHidden.value) d.error = d.error.replace(/; move them to [\s\S]*$/, '.');
   }
+}
+
+/** The agent the delete dialog is about, as the list has it now: a switch made in the dialog changes its base there. */
+const deleting = computed<AgentProfileRow | null>(() => {
+  const d = dialog.value;
+  return d?.kind === 'delete' ? profiles.value.find((p) => p.id === d.profile.id) ?? d.profile : null;
+});
+/** Its base is not offered: the dialog offers the switch, not a move of its members to that base. */
+const deletingHidden = computed(() => hidden.value.some((h) => h.cli === deleting.value?.baseCli));
+
+/** The notice's button in the delete dialog: the card's switch, with a refusal shown in the dialog. */
+async function switchDeleting(to: AgentSwitch) {
+  const d = dialog.value;
+  if (d?.kind !== 'delete' || d.busy || !deleting.value) return;
+  d.switchError = null;
+  await switchBase(deleting.value, to);
+  d.switchError = error.value;
 }
 
 onMounted(() => {
@@ -551,9 +570,11 @@ onBeforeUnmount(() => { closed = true; offChanged?.(); offChanged = null; watchi
         </template>
         <div v-else data-test="delete-in-use">
           <p class="error">{{ dialog.error }}</p>
+          <p v-if="dialog.switchError" class="error" data-test="delete-switch-error">{{ dialog.switchError }}</p>
+          <NotOfferedNotice v-if="deleting && deletingHidden" :api="api" :agent="deleting.name" :model="deleting.defaultModel" :profiles="profiles" :disabled="switching !== null" @switch="switchDeleting" />
           <div class="row"><span class="grow"></span>
             <button data-test="delete-cancel" :disabled="dialog.busy" @click="dialog = null">Keep it</button>
-            <button class="primary" data-test="delete-move" :disabled="dialog.busy" :aria-busy="dialog.busy" @click="remove(true)"><BusyLabel :busy="dialog.busy && deletingMove" text="Moving and deleting…">Move those members to {{ titleOf(dialog.profile.baseCli) }} and delete</BusyLabel></button>
+            <button v-if="deleting && !deletingHidden" class="primary" data-test="delete-move" :disabled="dialog.busy" :aria-busy="dialog.busy" @click="remove(true)"><BusyLabel :busy="dialog.busy && deletingMove" text="Moving and deleting…">Move those members to {{ titleOf(deleting.baseCli) }} and delete</BusyLabel></button>
           </div>
         </div>
       </div>

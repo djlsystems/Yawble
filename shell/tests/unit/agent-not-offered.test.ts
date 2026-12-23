@@ -371,6 +371,87 @@ describe('a custom agent based on an agent that is not offered', () => {
     });
   }
 
+  describe('deleting it while members use it', () => {
+    const DIALOG = '[data-test=delete-dialog]';
+    const inUse = (name: string, base: string): Answer => (p) => {
+      if (!p.moveToBase) throw new Error(`${name} is in use by Alpha/Ada; move them to ${base} or choose another agent for them first`);
+      return { deleted: true };
+    };
+    async function deleteDialog(over: Record<string, Answer> = {}, name = MINE, base = HIDDEN) {
+      const f = await agents({ 'agentProfiles.delete': inUse(name, base), ...over });
+      await click(f.w, `[data-test="agent-custom-${name}"] [data-test=tile-delete]`);
+      await click(f.w, `${DIALOG} [data-test=delete-confirm]`);
+      return f;
+    }
+    const first = { id: 5, baseCli: 'grok', defaultModel: 'grok-4.6' };
+
+    it('no move to the base that is not offered: the sentence and the switch, and nothing sent without a click', async () => {
+      const { w, writes } = await deleteDialog();
+      const dialog = w.get(DIALOG);
+      expect(dialog.get('[data-test=delete-in-use] .error').text()).toBe('My Grok is in use by Alpha/Ada.');
+      expect(dialog.find('[data-test=delete-move]').exists()).toBe(false);
+      expect(dialog.text()).not.toMatch(/Grok \(unified\)|grok-unified/);
+      expect(dialog.get('[data-test=not-offered-notice]').text()).toBe(NOTICE);
+      expect(dialog.get('[data-test=not-offered-switch]').text()).toBe(SWITCH);
+      expect(writes()).toEqual([{ method: 'agentProfiles.delete', params: { id: 5, moveToBase: false } }]);
+    });
+
+    it('after the switch the same dialog offers the move to Grok Build (xAI), and the move deletes it', async () => {
+      const { w, of } = await deleteDialog();
+      await click(w, `${DIALOG} [data-test=not-offered-switch]`);
+      expect(of('agentProfiles.changeBase')).toEqual([first]);
+      expect(w.find(`${DIALOG} [data-test=not-offered]`).exists()).toBe(false);
+      expect(w.get(`${DIALOG} [data-test=delete-move]`).text()).toBe('Move those members to Grok Build (xAI) and delete');
+      expect(of('agentProfiles.delete')).toHaveLength(1);
+      await click(w, `${DIALOG} [data-test=delete-move]`);
+      expect(of('agentProfiles.delete')[1]).toEqual({ id: 5, moveToBase: true });
+      expect(w.find(DIALOG).exists()).toBe(false);
+    });
+
+    for (const remove of [false, true]) {
+      it(`grants the new CLI would refuse are asked about: ${remove ? 'Remove switches' : 'Cancel keeps the dialog as it was'}`, async () => {
+        let base = HIDDEN;
+        const { w, of } = await deleteDialog({
+          'agentProfiles.list': () => PROFILES.map((p) => (p.id === mine.id ? { ...p, baseCli: base } : p)),
+          'agentProfiles.changeBase': (p) => { if (!p.removeConflictingGrants) throw refusal('cli_guardrail', 'Alpha/Ada overlaps'); base = p.baseCli; return { ...mine, baseCli: base }; },
+        });
+        await click(w, `${DIALOG} [data-test=not-offered-switch]`);
+        expect(confirmState.value?.message).toContain('Alpha/Ada overlaps');
+        confirmState.value!.resolve(remove);
+        await flushPromises();
+        expect(of('agentProfiles.changeBase')).toEqual(remove ? [first, { ...first, removeConflictingGrants: true }] : [first]);
+        expect(w.find(`${DIALOG} [data-test=delete-move]`).exists()).toBe(remove);
+        expect(w.find(`${DIALOG} [data-test=not-offered]`).exists()).toBe(!remove);
+      });
+    }
+
+    it('a refused switch says why in the dialog, which still offers no move', async () => {
+      const { w } = await deleteDialog({ 'agentProfiles.changeBase': () => { throw refusal('invalid_params', '--verbose: Grok Build (xAI) does not take it'); } });
+      await click(w, `${DIALOG} [data-test=not-offered-switch]`);
+      expect(w.get(`${DIALOG} [data-test=delete-switch-error]`).text()).toBe('--verbose: Grok Build (xAI) does not take it');
+      expect(w.find(`${DIALOG} [data-test=delete-move]`).exists()).toBe(false);
+    });
+
+    it('an offered base, and an older core: the move as before', async () => {
+      const offered = await deleteDialog({}, 'Reviewer', 'claude');
+      expect(offered.w.get(`${DIALOG} [data-test=delete-in-use] .error`).text()).toContain('; move them to claude or choose another agent');
+      expect(offered.w.get(`${DIALOG} [data-test=delete-move]`).text()).toMatch(/^Move those members to Claude.* and delete$/);
+      expect(offered.w.find(`${DIALOG} [data-test=not-offered]`).exists()).toBe(false);
+      offered.w.unmount();
+      wrappers = [];
+      const older = await deleteDialog({ 'agents.notOffered': () => { throw new Error('unknown method agents.notOffered'); } });
+      expect(older.w.get(`${DIALOG} [data-test=delete-move]`).text()).toBe('Move those members to Grok (unified) and delete');
+      expect(older.w.find(`${DIALOG} [data-test=not-offered]`).exists()).toBe(false);
+    });
+
+    it('with no members on it, Delete deletes it', async () => {
+      const { w, of } = await deleteDialog({ 'agentProfiles.delete': () => ({ deleted: true }) });
+      expect(of('agentProfiles.delete')).toEqual([{ id: 5, moveToBase: false }]);
+      expect(of('agentProfiles.changeBase')).toEqual([]);
+      expect(w.find(DIALOG).exists()).toBe(false);
+    });
+  });
+
   it('a read-only viewer sees the sentence on the card, not the button', async () => {
     applyRemoteAccess('read');
     const { w } = await agents();
