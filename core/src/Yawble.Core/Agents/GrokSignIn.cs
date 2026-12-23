@@ -22,13 +22,15 @@ public static class GrokSignInReason
 }
 
 /// <summary>
-/// The words and commands of the Grok (unified) sign-in. grok 2.x opens Cursor's page on `grok login` unless
-/// GROK_SIGN_IN_CHOOSER=1 is set, which makes it offer Grok; every text that sends the person to `grok login` uses
-/// <see cref="LoginWords"/>, so they all say the same.
+/// The words and commands of the Grok (unified) sign-in. The commands set <see cref="ChooserVariable"/>; every text that
+/// sends the person to `grok login` uses <see cref="LoginWords"/>, so they all say the same.
 /// </summary>
 public static class GrokSignIn
 {
-    /// <summary>The variable that makes `grok login` offer the Grok (xAI) account.</summary>
+    /// <summary>
+    /// grok's variable for its sign-in menu. grok 2.0.25 showed that menu on `grok login` with no variable set, so the
+    /// variable is not known to be what offers the Grok (xAI) account; Yawble's command still sets it.
+    /// </summary>
     public const string ChooserVariable = "GROK_SIGN_IN_CHOOSER";
 
     /// <summary>The command in PowerShell with grok on PATH.</summary>

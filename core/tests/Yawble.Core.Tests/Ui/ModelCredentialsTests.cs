@@ -1,8 +1,11 @@
 using System.Text;
 using System.Text.Json;
+using Yawble.Core.Agents;
 using Yawble.Core.Bus;
 using Yawble.Core.Credentials;
 using Yawble.Core.Ipc;
+using Yawble.Core.Policy;
+using Yawble.Core.Tests.Agents;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Gateway;
 using Yawble.Core.Ui;
@@ -190,6 +193,62 @@ public sealed class ModelCredentialsTests : IDisposable
         var refused = await Assert.ThrowsAsync<BusRefusal>(() =>
             panes.StartAsync(IHostTerminals.GrokLogin, TerminalHub.HostChannel(IHostTerminals.GrokLogin), _ => { }, Ct));
         Assert.Equal("not_installed", refused.Code);
+    }
+
+    /// <summary>The Grok pane over the real detector on a fake host; its program does not exist, so nothing can ever start.</summary>
+    private static CliDetectorRegistry GrokOn(TargetOs os, string version)
+    {
+        var (home, bin, program) = os == TargetOs.Windows
+            ? (@"C:\Users\u", @"C:\Users\u\.grok\bin", @"C:\Users\u\.grok\bin\grok.exe")
+            : ("/home/u", "/home/u/.grok/bin", "/home/u/.grok/bin/grok");
+        var host = new FakeHost(os, home)
+            .File(program, os switch { TargetOs.Windows => FakeHost.Pe, TargetOs.MacOS => FakeHost.MachO, _ => FakeHost.Elf })
+            .OnPath(bin);
+        host.VersionOutput = version;
+        return new CliDetectorRegistry(CliDetectorRegistry.Default, host.Host);
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows, "irm https://x.ai/cli/install.ps1 | iex")]
+    [InlineData(TargetOs.MacOS, "curl -fsSL https://x.ai/cli/install.sh | bash")]
+    [InlineData(TargetOs.Linux, "curl -fsSL https://x.ai/cli/install.sh | bash")]
+    public async Task GrokSignIn_WithOnlyGrok2x_IsRefusedWithTheCardsSentence_AndNothingStarts(TargetOs os, string install)
+    {
+        var clis = GrokOn(os, GrokUnifiedTests.UnifiedVersion);
+        var card = (await clis.DetectOneAsync("grok", Ct))!.WrongAgent;
+        var home = GrokHome.InDataDir(Path.Combine(_db.Dir, "not-created"));
+        var hub = new TerminalHub(new AppEvents());
+        await using var keeper = new GrokKeeper(home, new GrokKeeperOptions { GrokBinary = "/nonexistent" });
+        var panes = new HostPaneTerminals(hub, name => HostCli.Path(clis, name), keeper, name => HostCli.WrongAgent(clis, name));
+        var channel = TerminalHub.HostChannel(IHostTerminals.GrokLogin);
+        var exited = false;
+
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() => panes.StartAsync(IHostTerminals.GrokLogin, channel, _ => exited = true, Ct));
+
+        Assert.Equal("wrong_version", refused.Code);
+        Assert.Equal(card, refused.Message);
+        Assert.Equal("Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer (grok 2.0.9). "
+                     + "To install Grok 1.0.x, run in a terminal: " + install, refused.Message);
+        Assert.Null(hub.SessionOf(channel));
+        Assert.False(exited);
+        Assert.False(Directory.Exists(home.Path));
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.MacOS)]
+    [InlineData(TargetOs.Linux)]
+    public async Task GrokSignIn_WithGrok1x_GetsPastTheVersionCheck(TargetOs os)
+    {
+        var clis = GrokOn(os, GrokUnifiedTests.LegacyVersion);
+        var hub = new TerminalHub(new AppEvents());
+        await using var keeper = new GrokKeeper(_grokHome, new GrokKeeperOptions { GrokBinary = Path.Combine(_db.Dir, "no-such-grok") });
+        var panes = new HostPaneTerminals(hub, name => HostCli.Path(clis, name), keeper, name => HostCli.WrongAgent(clis, name));
+
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() =>
+            panes.StartAsync(IHostTerminals.GrokLogin, TerminalHub.HostChannel(IHostTerminals.GrokLogin), _ => { }, Ct));
+
+        Assert.Equal("not_started", refused.Code); // it went on to start the program, which does not exist
     }
 
     [Fact]
