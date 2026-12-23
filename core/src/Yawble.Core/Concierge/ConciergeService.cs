@@ -217,12 +217,13 @@ public sealed class ConciergeService
             chosen = null;
             if (choices is null)
             {
-                var candidate = Find(await _defaultCli(ct));
+                // An agent that is not offered is never the automatic choice.
+                var candidate = Find(await _defaultCli(ct)) is { } found && found.Cli.IsOffered() ? found : null;
                 if (candidate is not null && Reason(candidate) is { } unavailable) reason ??= unavailable;
                 else chosen = candidate;
             }
             else
-                foreach (var choice in choices.Where(c => c.Ready))
+                foreach (var choice in choices.Where(c => c.Ready && Policy.AgentClis.IsOffered(c.Cli)))
                     if (Find(choice.Cli) is { } candidate && Reason(candidate) is null) { chosen = candidate; break; }
         }
         var effectiveModel = reason is null ? model : null;

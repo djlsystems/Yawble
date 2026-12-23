@@ -489,7 +489,7 @@ public sealed class CoreServices : IAsyncDisposable
             async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity", "yawble-agent" })
+                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity", "yawble-agent" }.Where(Yawble.Core.Policy.AgentClis.IsOffered))
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },
@@ -597,7 +597,7 @@ public sealed class CoreServices : IAsyncDisposable
             Agents = async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                return Enum.GetValues<Yawble.Core.Policy.AgentCli>().Select(cli =>
+                return Enum.GetValues<Yawble.Core.Policy.AgentCli>().Where(Yawble.Core.Policy.AgentClis.IsOffered).Select(cli =>
                 {
                     var id = Yawble.Core.Policy.AgentClis.Id(cli);
                     var d = found.FirstOrDefault(c => string.Equals(c.CliId, id, StringComparison.OrdinalIgnoreCase));

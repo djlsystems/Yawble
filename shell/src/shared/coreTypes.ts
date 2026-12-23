@@ -1973,8 +1973,12 @@ export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDisp
 export type AgentArgLists = { argsBefore?: string[]; argsAfter?: string[]; removedArgs?: string[] };
 /** agentProfiles.update params. The core does not merge: an absent defaultModel saves "" and an absent list saves []. */
 export type AgentProfileUpdateParams = AgentArgLists & { id: number; name: string; defaultModel?: string };
-/** agentProfiles.changeBase params: a custom agent on a not-offered base moves to an offered one. An absent defaultModel saves "". */
-export type AgentProfileChangeBaseParams = { id: number; baseCli: string; defaultModel?: string };
+/**
+ * agentProfiles.changeBase params: a custom agent on a not-offered base moves to an offered one. An absent defaultModel saves "".
+ * The members on the agent are checked against the new CLI first (refused "cli_guardrail", nothing changed, same text as
+ * agentProfiles.delete); removeConflictingGrants (default false) drops the loosen grants that conflict and goes on.
+ */
+export type AgentProfileChangeBaseParams = { id: number; baseCli: string; defaultModel?: string; removeConflictingGrants?: boolean };
 /** agents.notOffered: a built-in agent that is not offered (core Policy/AgentClis.cs NotOffered), with the one sentence to show and where to switch to. */
 export interface NotOfferedAgent {
   cli: string;

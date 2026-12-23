@@ -55,7 +55,7 @@ public static class AgentClis
         Copilot => AgentCli.Copilot,
         Antigravity => AgentCli.Antigravity,
         YawbleAgent => AgentCli.YawbleAgent,
-        _ => throw new ArgumentException($"'{id}' is not an agent CLI preset ({string.Join(", ", Ids)})"),
+        _ => throw new ArgumentException($"'{id}' is not an agent CLI preset ({string.Join(", ", OfferedIds)})"),
     };
 
     /// <summary>The name people know it by.</summary>
