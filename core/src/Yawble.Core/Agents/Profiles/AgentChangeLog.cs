@@ -25,6 +25,10 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
     public const string KindMemberAgent = "member-agent", KindManagerAgent = "manager-agent", KindConciergeAgent = "concierge-agent",
         KindAgentDefaultModel = "agent-default-model", KindCustomAgentArgs = "custom-agent-args";
 
+    /// <summary>Settings only the move to the one Grok agent records (<see cref="GrokMove"/>).</summary>
+    public const string KindCustomAgentBase = "custom-agent-base", KindHireAgent = "hire-agent", KindRoleAgent = "role-agent",
+        KindScriptAgent = "script-agent", KindAppDefaultAgent = "app-default-agent";
+
     /// <summary>How a change came in.</summary>
     public const string HowSettings = "settings", HowConciergeTool = "concierge-tool", HowTeamCreate = "team_create", HowMigration = "migration",
         HowManagerHire = "manager-hire", HowCompanion = "companion";
@@ -91,7 +95,14 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
         var who = actor ?? Actor.Current ?? new Actor(Actor.Host, null);
         var at = _clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         using var c = Storage.Db.Open(connectionString);
-        var id = c.ScalarLong("""
+        var id = Insert(c, null, at, kind, subject, fromAgent, toAgent, fromModel, toModel, effective, who, how, detail);
+        return new AgentChange(id, at, kind, subject, fromAgent, toAgent, fromModel, toModel, effective, who.Via, who.User, how, detail);
+    }
+
+    /// <summary>Writes one row on a connection the caller holds, inside its transaction; returns the row's id.</summary>
+    internal static long Insert(SqliteConnection c, SqliteTransaction? tx, string at, string kind, string subject, string? fromAgent, string? toAgent,
+        string? fromModel, string? toModel, string effective, Actor who, string how, string? detail) =>
+        c.ScalarLong(tx, """
             INSERT INTO agent_changes (at, kind, subject, from_agent, to_agent, from_model, to_model, effective_model, actor_via, actor_user, how, detail)
             VALUES ($at, $kind, $subject, $fa, $ta, $fm, $tm, $eff, $via, $user, $how, $detail) RETURNING id;
             """,
@@ -107,8 +118,6 @@ public sealed class AgentChangeLog(string connectionString, TimeProvider? clock 
             ("$user", who.User),
             ("$how", how),
             ("$detail", detail));
-        return new AgentChange(id, at, kind, subject, fromAgent, toAgent, fromModel, toModel, effective, who.Via, who.User, how, detail);
-    }
 
     // ---------------------------------------------------------------- history (newest first)
 
