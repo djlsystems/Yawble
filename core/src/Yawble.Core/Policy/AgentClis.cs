@@ -30,6 +30,23 @@ public static class AgentClis
 
     public static bool IsOffered(this AgentCli cli) => IsOffered(cli.Id());
 
+    /// <summary>Whether <paramref name="id"/> is a built-in agent that is not offered (a custom agent's name is not).</summary>
+    public static bool IsNotOfferedBuiltIn(string? id) => NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
+
+    /// <summary>
+    /// Who uses an agent that is not offered, then the notice: "Ada uses Grok (unified). Yawble does not offer ...". With no
+    /// names, "The members who use it". Shown by an import's dependency check and the Ready checklist, on every system.
+    /// </summary>
+    public static string NotOfferedUse(string id, IReadOnlyCollection<string> members)
+    {
+        var name = Parse(id).DisplayName();
+        var who = members.Count == 0 ? $"The members who use {name}" : string.Join(", ", members);
+        return $"{who} {(members.Count == 1 ? "uses" : "use")} {name}. {NotOfferedNotice}";
+    }
+
+    /// <summary>What a person does about a not-offered agent in use, in the Ready checklist's "fix" words.</summary>
+    public static string NotOfferedFix => $"switch to {Parse(SwitchTo).DisplayName()}";
+
     /// <summary>Every preset that is offered, in the order of <see cref="Ids"/>.</summary>
     public static IReadOnlyList<string> OfferedIds => [.. Ids.Where(IsOffered)];
 

@@ -96,6 +96,13 @@ public static class TeamDependencyCheck
         {
             var members = string.Join(", ", cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
             var forWhom = members.Length > 0 ? $" ({members} {(cli.Count() == 1 ? "uses" : "use")} it)" : "";
+            // An agent that is not offered is never installed or signed in to: who uses it, and the notice, whether or not it is on this computer.
+            if (Policy.AgentClis.IsNotOfferedBuiltIn(cli.Key))
+            {
+                Add(Cli, cli.Key, Policy.AgentClis.NotOfferedUse(cli.Key.ToLowerInvariant(),
+                    [.. cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)]));
+                continue;
+            }
             if (!probe.CliInstalled(cli.Key))
             {
                 Add(Cli, cli.Key, $"install the {cli.Key} CLI{forWhom}");

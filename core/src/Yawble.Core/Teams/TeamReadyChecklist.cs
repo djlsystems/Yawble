@@ -144,6 +144,9 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
                 return envSet?.Invoke(item.Name) == true ? null : item;
             case Secret when item.Subject is ConnectionSubject or TokenSubject:
                 return ConnectionItem(teamId, item);
+            // An agent that is not offered: open while a member of the team uses it, whatever kind and words were stored for it.
+            case SignIn or CliMissing when Policy.AgentClis.IsNotOfferedBuiltIn(item.Name):
+                return MembersOn(teamId, item.Name) is { Count: > 0 } users ? NotOfferedItem(item.Name.Trim().ToLowerInvariant(), users) : null;
             case SignIn:
                 return Probe.CliSignedIn(item.Name) ? null : item;
             case CliMissing:
@@ -158,6 +161,17 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             default:
                 return item;
         }
+    }
+
+    /// <summary>The item for an agent that is not offered: who uses it and the notice, as a missing CLI (no new kind).</summary>
+    private static ReadyItem NotOfferedItem(string id, IReadOnlyCollection<string> members) =>
+        new(CliMissing, id, Policy.AgentClis.NotOfferedUse(id, members), Policy.AgentClis.NotOfferedFix);
+
+    /// <summary>The names of the team's members (its Manager too) whose agent is <paramref name="cli"/>.</summary>
+    private List<string> MembersOn(long teamId, string cli)
+    {
+        using var c = Db.Open(connectionString);
+        return [.. c.Query("SELECT name FROM members WHERE team_id = $t AND lower(trim(cli)) = lower(trim($c)) ORDER BY id;", r => r.GetString(0), ("$t", teamId), ("$c", cli))];
     }
 
     private static string? NotLinkedTable(string sort) => sort switch
@@ -431,6 +445,11 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         {
             var who = string.Join(", ", cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
             var members = who.Length > 0 ? who : "the members who use it";
+            if (Policy.AgentClis.IsNotOfferedBuiltIn(cli.Key))
+            {
+                items.Add(NotOfferedItem(cli.Key.ToLowerInvariant(), [.. cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)]));
+                continue;
+            }
             if (!probe.CliInstalled(cli.Key))
                 items.Add(new ReadyItem(CliMissing, cli.Key, $"{members} cannot run: the {cli.Key} CLI is not installed", $"install the {cli.Key} CLI"));
             else if (!probe.CliSignedIn(cli.Key))
