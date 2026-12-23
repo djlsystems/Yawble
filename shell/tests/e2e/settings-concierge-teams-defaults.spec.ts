@@ -293,7 +293,7 @@ test.describe('a new chat starts on the saved Concierge default', () => {
   test.afterEach(() => { answers['agents.detect'] = detect; });
   const agents = () => [
     { cliId: 'claude', found: true, version: '2.0.0', path: 'C:/fake/claude.exe', signIn: { status: 'signed-in', detail: null } },
-    { cliId: 'grok', found: true, version: '1.0.0', path: 'C:/fake/grok.exe', signIn: { status: 'signed-in', detail: null } },
+    { cliId: 'grok', found: true, version: '2.0.9', path: 'C:/fake/grok.exe', signIn: { status: 'signed-in', detail: null } },
     { cliId: 'codex', found: true, version: '1.0.0', path: 'C:/fake/codex.exe', signIn: { status: 'signed-out', detail: null } },
     { cliId: 'gemini', found: false, version: null, path: null, signIn: { status: 'unknown', detail: null } },
   ];
@@ -338,7 +338,7 @@ test.describe('a new chat starts on the saved Concierge default', () => {
 
     // An existing chat (c2, made on claude): the picker is the computer's saved selection, so it still shows the saved default.
     await page.locator('[data-test=sidebar] [data-test=chat-item]').filter({ hasText: 'A long chat title' }).first().click();
-    await expect(composerAgent(page)).toContainText('Grok (xAI) · Default');
+    await expect(composerAgent(page)).toContainText('Grok · Default');
     expect(errors).toEqual([]);
     await ctx.close();
   });

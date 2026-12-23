@@ -1,6 +1,7 @@
 import { ref } from 'vue';
 import type { YawbleApi } from '../../shared/ipc';
 import type { ConciergeDefaults } from '../../shared/coreTypes';
+import { canonicalCli } from './agentClis';
 
 /**
  * The saved Concierge selection returned by the core. The core persists it per computer and applies it to every
@@ -8,9 +9,16 @@ import type { ConciergeDefaults } from '../../shared/coreTypes';
  */
 export const savedConciergeAgent = ref<string | null>(null);
 export const conciergeDefaults = ref<ConciergeDefaults | null>(null);
+/** The answer with its agents by the id they have now (a selection saved under Grok's older id is Grok). */
+export function defaultsByIdNow(d: ConciergeDefaults): ConciergeDefaults {
+  const next = { ...d };
+  for (const k of ['defaultAgent', 'savedAgent', 'effectiveAgent'] as const) { const id = next[k]; if (id) next[k] = canonicalCli(id); }
+  return next;
+}
 export function rememberConciergeDefaults(d: ConciergeDefaults) {
-  conciergeDefaults.value = d;
-  savedConciergeAgent.value = d.defaultAgent ?? null;
+  const now = defaultsByIdNow(d);
+  conciergeDefaults.value = now;
+  savedConciergeAgent.value = now.defaultAgent ?? null;
 }
 
 export async function loadConciergeDefault(api: YawbleApi): Promise<void> {

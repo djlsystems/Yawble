@@ -25,7 +25,7 @@ function fakeApi(detect: () => DetectedCli[] | Promise<DetectedCli[]>) {
 }
 
 const base: DetectedCli = {
-  cliId: 'grok', found: true, launcherPath: '/usr/bin/grok', executablePath: '/opt/grok/grok', version: '1.0.0',
+  cliId: 'grok', found: true, launcherPath: '/usr/bin/grok', executablePath: '/opt/grok/grok', version: '2.0.9',
   installKind: 'native', readOnlyFolders: [], configFolders: [], problems: [], installHelp: 'install it',
 };
 const grok = (status: string, detail: string | null): DetectedCli => ({ ...base, signIn: { status, detail } });
@@ -37,27 +37,26 @@ beforeEach(() => { terminalPane.open = false; terminalPane.target = null; });
 afterEach(() => { vi.useRealTimers(); });
 
 describe('terminal pane: Grok not signed in', () => {
-  it('shows the message and the detail when Grok is not signed in', async () => {
+  it('shows the core\'s detail alone, with no heading or command of its own, when Grok is not signed in', async () => {
     const { api } = fakeApi(() => [grok('not-signed-in', 'No token in ~/.grok/auth.json.')]);
-    showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
     const w = mount(TerminalPane, { props: { api }, ...stubs });
     await flushPromises();
     const line = w.get('[data-test=terminal-pane-signin]');
-    expect(line.text()).toContain('Not signed in: run grok in your own terminal and sign in');
-    expect(line.get('code').text()).toBe('grok');
-    expect(w.get('[data-test=terminal-pane-signin-detail]').text()).toBe('No token in ~/.grok/auth.json.');
+    expect(line.text()).toBe('No token in ~/.grok/auth.json.');
+    expect(line.find('b').exists()).toBe(false);
+    expect(line.find('code').exists()).toBe(false);
   });
 
-  it('drops the heading and "then reopen this dialog" from the core\'s detail, keeping the full stop', async () => {
-    const HEADING = 'Not signed in: run `grok` in your own terminal and sign in';
+  it('drops "then reopen this dialog" from the core\'s detail, keeping the full stop', async () => {
     const cases: [string, string][] = [
-      [`${HEADING}. /home/alice/.grok/auth.json is missing; then reopen this dialog.`, '/home/alice/.grok/auth.json is missing.'],
-      [`${HEADING}. auth.json holds no sign-in, then reopen this dialog.`, 'auth.json holds no sign-in.'],
+      ['/home/alice/.grok/auth.json is missing; then reopen this dialog.', '/home/alice/.grok/auth.json is missing.'],
+      ['auth.json holds no sign-in, then reopen this dialog.', 'auth.json holds no sign-in.'],
       ["The app's last Grok request was refused.", "The app's last Grok request was refused."],
     ];
     for (const [detail, shown] of cases) {
       const { api } = fakeApi(() => [grok('not-signed-in', detail)]);
-      showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
+      showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
       const w = mount(TerminalPane, { props: { api }, ...stubs });
       await flushPromises();
       expect(w.get('[data-test=terminal-pane-signin-detail]').text()).toBe(shown);
@@ -66,21 +65,17 @@ describe('terminal pane: Grok not signed in', () => {
     }
   });
 
-  it('shows no detail line when the detail is just the heading', async () => {
-    for (const detail of ['Not signed in: run `grok` in your own terminal and sign in.', 'Not signed in: run `grok` in your own terminal and sign in']) {
-      const { api } = fakeApi(() => [grok('not-signed-in', detail)]);
-      showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
-      const w = mount(TerminalPane, { props: { api }, ...stubs });
-      await flushPromises();
-      expect(w.get('[data-test=terminal-pane-signin]').text()).toContain('Not signed in: run grok in your own terminal and sign in');
-      expect(w.find('[data-test=terminal-pane-signin-detail]').exists()).toBe(false);
-      w.unmount();
-    }
+  it('has no banner with Grok 1.0.x: signing in would not help it', async () => {
+    const { api } = fakeApi(() => [legacy('Not signed in.')]);
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
+    const w = mount(TerminalPane, { props: { api }, ...stubs });
+    await flushPromises();
+    expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
   });
 
   it('hides it when Grok is signed in', async () => {
     const { api } = fakeApi(() => [grok('signed-in', 'Signed in as you@example.com.')]);
-    showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
     const w = mount(TerminalPane, { props: { api }, ...stubs });
     await flushPromises();
     expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
@@ -90,7 +85,7 @@ describe('terminal pane: Grok not signed in', () => {
     vi.useFakeTimers();
     let status = 'not-signed-in';
     const { api } = fakeApi(() => [grok(status, 'Not signed in.')]);
-    showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
     const w = mount(TerminalPane, { props: { api }, ...stubs });
     await flushPromises();
     expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(true);
@@ -111,21 +106,20 @@ describe('terminal pane: Grok not signed in', () => {
 
   it('a failed detect shows nothing', async () => {
     const { api } = fakeApi(() => { throw new Error('unavailable'); });
-    showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
     const w = mount(TerminalPane, { props: { api }, ...stubs });
     await flushPromises();
     expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
   });
 });
 
-// Grok (unified): the banner is the core's own detail (SignInCatalog.GrokUnified), with no heading of the pane's.
-describe('terminal pane: Grok (unified) not signed in', () => {
-  const UNIFIED_HEADING = 'Not signed in: sign in with `grok login` in your own terminal and choose your xAI/Grok account';
-  const UNIFIED_FIX = 'Not signed in: sign in with grok login in your own terminal and choose your xAI/Grok account';
-  const LEGACY_FIX = 'Not signed in: run grok in your own terminal and sign in';
-  const USES = 'Yawble uses the xAI/Grok session in auth.json (a Cursor sign-in alone is not used).';
-  const unified = (status: string, detail: string | null): DetectedCli => ({ ...base, cliId: 'grok-unified', signIn: { status, detail } });
-  const TITLE = 'Terminal · Grok (unified) · global policy';
+// The banner is the core's own detail, with no heading of the pane's. A terminal opened, or a core written, before there
+// was one Grok may still say `grok-unified`: it is the same agent.
+describe('terminal pane: the core\'s words for Grok', () => {
+  const HEADING = 'Not signed in: sign in with `grok login` in your own terminal';
+  const SHOWN = 'Not signed in: sign in with grok login in your own terminal';
+  const older = (status: string, detail: string | null): DetectedCli => ({ ...grok(status, detail), cliId: 'grok-unified' });
+  const TITLE = 'Terminal · Grok · global policy';
 
   async function open(channel: string, clis: DetectedCli[]) {
     const { api, calls } = fakeApi(() => clis);
@@ -139,12 +133,12 @@ describe('terminal pane: Grok (unified) not signed in', () => {
 
   it('an older core: its whole detail once, with `grok login` as code, and no button, on the computer or remote', async () => {
     for (const remote of [false, true]) {
-      const { api } = signInApi({ 'agents.detect': () => [olderCore(`${UNIFIED_HEADING}. ${USES} /home/alice/.grok/auth.json is missing; then reopen this dialog.`)] }, remote);
-      showChannelTerminal('agent-test:grok-unified', TITLE);
+      const { api } = signInApi({ 'agents.detect': () => [olderCore(`${HEADING}. /home/alice/.grok/auth.json is missing; then reopen this dialog.`)] }, remote);
+      showChannelTerminal('agent-test:grok', TITLE);
       const w = mount(TerminalPane, { props: { api }, ...stubs });
       await flushPromises();
       const line = w.get('[data-test=terminal-pane-signin]');
-      expect(line.text()).toBe(`${UNIFIED_FIX}. ${USES} /home/alice/.grok/auth.json is missing.`);
+      expect(line.text()).toBe(`${SHOWN}. /home/alice/.grok/auth.json is missing.`);
       expect(line.find('b').exists()).toBe(false);
       expect(line.findAll('code').map((c) => c.text())).toEqual(['grok login']);
       expect(line.find('[data-test=cli-signin-action]').exists()).toBe(false);
@@ -153,13 +147,13 @@ describe('terminal pane: Grok (unified) not signed in', () => {
   });
 
   it('says it is not signed in when the core gives no detail', async () => {
-    const { w } = await open('agent-test:grok-unified', [unified('not-signed-in', null)]);
+    const { w } = await open('agent-test:grok', [grok('not-signed-in', null)]);
     expect(w.get('[data-test=terminal-pane-signin]').text()).toBe('Not signed in.');
   });
 
   it('writes the refusal instant into the sentence, formatted by time.ts in the viewer\'s zone', async () => {
     const refusedAt = '2026-11-22T15:00:00Z';
-    const detail = "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: xAI refused it.";
+    const detail = "The app's last Grok request was refused: xAI refused it.";
     const cli: DetectedCli = { ...base, signIn: { status: 'not-signed-in', detail, refusedAt } };
     const { w } = await open('agent-test:grok', [cli]);
     expect(detailOf(w)).toBe(`The app's last Grok request (${dateTime(refusedAt)}) was refused: xAI refused it.`);
@@ -167,40 +161,30 @@ describe('terminal pane: Grok (unified) not signed in', () => {
   });
 
   it('leaves the sentence as the core sent it when there is no instant', async () => {
-    const detail = "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: xAI refused it.";
+    const detail = "The app's last Grok request was refused: xAI refused it.";
     const { w } = await open('agent-test:grok', [{ ...base, signIn: { status: 'not-signed-in', detail, refusedAt: null } }]);
-    expect(detailOf(w)).toBe("The app's last Grok request was refused: xAI refused it.");
+    expect(detailOf(w)).toBe(detail);
   });
 
-  it('legacy grok keeps its heading and has no Sign in, whatever the core sends with it', async () => {
-    const { w } = await open('agent-test:grok', [legacy('Not signed in: run `grok` in your own terminal and sign in. auth.json is missing')]);
-    expect(w.get('[data-test=terminal-pane-signin] b').text()).toBe(LEGACY_FIX);
-    expect(w.get('[data-test=terminal-pane-signin] code').text()).toBe('grok');
-    expect(detailOf(w)).toBe('auth.json is missing.');
-    expect(w.find('[data-test=cli-signin-action]').exists()).toBe(false);
-  });
-
-  it('reads the grok-unified entry, not legacy grok\'s', async () => {
-    const both = [grok('not-signed-in', 'legacy'), unified('signed-in', 'Signed in on this computer.')];
-    const { w } = await open('agent-test:grok-unified', both);
-    expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
-    w.unmount();
-    const flipped = [grok('signed-in', 'ok'), unified('not-signed-in', `${UNIFIED_HEADING}. x`)];
-    const again = await open('agent-test:grok-unified', flipped);
-    expect(detailOf(again.w)).toBe(`${UNIFIED_FIX}. x.`);
-  });
-
-  it('hides it when Grok (unified) is signed in, or not found', async () => {
-    for (const cli of [unified('signed-in', 'Signed in on this computer.'), { ...unified('not-signed-in', 'x'), found: false }]) {
-      const { w } = await open('agent-test:grok-unified', [cli]);
-      expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
+  it('with an older core\'s two rows it reads the one for Grok 2.x, from either terminal', async () => {
+    for (const channel of ['agent-test:grok', 'agent-test:grok-unified', 'agent-test:GROK-UNIFIED']) {
+      const { w } = await open(channel, [grok('not-signed-in', 'old'), older('signed-in', 'Signed in on this computer.')]);
+      expect(w.find('[data-test=terminal-pane-signin]').exists(), channel).toBe(false);
       w.unmount();
+      const again = await open(channel, [grok('signed-in', 'ok'), older('not-signed-in', `${HEADING}. x`)]);
+      expect(detailOf(again.w), channel).toBe(`${SHOWN}. x.`);
+      again.w.unmount();
     }
   });
 
+  it('hides it when Grok is not found', async () => {
+    const { w } = await open('agent-test:grok', [{ ...grok('not-signed-in', 'x'), found: false }]);
+    expect(w.find('[data-test=terminal-pane-signin]').exists()).toBe(false);
+  });
+
   it('is never shown for another CLI whose id only looks like it', async () => {
-    for (const id of ['grok-unified-x', 'GROK-UNIFIED', 'codex']) {
-      const { w, calls } = await open(`agent-test:${id}`, [{ ...unified('not-signed-in', 'x'), cliId: id }]);
+    for (const id of ['grok-unified-x', 'grok-x', 'codex']) {
+      const { w, calls } = await open(`agent-test:${id}`, [{ ...grok('not-signed-in', 'x'), cliId: id }]);
       expect(w.find('[data-test=terminal-pane-signin]').exists(), id).toBe(false);
       expect(calls, id).not.toContain('agents.detect');
       w.unmount();
@@ -208,12 +192,12 @@ describe('terminal pane: Grok (unified) not signed in', () => {
   });
 });
 
-describe('terminal pane: Sign in to Grok (unified)', () => {
+describe('terminal pane: Sign in to Grok', () => {
   const OPENED = 'A terminal opened to sign in. This message goes away by itself.';
   const opened = () => ({ opened: true, command: COMMAND });
   async function open(detect: () => DetectedCli[], signIn: () => unknown = opened, remote = false) {
     const f = signInApi({ 'agents.detect': detect, 'agents.signIn': signIn }, remote);
-    showChannelTerminal('agent-test:grok-unified', 'Terminal · Grok (unified) · global policy');
+    showChannelTerminal('agent-test:grok', 'Terminal · Grok · global policy');
     const w = mount(TerminalPane, { props: { api: f.api }, ...stubs });
     await flushPromises();
     const press = async () => { await w.get('[data-test=cli-signin-btn]').trigger('click'); await flushPromises(); };
@@ -278,7 +262,7 @@ describe('terminal pane: Sign in to Grok (unified)', () => {
     await press();
     answer(opened());
     await flushPromises();
-    expect(calls.filter((c) => c.method === 'agents.signIn').map((c) => c.params)).toEqual([{ cli: 'grok-unified' }]);
+    expect(calls.filter((c) => c.method === 'agents.signIn').map((c) => c.params)).toEqual([{ cli: 'grok' }]);
     expect(text('cli-signin-btn')).toBe('Sign in');
     expect(text('terminal-pane-signin-opened')).toBe(OPENED);
     now = signedIn();
@@ -330,49 +314,5 @@ describe('terminal pane: Sign in to Grok (unified)', () => {
       expect(w.get('code[data-test=cli-signin-command]').text()).toBe(COMMAND);
       expect(text('cli-signin-note')).toBe(NOTE);
     } finally { applyRemoteAccess('full'); }
-  });
-});
-
-// The detail strings the core sends (SignInCatalog.Grok / GrokRefused in core/src/Yawble.Core/Agents/CliSignIn.cs) begin
-// with the heading's own words: the pane shows the fix text once and the rest of the detail as the reason.
-describe('Grok banner with the core\'s own detail', () => {
-  const FIX = 'Not signed in: run grok in your own terminal and sign in';
-  const CORE_DETAILS = [
-    'Not signed in: run `grok` in your own terminal and sign in. /home/alice/.grok/auth.json holds no sign-in (grok clears it when xAI refuses to renew it); then reopen this dialog.',
-    'Not signed in: run `grok` in your own terminal and sign in. /home/alice/.grok/auth.json is missing; then reopen this dialog.',
-    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: the Grok sign-in on this computer was refused by xAI.",
-    "Not signed in: run `grok` in your own terminal and sign in. The app's last Grok request was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
-  ];
-  const REASONS = [
-    '/home/alice/.grok/auth.json holds no sign-in (grok clears it when xAI refuses to renew it).',
-    '/home/alice/.grok/auth.json is missing.',
-    "The app's last Grok request was refused: the Grok sign-in on this computer was refused by xAI.",
-    "The app's last Grok request was refused: the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it.",
-  ];
-  let lastDetail: string | null = null;
-  async function banner(detail: string) {
-    const { api } = fakeApi(() => [grok('not-signed-in', detail)]);
-    showChannelTerminal('agent-test:grok', 'Terminal · Grok Build (xAI) · global policy');
-    const w = mount(TerminalPane, { props: { api }, ...stubs });
-    await flushPromises();
-    lastDetail = w.find('[data-test=terminal-pane-signin-detail]').exists() ? w.get('[data-test=terminal-pane-signin-detail]').text() : null;
-    return w.get('[data-test=terminal-pane-signin]').text().replace(/`/g, '');
-  }
-
-  it('shows the banner for each detail', async () => {
-    for (const d of CORE_DETAILS) expect(await banner(d)).toContain(FIX);
-  });
-
-  it('shows the fix text once', async () => {
-    for (const d of CORE_DETAILS) expect((await banner(d)).split(FIX).length - 1).toBe(1);
-  });
-
-  it('shows the reason as the detail line, without "reopen this dialog"', async () => {
-    for (const [i, d] of CORE_DETAILS.entries()) {
-      const text = await banner(d);
-      expect(text).toContain(REASONS[i]);
-      expect(text).not.toMatch(/reopen this dialog/i);
-      expect(lastDetail).toBe(REASONS[i]);
-    }
   });
 });

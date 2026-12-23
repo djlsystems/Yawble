@@ -2,6 +2,7 @@
 import mark from '../assets/yawble-mark.png';
 import { computed } from 'vue';
 import type { ConciergeToolUse } from '../../../shared/coreTypes';
+import { canonicalCli } from '../agentClis';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
 import Icon from './Icon.vue';
 import { usePhone } from '../phone';
@@ -50,7 +51,7 @@ const time = computed(() => clock(props.at));
       </div>
     </div>
     <template v-else>
-      <div class="who"><img class="avatar" :src="mark" alt="" />Concierge<span v-if="cli" class="muted small"> · {{ cli }}</span></div>
+      <div class="who"><img class="avatar" :src="mark" alt="" />Concierge<span v-if="cli" class="muted small"> · {{ canonicalCli(cli) }}</span></div>
       <div v-if="tools?.length" class="tools">
         <span v-for="(t, i) in tools" :key="i" class="tool" :title="t.detail ?? ''"><Icon name="tool" :size="12" />{{ label(t.name) }}<template v-if="t.detail"> <span class="muted">{{ t.detail.length > 48 ? t.detail.slice(0, 48) + '…' : t.detail }}</span></template></span>
       </div>

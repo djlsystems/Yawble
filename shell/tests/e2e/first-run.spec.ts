@@ -54,7 +54,7 @@ function stubClis(root: string): string {
     grok: [
       '#!/usr/bin/env node',
       "const fs = require('node:fs'); const path = require('node:path');",
-      "if (process.argv.includes('--version')) { console.log('grok 0.1.200 (stub e2e)'); process.exit(0); }",
+      "if (process.argv.includes('--version')) { console.log('grok 2.0.9 (stub e2e) [unified]'); process.exit(0); }",
       "if (process.argv[2] === 'login') {",
       "  const dir = process.env.GROK_HOME || path.join(process.env.HOME, '.grok');",
       "  fs.mkdirSync(dir, { recursive: true });",
@@ -143,7 +143,7 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
     await shot(main, '01-first-start');
 
     // ---- Settings > Agents: both stubs are found with the version they print. Claude Code is signed in (its sign-in
-    // file is in the scratch HOME); Grok is not, and its tile and its terminal say how to sign in.
+    // file is in the scratch HOME); Grok is not, and its tile and its terminal say so in the core's words.
     await main.locator('[data-test=settings-gear]').click();
     await main.locator('[data-test=open-agents]').click();
     const claudeTile = main.locator('[data-test=agent-cli-claude]');
@@ -156,17 +156,17 @@ test('first run: Settings > Agents, two teams, one agent\'s policy, a live termi
     await expect(claudeTile.locator('[data-test=cli-problems]')).toHaveCount(0);
     await expect(grokTile.locator('[data-test=cli-found]')).toHaveText('Found');
     await expect(grokTile.locator('[data-test=cli-path]')).toHaveText(path.join(clis, 'grok'));
-    await expect(grokTile.locator('[data-test=cli-version]')).toHaveText('0.1.200');
+    await expect(grokTile.locator('[data-test=cli-version]')).toHaveText('2.0.9');
     await expect(grokTile.locator('[data-test=cli-signin]')).toHaveAttribute('data-status', 'not-signed-in');
-    await expect(grokTile.locator('[data-test=cli-signin]')).toContainText(`${path.join(home, '.grok', 'auth.json')} is missing`);
+    await expect(grokTile.locator('[data-test=cli-signin]')).toContainText('You are not signed in to Grok.');
     await expect(grokTile.locator('[data-test=cli-problems]')).toHaveCount(0);
     await shot(main, '02-agents-detected');
 
     // Grok's Terminal opens in the terminal pane, which says Grok is not signed in.
     await grokTile.locator('[data-test=terminal-grok]').click();
     const pane = main.locator('[data-test=terminal-pane]');
-    await expect(pane.locator('[data-test=terminal-pane-title]')).toHaveText('Terminal · Grok Build (xAI) · global policy');
-    await expect(pane.locator('[data-test=terminal-pane-signin]')).toContainText('Not signed in: run grok in your own terminal and sign in');
+    await expect(pane.locator('[data-test=terminal-pane-title]')).toHaveText('Terminal · Grok · global policy');
+    await expect(pane.locator('[data-test=terminal-pane-signin]')).toContainText('You are not signed in to Grok.');
     await shot(main, '03-grok-terminal-not-signed-in');
 
     // The person signs in to Grok in their own terminal (the stub grok writes a made-up session into the scratch HOME):
