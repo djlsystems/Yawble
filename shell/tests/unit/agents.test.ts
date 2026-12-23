@@ -9,7 +9,9 @@ import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { dateTime } from '../../src/renderer/src/time';
-import { COMMAND, CURSOR_ONLY, legacy, NOTE, notSignedIn, offered, olderCore, REASONS, REFUSED, signedIn, signInApi } from './grok-signin-fixtures';
+import {
+  COMMAND, CURSOR_ONLY, INSTALL_POSIX, INSTALL_WINDOWS, legacy, NOT_OFFERED, NOTE, notSignedIn, offered, olderCore, ONLY_1X, only2x, REASONS, REFUSED, signedIn, signInApi,
+} from './grok-signin-fixtures';
 
 // Settings > Agents, the detection side, against a scripted core (a fake API: no core, no CLI, no network port): a
 // live agents.detect on open, one tile per CLI, install help only when not found, and Test opening the CLI in the sandbox
@@ -76,7 +78,7 @@ describe('agents screen: detection', () => {
   });
 
   it('both Grok tiles say which Grok CLI is installed, and the agent that cannot run it says why', async () => {
-    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.";
+    const wrong = only2x(INSTALL_WINDOWS);
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '2.0.9',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'unified' };
     const { api } = fakeApi({
@@ -98,7 +100,7 @@ describe('agents screen: detection', () => {
 
     const legacy = w.get('[data-test=agent-cli-grok]');
     expect(legacy.get('[data-test=cli-variant]').text()).toBe('the unified Grok CLI (2.x)');
-    expect(legacy.get('[data-test=cli-problems]').text()).toContain("The 'Grok (unified)' agent is the agent for Grok 2.x");
+    expect(legacy.get('[data-test=cli-problems]').text()).toBe(wrong);
     expect(legacy.get('[data-test=cli-found]').text()).toBe('Needs Grok 1.0.x');
     expect(legacy.find('[data-test=test-grok]').exists()).toBe(false);
     expect(unified.get('[data-test=cli-found]').text()).toBe('Found');
@@ -109,9 +111,9 @@ describe('agents screen: detection', () => {
   });
 
   it('with only grok 1.0.100 installed, Grok (unified) says it needs Grok 2.x and has no Test or Terminal; Grok Build (xAI) is Found with Test', async () => {
-    const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.";
-    const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '1.0.100',
-      installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'legacy',
+    const wrong = ONLY_1X;
+    const installed = { found: true, launcherPath: '/home/u/.grok/bin/grok', executablePath: '/home/u/.grok/bin/grok', version: '1.0.100',
+      installKind: 'native' as const, readOnlyFolders: ['/home/u/.grok/bin'], configFolders: ['/home/u/.grok'], installHelp: '', variant: 'legacy',
       signIn: { status: 'signed-in', detail: 'Signed in to Grok.', files: [] } };
     const { api } = fakeApi({
       ...quiet,
@@ -129,7 +131,7 @@ describe('agents screen: detection', () => {
     expect(chip.classes()).toContain('missing');
     expect(unified.find('[data-test=test-grok-unified]').exists()).toBe(false);
     expect(unified.find('[data-test=terminal-grok-unified]').exists()).toBe(false);
-    expect(unified.get('[data-test=cli-problems]').text()).toContain('grok 1.0.100 is installed; Grok (unified) needs Grok 2.x');
+    expect(unified.get('[data-test=cli-problems]').text()).toBe(wrong);
     expect(unified.get('[data-test=cli-version]').text()).toBe('1.0.100');
     expect(unified.find('[data-test=cli-install-help]').exists()).toBe(false);
 
@@ -141,8 +143,8 @@ describe('agents screen: detection', () => {
   });
 
   it('with only Grok 2.x installed, the Grok Build (xAI) tile needs Grok 1.0.x and shows the core\'s sentence once, listed as a problem or not', async () => {
-    const why = 'Grok 2.0.9 is installed. Grok Build (xAI) needs Grok 1.0.x: install it with xAI\'s installer.';
-    for (const problems of [[why], []]) {
+    for (const [why, listed] of [[only2x(INSTALL_WINDOWS), true], [only2x(INSTALL_POSIX), true], [only2x(INSTALL_POSIX), false]] as const) {
+      const problems = listed ? [why] : [];
       const { api } = fakeApi({ ...quiet, 'agents.detect': () => [{ ...claude, cliId: 'grok', version: '2.0.9', variant: 'unified', wrongAgent: why, problems }] });
       const w = mount(AgentsDialog, { props: { api } });
       await flushPromises();
@@ -157,8 +159,8 @@ describe('agents screen: detection', () => {
     }
   });
 
-  describe('an older core that still lists Grok (unified), on Windows (notOnThisSystem)', () => {
-    const WHY = "Grok 2.x cannot run in the Windows sandbox yet, so Grok (unified) does not work on Windows. A computer with Grok 1.0.x uses the 'Grok Build (xAI)' agent.";
+  describe('a core that lists Grok (unified), on Windows (notOnThisSystem)', () => {
+    const WHY = NOT_OFFERED;
     const mine = { id: 5, name: 'My Grok', baseCli: 'grok-unified', custom: true, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
     // What the core answers there: found, the reason is wrongAgent and in problems too; not found, it is the install help.
     const refusedFound = offered({}, { installHelp: WHY, wrongAgent: WHY, problems: ['its folder is not on your PATH', WHY], notOnThisSystem: true });
@@ -185,7 +187,7 @@ describe('agents screen: detection', () => {
     }
 
     it('false, or a core without the field: the tile is as before', async () => {
-      const wrong = 'grok 1.0.100 is installed; Grok (unified) needs Grok 2.x.';
+      const wrong = ONLY_1X;
       for (const flag of [{}, { notOnThisSystem: false }]) {
         const show = async (cli: DetectedCli) => {
           const { api } = fakeApi({ 'agentProfiles.list': () => [mine], 'agents.detect': () => [{ ...cli, ...flag }] });
@@ -626,7 +628,7 @@ describe('agents screen: Sign in to Grok (unified)', () => {
 
   it('has nothing beside the detail with an older core, once signed in, in the wrong build, or on legacy Grok', async () => {
     const detail = 'Not signed in: sign in with `grok login` in your own terminal.';
-    const wrong = offered({}, { wrongAgent: 'needs Grok 2.x' });
+    const wrong = offered({}, { wrongAgent: ONLY_1X });
     for (const [cli, remote] of [[olderCore(detail), false], [olderCore(detail), true], [signedIn(), false], [wrong, false]] as const) {
       const { w, card } = await open(() => [cli], {}, remote);
       expect(card().get('[data-test=cli-signin]').text()).toBe(cli.signIn!.detail);

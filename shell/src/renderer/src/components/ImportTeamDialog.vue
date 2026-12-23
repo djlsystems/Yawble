@@ -316,7 +316,7 @@ function notCarriedLine(g: NotCarriedGroup): string {
             </ul>
           </section>
           <p v-if="refused" class="error small" data-test="import-dependencies-refused">{{ refused }}</p>
-          <DependencyList v-if="dependencies && dependenciesShown" :dependencies="dependencies" :busy="importing" :checking="checking"
+          <DependencyList v-if="dependencies && dependenciesShown" :api="api" :dependencies="dependencies" :busy="importing" :checking="checking"
             :hold-go-ahead="!preview.canImport" :go-ahead-text="`Go ahead anyway${andLink}`" @recheck="checkAgain" @go-ahead-anyway="goAheadAnyway" />
           <div v-if="needsPassphrase" class="secrets-step" data-test="import-secrets">
             <div class="small" data-test="import-secrets-sealed">Secrets sealed: {{ sealed }}</div>

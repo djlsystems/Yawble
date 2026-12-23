@@ -319,13 +319,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     request, and the app has your own grok renew it before it expires. The runs never see it. You sign in once, with
     `grok login` in your own terminal. A run never opens a sign-in: a run that finds no Grok sign-in says so instead.
 - **Settings that already use Grok 2.x.** An earlier version had a second agent for it, **Grok (unified)**. It is no longer
-  offered: not in an agent list, not as a card in Settings > Agents, and a Manager cannot newly hire on it.
+  offered: not in an agent list, not as a card in Settings > Agents, and a Manager cannot newly hire on it, except
+  from a team's hire list that already names it.
   - A setting that already names it is kept as it is, and so is an agent of your own based on it. Nothing is changed for
     you. The screen shows it by its name with "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses
     Grok 1.0.x." and one button, **Switch to Grok Build (xAI)**.
   - This is so for a member, a role, a team's hire list, the default hire list and default members, the Concierge's
     default agent and a script's agent. An agent of your own based on it has the button on its card in Settings > Agents;
     the switch keeps its name and arguments, and is refused, naming the argument, when Grok Build (xAI) does not take one.
+    When a member on it has folder grants that Grok Build (xAI) would refuse, you are asked first whether to remove them.
   - The switch changes the agent only when you click. The model stays when Grok Build (xAI) offers it; otherwise it becomes
     the agent's default. A read-only viewer sees the sentence without the button.
   - Until you switch, it goes on running where it ran before. Where it cannot run, the run does not start and says the same

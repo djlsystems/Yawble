@@ -313,8 +313,13 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     - `agents.notOffered {detect?}` names it, with the sentence the screens show (`notice`) and the agent to switch to
       (`switchTo`); with `detect: true` also its detected CLI (`detected`).
     - The switch is the person's click, through each screen's own save call. For a custom agent it is
-      `agentProfiles.changeBase {id, baseCli, defaultModel?}`: only from a hidden base to an offered one, keeping the name
-      and the arguments; an argument the new base refuses is `invalid_params` naming it, and nothing is changed.
+      `agentProfiles.changeBase {id, baseCli, defaultModel?, removeConflictingGrants?}`: only from a hidden base to an
+      offered one, keeping the name and the arguments; an argument the new base refuses is `invalid_params` naming it, and
+      nothing is changed. Members on the agent whose grants the new CLI would refuse are `cli_guardrail`, as for
+      `agentProfiles.delete`; `removeConflictingGrants: true` removes those grants and goes on.
+    - An import's check and the Ready on this computer checklist list it as an agent CLI item (`cli`, `cliMissing`) whose
+      words are who uses it and the notice, whether or not grok is installed; the screens head it "Agent not offered".
+    - The `hire` tool refuses it by name (`not_offered`); a team whose hire list already names it still hires from that row.
     - Existing uses keep running where they ran. Where the sandbox cannot run grok 2.x (`notOnThisSystem`), its runs, its
       Terminal or Test session, `agents.signIn`, `agents.install` and `agents.checkForUpdates` are refused with the same
       sentence.
