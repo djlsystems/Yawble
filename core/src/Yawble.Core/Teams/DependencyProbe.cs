@@ -19,6 +19,12 @@ public interface IDependencyProbe
     /// <summary>The version of a toolchain (<see cref="Toolchains"/>) installed here, or null when it is not.</summary>
     string? Toolchain(string name);
 
+    /// <summary>
+    /// This computer's agents: what a member's agent name (a built-in's id or a custom agent's name) runs. Null: only the
+    /// built-ins are known, by their id. The questions about a CLI below take a CLI's id, never a custom agent's name.
+    /// </summary>
+    Agents.Profiles.IAgentResolver? Agents => null;
+
     /// <summary>Whether an agent CLI (its preset id, e.g. "claude") is installed here.</summary>
     bool CliInstalled(string cli);
 
@@ -174,8 +180,11 @@ public sealed class DependencyProbe(
     Func<long, string, string?>? bindingPath = null,
     TimeProvider? clock = null,
     Func<string, string, bool>? modelKnown = null,
-    Func<long, string, IReadOnlyCollection<string>, ConnectionState>? connectionState = null) : IDependencyProbe
+    Func<long, string, IReadOnlyCollection<string>, ConnectionState>? connectionState = null,
+    Agents.Profiles.IAgentResolver? agents = null) : IDependencyProbe
 {
+    public Agents.Profiles.IAgentResolver? Agents => agents;
+
     private static readonly TimeSpan Keep = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan VersionTimeout = TimeSpan.FromSeconds(10);
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;

@@ -47,6 +47,29 @@ public static class AgentResolvers
         return AgentClis.IsOffered(id);
     }
 
+    /// <summary>
+    /// The id of the CLI a name runs, for a question about that CLI (installed, signed in, its models): a custom agent's base.
+    /// A built-in's id and a name that does not resolve stay as written.
+    /// </summary>
+    public static string CliIdOf(this IAgentResolver? resolver, string? name)
+    {
+        var id = (name ?? "").Trim();
+        return resolver?.Find(id) is { Custom: true } found ? found.Cli.Id() : id;
+    }
+
+    /// <summary>
+    /// For a name that runs a CLI that is not offered: the agent's name (a built-in's id) and who uses it with the notice
+    /// (<see cref="AgentClis.NotOfferedUse"/>). Null when it runs an offered one, or does not resolve.
+    /// </summary>
+    public static (string Name, string Text)? NotOfferedUse(this IAgentResolver? resolver, string? name, IReadOnlyCollection<string> members)
+    {
+        if (resolver.RunsOfferedCli(name)) return null;
+        var id = (name ?? "").Trim();
+        return resolver?.Find(id) is { Custom: true } mine
+            ? (mine.Name, AgentClis.NotOfferedUse(mine.Cli.Id(), members, mine.Name))
+            : (id.ToLowerInvariant(), AgentClis.NotOfferedUse(id, members));
+    }
+
     /// <summary>The stored form of a name: a built-in's lower-case id, or the custom agent's name as saved. Null when unknown.</summary>
     public static string? Canonical(this IAgentResolver? resolver, string? name)
     {

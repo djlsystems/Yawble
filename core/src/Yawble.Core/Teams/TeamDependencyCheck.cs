@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Yawble.Core.Agents.Profiles;
 
 namespace Yawble.Core.Teams;
 
@@ -92,15 +93,14 @@ public static class TeamDependencyCheck
                 Add(Toolchain, name, version is null ? Toolchains.Fix(name, min) : $"{name} {version} is older than {min}: {Toolchains.Fix(name, min)}");
         }
 
-        foreach (var cli in needs.Agents.Where(a => !string.IsNullOrWhiteSpace(a.Cli)).GroupBy(a => a.Cli.Trim(), StringComparer.OrdinalIgnoreCase))
+        foreach (var cli in AgentsToCheck(needs, probe))
         {
-            var members = string.Join(", ", cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
-            var forWhom = members.Length > 0 ? $" ({members} {(cli.Count() == 1 ? "uses" : "use")} it)" : "";
+            string[] names = [.. cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            var forWhom = names.Length > 0 ? $" ({string.Join(", ", names)} {(cli.Count() == 1 ? "uses" : "use")} it)" : "";
             // An agent that is not offered is never installed or signed in to: who uses it, and the notice, whether or not it is on this computer.
-            if (Policy.AgentClis.IsNotOfferedBuiltIn(cli.Key))
+            if (probe.Agents.NotOfferedUse(cli.Key, names) is { } hidden)
             {
-                Add(Cli, cli.Key, Policy.AgentClis.NotOfferedUse(cli.Key.ToLowerInvariant(),
-                    [.. cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)]));
+                Add(Cli, hidden.Name, hidden.Text);
                 continue;
             }
             if (!probe.CliInstalled(cli.Key))
@@ -130,6 +130,14 @@ public static class TeamDependencyCheck
 
         return new DependencyResult(missing);
     }
+
+    /// <summary>
+    /// The team's agents by what is checked here: the CLI's id (members on a custom agent of this computer are with those on its
+    /// base), but an agent that is not offered, a custom one based on it too, by its own name. A name not known here stays as written.
+    /// </summary>
+    internal static IEnumerable<IGrouping<string, TeamAgentNeed>> AgentsToCheck(TeamNeeds needs, IDependencyProbe probe) =>
+        needs.Agents.Where(a => !string.IsNullOrWhiteSpace(a.Cli))
+            .GroupBy(a => probe.Agents.RunsOfferedCli(a.Cli) ? probe.Agents.CliIdOf(a.Cli) : a.Cli.Trim(), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>The refusal code of an import or move start while something is missing and goAheadAnyway is not set.</summary>
     public const string MissingCode = "dependencies_missing";
