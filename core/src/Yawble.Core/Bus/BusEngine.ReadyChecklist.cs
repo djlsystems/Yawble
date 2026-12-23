@@ -73,21 +73,6 @@ public sealed partial class BusEngine
             ? Task.Run(() => TeamDependencyCheck.ForArrival(needs, probe, repos), ct)
             : Task.FromResult(new DependencyResult([]));
 
-    /// <summary>
-    /// The dependency check of a team about to move here, from the needs its source sent. A source from before the one Grok agent
-    /// (no <see cref="TeamNeeds.OneGrok"/>) can name either former Grok: both are asked about as Grok, as the import will store them.
-    /// </summary>
-    public async Task<DependencyResult> MoveDependenciesAsync(TeamNeeds needs, IEnumerable<PackageRepoInfo> repos, CancellationToken ct = default)
-    {
-        if (needs.OneGrok != true)
-            needs = await Task.Run(() =>
-            {
-                using var c = Storage.Db.OpenReadOnly(_store.ConnectionString);
-                return TeamOneGrok.Moved(needs, TeamOneGrok.CustomHere(c));
-            }, ct);
-        return await ArrivalDependenciesAsync(needs, repos, ct);
-    }
-
     /// <summary>The dependency check of the team an import preview found.</summary>
     public Task<DependencyResult> ImportDependenciesAsync(ImportPreview preview, CancellationToken ct = default) =>
         ArrivalDependenciesAsync(preview.Needs, preview.Repos, ct);
@@ -102,7 +87,7 @@ public sealed partial class BusEngine
         ValidateLinks(file, linking);
         if (DependencyProbe is not { } probe) return null;
         PackageNeeds needs;
-        try { needs = TeamPackageImport.NeedsOfFile(file, _store.ConnectionString); }
+        try { needs = TeamPackageImport.NeedsOfFile(file); }
         catch (PackageRefusal) { return null; }
         if (goAheadAnyway) return needs;
         var result = WithoutLinkedConnections(TeamDependencyCheck.ForArrival(needs.Needs, probe, needs.Repos), file, linking);

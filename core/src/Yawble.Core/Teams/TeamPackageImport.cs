@@ -4,7 +4,6 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
-using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 
@@ -76,12 +75,6 @@ public sealed record ImportPreview(
 
     /// <summary>The file has no <c>links</c>: it is from before they were written.</summary>
     public bool LinksOld { get; init; }
-
-    /// <summary>
-    /// What a file from before the one Grok agent has of the former two, as the import will store it, with each member of the old
-    /// Grok even when nothing stored about it changes. Empty for a later file. Information only: it blocks nothing.
-    /// </summary>
-    public IReadOnlyList<AgentMoveItem> AgentMoves { get; init; } = [];
 }
 
 /// <summary>One secret the manifest lists, by name only.</summary>
@@ -227,8 +220,6 @@ public sealed class ImportContext
     /// <summary>Who the restored folder and action allows are recorded as added by.</summary>
     public string CarriedBy { get; init; } = "import";
 
-    /// <summary>Told what the import left as it is and why, a line each; null: not logged.</summary>
-    public Action<string>? Log { get; init; }
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
@@ -375,12 +366,11 @@ public static class TeamPackageImport
             };
             var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
             var links = TeamLinkMatch.Parse(m["links"], out var linksOld);
-            var customHere = TeamOneGrok.CustomHere(c);
-            var needsOf = NeedsOf(m, customHere);
+            var needsOf = NeedsOf(m);
             if (linksOld) links = TeamLinkMatch.FromNeeds(needsOf);
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld, AgentMoves = AgentMovesOf(package, customHere) };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld };
         }
     }
 
@@ -415,14 +405,13 @@ public static class TeamPackageImport
     /// <summary>
     /// What the package's manifest says the team needs here, the repositories it carries and the names of the secrets
     /// it lists (every one, restored or not), read without checking the file's hashes (the import checks them). Refuses a file that is not
-    /// a team package (<see cref="PackageRefusal"/>). <paramref name="connectionString"/>: this computer's database, whose custom
-    /// agents a file from before the one Grok agent can name; null: none are known.
+    /// a team package (<see cref="PackageRefusal"/>).
     /// </summary>
-    public static PackageNeeds NeedsOfFile(string file, string? connectionString = null)
+    public static PackageNeeds NeedsOfFile(string file)
     {
         using var package = PackageFile.Open(file);
         var m = package.Manifest;
-        return new PackageNeeds(NeedsOf(m, connectionString is null ? null : CustomAgentsOf(connectionString)),
+        return new PackageNeeds(NeedsOf(m),
             [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>()))],
             [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)])
         {
@@ -456,56 +445,11 @@ public static class TeamPackageImport
         catch (PackageRefusal) { return null; }
     }
 
-    /// <summary>The manifest's needs; for a file from before the one Grok agent, with the agents and models the import will store.</summary>
-    private static TeamNeeds NeedsOf(JsonObject m, IReadOnlyDictionary<string, GrokOrigin?>? customHere = null)
+    private static TeamNeeds NeedsOf(JsonObject m)
     {
         if (m["needs"] is not JsonObject needs) return new TeamNeeds();
-        try
-        {
-            var read = TeamNeeds.Parse(needs.ToJsonString());
-            return TeamOneGrok.MadeBefore(m) ? TeamOneGrok.Moved(read, customHere) : read;
-        }
+        try { return TeamNeeds.Parse(needs.ToJsonString()); }
         catch (JsonException) { return new TeamNeeds(); }
-    }
-
-    private static IReadOnlyDictionary<string, GrokOrigin?> CustomAgentsOf(string connectionString)
-    {
-        using var c = Db.OpenReadOnly(connectionString);
-        return TeamOneGrok.CustomHere(c);
-    }
-
-    /// <summary>
-    /// What the import will move to the one Grok agent (<see cref="ImportPreview.AgentMoves"/>): the move itself, run on the package's
-    /// rows in memory. Rows that cannot be read give an empty list: the import says what is wrong with them.
-    /// </summary>
-    private static IReadOnlyList<AgentMoveItem> AgentMovesOf(PackageFile package, IReadOnlyDictionary<string, GrokOrigin?> customHere)
-    {
-        if (!TeamOneGrok.MadeBefore(package.Manifest)) return [];
-        try
-        {
-            using var c = new SqliteConnection("Data Source=:memory:;Pooling=False");
-            c.Open();
-            c.Exec(TeamOneGrok.PreviewTables);
-            LoadRows(package, c, CancellationToken.None);
-            using var tx = c.BeginTransaction();
-            return TeamOneGrok.Cleaned(GrokMove.Run(c, tx, record: false, customHere: customHere));
-        }
-        catch (Exception e) when (e is SqliteException or InvalidOperationException or InvalidCastException or JsonException or FormatException or PackageRefusal) { return []; }
-    }
-
-    /// <summary>
-    /// Moves the staged rows of a package from before the one Grok agent, in one transaction, and returns what moved. This computer's
-    /// own record and notice of its move are not touched: the import's result says it.
-    /// </summary>
-    private static IReadOnlyList<AgentMoveItem> MoveToOneGrok(PackageFile package, string stagingCs, string connectionString, ImportContext ctx)
-    {
-        if (!TeamOneGrok.MadeBefore(package.Manifest)) return [];
-        using var c = Db.OpenBare(stagingCs);
-        c.Exec("PRAGMA foreign_keys=OFF;");
-        using var tx = c.BeginTransaction();
-        var moved = GrokMove.Run(c, tx, record: false, line => ctx.Log?.Invoke("import: " + TeamOneGrok.Clean(line)), ctx.Clock, CustomAgentsOf(connectionString));
-        tx.Commit();
-        return TeamOneGrok.Cleaned(moved);
     }
 
     private static ImportPreview Empty(IReadOnlyList<PackageIssue> issues, bool asCopy) =>
@@ -608,8 +552,6 @@ public static class TeamPackageImport
             SchemaMigrator.Migrate(stagingCs);
             Step("rows", 15);
             LoadRows(package, stagingCs, ctx.Cancel);
-            // Before anything reads the staged rows: from here on they hold only the one Grok agent.
-            var agentsMoved = MoveToOneGrok(package, stagingCs, connectionString, ctx);
             Step("preparing", 35);
 
             // Key and folder: free ones, picked now.
@@ -675,7 +617,6 @@ public static class TeamPackageImport
             needs.AddRange(attachmentNotes);
             // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
             if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
-            if (agentsMoved.Count > 0) needs.Add(AgentMoveNotice.ImportLine(agentsMoved));
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
             return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
         }
@@ -970,12 +911,6 @@ public static class TeamPackageImport
     {
         using var c = Db.OpenBare(stagingCs);
         c.Exec("PRAGMA foreign_keys=OFF;");
-        LoadRows(package, c, ct);
-    }
-
-    /// <summary>Loads the package's rows into the tables <paramref name="c"/> has; a table or column it does not have is skipped.</summary>
-    private static void LoadRows(PackageFile package, SqliteConnection c, CancellationToken ct)
-    {
         // The staging database holds what the package holds, as it is: the triggers that number new rows must not touch it.
         var triggers = new List<string>();
         using (var cmd = c.Command("SELECT name FROM sqlite_master WHERE type = 'trigger';"))
