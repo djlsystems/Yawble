@@ -36,7 +36,7 @@ namespace Yawble.Core.Agents;
 /// <item><c>agents.install</c> {cli}: a visible terminal running the maker's install command, {opened, command[]}; for yawble-agent the
 /// core installs it from the release list (<see cref="YawbleAgentInstaller"/>): {installed: true, version, path}.</item>
 /// <item><c>agents.signIn</c> {cli: "grok-unified"} -> {opened: true, command}: a terminal window running the installed grok's `login` against the
-/// person's own Grok home with GROK_SIGN_IN_CHOOSER=1. Any other cli: bad_params; not installed or the wrong build, or no terminal: unavailable
+/// person's own Grok home (it sets <see cref="GrokSignIn.ChooserVariable"/>, though grok 2.0.25 showed its sign-in menu without it). Any other cli: bad_params; not installed or the wrong build, or no terminal: unavailable
 /// (the message holds the command to run). The app's window only.</item>
 /// <item><c>agents.update</c> {cli}: yawble-agent only, in the core: {updated, version, path} (updated false: already the newest).</item>
 /// <item><c>agents.runRecords</c> {team?, member?, limit?} -> runs, newest first: agent, model, modelSource, cliVersion, argv[], startedAt, endedAt (UTC).</item>
@@ -81,8 +81,9 @@ public sealed class AgentInfoRpc(
     public Func<string, string?> EnvironmentVariable { get; set; } = Environment.GetEnvironmentVariable;
 
     /// <summary>
-    /// agents.signIn {cli: "grok-unified"} -> {opened, command}: the installed grok's own `grok login`, with GROK_SIGN_IN_CHOOSER=1 and the
-    /// person's own Grok home, in a terminal window on this computer. Never the app-private Grok home (the Settings pane's).
+    /// agents.signIn {cli: "grok-unified"} -> {opened, command}: the installed grok's own `grok login` with the person's own Grok
+    /// home, in a terminal window on this computer. Never the app-private Grok home (the Settings pane's). The command still sets
+    /// <see cref="GrokSignIn.ChooserVariable"/>, though grok 2.0.25 showed its sign-in menu without it.
     /// </summary>
     private async Task<JsonNode?> SignInAsync(JsonObject? p, CancellationToken ct)
     {

@@ -117,7 +117,8 @@ public class GrokSignInMatrixTests
         Assert.Equal(SignInStatus.NotSignedIn, s.Status);
         Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". ", s.Detail);
         if (state == "cursor-only")
-            Assert.Contains(AuthFile + " holds only a Cursor sign-in, which Yawble cannot use (grok clears the file when xAI refuses to renew a sign-in); then reopen this dialog.", s.Detail);
+            Assert.Equal("Not signed in: run `grok` in your own terminal and sign in. " + AuthFile + " holds only a Cursor sign-in, which Yawble cannot use. "
+                         + "With Grok 1.0.x, run 'grok login' and sign in with your Grok (xAI) account; then reopen this dialog.", s.Detail);
         else
             Assert.DoesNotContain("Cursor", s.Detail);
     }

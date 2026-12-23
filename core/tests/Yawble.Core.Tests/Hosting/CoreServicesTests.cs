@@ -104,6 +104,19 @@ public class CoreServicesTests
     }
 
     [Fact]
+    public async Task TheComposedGrokSignInPane_RefusesGrok2x_WithTheDetectorsWords()
+    {
+        await using var composed = await Composed.StartAsync();
+        var detector = Assert.IsType<FakeCliDetector>(composed.Host.Clis);
+        // The program does not exist, so nothing could start even if the check were missing.
+        detector.Replace(TestClis.Found("grok", Path.Combine(composed.Host.DataDir, "no-such-grok"), [], []) with { WrongAgent = "the detector's words" });
+        var refused = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() =>
+            composed.Core.Window.DispatchAsync("hostTerminal.start", new System.Text.Json.Nodes.JsonObject { ["kind"] = "grok-login" }, Ct));
+        Assert.Equal("wrong_version", refused.Code);
+        Assert.Equal("the detector's words", refused.Message);
+    }
+
+    [Fact]
     public async Task TheBusKnowsADeliverablesOpenCards_FromTheComposedBoard()
     {
         await using var composed = await Composed.StartAsync();
