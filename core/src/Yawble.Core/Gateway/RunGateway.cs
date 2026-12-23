@@ -867,15 +867,17 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         if (host is null || port is null) { await Refuse("malformed authority"); return; }
         if (!_host.Options.ConnectPorts.Contains(port.Value)) { await Refuse($"port {port} is not allowed"); return; }
-        if (Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
+        // This run's own exact host-and-port exception (host text as sent: case only differs, no trailing dot, no other port).
+        var excepted = _spec.ConnectExceptions.Any(e => e.Equals($"{host}:{port.Value}", StringComparison.OrdinalIgnoreCase));
+        if (!excepted && Vhosts.IsNeverConnect(host)) { await Refuse("model vendor and sign-in hosts are never reachable directly"); return; }
         // Before the allowlist and Read the web: no team list can open these for this run's mode, and nothing is asked.
-        if (Vhosts.OnRunFloor(host, _spec.NeverConnect))
+        if (!excepted && Vhosts.OnRunFloor(host, _spec.NeverConnect))
         {
             await Refuse("not reachable in this run's sign-in mode: the gateway holds its credential",
                 $"{host} is not reachable in this run's sign-in mode (the gateway holds the sign-in; no allow list can open it)");
             return;
         }
-        var allowed = Vhosts.HostAllowed(host, _spec.AllowHosts);
+        var allowed = excepted || Vhosts.HostAllowed(host, _spec.AllowHosts);
         // Read the web (the team's setting): an https host off the allowlist is read through the gateway, GET/HEAD only
         // (RunGateway.ReadWeb.cs). A name the network asks would never ask about (an IP, a private or app host, a
         // trailing dot, a floor-rule host) is not: it is refused below as without Read the web.

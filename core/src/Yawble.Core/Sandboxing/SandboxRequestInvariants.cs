@@ -36,6 +36,8 @@ public static class SandboxRequestInvariants
                 problems.Add($"seed {seed.Path}: apiKeyHelper is never set");
             if (seed.Content.Contains(run.RunToken, StringComparison.Ordinal))
                 problems.Add($"seed {seed.Path}: the run token is never written to disk");
+            if (run.Credential == CredentialMode.GrokUnifiedSignInCopyTrial && seed.Content.Contains("base_url", StringComparison.Ordinal))
+                problems.Add($"seed {seed.Path}: no base_url entry in the sign-in copy trial");
         }
         if (run.Layout.Cli == AgentCli.Claude) problems.AddRange(ClaudeSeedProblems(compiled.Seeds, run.Layout));
         if (run.Layout.Cli == AgentCli.YawbleAgent) problems.AddRange(YawbleAgentPolicySeedProblems(compiled.Seeds, run));
@@ -588,6 +590,18 @@ public static class SandboxRequestInvariants
             if (env.GetValueOrDefault("DISABLE_AUTOUPDATER") != "1") problems.Add("DISABLE_AUTOUPDATER must be 1");
             if (env.GetValueOrDefault("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL") != "1") problems.Add("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL must be 1");
             foreach (var k in env.Keys.Where(k => k.StartsWith("GROK_", StringComparison.Ordinal) || k == "XAI_API_KEY")) problems.Add($"env {k} on a Claude run");
+        }
+        else if (mode == CredentialMode.GrokUnifiedSignInCopyTrial)
+        {
+            // The sign-in copy trial: grok talks to Cursor itself, so no xAI route and no credential variable of any kind.
+            foreach (var k in new[] { "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "GROK_AUTH_PROVIDER_COMMAND", "XAI_API_KEY", AgentPresets.GrokAuthJsonVariable })
+                if (Has(k)) problems.Add($"env {k} is never set in the sign-in copy trial");
+            foreach (var (k, v) in new[] { ("GROK_CLOUD_AGENTS", "0"), ("GROK_DISABLE_EXPERIMENTS", "1") })
+                if (env.GetValueOrDefault(k) != v) problems.Add($"Grok 2.x needs {k}={v}");
+            if (env.GetValueOrDefault("GROK_DISABLE_AUTOUPDATER") != "1") problems.Add("GROK_DISABLE_AUTOUPDATER must be 1");
+            if (env.GetValueOrDefault("GROK_AUTO_UPDATE") != "0") problems.Add("GROK_AUTO_UPDATE must be 0");
+            if (env.GetValueOrDefault("GROK_CHANGELOG_OFFLINE") != "1") problems.Add("GROK_CHANGELOG_OFFLINE must be 1");
+            foreach (var k in env.Keys.Where(k => k.StartsWith("CLAUDE_", StringComparison.Ordinal) || k.StartsWith("ANTHROPIC_", StringComparison.Ordinal))) problems.Add($"env {k} on a Grok run");
         }
         else
         {

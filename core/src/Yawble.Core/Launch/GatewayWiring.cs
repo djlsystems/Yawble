@@ -53,7 +53,10 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
         var cli = run.Cli.Id();
         var grokMode = run.Credential == CredentialMode.GrokApiKey ? GrokMode.ApiKey : GrokMode.Session;
         var copilotFromHost = run.Credential == CredentialMode.CopilotGatewaySignIn;
-        var vhosts = new HashSet<string>(RunGatewaySpec.VhostsFor(cli, grokMode), StringComparer.OrdinalIgnoreCase);
+        // The sign-in copy trial: no xAI model host is served to the run, and one exact CONNECT target is let through.
+        var trial = run.Credential == CredentialMode.GrokUnifiedSignInCopyTrial;
+        var vhosts = trial ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : new HashSet<string>(RunGatewaySpec.VhostsFor(cli, grokMode), StringComparer.OrdinalIgnoreCase);
         if (copilotFromHost) vhosts.Add(Vhosts.Copilot);
         var codexFromHost = run.Credential == CredentialMode.CodexGatewaySignIn;
         if (codexFromHost) vhosts.Add(Vhosts.Codex);
@@ -70,6 +73,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
             ReadWeb = readWebSetting,
             NeverConnect = AgentPresets.NeverConnectHosts(run.Credential),
+            ConnectExceptions = trial ? GrokSignInTrial.ConnectException : [],
         };
         IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
         var since = host.Log.Now;

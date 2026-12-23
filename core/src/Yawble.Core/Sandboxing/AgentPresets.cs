@@ -87,6 +87,13 @@ public enum CredentialMode
     GrokUnifiedGatewaySignIn,
 
     /// <summary>
+    /// The temporary trial (<see cref="Launch.GrokSignInTrial"/>): Grok CLI 2.x with a copy of the person's one Cursor sign-in
+    /// entry, without its refresh token, in the run's own GROK_HOME. Not a host sign-in (nothing of the host is granted) and not
+    /// gateway-held: grok talks to Cursor itself, so no xAI route (base URL, auth provider, model host) is set for it.
+    /// </summary>
+    GrokUnifiedSignInCopyTrial,
+
+    /// <summary>
     /// Yawble Agent (yawble-agent) with its model held by the GATEWAY: the agent loop, its tools and MCP (the bus, by
     /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yawble.internal
     /// with YAWBLE_AGENT_GATEWAY_TOKEN=&lt;run token&gt; (its bearer). The gateway forwards them to the one upstream the model source names (the
@@ -230,7 +237,7 @@ public static class AgentPresets
     {
         CredentialMode.ClaudeSubscription or CredentialMode.ClaudeApiKey or CredentialMode.ClaudeHostSignIn or CredentialMode.ClaudeGatewaySignIn => AgentCli.Claude,
         CredentialMode.GrokLogin or CredentialMode.GrokApiKey or CredentialMode.GrokHostSignIn or CredentialMode.GrokGatewaySignIn => AgentCli.Grok,
-        CredentialMode.GrokUnifiedGatewaySignIn => AgentCli.GrokUnified,
+        CredentialMode.GrokUnifiedGatewaySignIn or CredentialMode.GrokUnifiedSignInCopyTrial => AgentCli.GrokUnified,
         CredentialMode.CodexHostSignIn or CredentialMode.CodexGatewaySignIn => AgentCli.Codex,
         CredentialMode.CopilotHostSignIn or CredentialMode.CopilotGatewaySignIn => AgentCli.Copilot,
         CredentialMode.AntigravityHostSignIn => AgentCli.Antigravity,
@@ -267,7 +274,8 @@ public static class AgentPresets
     /// mode, and the app's own setup-token, API-key and Grok-login modes, which the gateway swaps in); "copied" when the
     /// sign-in itself is inside the run (the host sign-in modes: a copy in the member's folder, a granted file or a variable).
     /// </summary>
-    public static string SignInMode(CredentialMode mode) => IsHostSignIn(mode) ? SignInCopied : SignInHeld;
+    public static string SignInMode(CredentialMode mode) =>
+        IsHostSignIn(mode) || mode == CredentialMode.GrokUnifiedSignInCopyTrial ? SignInCopied : SignInHeld;
 
     /// <summary>The host sign-in mode for a CLI (what every run uses; most are held by the gateway).</summary>
     public static CredentialMode HostSignInMode(AgentCli cli) => cli switch
@@ -860,7 +868,19 @@ public static class AgentPresets
             case CredentialMode.GrokApiKey:
             case CredentialMode.GrokHostSignIn:
             case CredentialMode.GrokUnifiedGatewaySignIn:
+            case CredentialMode.GrokUnifiedSignInCopyTrial:
                 env["GROK_HOME"] = GrokHome(l);
+                if (mode == CredentialMode.GrokUnifiedSignInCopyTrial)
+                {
+                    // The trial: no xAI route and no auth provider (the run's own auth.json is the copy of the Cursor sign-in);
+                    // cloud agents, the chooser and experiments stay off.
+                    env["GROK_CLOUD_AGENTS"] = "0";
+                    env["GROK_SIGN_IN_CHOOSER"] = "0";
+                    env["GROK_DISABLE_EXPERIMENTS"] = "1";
+                    env["GROK_DEFAULT_MODEL"] = GrokUnifiedModel(model);
+                }
+                else
+                {
                 var baseUrl = "http://" + (mode == CredentialMode.GrokApiKey ? GrokApiKeyHost : GrokLoginHost) + "/v1";
                 // All three, in both modes: with fewer, traffic leaves by CONNECT api.x.ai.
                 env["GROK_CLI_CHAT_PROXY_BASE_URL"] = baseUrl;
@@ -870,6 +890,7 @@ public static class AgentPresets
                 else if (mode == CredentialMode.GrokApiKey) env["XAI_API_KEY"] = runToken;
                 // Host sign-in: GROK_AUTH_PATH is the host's auth.json (granted alone); GROK_HOME stays the member's own.
                 else foreach (var (k, v) in l.CliInstall.SignInEnvironment) env[k] = v;
+                }
                 if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
                 {
                     // Grok 2.x: an external auth provider is never a Cursor sign-in, and these keep its Cursor-only and
@@ -1177,7 +1198,7 @@ public static class AgentPresets
             new GatewayVhost(YawbleAgentModelHost, "model", YawbleAgentUpstreamDescription, "yawble-agent-model-source",
                 [.. Gateway.Vhosts.PathAllowlists[Gateway.Vhosts.YawbleAgent].Select(p => $"{p.Method} {p.Path}")]),
         ]
-        : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity
+        : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity || mode == CredentialMode.GrokUnifiedSignInCopyTrial
         ? [new GatewayVhost(BusHost, "bus", null, null, ["/mcp"])]
         :
     [

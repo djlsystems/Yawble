@@ -976,6 +976,9 @@ public sealed class SandboxLauncher(
         // A model credential the app holds for this CLI that is missing or cannot be used: refused here, before anything starts.
         if (probe is null && credentials.NotReady(member.Cli) is { } notReady) return Fail(notReady);
         var mode = ModeFor(member.Cli, kind, configuredMode);
+        // The temporary sign-in copy trial (off unless the core's own switch is on): its own mode, which grants no host file.
+        var trial = GrokSignInTrial.Applies(host.Os, kind, probe is not null, member.Cli);
+        if (trial) mode = CredentialMode.GrokUnifiedSignInCopyTrial;
 
         // The member's CLI as installed on this computer at launch (no pinned version, no toolchain).
         CliInstall cliInstall;
@@ -995,6 +998,9 @@ public sealed class SandboxLauncher(
         {
             var signIn = cliInstall.SignIn;
             credentialReady = signIn is { Status: SignInStatus.SignedIn };
+            // Signed in only for the sign-in copy trial's runs: any other run of Grok (unified) is not signed in.
+            if (probe is null && signIn is { Reason: Agents.GrokSignInReason.TrialCopy })
+                return Fail($"{cliName} is not signed in on this computer. {Agents.GrokSignIn.CursorOnlyText}");
             if (probe is null && !credentialReady)
             {
                 return Fail(signIn switch
@@ -1011,6 +1017,15 @@ public sealed class SandboxLauncher(
         var codexHostAuth = mode == CredentialMode.CodexGatewaySignIn
             ? cliInstall.SignIn?.Files.FirstOrDefault(f => f.Present)?.Path
             : null;
+        // The sign-in copy trial: the person's auth.json is read here (only read, never granted to the sandbox) and made into
+        // the run's copy; the run does not start without one usable Cursor entry.
+        string? trialCopy = null;
+        if (trial)
+        {
+            var source = cliInstall.SignIn?.Files.FirstOrDefault()?.Path ?? Credentials.GrokHome.OfThisComputer().AuthFile;
+            if (GrokSignInTrial.Make(GrokSignInTrial.ReadSource(source), _clock.GetUtcNow(), out trialCopy) is { } why)
+                return Fail($"{cliName} cannot run the sign-in copy trial: {why}");
+        }
         if (!AgentPresets.IsHostSignIn(mode)) cliInstall = cliInstall with { SignIn = null };
 
         // Antigravity: its sign-in is in the host's credential store; read now, written into the member's home below.
@@ -1106,6 +1121,9 @@ public sealed class SandboxLauncher(
             if (resolvedModel.ReplacedByPolicy) return Fail(modelGate.Refusal(cliName, resolvedModel.Replaced));
             if (!modelGate.IsModelAllowed(member.Cli, resolvedModel.Model)) return Fail(modelGate.Refusal(cliName, resolvedModel.Model));
         }
+        // The sign-in copy trial runs a Grok model only (always passed with --model; the default is grok-4.7).
+        if (trial && !GrokSignInTrial.IsGrokModel(GrokSignInTrial.ModelFor(resolvedModel.Model)))
+            return Fail($"{cliName} cannot run the sign-in copy trial with a model that is not a Grok model");
         if (resolvedModel.Replaced is not null)
         {
             var note = Agents.AgentModels.ReplacedNote(resolvedModel, member.Cli);
@@ -1228,6 +1246,12 @@ public sealed class SandboxLauncher(
                     // goes before this run starts; a run that would find it is not started.
                     if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
                         throw new InvalidOperationException(left + ", so this run is not started");
+                    // The sign-in copy trial: this run's copy in its own Grok home (removed when the run ends, the finally below);
+                    // for any other run, a copy an earlier trial run left (a crash) goes first, with or without the switch.
+                    if (trialCopy is not null)
+                        Ops.HostWrites.WriteAllText(layout.Workspace, GrokSignInTrial.FileOf(layout), trialCopy);
+                    else if (GrokSignInTrial.Remove(layout) is { } leftTrial)
+                        throw new InvalidOperationException(leftTrial + ", so this run is not started");
                     // Yawble Agent: a Yawble Cloud sign-in in its home would move its loop to the cloud and turn the bus off.
                     // None is ever seeded; one an earlier run left (the agent itself signed in) goes before this run starts.
                     if (layout.Cli == AgentCli.YawbleAgent && YawbleAgentCloudToken.Remove(layout) is { } cloudToken)
@@ -1384,6 +1408,10 @@ public sealed class SandboxLauncher(
             // of this member on another CLI is not started while it is there.
             if (mode == CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
                 log?.Invoke($"{runKey}: {left}");
+            // The sign-in copy trial: the copy goes however the run ends; one that cannot be removed is logged (no value in it),
+            // and the next run of this member is not started while it is there.
+            if (trial && GrokSignInTrial.Remove(layout) is { } leftCopy)
+                log?.Invoke($"{runKey}: {leftCopy}");
         }
     }
 

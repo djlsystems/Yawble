@@ -270,6 +270,12 @@ public sealed record RunGatewaySpec(
     /// </summary>
     public IReadOnlyList<string> NeverConnect { get; init; } = [];
 
+    /// <summary>
+    /// Exact "host:port" CONNECT targets this run alone may reach, though the global never-connect list or the allow list would
+    /// refuse them (the sign-in copy trial). No wildcard, no trailing dot, one port each; a target not listed is decided as ever.
+    /// </summary>
+    public IReadOnlyList<string> ConnectExceptions { get; init; } = [];
+
     public static IReadOnlySet<string> VhostsFor(string cli, GrokMode grokMode) => cli switch
     {
         "grok" or "grok-unified" => new HashSet<string>(StringComparer.OrdinalIgnoreCase) { grokMode == GrokMode.ApiKey ? Vhosts.Xai : Vhosts.Grok },

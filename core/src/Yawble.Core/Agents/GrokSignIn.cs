@@ -19,6 +19,9 @@ public static class GrokSignInReason
 
     /// <summary>The app's last Grok request was refused.</summary>
     public const string Refused = "refused";
+
+    /// <summary>The temporary sign-in copy trial is on and the one Cursor sign-in is usable: signed in for the trial's runs only.</summary>
+    public const string TrialCopy = "trial-copy";
 }
 
 /// <summary>

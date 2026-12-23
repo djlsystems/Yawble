@@ -38,7 +38,11 @@ public static class PostRunChecks
         else if (AgentPresets.CliOf(mode).IsGrok())
         {
             var file = Path.Combine(AgentPresets.GrokHome(layout), "auth.json");
-            if (Present(layout, file) && !(Text(layout, file) is { } json && IsPlaceholderOnly(json, runToken))) events.Add(Remove(layout, GrokAuthFile, file));
+            // The sign-in copy trial: the run's own copy (one Cursor entry, no refresh token) is expected, and removed by the
+            // launcher when the run ends; anything else in the file is still a finding.
+            if (Present(layout, file) && !(Text(layout, file) is { } json
+                    && (IsPlaceholderOnly(json, runToken) || (mode == CredentialMode.GrokUnifiedSignInCopyTrial && GrokSignInTrial.IsExpectedCopy(json)))))
+                events.Add(Remove(layout, GrokAuthFile, file));
         }
         // Codex, host sign-in: auth.json in the member's CODEX_HOME is the copy of the person's own sign-in (CopyIn); the
         // launcher copies a refreshed one back and keeps it there for the next run, so it is not a finding.
@@ -67,6 +71,8 @@ public static class PostRunChecks
                 Ops.HostWrites.Delete(layout.Workspace, file);
                 return [];
             }
+            // The sign-in copy trial: the copy the launcher has just written is not a finding.
+            if (mode == CredentialMode.GrokUnifiedSignInCopyTrial && Text(layout, file) is { } copy && GrokSignInTrial.IsExpectedCopy(copy)) return [];
         }
         // Codex, gateway-held: the launcher has just written this run's placeholder over whatever an earlier run left.
         if (mode == CredentialMode.CodexGatewaySignIn) return [];

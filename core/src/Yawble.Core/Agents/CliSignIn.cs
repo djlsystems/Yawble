@@ -162,6 +162,16 @@ public static class SignInCatalog
                          + "model request: agents never see it, and the app has your own grok renew it.",
                 SignInNote = note,
             };
+        // The temporary sign-in copy trial (off unless the core's own switch is on): one unexpired Cursor sign-in lets the
+        // Grok (unified) agent be hired and run on Windows; Reason names it, and a run that is not the trial's is refused.
+        if (text is not null && h.Os == TargetOs.Windows && Launch.GrokSignInTrial.IsOn() && Launch.GrokSignInTrial.Usable(text, now))
+            return legacy with
+            {
+                Status = SignInStatus.SignedIn,
+                Detail = $"Trial: a headless run copies the one Cursor sign-in in {file} (without its refresh token) into its own Grok home and removes it when the run ends.",
+                Reason = GrokSignInReason.TrialCopy,
+                SignInNote = note,
+            };
         var (reason, detail) = state switch
         {
             Credentials.GrokAuthState.Unreadable => (GrokSignInReason.Unreadable, GrokSignIn.UnreadableText),

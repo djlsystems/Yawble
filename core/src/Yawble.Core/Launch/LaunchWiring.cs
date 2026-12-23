@@ -169,6 +169,15 @@ public sealed class LaunchWiring : IAsyncDisposable
         // Windows: each run leaves a profile folder and the tests leave temp files in the member's home; they are removed
         // at core start and once a day, for a member with nothing going (and a run's end removes its member's profiles).
         var memberDirectory = new SqliteMemberDirectory(connectionString, envVault: new Teams.TeamEnvVault(credentials.Store, log));
+        // A copy of a Cursor sign-in a crashed trial run left in a member's Grok home is removed now (no run of this core is
+        // live yet), with the trial's switch on or off.
+        try
+        {
+            var removedCopies = GrokSignInTrial.SweepAll(host.AppDataRoot,
+                memberDirectory.All().Select(m => (string.IsNullOrEmpty(m.Folder) ? m.Team : m.Folder, m.Member)), log);
+            if (removedCopies > 0) log?.Invoke($"removed {removedCopies} leftover Cursor sign-in copy(ies) from members' Grok homes");
+        }
+        catch (Exception e) when (e is not OutOfMemoryException) { log?.Invoke("the sweep of leftover sign-in copies failed: " + e.GetType().Name); }
         var profileCleanup = new Sandboxing.RunProfileCleanup(new Sandboxing.DiskProfileFiles(), TimeProvider.System,
             (team, member) => registry.ForMember(team, member) is not null, new Sandboxing.MemberRunFlags(), log);
         Timer? profileTimer = null;
