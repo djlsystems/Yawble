@@ -7,9 +7,10 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, MoveNotes, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import ReadyChecklist from './ReadyChecklist.vue';
+import MoveNotesBox from './MoveNotes.vue';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -131,10 +132,34 @@ function refreshOld(id: TeamUid): Promise<void> {
 /** The "Ready on this computer" checklist (what still fails here after an import or a move), read beside the cards:
  *  a core without teams.readyChecklist (or one that fails) shows none. */
 const readyItems = ref<ReadyItem[]>([]);
+/** The checklist's moveNotes: what there is to know about the move that brought the team here, until dismissed. */
+const moveNotes = ref<MoveNotes | null>(null);
+/** The checklist reads are numbered: the notes of a read numbered `notesAfter` or lower are not put in. It is an answer
+ *  older than what is shown, or was asked before a Dismiss worked or the team changed, and would bring them back. */
+let readyReads = 0;
+let notesAfter = 0;
 function refreshReady(id: TeamUid): Promise<void> {
+  const mine = ++readyReads;
   return Promise.resolve().then(() => api.call('teams.readyChecklist', { teamId: id })).then(
-    (r) => { if (id === props.team.id) setIfChanged(readyItems, Array.isArray(r?.items) ? r.items : []); },
+    (r) => {
+      if (id !== props.team.id) return;
+      setIfChanged(readyItems, Array.isArray(r?.items) ? r.items : []);
+      if (mine <= notesAfter) return;
+      notesAfter = mine;
+      const notes = r?.moveNotes;
+      setIfChanged(moveNotes, Array.isArray(notes?.lines) && notes.lines.length ? notes : null);
+    },
     () => { /* no checklist */ });
+}
+function clearMoveNotes() {
+  notesAfter = readyReads;
+  moveNotes.value = null;
+}
+/** Throws the core's refusal, which the notes' box shows. */
+async function dismissMoveNotes() {
+  const id = props.team.id;
+  await api.call('teams.moveNotesDismiss', { teamId: id });
+  if (id === props.team.id) clearMoveNotes();
 }
 /** Old questions and the checklist change rarely, so they are not read on every poll: at the first read, on a team
  *  switch, when the core says the bus moved, and after an answer or a close (`oldStale`). A core that sends no change
@@ -463,7 +488,7 @@ watch(() => props.team.id, () => {
   agentBatch.value = null;
   deleteBatch.value = null;
   told.value = null; tellTarget.value = ''; openOnes.value = []; void loadOpenOnes();
-  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; readyItems.value = []; asks.value = []; bottleneck.value = null;
+  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; readyItems.value = []; clearMoveNotes(); asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
 });
@@ -545,6 +570,7 @@ defineExpose({ refresh, openDocuments });
     <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
     <!-- Keyed by the team: a choice made for one team's item never stands for another's. -->
     <ReadyChecklist :key="team.id" :items="readyItems" :team-id="team.id" :api="api" @linked="readyLinked" />
+    <MoveNotesBox :key="`move-${team.id}`" :notes="moveNotes" :dismiss="dismissMoveNotes" />
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"
