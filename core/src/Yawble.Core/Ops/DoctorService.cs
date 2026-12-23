@@ -342,6 +342,9 @@ public sealed class DoctorService(
                     problem ?? "Ready via Cloud Link", [], new Dictionary<string, string>()) };
             }).ToList();
         }
+        // An agent that cannot run on this system, its CLI installed or not: named apart, never ready and never a warning.
+        var notHere = found.Where(c => c.NotOnThisSystem).Select(c => c.CliId).ToList();
+        found = found.Where(c => !c.NotOnThisSystem).ToList();
         var ready = found.Where(c => c.Found && c.SignIn?.Status == SignInStatus.SignedIn).Select(c => c.CliId).ToList();
         var notSignedIn = found.Where(c => c.Found && c.SignIn?.Status != SignInStatus.SignedIn).Select(c => c.CliId).ToList();
         var missing = found.Where(c => !c.Found).Select(c => c.CliId).ToList();
@@ -349,6 +352,7 @@ public sealed class DoctorService(
         if (ready.Count > 0) parts.Add($"ready: {string.Join(", ", ready)}");
         if (notSignedIn.Count > 0) parts.Add($"installed, not signed in: {string.Join(", ", notSignedIn)}");
         if (missing.Count > 0) parts.Add($"not installed: {string.Join(", ", missing)}");
+        if (notHere.Count > 0) parts.Add($"not on Windows yet: {string.Join(", ", notHere)}"); // Windows is the only system an agent is refused on
         parts.AddRange(cloudDetails);
         var status = ready.Count == 0 ? DoctorStatus.Fail : notSignedIn.Count > 0 ? DoctorStatus.Warn : DoctorStatus.Ok;
         return new DoctorCheck("agents", "Agent CLIs", status, parts.Count == 0 ? "no agent CLIs known" : string.Join("; ", parts));
