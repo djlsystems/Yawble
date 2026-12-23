@@ -3,6 +3,7 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
+import { cliLabel } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import { readOnly, vChange } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
@@ -74,7 +75,7 @@ function snapshot() {
 }
 const dirty = computed(() => loaded.value && snapshot() !== pristine.value);
 function touch() { saved.value = false; }
-const agentLabel = (id: string) => agentOptions.value.find((o) => o.id === id)?.label ?? id;
+const agentLabel = (id: string) => agentOptions.value.find((o) => o.id === id)?.label ?? cliLabel(id);
 
 function apply(d: TeamDefaults) {
   manager.name = d.manager?.name || 'Manager';
@@ -216,7 +217,7 @@ async function generate() {
         <span class="chip">manager</span>
         <select v-model="manager.cli" data-test="default-manager-cli" aria-label="Manager agent" :disabled="readOnly" @change="touch">
           <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-          <option v-if="!agentOptions.some((o) => o.id === manager.cli)" :value="manager.cli">{{ manager.cli }}</option>
+          <option v-if="!agentOptions.some((o) => o.id === manager.cli)" :value="manager.cli">{{ cliLabel(manager.cli) }}</option>
         </select>
       </div>
       <div v-for="(m, i) in members" :key="i" class="agent row" :data-test="`default-member-${i}`">
@@ -234,7 +235,7 @@ async function generate() {
           <label>Agent
             <select v-model="memberDraft.cli" data-test="default-member-cli" aria-label="Member agent" :disabled="readOnly">
               <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-              <option v-if="!agentOptions.some((o) => o.id === memberDraft.cli)" :value="memberDraft.cli">{{ memberDraft.cli }}</option>
+              <option v-if="!agentOptions.some((o) => o.id === memberDraft.cli)" :value="memberDraft.cli">{{ cliLabel(memberDraft.cli) }}</option>
             </select>
           </label>
           <label class="check"><input v-model="memberDraft.onNewTeams" type="checkbox" data-test="default-member-on" :disabled="readOnly" /> On new teams</label>

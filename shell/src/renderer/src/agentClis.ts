@@ -1,10 +1,11 @@
 ﻿import type { DetectedCli } from '../../shared/coreTypes';
 import { dateTime } from './time';
 
-// The agent CLI presets the app can run (core: Policy/AgentClis.cs), in the order the UI lists them.
+// Every agent CLI preset the app knows (core: Policy/AgentClis.cs), in the order the UI lists them, with the one name each
+// has everywhere. Which of them can be picked is the core's to say (agentProfiles.list; see agentOptions.ts).
 export const agentClis = [
   { id: 'claude', label: 'Claude Code' },
-  { id: 'grok', label: 'Grok (xAI)' },
+  { id: 'grok', label: 'Grok Build (xAI)' },
   { id: 'grok-unified', label: 'Grok (unified)' },
   { id: 'codex', label: 'Codex (OpenAI)' },
   { id: 'copilot', label: 'GitHub Copilot' },
@@ -24,7 +25,7 @@ export const cliLabel = (id: string): string => agentClis.find((c) => c.id === i
 
 /**
  * Which build of a CLI is installed, as agents.detect's variant names it (core: Agents/GrokDetector.cs): the 'grok' command
- * is either the 1.0.x CLI ("Grok" agent) or the unified 2.x CLI ("Grok (unified)" agent). Null for no or an unknown variant.
+ * is either the 1.0.x CLI ("Grok Build (xAI)" agent) or the unified 2.x CLI ("Grok (unified)" agent). Null for no or an unknown variant.
  */
 export function cliVariantLabel(variant: string | null | undefined): string | null {
   if (variant === 'unified') return 'the unified Grok CLI (2.x)';
@@ -34,7 +35,7 @@ export function cliVariantLabel(variant: string | null | undefined): string | nu
 
 /**
  * The status chip of an agent whose CLI is installed in the other build (agents.detect's wrongAgent is set: Grok 1.0.x for
- * "Grok (unified)", 2.x for "Grok"). Its runs stop before they start, so the tile says what it needs instead of "Found".
+ * "Grok (unified)", 2.x for "Grok Build (xAI)"). Its runs stop before they start, so the tile says what it needs instead of "Found".
  */
 export function wrongBuildLabel(cliId: string): string {
   if (cliId === 'grok-unified') return 'Needs Grok 2.x';
@@ -80,8 +81,14 @@ export const installedByApp: readonly string[] = ['yawble-agent'];
 /** What a not-installed tile of a CLI the app installs says, instead of the maker's install help. */
 export const appInstallHelp = 'Not installed. Install downloads it from Yawble Cloud, checks it and puts it in place on this computer.';
 
-/** The CLI's name without its maker ("Codex", "Claude Code"), as the core's DisplayName says it in "Your Codex settings". */
-export const cliName = (id: string): string => cliLabel(id).replace(/\s*\([^)]*\)\s*$/, '');
+/** The agents whose whole label is their name: without the last word one Grok agent could be taken for the other. */
+const wholeNames: readonly string[] = ['grok', 'grok-unified'];
+
+/**
+ * The CLI's name without its maker ("Codex", "Claude Code"), as the core's DisplayName says it in "Your Codex settings".
+ * "Grok Build (xAI)" and "Grok (unified)" stay whole, as they do there.
+ */
+export const cliName = (id: string): string => (wholeNames.includes(id) ? cliLabel(id) : cliLabel(id).replace(/\s*\([^)]*\)\s*$/, ''));
 
 /** A sign-in the app can start: the command it runs (what a remote view shows), and what to know before starting. */
 export interface SignInOffer { command: string; note: string | null }

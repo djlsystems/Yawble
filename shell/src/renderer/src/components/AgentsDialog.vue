@@ -53,7 +53,8 @@ const starting = ref<{ key: string; kind: 'terminal' | 'test' } | null>(null);
 const updating = ref<string | null>(null);
 const stoppingTest = ref(false);
 
-const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)', 'yawble-agent': 'Yawble Agent' };
+/** The titles that differ from the agent's label everywhere else (cliLabel). */
+const names: Record<string, string> = { copilot: 'GitHub Copilot CLI' };
 const titleOf = (cliId: string) => names[cliId] ?? cliLabel(cliId);
 
 interface Tile { key: string; dataTest: string; title: string; cliId: string; custom: boolean; detected: DetectedCli | null; profile: AgentProfileRow }

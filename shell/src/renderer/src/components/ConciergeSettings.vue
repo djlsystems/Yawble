@@ -5,6 +5,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { CONCIERGE_RETROS, PERSON_WRITER, SKILLS_CONCIERGE_LESSONS } from '../../../shared/coreTypes';
 import { openSkill } from '../skillLink';
 import { errorText, resolveApi } from '../api';
+import { cliLabel } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import { conciergeDefaults, rememberConciergeDefaults } from '../conciergeDefault';
 import { watch } from 'vue';
@@ -104,7 +105,7 @@ function onChange(e: Event) {
       <select :value="value ?? ''" data-test="concierge-default-agent" :disabled="readOnly || saving" @change="onChange">
         <option value="">First available on this computer</option>
         <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
-        <option v-if="value && !agentOptions.some((o) => o.id === value)" :value="value">{{ value }}</option>
+        <option v-if="value && !agentOptions.some((o) => o.id === value)" :value="value">{{ cliLabel(value) }}</option>
       </select>
       <span v-if="saved" class="muted small" data-test="concierge-defaults-saved">Saved</span>
     </label>
