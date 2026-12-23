@@ -215,6 +215,8 @@ public static class RemoteAccess
             "teams.exportTeam", "teams.importPreview", "teams.importCheckPassphrase", "teams.importApply",
             // Linking an item of the Ready box to what this computer has: the same link as integrations.enable, a full viewer's.
             "teams.readyLink",
+            // Dismissing the things to know about a move that brought the team here: for everyone, so a full viewer's.
+            "teams.moveNotesDismiss",
             // The background import, and cancelling and dismissing an op, work on the computer's own files (refused to every viewer, see PackageWindowOnly).
             "teams.importStart", "teams.backgroundOp.cancel", "teams.backgroundOp.dismiss",
             // Team Settings > Data's clean-up of an idle member's temp folders, sandbox profiles and worktrees: a full viewer's.
