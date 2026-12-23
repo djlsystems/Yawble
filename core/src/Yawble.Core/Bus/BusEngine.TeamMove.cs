@@ -19,6 +19,16 @@ public sealed partial class BusEngine
         if (MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid) await Task.Run(() => moves.DismissNotes(uid, teamId), ct);
     }
 
+    /// <summary>
+    /// A team just imported has no active move yet, so lines kept under its uid and id are an older team's: an import counts its
+    /// ids on from the highest one here, and a team deleted and imported again can get the same id. A failure is logged; the import stands.
+    /// </summary>
+    private async Task ForgetOlderMoveNotesAsync(ImportResult result)
+    {
+        try { await DismissMoveNotesAsync(result.TeamId, CancellationToken.None); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: what an older move said about it was not cleared: {e.Message}"); }
+    }
+
     private async Task<string?> UidForScreenAsync(long teamId, CancellationToken ct) =>
         (await TeamKeysForScreenAsync(ct)).FirstOrDefault(k => k.TeamId == teamId)?.Uid;
 
