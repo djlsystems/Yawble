@@ -7,6 +7,7 @@ import { computed } from 'vue';
 import type { BacklogItem, BacklogItemDetail, BacklogType, TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
 import BacklogTypeSelect from './BacklogTypeSelect.vue';
+import type { YawbleApi } from '../../../shared/ipc';
 import type { CoreMethod } from '../../../shared/methods';
 import { renderMarkdown } from '../markdown';
 import { openDeliverablesPage } from '../deliverables/page';
@@ -17,6 +18,7 @@ import { ago } from './cards';
 import { ShownLabel, TitleMax, shownState } from './backlogStates';
 
 const props = defineProps<{
+  api: YawbleApi;
   item: BacklogItem;
   /** The item as backlog.item last read it (its dispatches); another item's until that read answers. */
   info: BacklogItemDetail | null;
@@ -132,7 +134,7 @@ const teamLinks = computed(() => {
       <button class="danger" data-test="backlog-delete-yes" :disabled="busy" @click="simple('backlog.delete')"><BusyLabel :busy="doing === 'backlog.delete'" text="Deleting…">Delete</BusyLabel></button>
     </div>
 
-    <BacklogDispatch v-if="dispatchOpen && !item.archivedAt" :item="item" :teams="teams" :teams-loading="teamsLoading" :choice="choice" :item-blocked="itemBlocked"
+    <BacklogDispatch v-if="dispatchOpen && !item.archivedAt" :api="api" :item="item" :teams="teams" :teams-loading="teamsLoading" :choice="choice" :item-blocked="itemBlocked"
       :busy="busy" :doing="doing" :act="act" :reload="reload" @close="emit('update:dispatchOpen', false)" />
 
     <input v-model="title" :maxlength="TitleMax" data-test="backlog-item-title" :disabled="!!item.archivedAt" />

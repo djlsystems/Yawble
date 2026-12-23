@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import type { HireRow, RoleRow } from '../../../shared/coreTypes';
+import { cliLabel } from '../agentClis';
 import type { useAgentModels } from '../agentModels';
 import AgentModelPicker from './AgentModelPicker.vue';
 import Modal from './Modal.vue';
@@ -21,7 +22,7 @@ const emit = defineEmits<{ changed: [] }>();
 
 const roleOf = (name: string) => props.roles.find((r) => r.name === name);
 const free = computed(() => props.roles.filter((r) => !props.rows.some((x) => x.role === r.name)));
-const agentLabel = (id: string) => props.agents.find((a) => a.id === id)?.label ?? id;
+const agentLabel = (id: string) => props.agents.find((a) => a.id === id)?.label ?? cliLabel(id);
 watch(() => props.rows.map((r) => r.agent), (clis) => { for (const c of new Set(clis)) void props.models.loadModels(c); }, { immediate: true });
 
 function balanceLabel(row: HireRow): string {
@@ -166,7 +167,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
         </select>
         <select v-model="r.agent" :aria-label="`Row ${i + 1} agent`" :data-test="`${testId}-agent-${i}`" :disabled="readOnly" @change="agentChanged(r)">
           <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
-          <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ r.agent }}</option>
+          <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ models.agentText(r.agent, cliLabel(r.agent)) }}</option>
         </select>
         <AgentModelPicker :key="`${i}-${r.agent}-${models.modelsOf(r.agent).length}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
           :default-label="models.defaultLabel(r.agent)" :offered="models.offeredOf(r.agent)" :note="false" :class="{ off: readOnly }" @update:model-value="setModel(r, $event)" />
@@ -208,7 +209,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           <label>Agent
             <select v-model="draft.agent" aria-label="Agent" :data-test="`${testId}-agent`" :disabled="readOnly" @change="draftAgentChanged">
               <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
-              <option v-if="draft.agent && !agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ draft.agent }}</option>
+              <option v-if="draft.agent && !agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ models.agentText(draft.agent, cliLabel(draft.agent)) }}</option>
             </select>
           </label>
           <label>Model

@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue';
 import type { RoleRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
+import { cliLabel } from '../agentClis';
 import type { useAgentModels } from '../agentModels';
 import { readOnly, vChange } from '../remoteAccess';
 import AgentModelPicker from './AgentModelPicker.vue';
@@ -66,7 +67,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
     <p v-if="!roles.length" class="muted small" data-test="roles-empty">No roles yet.</p>
     <div v-for="r in roles" :key="r.name" class="role" :data-test="`role-${r.name}`">
       <div class="grow">
-        <b>{{ r.name }}</b> <span class="muted small">{{ agents.find((a) => a.id === r.agent)?.label ?? r.agent }} · {{ r.model ?? 'agent default' }}</span>
+        <b>{{ r.name }}</b> <span class="muted small">{{ agents.find((a) => a.id === r.agent)?.label ?? cliLabel(r.agent) }} · {{ r.model ?? 'agent default' }}</span>
         <p class="small job">{{ r.job }}</p>
       </div>
       <button v-change :data-test="`role-edit-${r.name}`" :disabled="busy" @click="open(r)">Edit</button>
@@ -82,7 +83,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
         <label>Suggested agent
           <select v-model="draft.agent" data-test="role-agent" @change="agentChanged">
             <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
-            <option v-if="!agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ draft.agent }}</option>
+            <option v-if="!agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ models.agentText(draft.agent, cliLabel(draft.agent)) }}</option>
           </select></label>
         <label>Suggested model
           <AgentModelPicker :key="`${draft.agent}-${models.modelsOf(draft.agent).length}`" v-model="draft.model" test-id="role-model" :models="models.modelsOf(draft.agent)"

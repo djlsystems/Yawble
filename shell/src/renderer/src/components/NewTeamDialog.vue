@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { type AgentCliId } from '../agentClis';
+import { cliLabel, type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -257,7 +257,10 @@ async function create() {
     <div class="agent row">
       <input v-model="form.managerName" data-test="manager-name" />
       <span class="chip">manager</span>
-      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
+      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged">
+        <option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
+        <option v-if="!agentOptions.some((o) => o.id === form.managerCli)" :value="form.managerCli">{{ models.agentText(form.managerCli, cliLabel(form.managerCli)) }}</option>
+      </select>
       <AgentModelPicker :key="`manager-${form.managerCli}`" v-model="form.managerModel" class="model" test-id="manager-model" :models="modelsOf(form.managerCli)"
         :default-label="defaultLabel(form.managerCli)" :note="false" />
     </div>
@@ -270,7 +273,10 @@ async function create() {
         <option value="">no role</option>
         <option v-for="r in roles" :key="r.name" :value="r.name">{{ r.name }}</option>
       </select>
-      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
+      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)">
+        <option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
+        <option v-if="!agentOptions.some((o) => o.id === m.cli)" :value="m.cli">{{ models.agentText(m.cli, cliLabel(m.cli)) }}</option>
+      </select>
       <AgentModelPicker :key="`member-${i}-${m.cli}`" v-model="m.model" class="model" :test-id="`member-model-${i}`" :models="modelsOf(m.cli)"
         :default-label="defaultLabel(m.cli)" :note="false" />
       <button type="button" class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`member-remove-${i}`" @click="members.splice(i, 1)">✕</button>

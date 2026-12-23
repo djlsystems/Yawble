@@ -52,7 +52,7 @@ describe('ConciergeAgentPicker', () => {
     expect(w.get('[data-test=concierge-fallback]').text()).toContain('Codex is not installed');
     await w.get('[data-test=concierge-agent-picker]').trigger('click');
     await flushPromises();
-    expect(w.get('[data-test=concierge-saved-selection]').text()).toContain('Saved: codex · old');
+    expect(w.get('[data-test=concierge-saved-selection]').text()).toContain('Saved: Codex (OpenAI) · old');
   });
 
   it('shows the same disabled eligibility reason as the member picker and offers eligible custom agents', async () => {

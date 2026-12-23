@@ -9,7 +9,8 @@ import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiv
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';
 import { confirmDialog } from '../confirm';
 import FolderAccess from './FolderAccess.vue';
-import { agentClis } from '../agentClis';
+import { cliLabel } from '../agentClis';
+import { agentChoicesOf } from '../agentOptions';
 import { agentDefaultLabel } from '../agentArgs';
 import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 import GuardrailPanel from './GuardrailPanel.vue';
@@ -60,9 +61,7 @@ const CUSTOM_MODEL = '__custom__';
 const STALE_MODEL = '__stale__';
 const modelAnswer = ref<AgentModelList | null>(null);
 const modelPick = ref('');
-const agentOptions = computed(() => agentChoices.value.length
-  ? agentChoices.value.map((a) => ({ id: a.name, label: a.custom ? `${a.name} (my agent)` : (agentClis.find((c) => c.id === a.name)?.label ?? a.name) }))
-  : agentClis.map((c) => ({ id: c.id as string, label: c.label as string })));
+const agentOptions = computed(() => agentChoicesOf(agentChoices.value));
 const agentDefault = computed(() => agentChoices.value.find((a) => a.name === general.cli)?.defaultModel ?? '');
 const baseCli = computed(() => agentChoices.value.find((a) => a.name === general.cli)?.baseCli ?? general.cli);
 
@@ -316,6 +315,7 @@ const loosenChanged = () => { preview.value = null; };
       <label>Agent CLI
         <select v-model="general.cli" data-test="member-cli" @change="onAgentChange">
           <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
+          <option v-if="general.cli && !agentOptions.some((o) => o.id === general.cli)" :value="general.cli">{{ cliLabel(general.cli) }}</option>
         </select>
       </label>
       <label>Model
