@@ -1088,11 +1088,9 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
- * it ended. A core that does not send info: kinds package and agentMove count as info. details: kind agentMove only.
+ * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null; details?: AgentMoveDetails }
-/** What the move to the one Grok agent changed: what Grok needs here, then each team (null: what belongs to none) with its members and settings, each with its lines. */
-export interface AgentMoveDetails { needs: string; groups: { team: string | null; items: { what: string; changes: string[] }[] }[] }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**

@@ -381,7 +381,7 @@ public sealed class ConciergeActions(
                     .FirstOrDefault(a => a["kind"]?.ToString() == kind && a["id"]?.ToString() == id);
                 await ui("alerts.dismiss", new JsonObject { ["kind"] = kind, ["id"] = id, ["fingerprint"] = row?["fingerprint"]?.ToString() ?? "" }, ct);
                 if (Ui.Routes.OverviewRoutes.IsInfo(kind))
-                    return $"ok: removed the {kind} notification {id}{(kind == Ui.Routes.OverviewRoutes.PackageKind ? ", also from the Teams page" : "")}; it does not come back. Nothing was approved, denied or answered.";
+                    return $"ok: removed the {kind} notification {id}, also from the Teams page; it does not come back. Nothing was approved, denied or answered.";
                 return kind == "question"
                     ? $"ok: closed question {id} as obsolete (nobody was woken, nothing was answered)."
                     : $"ok: dismissed the {kind} notification {id}; it is hidden until it changes. Nothing was approved, denied or answered.";

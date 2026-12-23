@@ -562,7 +562,7 @@ public sealed class AlertDismissTests
             var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
             var ui = new UiRpc(r.Engine, new PolicyStore(db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
                 new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, r.Engine), terminals, 16_384);
-            ui.ExtraNotices = () => Yawble.Core.Hosting.CoreServices.BellNotices(r.Engine);
+            ui.ExtraNotices = () => r.Engine.PackageBellEntries().Select(Yawble.Core.Hosting.CoreServices.PackageNotice);
             r._rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
             return r;
         }

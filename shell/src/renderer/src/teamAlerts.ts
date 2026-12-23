@@ -26,13 +26,8 @@ const KindWords: Record<string, string> = {
 /** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held", "Card not done", "Release setup"; anything else reads "Needs you". */
 export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs you';
 
-/** The kinds that only tell something (the core's OverviewRoutes.InfoKinds), for a core that does not say which are. */
-const InfoKinds = new Set(['package', 'agentMove']);
-/** Whether an alert only tells the person something (work that finished, agents that were moved) and asks nothing. */
-export const isInfo = (a: Pick<TeamAlert, 'kind' | 'info'>): boolean => a.info ?? InfoKinds.has(a.kind);
-
-/** The notice of moved agents: a click shows its details, and it stays in the bell until the person closes it. */
-export const opensDetails = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'agentMove';
+/** Whether an alert only tells the person something (work that finished) and asks nothing. A core that does not say: kind package does. */
+export const isInfo = (a: Pick<TeamAlert, 'kind' | 'info'>): boolean => a.info ?? a.kind === 'package';
 
 /** What a row is called: an ask by its kind; an info item "Done", "Failed" or, with no outcome, "Info". */
 export const alertSays = (a: Pick<TeamAlert, 'kind' | 'info' | 'outcome'>): string => {
@@ -113,7 +108,7 @@ export const opensGit = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'syn
 
 /** The kinds the core lets the person remove (BusStore.DismissableKinds); a blocked report stays until it is answered. */
 const DismissableKinds = new Set(['question', 'stalled', 'sync', 'kernelMemoryWarn', 'kernelMemoryHold',
-  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card', 'package', 'agentMove']);
+  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card', 'package']);
 export const canDismiss = (a: Pick<TeamAlert, 'kind' | 'info'>): boolean => isInfo(a) || DismissableKinds.has(a.kind);
 
 /** What an alert is called to the core. A core that gives no id and fingerprint is identified by its team and title. */

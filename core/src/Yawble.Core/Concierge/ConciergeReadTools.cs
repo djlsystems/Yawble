@@ -156,7 +156,7 @@ public sealed class ConciergeReadTools(
         foreach (var a in notices)
         {
             var kind = S(a, "kind");
-            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {(S(a, "outcome") is { Length: > 0 } ended ? ended : "none")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             sb.AppendLine($"    {NeedsYouGuide.For(kind).Why}");
         }
         if (kept is null) sb.AppendLine("Dismissed items: could not be read from here (check not run).");
