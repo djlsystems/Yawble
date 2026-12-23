@@ -117,6 +117,18 @@ public class TeamArrivalDependencyTests : IDisposable
     }
 
     [Fact]
+    public async Task ImportPreview_AnswersLinks_AnEmptyListForANewFile_AndStartsNothing()
+    {
+        var file = await ExportAlpha();
+        var t = await NewTarget();
+
+        var json = await Preview(t, file);
+        Assert.Empty(json["links"]!.AsArray());
+        Assert.False(json["linksOld"]!.GetValue<bool>());
+        Assert.All(json["dependencies"]!["missing"]!.AsArray(), m => Assert.Null(m!["linkKey"]));
+    }
+
+    [Fact]
     public async Task ImportStartAndApply_AreRefusedWhileSomethingIsMissing_AndNothingStarts()
     {
         var file = await ExportAlpha();

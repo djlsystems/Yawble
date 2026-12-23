@@ -6,6 +6,7 @@ import { errorText, resolveApi } from '../api';
 import { isRunning, useBackgroundOps } from '../backgroundOps';
 import { diagnosticsLine, estimateText, exportFilePath, parseDays, PART_LABELS, safePart, startedSummary, type ExportRow } from '../exportTeams';
 import BackgroundOpStatus from './BackgroundOpStatus.vue';
+import ExportLinks from './ExportLinks.vue';
 import Modal from './Modal.vue';
 
 // The one export dialog, for every Export entry (a team's card or row, the toolbar, the head's menu, the remote view): the
@@ -269,6 +270,14 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
               <span class="home-path">{{ h.path }}</span>
               <span class="home-meta small muted">{{ h.member }}&nbsp;· {{ sizeText(h.bytes) }}</span>
             </label>
+          </template>
+        </fieldset>
+        <fieldset v-if="ticks.length" class="parts" data-test="export-links">
+          <legend class="small muted">Connections and integrations</legend>
+          <p class="small muted">The file describes each one the team uses (its name, address, account and setup note), so the import can link it. The descriptions hold no sign-ins.</p>
+          <template v-for="t in ticks" :key="t.id">
+            <div v-if="several" class="small muted team-name">{{ t.name }}</div>
+            <ExportLinks :team-id="t.id" :team-name="t.name" :api="api" />
           </template>
         </fieldset>
         <fieldset class="parts" data-test="export-secrets">

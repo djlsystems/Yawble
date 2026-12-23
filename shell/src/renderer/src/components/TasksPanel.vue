@@ -5,7 +5,7 @@ import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, Task
 import type { YawbleApi } from '../../../shared/ipc';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
-import { agoWords, entryAskerWords, paramKindWords, paramsOf, runValuesText } from '../programAsks';
+import { agoWords, entryAskerWords, paramKindWords, paramsOf, repeatsOpenReason, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
 import { dateTime } from '../time';
 import { askedByWords, durationOf, runText, runTone, waitedRun } from '../taskRuns';
@@ -275,14 +275,17 @@ onMounted(load);
           </ul>
           <div v-if="atOnceText(t)" class="small" data-test="task-runs-at-once-text">{{ atOnceText(t) }}</div>
           <div v-if="t.def.checkAfter" class="small" data-test="task-check-after-text"><span class="muted">Check after:</span> {{ t.def.checkAfter }}</div>
-          <div v-for="b in t.def.envFromConnections ?? []" :key="b.name" class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
+          <template v-for="b in t.def.envFromConnections ?? []" :key="b.name">
+            <div v-if="b.open" class="small warn wrap" data-test="task-binding-open"><span class="mono">{{ b.name }}</span>: <bdi>{{ b.openReason || 'no Connection is chosen yet' }}</bdi></div>
+            <div v-else class="small" data-test="task-binding-text">Gets the {{ b.field }} from your {{ b.connectionName }} connection (as <span class="mono">{{ b.name }}</span>).</div>
+          </template>
           <div v-if="t.pendingAskId" class="small warn" data-test="task-waiting">A request to run it waits for your answer.</div>
           <div v-if="t.waiting" class="small" data-test="task-waiting-dependency">
             <span class="badge" data-test="task-waiting-badge">{{ waitingBadge(t.waiting) }}</span>
             <span class="muted"> It keeps its approval and runs once this is on the computer.</span>
           </div>
           <div v-if="t.approvalCarriedFrom != null" class="small muted" data-test="task-carried">{{ carriedText(t.approvalCarriedFrom) }}</div>
-          <div v-if="t.problem" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
+          <div v-if="t.problem && !repeatsOpenReason(t.problem, (t.def.envFromConnections ?? []).filter((b) => b.open))" class="small warn" data-test="task-problem-text">It cannot run now: {{ t.problem }}</div>
           <div v-for="q in queuedOf(t)" :key="q.id" class="small row" :data-test="`task-queued-${q.id}`">
             <span data-test="task-queued-text">{{ queuedText(q.run) }}</span>
             <button :disabled="busy" data-test="task-cancel" @click="cancelQueued(q.id)"><BusyLabel :busy="doing === `cancel:${q.id}`" text="Cancelling…">Cancel</BusyLabel></button>
@@ -358,6 +361,7 @@ select { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .muted { color: var(--muted); font-weight: 400; }
 .small { font-size: 12px; margin: 2px 0; }
+.wrap { overflow-wrap: anywhere; }
 .ok { color: var(--ok); } .warn { color: var(--warn); } .error { color: var(--bad); }
 .badge { display: inline-block; border: 1px solid var(--warn); color: var(--warn); border-radius: 10px; padding: 0 7px; font-weight: 600; overflow-wrap: anywhere; }
 .danger { color: var(--bad); }

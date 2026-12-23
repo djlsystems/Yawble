@@ -18,7 +18,7 @@ namespace Yawble.Core.Ui;
 public sealed class HostPaneTerminals(TerminalHub hub, Func<string, string?> cliPath, GrokKeeper keeper) : IHostTerminals
 {
     /// <summary>Variables of the core's environment that never reach a host pane: other credentials and the IPC token.</summary>
-    private static readonly string[] Withheld =
+    internal static readonly string[] Withheld =
     [
         "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_OAUTH_TOKEN", "XAI_API_KEY",
         "GROK_API_KEY", "YAWBLE_IPC_TOKEN", "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",

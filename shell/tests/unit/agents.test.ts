@@ -7,6 +7,8 @@ import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
 import { terminalPane } from '../../src/renderer/src/terminalPane';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
+import { dateTime } from '../../src/renderer/src/time';
+import { COMMAND, CURSOR_ONLY, legacy, NOTE, notSignedIn, offered, olderCore, REASONS, REFUSED, signedIn, signInApi } from './grok-signin-fixtures';
 
 // Settings > Agents, the detection side, against a scripted core (a fake API: no core, no CLI, no network port): a
 // live agents.detect on open, one tile per CLI, install help only when not found, and Test opening the CLI in the sandbox
@@ -73,7 +75,7 @@ describe('agents screen: detection', () => {
   });
 
   it('both Grok tiles say which Grok CLI is installed, and the agent that cannot run it says why', async () => {
-    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent runs the 1.0.x CLI: set the team or member to the 'Grok (unified)' agent, or reinstall Grok 1.0.x.";
+    const wrong = "The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.";
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '2.0.9',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'unified' };
     const { api } = fakeApi({
@@ -95,7 +97,7 @@ describe('agents screen: detection', () => {
 
     const legacy = w.get('[data-test=agent-cli-grok]');
     expect(legacy.get('[data-test=cli-variant]').text()).toBe('the unified Grok CLI (2.x)');
-    expect(legacy.get('[data-test=cli-problems]').text()).toContain("set the team or member to the 'Grok (unified)' agent");
+    expect(legacy.get('[data-test=cli-problems]').text()).toContain("The 'Grok (unified)' agent is the agent for Grok 2.x");
     expect(legacy.get('[data-test=cli-found]').text()).toBe('Needs Grok 1.0.x');
     expect(legacy.find('[data-test=test-grok]').exists()).toBe(false);
     expect(unified.get('[data-test=cli-found]').text()).toBe('Found');
@@ -106,7 +108,7 @@ describe('agents screen: detection', () => {
   });
 
   it('with only grok 1.0.100 installed, Grok (unified) says it needs Grok 2.x and has no Test or Terminal; Grok (xAI) is Found with Test', async () => {
-    const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Install grok 2.x, or set the team or member to the 'Grok' agent, which runs 1.0.x.";
+    const wrong = "grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.";
     const installed = { found: true, launcherPath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', executablePath: 'C:\\Users\\u\\.grok\\bin\\grok.exe', version: '1.0.100',
       installKind: 'native' as const, readOnlyFolders: ['C:\\Users\\u\\.grok\\bin'], configFolders: ['C:\\Users\\u\\.grok'], installHelp: '', variant: 'legacy',
       signIn: { status: 'signed-in', detail: 'Signed in to Grok.', files: [] } };
@@ -365,6 +367,206 @@ describe('agents screen: after Install', () => {
       vi.useRealTimers();
     }
   });
+});
+
+describe('agents screen: Sign in to Grok (unified)', () => {
+  const CARD = '[data-test=agent-cli-grok-unified]';
+  const OPENED = 'A terminal opened to sign in to Grok (unified). Its card updates by itself.';
+  const opened = () => ({ opened: true, command: COMMAND });
+  async function open(detect: () => DetectedCli[], answers: Record<string, (p: any) => unknown> = {}, remote = false) {
+    const f = signInApi({ ...quiet, 'agents.detect': detect, 'agents.signIn': opened, ...answers }, remote);
+    const w = mount(AgentsDialog, { props: { api: f.api } });
+    await flushPromises();
+    const card = () => w.get(CARD);
+    const press = async () => { await card().get('[data-test=cli-signin-btn]').trigger('click'); await flushPromises(); };
+    const notice = () => (w.find('[data-test=agents-notice]').exists() ? w.get('[data-test=agents-notice]').text() : null);
+    return { ...f, w, card, press, notice };
+  }
+
+  // The app's sign-in cannot help (no command): a note the core may still send is not shown either.
+  it.each(REASONS)('%s with no command: the core\'s whole detail and nothing beside it, in the window and in a remote view', async (reason, detail) => {
+    for (const [remote, access] of [[false, 'full'], [true, 'full'], [true, 'read']] as const) {
+      applyRemoteAccess(access);
+      try {
+        const { w, card } = await open(() => [notSignedIn({ reason, detail, signInNote: NOTE })], {}, remote);
+        expect(card().get('[data-test=cli-signin]').text()).toBe(detail);
+        for (const id of ['action', 'btn', 'note', 'remote', 'command']) expect(card().find(`[data-test=cli-signin-${id}]`).exists(), id).toBe(false);
+        expect(w.text()).not.toContain(NOTE);
+        w.unmount();
+      } finally { applyRemoteAccess('full'); }
+    }
+  });
+
+  it('writes a refusal\'s instant into the core\'s sentence, with no command', async () => {
+    const refusedAt = '2026-11-22T15:00:00Z';
+    const { w, card } = await open(() => [notSignedIn({ reason: 'refused', detail: REFUSED, refusedAt })]);
+    expect(card().get('[data-test=cli-signin]').text()).toBe(REFUSED.replace('request was', `request (${dateTime(refusedAt)}) was`));
+    expect(dateTime(refusedAt)).not.toBe('');
+    w.unmount();
+  });
+
+  it('signed in with a Cursor sign-in beside the Grok one: no button and no note', async () => {
+    for (const signInCommand of [null, COMMAND]) {
+      const { w, card } = await open(() => [signedIn({ signInNote: NOTE, signInCommand })]);
+      expect(card().get('[data-test=cli-signin]').text()).toBe('Signed in on this computer.');
+      expect(card().find('[data-test=cli-signin-action]').exists()).toBe(false);
+      w.unmount();
+    }
+  });
+
+  it.each(REASONS)('%s with a command: the core\'s sentence as it is, and Sign in', async (reason, detail) => {
+    const { w, card } = await open(() => [offered({ reason, detail })]);
+    expect(card().get('[data-test=cli-signin]').text()).toBe(detail);
+    expect(card().get('[data-test=cli-signin-btn]').text()).toBe('Sign in');
+    expect(card().find('[data-test=cli-signin-note]').exists()).toBe(false);
+    expect(card().find('[data-test=cli-signin-remote]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('shows the note before the button is pressed', async () => {
+    const { w, card, count } = await open(() => [offered({ signInNote: NOTE })]);
+    expect(card().get('[data-test=cli-signin-note]').text()).toBe(NOTE);
+    expect(card().find('[data-test=cli-signin-btn]').exists()).toBe(true);
+    expect(count('agents.signIn')).toBe(0);
+    w.unmount();
+  });
+
+  it('opens one terminal, with the busy label meanwhile, then says so', async () => {
+    let answer!: (v: unknown) => void;
+    const { w, card, press, notice, calls } = await open(() => [offered()], { 'agents.signIn': () => new Promise((r) => { answer = r; }) });
+    await press();
+    const button = card().get('[data-test=cli-signin-btn]');
+    expect(button.text()).toBe('Opening…');
+    expect(button.attributes('disabled')).toBeDefined();
+    expect(notice()).toBeNull();
+    await press();
+    answer(opened());
+    await flushPromises();
+    expect(calls.filter((c) => c.method === 'agents.signIn').map((c) => c.params)).toEqual([{ cli: 'grok-unified' }]);
+    expect(card().get('[data-test=cli-signin-btn]').text()).toBe('Sign in');
+    expect(card().get('[data-test=cli-signin-btn]').attributes('disabled')).toBeUndefined();
+    expect(notice()).toBe(OPENED);
+    w.unmount();
+  });
+
+  it('shows a refusal as it is, with no notice, and does not start checking', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const refusal = `No terminal could be opened. Run this yourself: ${COMMAND}`;
+      const { w, card, press, notice, count } = await open(() => [offered()], { 'agents.signIn': () => { throw new Error(refusal); } });
+      await press();
+      expect(w.get('[data-test=agents-error]').text()).toBe(refusal);
+      expect(notice()).toBeNull();
+      expect(card().get('[data-test=cli-signin-btn]').attributes('disabled')).toBeUndefined();
+      const detects = count('agents.detect');
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(count('agents.detect')).toBe(detects);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('checks again by itself: a Cursor sign-in shows its sentence, then a Grok one ends it in a sign-in\'s own words', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let now = offered();
+      const { w, card, press, notice, count } = await open(() => [now]);
+      await press();
+      await vi.advanceTimersByTimeAsync(4100);
+      expect(notice()).toBe(OPENED); // still signing in
+
+      now = offered({ reason: 'cursor-only', detail: CURSOR_ONLY });
+      await vi.advanceTimersByTimeAsync(4100);
+      await flushPromises();
+      expect(card().get('[data-test=cli-signin]').text()).toBe(CURSOR_ONLY);
+      expect(card().find('[data-test=cli-signin-btn]').exists()).toBe(true);
+      expect(notice()).toBeNull();
+
+      now = signedIn();
+      await vi.advanceTimersByTimeAsync(4100);
+      await flushPromises();
+      expect(card().find('[data-test=cli-signin-action]').exists()).toBe(false);
+      expect(notice()).toBe('Grok (unified) is signed in.');
+      const detects = count('agents.detect');
+      await vi.advanceTimersByTimeAsync(20_000);
+      expect(count('agents.detect')).toBe(detects);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('keeps saying the terminal opened when the sign-in was a Cursor one from the start', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { w, press, notice } = await open(() => [offered({ reason: 'cursor-only', detail: CURSOR_ONLY })]);
+      await press();
+      await vi.advanceTimersByTimeAsync(8200);
+      await flushPromises();
+      expect(notice()).toBe(OPENED);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('checks when the window gets the focus back', async () => {
+    let now = offered();
+    const { w, card } = await open(() => [now]);
+    now = offered({ reason: 'cursor-only', detail: CURSOR_ONLY });
+    window.dispatchEvent(new Event('focus'));
+    await flushPromises();
+    expect(card().get('[data-test=cli-signin]').text()).toBe(CURSOR_ONLY);
+    w.unmount();
+  });
+
+  it('starts no checking when the screen was left before the terminal opened', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer!: (v: unknown) => void;
+      const { w, press, count } = await open(() => [offered()], { 'agents.signIn': () => new Promise((r) => { answer = r; }) });
+      await press();
+      w.unmount();
+      answer(opened());
+      await flushPromises();
+      const detects = count('agents.detect');
+      await vi.advanceTimersByTimeAsync(12_000);
+      expect(count('agents.detect')).toBe(detects);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(['full', 'read'] as const)('a remote view with %s access has the command to run on the computer, and no button', async (access) => {
+    applyRemoteAccess(access);
+    try {
+      const { w, card } = await open(() => [offered({ detail: CURSOR_ONLY, reason: 'cursor-only', signInNote: NOTE })], {}, true);
+      expect(card().find('[data-test=cli-signin-btn]').exists()).toBe(false);
+      expect(card().get('[data-test=cli-signin-remote]').text()).toBe(`The Sign in button is only in the app on the computer. On the computer, run: ${COMMAND}`);
+      expect(card().get('code[data-test=cli-signin-command]').text()).toBe(COMMAND);
+      expect(card().get('[data-test=cli-signin-note]').text()).toBe(NOTE);
+      w.unmount();
+    } finally { applyRemoteAccess('full'); }
+  });
+
+  it('has nothing beside the detail with an older core, once signed in, in the wrong build, or on legacy Grok', async () => {
+    const detail = 'Not signed in: sign in with `grok login` in your own terminal.';
+    const wrong = offered({}, { wrongAgent: 'needs Grok 2.x' });
+    for (const [cli, remote] of [[olderCore(detail), false], [olderCore(detail), true], [signedIn(), false], [wrong, false]] as const) {
+      const { w, card } = await open(() => [cli], {}, remote);
+      expect(card().get('[data-test=cli-signin]').text()).toBe(cli.signIn!.detail);
+      expect(card().find('[data-test=cli-signin-action]').exists()).toBe(false);
+      w.unmount();
+    }
+    const { w } = await open(() => [legacy('Not signed in: run `grok` in your own terminal and sign in.')]);
+    const grok = w.get('[data-test=agent-cli-grok]');
+    expect(grok.get('[data-test=cli-signin]').text()).toBe('Not signed in: run `grok` in your own terminal and sign in.');
+    expect(grok.find('[data-test=cli-signin-action]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('an agent of the person\'s own based on it has no button of its own', async () => {
+    const mine = { id: 5, name: 'My Grok', baseCli: 'grok-unified', custom: true, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
+    const { w } = await open(() => [offered()], { 'agentProfiles.list': () => [mine] });
+    expect(w.findAll('[data-test=cli-signin-btn]')).toHaveLength(1);
+    expect(w.get('[data-test="agent-custom-My Grok"]').find('[data-test=cli-signin-action]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('the window may call agents.signIn', () => { expect(isUiMethod('agents.signIn')).toBe(true); });
 });
 
 describe('agents screen: Yawble Agent', () => {

@@ -65,6 +65,7 @@ public abstract partial class AgentCliDetector
 
         ResolvedProgram? program = null;
         string? launcher = null;
+        var launcherOnPath = false;
         foreach (var (path, isOnPath) in candidates)
         {
             var resolved = h.Resolve(path);
@@ -84,6 +85,7 @@ public abstract partial class AgentCliDetector
                 problems.Add($"Found at {path}, but its folder is not on your PATH. The app runs it from there; your own terminal will not find '{Command}' until you add {h.Parent(path)} to PATH.");
             program = resolved;
             launcher = path;
+            launcherOnPath = isOnPath;
             break;
         }
 
@@ -109,11 +111,14 @@ public abstract partial class AgentCliDetector
         }
 
         var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);
-        return WithVersionOutput(new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
+        return WithVersionOutput(WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
         {
             SignIn = SignIn(h),
-        }, output);
+        }, launcherOnPath), output);
     }
+
+    /// <summary>A found CLI, completed from where its launcher is (on the PATH or not). Unchanged by default.</summary>
+    protected virtual DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) => found;
 
     /// <summary>
     /// A found CLI, completed from what its --version printed (null when the probe failed): which build it is, and whether

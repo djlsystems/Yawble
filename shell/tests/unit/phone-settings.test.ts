@@ -15,6 +15,7 @@ import { resolve } from 'node:path';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import SettingsView, { type SettingsTab } from '../../src/renderer/src/components/SettingsView.vue';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
+import NewTeamDialog from '../../src/renderer/src/components/NewTeamDialog.vue';
 import SkillsDialog from '../../src/renderer/src/components/SkillsDialog.vue';
 import { PHONE_BREAKPOINT, PHONE_QUERY } from '../../src/renderer/src/phone';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
@@ -451,6 +452,49 @@ describe('a growing field keeps a floor and its row wraps (the decline notes bes
     expect(s.minWidth === '' || s.minWidth === 'auto' || s.minWidth === '0px').toBe(true);
     expect(s.maxWidth === 'none' || s.maxWidth === '').toBe(true);
     expect(getComputedStyle(row).flexWrap).not.toBe('wrap');
+  });
+});
+
+describe('New team: the agent and hire list rows wrap, and no field is wider than its row', () => {
+  const longModel = 'a-custom-model-name-that-is-much-longer-than-the-dialog-is-wide-'.repeat(2);
+  const newTeamApi = (): YawbleApi => ({
+    ...fakeApi(),
+    call: async (method: string, _params?: Record<string, unknown>) => {
+      if (method === 'roles.list') return [{ name: 'Developer', job: 'Writes the code.', agent: 'claude', model: longModel }, { name: 'Tester', job: 'Tests it.', agent: 'claude', model: null }] as any;
+      if (method === 'teams.defaults') return { manager: { name: 'Manager', cli: 'claude' }, members: [{ name: 'Developer', cli: 'claude', onNewTeams: true }], memberNames: [],
+        country: 'en-US', countries: [], usedCount: 0,
+        hireList: [{ role: 'Developer', agent: 'claude', model: longModel }, { role: 'Tester', agent: 'claude', model: null, ratioOf: 'Developer', ratioEvery: 3 }] } as any;
+      if (method === 'agentProfiles.list') return [] as any;
+      throw new Error(`not in this fake: ${method}`);
+    },
+  });
+
+  it.each([[1280, 800], [375, 667]])('at %i x %i, with a long custom model name', async (width, height) => {
+    setScreen(width, height);
+    const w = keep(mount(NewTeamDialog, { props: { api: newTeamApi() }, attachTo: document.body }));
+    await flushPromises();
+    await w.get('[data-test=member-role-0]').setValue('Developer'); // its suggested model is the long name, a Custom… one
+    await flushPromises();
+    expect((w.get('[data-test=member-model-0-text]').element as HTMLInputElement).value).toBe(longModel);
+    const manager = w.get('[data-test=manager-name]').element.parentElement!;
+    const rows = [manager, ...['member-row-0', 'new-hire-row-0', 'new-hire-row-1'].map((id) => w.get(`[data-test=${id}]`).element)];
+    for (const row of rows) {
+      const label = row.getAttribute('data-test') ?? 'manager';
+      expect(getComputedStyle(row).flexWrap, label).toBe('wrap');
+      expect(fields(row).length, label).toBeGreaterThanOrEqual(3);
+      const picker = row.querySelector<HTMLElement>('.model')!;
+      expect(getComputedStyle(picker).flexWrap, label).toBe('wrap');
+      for (const e of [picker, ...fields(row)]) {
+        const s = getComputedStyle(e);
+        const name = `${label}: ${e.getAttribute('data-test') ?? e.className}`;
+        expect(s.maxWidth, name).toBe('100%');
+        expect(s.boxSizing, name).toBe('border-box'); // padding and border inside that 100%
+        // A floor in px could be wider than the row; 0 or min(…, 100%) cannot.
+        expect(px(s.minWidth) === 0 || /^min\(.*100%\)$/.test(s.minWidth), `${name} min-width ${s.minWidth}`).toBe(true);
+        if (s.width.endsWith('px')) expect(px(s.width), name).toBeLessThanOrEqual(375 - 24); // the phone sheet's side padding
+      }
+    }
+    expect(w.find('[data-test=member-remove-0]').exists()).toBe(true);
   });
 });
 

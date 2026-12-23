@@ -257,6 +257,8 @@ public partial class RealSandboxHostSignInTests(ITestOutputHelper output)
     public async Task TheCliTuiOpensOnThePtyWithTheHostSignIn(string id, string shows)
     {
         var (cli, detector, signIn) = SignedIn(id);
+        // The member run below is not a probe: the launcher refuses it when the installed build is the other agent's.
+        if (cli.WrongAgent is { } wrongAgent) Assert.Skip(wrongAgent);
         var before = (new FileInfo(signIn).Length, File.GetLastWriteTimeUtc(signIn));
         await using var kit = GuardrailKit.Create(realHome: RealHome, clis: detector, realGateway: true);
         var registry = new RunRegistry();

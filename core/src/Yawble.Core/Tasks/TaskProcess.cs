@@ -143,7 +143,8 @@ public static class TaskProcess
         foreach (var b in bindings)
         {
             string? why = null;
-            if (connections is null || !long.TryParse(b.ConnectionId, out var id)) why = "the Connection is not there";
+            if (b.IsOpen) why = b.OpenText;
+            else if (connections is null || !long.TryParse(b.ConnectionId, out var id)) why = "the Connection is not there";
             else if (connections.Brief(id) is not { } brief) why = "the Connection was removed";
             else if (brief.Status == "needs_reconnect") why = "the Connection needs reconnecting";
             else

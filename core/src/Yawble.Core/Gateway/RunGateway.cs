@@ -400,7 +400,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             var refresh = credentials.RefreshGrokAsync(force: false);
             var done = await Task.WhenAny(refresh, Task.Delay(_host.Options.GrokRefreshWait));
             session = done == refresh && refresh.Result.Valid ? credentials.GrokSession() : null;
-            if (session is null) return new(null, null, "Grok is not signed in on this computer, or its sign-in could not be renewed: run 'grok' in your own terminal and sign in", "none");
+            if (session is null) return new(null, null, "Grok is not signed in on this computer, or its sign-in could not be renewed", "none");
         }
         return new("Authorization", "Bearer " + session.AccessToken, null, "bearer (grok session)");
     }
@@ -628,7 +628,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             // Host sign-in: the app holds no credential and renews none; the person's own CLI on the host does.
             reason = vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase)
                 ? "the Claude sign-in on this computer was refused or has expired: run 'claude' in your own terminal to renew it"
-                : "the Grok sign-in on this computer was refused or has expired: run 'grok' in your own terminal to renew it";
+                : "the Grok sign-in on this computer was refused or has expired";
         }
         else if (vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
@@ -642,7 +642,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         else
         {
-            reason = "the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it; if this repeats, run 'grok' in your own terminal and sign in";
+            reason = "the Grok sign-in on this computer was refused by xAI: the app asked grok to renew it";
             _ = _host.Credentials.RefreshGrokAsync(force: true);
         }
         if (IsGrok(vhost)) _host.GrokSignIn.Refused(_host.Log.Now, reason, refused);

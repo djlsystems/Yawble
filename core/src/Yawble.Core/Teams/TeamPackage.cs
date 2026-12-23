@@ -384,6 +384,7 @@ public static class TeamPackage
                     ["bindings"] = bindings,
                     ["approvals"] = TeamCarry.Collect(c, teamId, pins).ToJson(),
                     ["needs"] = JsonNode.Parse(TeamCarry.Needs(c, teamId).ToJson()),
+                    ["links"] = TeamLinks.ToFileJson(TeamLinks.Collect(c, teamId)),
                     ["excluded"] = excluded,
                     ["leftOut"] = leftOut,
                     ["notCarried"] = skippedList,

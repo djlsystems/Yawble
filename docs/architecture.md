@@ -314,7 +314,12 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     `GROK_CLOUD_AGENTS=0`, `GROK_CURSOR_RELAY_LOGIN=0`, `GROK_SIGN_IN_CHOOSER=0` and `GROK_DISABLE_EXPERIMENTS=1` keep
     its Cursor-only and remote paths off, and `YAWBLE_GROK_AUTH_JSON=1` makes yawble-grok-auth print
     `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
-    exits and leaves no daemon behind. `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
+    exits and leaves no daemon behind. While there is no usable xAI session, `agents.detect`'s
+    `signIn` says why (`reason`) and what to do (`detail`). `agents.signIn {cli: "grok-unified"}` can open grok's own
+    sign-in in a terminal on the computer (a cloud viewer is refused), but it refuses while that sign-in cannot help: grok
+    2.0.25 saved a Cursor session even with Grok chosen. `signInCommand` is then null, and the screens show the detail
+    alone, with no button, command or note (`signInNote`). One switch for this and all the words are in `GrokSignIn.cs`.
+    `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
     `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
     the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For both Grok agents
     `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps

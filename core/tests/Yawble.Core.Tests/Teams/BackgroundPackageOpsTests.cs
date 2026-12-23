@@ -523,8 +523,9 @@ public class BackgroundPackageOpsTests : IDisposable
         Assert.Equal(new[]
         {
             "bytesWritten", "endedAt", "error", "op", "opId", "path", "percent", "sizeBytes", "startedAt", "state", "step", "stepDetail", "stepPercent",
-            "teamId", "teamName", "teamPaused", "totalBytes", "totalIsEstimate",
+            "needs", "teamId", "teamName", "teamPaused", "totalBytes", "totalIsEstimate",
         }.Order().ToList(), names);
+        Assert.Empty(json["needs"]!.AsArray());
         Assert.Equal("op1", json["opId"]!.GetValue<string>());
         Assert.Equal("export", json["op"]!.GetValue<string>());
         Assert.Equal(7, json["teamId"]!.GetValue<long>());
@@ -542,6 +543,50 @@ public class BackgroundPackageOpsTests : IDisposable
         Assert.Null(json["endedAt"]);
         Assert.Null(json["error"]);
         Assert.False(json["teamPaused"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void TheNeeds_AreSetWithDone_AndEmptyForRunningFailedAndCancelledOps()
+    {
+        var ops = new PackageOps(TimeProvider.System);
+        var seenAtEnd = new List<IReadOnlyList<string>>();
+        ops.Changed += () => { if (ops.List().LastOrDefault() is { } last) seenAtEnd.Add(last.Needs ?? []); };
+        var done = ops.Start("import", null, "A", "x");
+        Assert.Empty(ops.Get(done.Id)!.Needs!);
+        ops.End(done, "done", null, 1, true, ["first line", "second line"]);
+        Assert.Equal(["first line", "second line"], seenAtEnd.Last());
+        Assert.Equal(["first line", "second line"], TeamRoutes.PackageOpJson(ops.Get(done.Id)!)["needs"]!.AsArray().Select(n => n!.GetValue<string>()));
+        ops.Dismiss(done.Id);
+
+        var failed = ops.Start("import", null, "B", "x");
+        ops.End(failed, "failed", "no", null, false, ["never shown"]);
+        Assert.Empty(ops.Get(failed.Id)!.Needs!);
+        var cancelled = ops.Start("import", null, "C", "x");
+        ops.End(cancelled, "cancelled", null, null, false, ["never shown"]);
+        Assert.Empty(ops.Get(cancelled.Id)!.Needs!);
+        var export = ops.Start("export", 1, "D", "x");
+        ops.End(export, "done", null, 5, true);
+        Assert.Empty(ops.Get(export.Id)!.Needs!);
+    }
+
+    [Fact]
+    public void TheNeeds_AreLimitedTo100LinesOf300Characters_WithAnAndMoreLine()
+    {
+        var ops = new PackageOps(TimeProvider.System);
+        var many = Enumerable.Range(1, 130).Select(i => i == 1 ? new string('x', 500) : "line " + i).ToList();
+        var op = ops.Start("import", null, "A", "x");
+        ops.End(op, "done", null, 1, true, many);
+        var needs = ops.Get(op.Id)!.Needs!;
+        Assert.Equal(100, needs.Count);
+        Assert.Equal(300, needs[0].Length);
+        Assert.Equal("line 2", needs[1]);
+        Assert.Equal("line 99", needs[98]);
+        Assert.Equal("and 31 more", needs[99]);
+
+        var exactly = Enumerable.Range(1, 100).Select(i => "n" + i).ToList();
+        var op2 = ops.Start("import", null, "B", "x");
+        ops.End(op2, "done", null, 1, true, exactly);
+        Assert.Equal(exactly, ops.Get(op2.Id)!.Needs);
     }
 
     [Fact]

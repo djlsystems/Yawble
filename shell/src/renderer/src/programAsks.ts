@@ -33,6 +33,15 @@ export function programAskTitle(a: Pick<IntegrationAsk, 'member' | 'asker' | 'te
 /** "the token from your Azure connection (as AZURE_TOKEN)": a secret by its Connection's name, never its value. */
 export const secretWords = (s: TaskAskSecret): string => `the ${s.field} from your ${s.connection} connection (as ${s.env})`;
 
+/**
+ * Whether `problem` only says again what the row of a secret with no Connection chosen says: the core's words for one are
+ * "<variable>: <openReason>", or "<variable>: which Connection?" when the file gave no name.
+ */
+export function repeatsOpenReason(problem: string, open: readonly { name: string; openReason?: string | null }[]): boolean {
+  const said = problem.trim();
+  return open.some((b) => said === `${b.name}: which Connection?` || (!!b.openReason && said === `${b.name}: ${b.openReason}`.trim()));
+}
+
 /** A time limit in words: "90 seconds", "1 minute", "10 minutes", "2 hours", "1 hour 30 minutes". */
 export function timeLimitWords(seconds: number): string {
   const n = (v: number, unit: string) => `${v} ${unit}${v === 1 ? '' : 's'}`;

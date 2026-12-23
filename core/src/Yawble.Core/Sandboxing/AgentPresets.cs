@@ -725,7 +725,7 @@ public static class AgentPresets
         ["cloud"] = "it hands this checkout or a session to a cloud agent, outside the sandbox",
         ["worker"] = "it registers this computer as a worker for cloud agents",
         ["agent"] = "it starts grok's agent server instead of one run",
-        ["login"] = "sign in with 'grok login' in your own terminal; the run uses the sign-in the app's gateway holds",
+        ["login"] = "sign-in is not part of a run: the run uses the sign-in the app's gateway holds",
         ["logout"] = "sign out in your own terminal; the run never changes your sign-in",
         ["update"] = "updates are yours, in your own terminal (the CLI's folders are read-only in a run)",
         ["team"] = "it changes your account's team settings, outside the run",
