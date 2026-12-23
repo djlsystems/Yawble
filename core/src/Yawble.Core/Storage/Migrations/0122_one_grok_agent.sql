@@ -1,7 +1,0 @@
--- 0122 the two Grok agents are one, stored as 'grok' (Grok 2.x).
--- No table changes. The migrator's code step for this migration (Agents.Profiles.GrokMove.Migrate) rewrites, in the same
--- transaction, every stored setting that names 'grok-unified' or the former 'grok': members and their model and sign-in choice,
--- hire lists, roles, agent defaults, custom agents, Concierge chats, scripts, saved defaults and the checklists of imported
--- teams. It adds agent_changes rows (how = 'migration') and the notice in app_defaults 'agents.moveNotice'. From here on
--- 'grok' means the one agent, so this never runs twice on the same data. History is not rewritten.
--- Append-only: never edit this file once shipped; change the schema in a later numbered step.
