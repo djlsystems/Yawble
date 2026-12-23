@@ -3,12 +3,14 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { type AgentCliId } from '../agentClis';
+import { cliLabel, type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import AgentModelPicker from './AgentModelPicker.vue';
 import HireListEditor from './HireListEditor.vue';
+import NotOfferedNotice from './NotOfferedNotice.vue';
+import type { AgentSwitch } from '../notOffered';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
 import { useBranchCheck } from '../branchCheck';
@@ -134,6 +136,9 @@ function roleChanged(row: { name: string; cli: AgentCliId; model: string; role: 
 }
 /** A new agent for a row: its model goes back to that agent's default. */
 function agentChanged(row: { cli: string; model: string }) { row.model = ''; void loadModels(row.cli); }
+/** The notice's button on a row, and on the Manager: the form changes; Create team is what saves. */
+function switchMember(m: Member, to: AgentSwitch) { m.cli = to.cli as AgentCliId; m.model = to.model; m.error = null; void loadModels(m.cli); }
+function switchManager(to: AgentSwitch) { form.managerCli = to.cli as AgentCliId; form.managerModel = to.model; void loadModels(form.managerCli); }
 function managerAgentChanged() { form.managerModel = ''; void loadModels(form.managerCli); }
 /** The agent "+ Add member" starts a row on: the saved Manager's agent. */
 const memberCli = ref<AgentCliId>('claude');
@@ -257,9 +262,13 @@ async function create() {
     <div class="agent row">
       <input v-model="form.managerName" data-test="manager-name" />
       <span class="chip">manager</span>
-      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
+      <select v-model="form.managerCli" data-test="manager-cli" @change="managerAgentChanged">
+        <option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
+        <option v-if="!agentOptions.some((o) => o.id === form.managerCli)" :value="form.managerCli">{{ models.agentText(form.managerCli, cliLabel(form.managerCli)) }}</option>
+      </select>
       <AgentModelPicker :key="`manager-${form.managerCli}`" v-model="form.managerModel" class="model" test-id="manager-model" :models="modelsOf(form.managerCli)"
         :default-label="defaultLabel(form.managerCli)" :note="false" />
+      <NotOfferedNotice :api="api" :agent="form.managerCli" :model="form.managerModel" :profiles="models.profiles.value" :disabled="busy" @switch="switchManager" />
     </div>
     <!-- Any edit in the row (they all bubble) takes its error away. -->
     <div v-for="(m, i) in members" :key="i" class="agent row" :data-test="`member-row-${i}`" @input="m.error = null" @change="m.error = null">
@@ -270,10 +279,14 @@ async function create() {
         <option value="">no role</option>
         <option v-for="r in roles" :key="r.name" :value="r.name">{{ r.name }}</option>
       </select>
-      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)"><option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option></select>
+      <select v-model="m.cli" :data-test="`member-cli-${i}`" @change="agentChanged(m)">
+        <option v-for="c in agentOptions" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
+        <option v-if="!agentOptions.some((o) => o.id === m.cli)" :value="m.cli">{{ models.agentText(m.cli, cliLabel(m.cli)) }}</option>
+      </select>
       <AgentModelPicker :key="`member-${i}-${m.cli}`" v-model="m.model" class="model" :test-id="`member-model-${i}`" :models="modelsOf(m.cli)"
         :default-label="defaultLabel(m.cli)" :note="false" />
       <button type="button" class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`member-remove-${i}`" @click="members.splice(i, 1)">✕</button>
+      <NotOfferedNotice :api="api" :agent="m.cli" :model="m.model" :profiles="models.profiles.value" :disabled="busy" @switch="switchMember(m, $event)" />
       <p v-if="m.error" :id="`new-team-member-error-${i}`" class="error small row-error" role="alert" :data-test="`member-error-${i}`">{{ m.error }}</p>
     </div>
     <p v-if="members.length === 0" class="muted small" data-test="hire-hint">No members yet: the Manager hires its own team when you give it work. You can also add some now.</p>
@@ -284,7 +297,7 @@ async function create() {
     <h3>Who the Manager may hire</h3>
     <p class="muted small">The roles the Manager may hire, each on its agent and model. It starts from Settings &gt; Teams; the team's
       Settings have it too, on the Hiring tab.</p>
-    <HireListEditor :rows="hireList" :roles="roles" :agents="agentOptions" :models="models" test-id="new-hire" />
+    <HireListEditor :rows="hireList" :roles="roles" :agents="agentOptions" :models="models" :api="api" :busy="busy" test-id="new-hire" @switch="(apply) => apply()" />
     <div class="row actions"><span class="grow"></span>
       <button class="primary" data-test="create-team" :disabled="busy || !form.name.trim() || branch.blocked.value" :aria-busy="busy" @click="create"><BusyLabel :busy="busy" text="Creating…">Create team</BusyLabel></button></div>
   </Modal>

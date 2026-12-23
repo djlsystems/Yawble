@@ -16,6 +16,9 @@ public sealed class FakeDependencyProbe : IDependencyProbe
     /// <summary>Toolchain name to its installed version.</summary>
     public Dictionary<string, string> Toolchains { get; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>This computer's agents, for a test with custom ones; null: only the built-ins, by id.</summary>
+    public Yawble.Core.Agents.Profiles.IAgentResolver? Agents { get; set; }
+
     public HashSet<string> InstalledClis { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<string> SignedInClis { get; } = new(StringComparer.OrdinalIgnoreCase);
     public HashSet<(long TeamId, string Name)> Connections { get; } = [];

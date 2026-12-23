@@ -29,7 +29,45 @@ public static class AgentResolvers
         name = (name ?? "").Trim();
         if (resolver?.Find(name) is { } found) return found;
         if (resolver is null) { var cli = AgentClis.Parse(name); return new ResolvedAgent(cli.Id(), cli, false, "", null); }
-        throw new ArgumentException($"'{name}' is not an agent ({string.Join(", ", resolver.Names())})");
+        throw new ArgumentException($"'{name}' is not an agent ({string.Join(", ", resolver.OfferedNames())})");
+    }
+
+    /// <summary>
+    /// The names a person is offered: <see cref="IAgentResolver.Names"/> without the built-ins that are not offered. The resolver
+    /// itself still finds them. With no resolver, the offered built-in ids.
+    /// </summary>
+    public static IReadOnlyList<string> OfferedNames(this IAgentResolver? resolver) =>
+        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>Whether a name (a built-in's id or a custom agent's name) runs a CLI that is offered; a name that does not resolve counts as offered.</summary>
+    public static bool RunsOfferedCli(this IAgentResolver? resolver, string? name)
+    {
+        var id = (name ?? "").Trim();
+        if (resolver?.Find(id) is { } found) return found.Cli.IsOffered();
+        return AgentClis.IsOffered(id);
+    }
+
+    /// <summary>
+    /// The id of the CLI a name runs, for a question about that CLI (installed, signed in, its models): a custom agent's base.
+    /// A built-in's id and a name that does not resolve stay as written.
+    /// </summary>
+    public static string CliIdOf(this IAgentResolver? resolver, string? name)
+    {
+        var id = (name ?? "").Trim();
+        return resolver?.Find(id) is { Custom: true } found ? found.Cli.Id() : id;
+    }
+
+    /// <summary>
+    /// For a name that runs a CLI that is not offered: the agent's name (a built-in's id) and who uses it with the notice
+    /// (<see cref="AgentClis.NotOfferedUse"/>). Null when it runs an offered one, or does not resolve.
+    /// </summary>
+    public static (string Name, string Text)? NotOfferedUse(this IAgentResolver? resolver, string? name, IReadOnlyCollection<string> members)
+    {
+        if (resolver.RunsOfferedCli(name)) return null;
+        var id = (name ?? "").Trim();
+        return resolver?.Find(id) is { Custom: true } mine
+            ? (mine.Name, AgentClis.NotOfferedUse(mine.Cli.Id(), members, mine.Name))
+            : (id.ToLowerInvariant(), AgentClis.NotOfferedUse(id, members));
     }
 
     /// <summary>The stored form of a name: a built-in's lower-case id, or the custom agent's name as saved. Null when unknown.</summary>

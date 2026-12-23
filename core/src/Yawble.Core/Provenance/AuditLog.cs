@@ -127,6 +127,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "integrations.emailPolicy",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
         "agents.resolveModel", "agents.checkForUpdates",
+        // The built-in agents that are not offered, with the words to show (agentProfiles.changeBase is audited).
+        "agents.notOffered",
         // The tidy plan (what Tidy would do; doing it is audited).
         "git.tidyPlan",
         // A web link only reads the repository's refs. The commit view reads a commit and a file's diff.

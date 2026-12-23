@@ -145,6 +145,9 @@ public class CoreServicesTests
         Assert.Same(core.ScriptTools, core.Bus.Scripts);
         Assert.Same(core.AgentResolver, core.Bus.AgentResolver);
         Assert.Same(core.AgentResolver, core.Concierge.AgentResolver);
+        // The import check and the Ready checklist resolve a custom agent's name to the CLI it runs.
+        Assert.Same(core.AgentResolver, core.Bus.DependencyProbe!.Agents);
+        Assert.Same(core.AgentResolver, core.Bus.ReadyChecklist.Probe.Agents);
         Assert.Same(core.AgentChangeLog, core.Bus.AgentChanges);
         Assert.Same(core.Approvals, core.Concierge.Approvals);
         Assert.NotNull(core.Concierge.Actions);

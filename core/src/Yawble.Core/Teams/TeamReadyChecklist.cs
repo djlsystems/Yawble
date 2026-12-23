@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Storage;
 using Yawble.Core.Tasks;
 
@@ -144,10 +145,16 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
                 return envSet?.Invoke(item.Name) == true ? null : item;
             case Secret when item.Subject is ConnectionSubject or TokenSubject:
                 return ConnectionItem(teamId, item);
+            // An agent that is not offered, or a custom one based on it: open while a member of the team uses it, whatever kind and words were stored for it.
+            case SignIn or CliMissing when !Probe.Agents.RunsOfferedCli(item.Name):
+                return MembersOn(teamId, item.Name) is { Count: > 0 } users ? NotOfferedItem(Probe.Agents, item.Name, users) : null;
+            // Written while the agent was not offered; its base has changed since, or it is gone.
+            case CliMissing when item.Fails.Contains(Policy.AgentClis.NotOfferedNotice, StringComparison.Ordinal):
+                return null;
             case SignIn:
-                return Probe.CliSignedIn(item.Name) ? null : item;
+                return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
             case CliMissing:
-                return Probe.CliInstalled(item.Name) ? null : item;
+                return Probe.CliInstalled(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
             case PathToMap:
                 return Probe.FolderMappable(teamId, item.Name) ? null : item;
             case ProgramWaitingKind:
@@ -158,6 +165,26 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             default:
                 return item;
         }
+    }
+
+    /// <summary>The item for an agent that is not offered: who uses it and the notice, as a missing CLI (no new kind).</summary>
+    private static ReadyItem? NotOfferedItem(IAgentResolver? agents, string name, IReadOnlyCollection<string> members) =>
+        agents.NotOfferedUse(name, members) is { } hidden ? new(CliMissing, hidden.Name, hidden.Text, Policy.AgentClis.NotOfferedFix) : null;
+
+    /// <summary>An item stored with a custom agent's name, told of the CLI that agent runs: there is no CLI of the agent's own name to install.</summary>
+    private ReadyItem OfBaseCli(ReadyItem item)
+    {
+        var cli = Probe.Agents.CliIdOf(item.Name);
+        if (cli == item.Name.Trim()) return item;
+        string Told(string text) => text.Replace($"the {item.Name} CLI", $"the {cli} CLI", StringComparison.Ordinal);
+        return item with { Name = cli, Fails = Told(item.Fails), Fix = Told(item.Fix) };
+    }
+
+    /// <summary>The names of the team's members (its Manager too) whose agent is <paramref name="cli"/>.</summary>
+    private List<string> MembersOn(long teamId, string cli)
+    {
+        using var c = Db.Open(connectionString);
+        return [.. c.Query("SELECT name FROM members WHERE team_id = $t AND lower(trim(cli)) = lower(trim($c)) ORDER BY id;", r => r.GetString(0), ("$t", teamId), ("$c", cli))];
     }
 
     private static string? NotLinkedTable(string sort) => sort switch
@@ -427,10 +454,15 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             if (state == ConnectionState.Ready) continue;
             items.Add(ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state));
         }
-        foreach (var cli in needs.Agents.Where(a => !string.IsNullOrWhiteSpace(a.Cli)).GroupBy(a => a.Cli.Trim(), StringComparer.OrdinalIgnoreCase))
+        foreach (var cli in TeamDependencyCheck.AgentsToCheck(needs, probe))
         {
-            var who = string.Join(", ", cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase));
-            var members = who.Length > 0 ? who : "the members who use it";
+            string[] names = [.. cli.Select(a => a.Member).Where(m => m.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase)];
+            var members = names.Length > 0 ? string.Join(", ", names) : "the members who use it";
+            if (NotOfferedItem(probe.Agents, cli.Key, names) is { } hidden)
+            {
+                items.Add(hidden);
+                continue;
+            }
             if (!probe.CliInstalled(cli.Key))
                 items.Add(new ReadyItem(CliMissing, cli.Key, $"{members} cannot run: the {cli.Key} CLI is not installed", $"install the {cli.Key} CLI"));
             else if (!probe.CliSignedIn(cli.Key))

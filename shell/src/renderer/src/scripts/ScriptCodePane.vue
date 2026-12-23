@@ -5,13 +5,15 @@
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import { notHereLabel } from '../agentClis';
+import { cliLabel } from '../agentClis';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
 import { vChange } from '../remoteAccess';
+import type { AgentSwitch } from '../notOffered';
 import BusyLabel from '../components/BusyLabel.vue';
+import NotOfferedNotice from '../components/NotOfferedNotice.vue';
 import type { AgentOption } from '../components/Composer.vue';
 import { useAgentModels } from '../agentModels';
 import { modelOptionText, type ModelOption } from '../modelOptions';
@@ -63,7 +65,7 @@ const lastId = computed(() => messages.value.filter((m) => m.role === 'assistant
 const html = (s: string) => renderMarkdown(s);
 /** The picker's choices: the agents found here, and the picked one when it is not among them (a custom agent). */
 const choices = computed(() => (agent.value && !props.agents.some((a) => a.id === agent.value)
-  ? [{ id: agent.value, label: agent.value, ready: true }, ...props.agents] : props.agents));
+  ? [{ id: agent.value, label: cliLabel(agent.value), ready: true }, ...props.agents] : props.agents));
 
 // The picked agent's models, from where every model picker reads them (the agent profiles and agents.models).
 const agentModels = useAgentModels(props.api);
@@ -150,6 +152,16 @@ async function pickAgent(e: Event) {
   catch (err) { error.value = errorText(err); }
 }
 
+/** The notice's button: the other agent, and the model that goes with it, in one call. A refusal puts the picker back. */
+async function switchAgent(to: AgentSwitch) {
+  const before = { agent: agent.value, model: model.value };
+  agent.value = to.cli;
+  model.value = to.model;
+  error.value = null;
+  try { await props.api.call('scripts.codeAgent', { id: props.script.id, cli: to.cli, model: to.model }); }
+  catch (err) { agent.value = before.agent; model.value = before.model; error.value = errorText(err); }
+}
+
 /** The model of the picked agent, for the next turn; '' is the agent's default. */
 async function pickModel(e: Event) {
   const picked = (e.target as HTMLSelectElement).value;
@@ -198,13 +210,14 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <div class="pickers" data-test="script-code-pickers">
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
-        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : a.unavailableReason === notHereLabel ? ` (${notHereLabel})` : ' (not signed in)' }}</option>
+        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
       </select>
       <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
         <option value="">{{ defaultModelText }}</option>
         <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
       </select>
     </div>
+    <NotOfferedNotice :api="api" :agent="agent" :model="model" :profiles="agentModels.profiles.value" :disabled="running" @switch="switchAgent" />
     <div ref="scroller" class="thread" data-test="script-code-thread">
       <p v-if="!messages.length && !pending && !running" class="muted small intro" data-test="script-code-empty">
         Say what this script should do, or what is wrong with it. The agent edits the script's files for you: it cannot run or save the script, and nothing it writes runs on a trigger until you press Save.

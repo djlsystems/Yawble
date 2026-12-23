@@ -320,7 +320,7 @@ public sealed class DoctorService(
     public async Task<DoctorCheck> CheckAgentsAsync(CancellationToken ct)
     {
         if (agents is null) return new DoctorCheck("agents", "Agent CLIs", DoctorStatus.Warn, "agent detection is not wired in this core");
-        var found = await agents.DetectAllAsync(ct).ConfigureAwait(false);
+        var found = (await agents.DetectAllAsync(ct).ConfigureAwait(false)).Where(c => AgentClis.IsOffered(c.CliId)).ToList();
         var cloudDetails = new List<string>();
         if (yawbleAgent is not null)
         {

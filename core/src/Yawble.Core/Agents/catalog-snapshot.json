@@ -7,7 +7,7 @@
     { "id": "claude", "name": "Claude Code", "billing": "subscription" },
     { "id": "codex", "name": "Codex", "billing": "api" },
     { "id": "copilot", "name": "GitHub Copilot", "billing": "subscription" },
-    { "id": "grok", "name": "Grok", "billing": "api" },
+    { "id": "grok", "name": "Grok Build (xAI)", "billing": "api" },
     { "id": "grok-unified", "name": "Grok (unified)", "billing": "api" },
     { "id": "yawble-agent", "name": "Yawble Agent", "billing": "api" }
   ],
