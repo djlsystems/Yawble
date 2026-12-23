@@ -122,6 +122,17 @@ async function setAllowHiring(on: boolean, input: HTMLInputElement) {
 }
 function applyHire(list: TeamHireRow[]) {
   hireRows.splice(0, hireRows.length, ...list.map(hireRowOf));
+  hireKept.value = hireSnapshot();
+}
+/** The list as the core keeps it, to tell whether the rows have an unsaved edit. */
+const hireKept = ref('');
+const hireSnapshot = () => JSON.stringify(hireRows.map(hireRowOf));
+/** The notice's button on a row: the row changes and the list is saved at once; with another edit unsaved it waits for Save. */
+async function switchHire(apply: () => void) {
+  if (busy.value) return;
+  const clean = hireSnapshot() === hireKept.value;
+  apply();
+  if (clean) await saveHiring();
 }
 async function loadHiring() {
   await loadAllowHiring();
@@ -321,7 +332,7 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
             @change="setAllowHiring(($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)" />Allow new hiring</label>
           <p class="muted small" data-test="team-allow-hiring-note">When off, the Manager uses the members the team already has. A team with no members can still hire its first ones.</p>
         </div>
-        <HireListEditor :rows="hireRows" :roles="roles" :agents="agentOptions" :models="models" test-id="team-hire" @changed="hireSaved = false" />
+        <HireListEditor :rows="hireRows" :roles="roles" :agents="agentOptions" :models="models" :api="api" :busy="busy" test-id="team-hire" @changed="hireSaved = false" @switch="switchHire" />
         <div class="buttons"><span class="grow" />
           <span v-if="hireSaved" class="ok" data-test="team-hire-saved">Saved: the Manager hires from this list from now on.</span>
           <button v-change class="primary" data-test="team-hire-save" :disabled="busy" @click="saveHiring"><BusyLabel :busy="doing('teams.setHireList')" text="Saving…">Save</BusyLabel></button></div>

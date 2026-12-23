@@ -82,7 +82,8 @@ async function show(component: any, props: Record<string, unknown>, clicks: stri
 }
 const selectOf = (w: VueWrapper, test: string) => w.get(`[data-test="${test}"]`).element as HTMLSelectElement;
 const labelsOf = (w: VueWrapper, test: string) => [...selectOf(w, test).options].map((o) => o.text.trim());
-const shownIn = (w: VueWrapper, test: string) => { const s = selectOf(w, test); return s.options[s.selectedIndex]?.text.trim() ?? ''; };
+/** The selected option's text, found by the value: happy-dom keeps an old selectedIndex when options are added before it. */
+const shownIn = (w: VueWrapper, test: string) => { const s = selectOf(w, test); return [...s.options].find((o) => o.value === s.value)?.text.trim() ?? ''; };
 
 describe('the agents a picker offers', () => {
   it('Grok has one label everywhere, and its name is not cut to "Grok Build"', () => {

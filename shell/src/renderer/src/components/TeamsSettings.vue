@@ -9,6 +9,7 @@ import { readOnly, vChange } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
 import LoadingNote from './LoadingNote.vue';
 import HireListEditor from './HireListEditor.vue';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import RolesSection from './RolesSection.vue';
 import TeamKeysSection from './TeamKeysSection.vue';
 import InfoTip from './InfoTip.vue';
@@ -164,6 +165,18 @@ async function save() {
   }
 }
 
+/**
+ * The notice's button on the Manager, a member or a hire row: the agent changes and the page's Save runs at once. With
+ * another edit still unsaved, the change waits for Save with it (nothing the person did not ask to save is saved).
+ */
+async function applySwitch(change: () => void) {
+  if (saving.value || readOnly.value) return;
+  const clean = !dirty.value;
+  change();
+  touch();
+  if (clean) await save();
+}
+
 async function generate() {
   if (generating.value || readOnly.value) return;
   generating.value = true;
@@ -219,6 +232,7 @@ async function generate() {
           <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
           <option v-if="!agentOptions.some((o) => o.id === manager.cli)" :value="manager.cli">{{ cliLabel(manager.cli) }}</option>
         </select>
+        <NotOfferedNotice :api="api" :agent="manager.cli" :profiles="models.profiles.value" :disabled="saving" @switch="(to) => applySwitch(() => { manager.cli = to.cli; })" />
       </div>
       <div v-for="(m, i) in members" :key="i" class="agent row" :data-test="`default-member-${i}`">
         <span class="name" :data-test="`default-member-label-${i}`">{{ m.name }}</span>
@@ -227,6 +241,7 @@ async function generate() {
         <span class="muted small" :data-test="`default-member-flag-${i}`">{{ m.onNewTeams ? 'On new teams' : 'Offered' }}</span>
         <button v-change type="button" :data-test="`default-member-edit-${i}`" @click="openMember(i)">Edit</button>
         <button v-change type="button" class="icon danger" title="Remove" :aria-label="`Remove member ${i + 1}`" :data-test="`default-member-remove-${i}`" @click="removeMember(i)">Remove</button>
+        <NotOfferedNotice :api="api" :agent="m.cli" :profiles="models.profiles.value" :disabled="saving" @switch="(to) => applySwitch(() => { m.cli = to.cli; })" />
       </div>
       <button v-change type="button" data-test="default-member-add" @click="openMember(null)">+ Add member</button>
       <Modal v-if="memberEdit" :title="memberEdit.index === null ? 'Add a member' : 'Edit member'" @close="cancelMember">
@@ -238,6 +253,7 @@ async function generate() {
               <option v-if="!agentOptions.some((o) => o.id === memberDraft.cli)" :value="memberDraft.cli">{{ cliLabel(memberDraft.cli) }}</option>
             </select>
           </label>
+          <NotOfferedNotice :api="api" :agent="memberDraft.cli" :profiles="models.profiles.value" @switch="(to) => { memberDraft.cli = to.cli; }" />
           <label class="check"><input v-model="memberDraft.onNewTeams" type="checkbox" data-test="default-member-on" :disabled="readOnly" /> On new teams</label>
           <p v-if="memberProblem" class="error" data-test="default-member-problem">{{ memberProblem }}</p>
           <footer class="actions">
@@ -253,7 +269,7 @@ async function generate() {
       <p class="muted small">The hire list new teams start with: the roles the Manager may hire, each on its agent and model. A team's own list
         is in its Settings, on the Hiring tab.</p>
       <HireListEditor :rows="hireList" :roles="roles ?? []" :agents="agentOptions" :models="models" test-id="default-hire" dialogs :read-only="readOnly"
-        @changed="touch" />
+        :api="api" :busy="saving" @changed="touch" @switch="applySwitch" />
     </template>
 
     <template v-if="loaded && tab === 'names'">

@@ -4,6 +4,7 @@ import type { AgentCard, AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { agentDefaultLabel } from '../agentArgs';
 import { agentChoicesOf } from '../agentOptions';
+import { useNotOffered } from '../notOffered';
 import { errorCode, errorText } from '../api';
 import { vAutofocus } from '../autofocus';
 import { modelOptions, modelOptionText, type ModelOption } from '../modelOptions';
@@ -30,7 +31,8 @@ const refused = ref<string[]>([]);
 let submitted = { cli: '', model: '' };
 const guardrails = ref<{ id: number; name: string; message: string; card: AgentCard }[]>([]);
 
-const choices = computed(() => agentChoicesOf(profiles.value));
+const notOffered = useNotOffered(props.api);
+const choices = computed(() => agentChoicesOf(profiles.value, notOffered.value));
 const agentDefault = computed(() => profiles.value.find((a) => a.name === cli.value)?.defaultModel ?? '');
 const canApply = computed(() => !!cli.value && !working.value && phase.value === 'form');
 
