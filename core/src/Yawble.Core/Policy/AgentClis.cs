@@ -14,6 +14,25 @@ public static class AgentClis
     /// <summary>Every preset, in the order the UI lists them.</summary>
     public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity, YawbleAgent];
 
+    /// <summary>
+    /// The one switch: the agents Yawble does not offer. They are known everywhere (<see cref="Ids"/>, <see cref="Parse"/>,
+    /// what is stored and what runs) but left out of what a person is offered to choose. Empty it and they are offered again.
+    /// </summary>
+    public static IReadOnlyList<string> NotOffered { get; } = [GrokUnified];
+
+    /// <summary>The same words on every system, wherever a not-offered agent is named to a person.</summary>
+    public const string NotOfferedNotice = "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.";
+
+    /// <summary>The agent a person is sent to from a not-offered one.</summary>
+    public const string SwitchTo = Grok;
+
+    public static bool IsOffered(string id) => !NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
+
+    public static bool IsOffered(this AgentCli cli) => IsOffered(cli.Id());
+
+    /// <summary>Every preset that is offered, in the order of <see cref="Ids"/>.</summary>
+    public static IReadOnlyList<string> OfferedIds => [.. Ids.Where(IsOffered)];
+
     public static string Id(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => Claude,
@@ -43,7 +62,7 @@ public static class AgentClis
     public static string DisplayName(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => "Claude Code",
-        AgentCli.Grok => "Grok",
+        AgentCli.Grok => "Grok Build (xAI)",
         AgentCli.GrokUnified => "Grok (unified)",
         AgentCli.Codex => "Codex",
         AgentCli.Copilot => "GitHub Copilot",
