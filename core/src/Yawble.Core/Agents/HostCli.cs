@@ -11,4 +11,9 @@ public static class HostCli
         var one = Task.Run(() => clis.DetectOneAsync(cliId, CancellationToken.None)).GetAwaiter().GetResult();
         return one is { Found: true, ExecutablePath: { } p } ? p : null;
     }
+
+    /// <summary>Why the installed CLI is not the build this agent runs (<see cref="DetectedCli.WrongAgent"/>), or null when it
+    /// is, or when none is installed. Detects that CLI only, at each call.</summary>
+    public static string? WrongAgent(ICliDetector clis, string cliId) =>
+        Task.Run(() => clis.DetectOneAsync(cliId, CancellationToken.None)).GetAwaiter().GetResult()?.WrongAgent;
 }

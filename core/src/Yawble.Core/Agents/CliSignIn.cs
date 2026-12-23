@@ -135,7 +135,7 @@ public static class SignInCatalog
             Credentials.GrokAuthState.Missing => $"{file} is missing",
             Credentials.GrokAuthState.Unreadable => $"{file} is empty or not a sign-in grok can read",
             Credentials.GrokAuthState.Expired => $"the sign-in in {file} has expired and cannot be renewed",
-            _ when cursorOnly => $"{file} holds only a Cursor sign-in, which Yawble cannot use (grok clears the file when xAI refuses to renew a sign-in)",
+            _ when cursorOnly => $"{file} holds only a Cursor sign-in, which Yawble cannot use. With Grok 1.0.x, {GrokSignIn.LoginWords}",
             _ => $"{file} holds no sign-in (grok clears it when xAI refuses to renew it)",
         };
         return new CliSignIn(SignInStatus.NotSignedIn, $"{GrokNotSignedIn}. {Capital(why)}; then reopen this dialog.", [entry], env);

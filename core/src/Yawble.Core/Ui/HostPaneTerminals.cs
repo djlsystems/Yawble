@@ -15,7 +15,10 @@ namespace Yawble.Core.Ui;
 /// The process runs on pipes, not a PTY, so the pane is a plain line stream: keystrokes go
 /// to stdin, output is shown as it comes. A CLI that insists on a TTY says so in the pane.
 /// </summary>
-public sealed class HostPaneTerminals(TerminalHub hub, Func<string, string?> cliPath, GrokKeeper keeper) : IHostTerminals
+/// <param name="wrongAgent">Why the installed CLI is not the build its agent runs
+/// (<see cref="Agents.DetectedCli.WrongAgent"/>), or null when it is: `grok login` is then refused with those words.</param>
+public sealed class HostPaneTerminals(TerminalHub hub, Func<string, string?> cliPath, GrokKeeper keeper,
+    Func<string, string?>? wrongAgent = null) : IHostTerminals
 {
     /// <summary>Variables of the core's environment that never reach a host pane: other credentials and the IPC token.</summary>
     internal static readonly string[] Withheld =
@@ -75,6 +78,8 @@ public sealed class HostPaneTerminals(TerminalHub hub, Func<string, string?> cli
     private ProcessStartInfo GrokLogin()
     {
         Cli("grok");
+        // Grok 2.x saves a Cursor sign-in, which Yawble cannot use: its login never starts here.
+        if (wrongAgent?.Invoke("grok") is { } wrong) throw new BusRefusal("wrong_version", wrong);
         keeper.Home.EnsureCreated();
         // xAI's own grok, with the keeper's built environment (GROK_HOME = the host Grok home, no XAI_API_KEY).
         var psi = keeper.LoginStartInfo(deviceAuth: false);
