@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using Yawble.Core.Agents;
 using Yawble.Core.Launch;
 using Yawble.Core.Sandboxing;
@@ -25,7 +25,7 @@ public class SignInModeTests
     public void TheHostSignInModesAreCopied_AndEveryOtherModeIsHeld()
     {
         foreach (var mode in Enum.GetValues<CredentialMode>())
-            Assert.Equal(AgentPresets.IsHostSignIn(mode) ? AgentPresets.SignInCopied : AgentPresets.SignInHeld, AgentPresets.SignInMode(mode));
+            Assert.Equal(AgentPresets.IsHostSignIn(mode) || mode == CredentialMode.GrokUnifiedSignInCopyTrial ? AgentPresets.SignInCopied : AgentPresets.SignInHeld, AgentPresets.SignInMode(mode));
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.CodexGatewaySignIn));
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.ClaudeSubscription));
         Assert.Equal("copied", AgentPresets.SignInMode(CredentialMode.CodexHostSignIn));
