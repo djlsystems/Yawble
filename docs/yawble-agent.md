@@ -102,6 +102,8 @@ A custom agent based on Yawble Agent is treated the same way.
 
 ## The core's calls (for the screens)
 
+This section is an internal contract, for people who work on Yawble's code.
+
 `credentials.status` → `yawbleAgent`:
 
 ```ts
@@ -120,7 +122,7 @@ The screen reads it once when Yawble Agent's card is shown, and again every few 
 `waiting` (and the window is visible).
 
 `link.status` → `allows.yawbleAgent` (boolean, on by default) is the yawble-agent item; `link.setAllows { yawbleAgent }`
-turns it on or off, from the window only. It is the one allowance `link.status` still carries.
+turns it on or off, from the window only. The other allowance in `allows` is `teamMoves` ([Move team](move-team.md)).
 
 The own key's fields (`configured`, `endpointHost`, `key`) and the device-code sign-in's fields (`userCode`,
 `verificationUrl`) are gone, and so are `credentials.startYawbleCloudSignIn` and `credentials.cancelYawbleCloudSignIn`.

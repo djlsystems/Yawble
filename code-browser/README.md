@@ -1,9 +1,11 @@
 # code-browser
 
+This page is for people who work on Yawble's code.
+
 The read-only Code browser of a member's clone: Vue 3 + TypeScript components the shell shows in its
 Code dialog, on the desktop and in the cloud viewer. It browses folders, previews files by type, downloads a file, and
 shows what the agent is editing now and has edited recently. It never writes anything and never runs anything from a
-file.
+file. The package also holds the read-only diff viewer (`DiffView`) that the shell's commit view and merge preview use.
 
 Everything comes from the core over the `code.*` calls and the `code.changed` push (`src/types.ts`). The core owns every safety rule (paths under the clone, no links followed, `.git` and the deny
 list, size limits); this package only shows what the core sends.
@@ -15,9 +17,16 @@ list, size limits); this package only shows what the core sends.
 | `src/CodeBrowser.vue` | The browser: breadcrumb, back and forward, the folder listing, the preview, the live updates, Follow edits, Download. |
 | `src/FileList.vue` | One folder's listing: folders first, size, "edited 2 min ago", the pulsing, solid and hollow marker dots. |
 | `src/CodeLines.vue` | A file's lines: numbers, highlighted text, fading recent-change highlights, branch gutter marks, removed-line markers. |
+| `src/DiffView.vue` | One file's diff, inline or side by side; a narrow screen starts inline. |
+| `src/diff.ts` | Pure rules of the diff viewer, and the shape of the core's `git.commitDiff` lines. |
 | `src/highlight.ts` | highlight.js core with 25 common languages; splits the escaped HTML into lines. |
 | `src/markers.ts` | Pure rules: marker strength, highlight fading, Next / Previous stops, sizes and ages. |
 | `src/history.ts` | Back and forward inside the dialog. |
+| `src/safeHtml.ts` | Takes images and anything else that would load a resource out of rendered markdown. |
+| `src/narrow.ts` | Tells whether the window is phone-wide (below 760 px). |
+| `src/fallbacks.ts` | Stand-ins for the shell's LoadingNote and BusyLabel, used by this package's own tests. |
+| `src/theme.css` | The styles. |
+| `src/index.ts` | What the package exports. |
 | `src/types.ts` | The contract's shapes, and `CodeBrowserApi` (`call` and `onEvent`, which the shell's `window.yawble` already is). |
 
 ## Using it
