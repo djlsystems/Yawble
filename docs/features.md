@@ -343,7 +343,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
 - A member's **Credential** setting picks the sign-in its runs use:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
-  - Grok Build (xAI): the app's switch, your Grok login, or an xAI API key.
+  - Grok Build (xAI): the app's switch, your Grok login, or an xAI API key. Whichever you pick, runs use your Grok login:
+    no run uses the xAI API key, and no screen in the app stores one.
   - The other CLIs: their own sign-in on this computer.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
@@ -920,7 +921,7 @@ public https sites that are not on their allowlist, without a network request fo
     end with their full paths. An item with no files reads as before.
   - An opened item lists each team it went to on one line: **Open team**, **Its board**, and **deliverable #N** (that
     team's latest deliverable for the item), which opens the Deliverables page with that deliverable selected.
-- **Deliverables**: every team's deliverables in one table, in the sidebar directly below Backlog (its badge counts the
+- **Deliverables**: every team's deliverables in one table, in the sidebar directly above Backlog (its badge counts the
   open ones).
   - **Ways in**: the sidebar; the board's **Deliverables** button next to Backlog (filtered to the board's team when it
     shows one, else all teams); **All deliverables** in a team's Deliverables dialog and on its tile in the Teams list; a
