@@ -1067,8 +1067,13 @@ export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'c
  * Connection or integration it is about, matched again now (absent for another item, and from an older core).
  */
 export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null }
-/** teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. */
-export interface ReadyChecklistAnswer { items: ReadyItem[] }
+/** What there is to know about the move that brought a team here: the computer it came from ("another computer" when unknown), a line each. */
+export interface MoveNotes { from: string; lines: string[] }
+/**
+ * teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. moveNotes: null when
+ * no move brought the team here, or its lines were dismissed (absent from an older core).
+ */
+export interface ReadyChecklistAnswer { items: ReadyItem[]; moveNotes?: MoveNotes | null }
 /**
  * tasks.alwaysAllow's answer: what an entry's Always allow covers (lines: in the person's words), whether it is on now,
  * and whether what would run changed since the cover was shown (then nothing was stored). key is confirmed back.

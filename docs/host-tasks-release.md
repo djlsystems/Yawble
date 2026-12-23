@@ -22,7 +22,7 @@ page is about the shape a release or deploy job should have, so that the request
   choice must be a parameter or a variable; every sign-in (`az login`, `gh auth login`) must already be done, or come
   from a Connection.
 - **A time limit.** 10 to 7200 seconds; 10 minutes when the request gives none. Give a deploy that builds an image in
-  a registry enough (30 to 60 minutes): the asker can ask for it, and you can change it under **Advanced**. The
+  a registry enough (an hour or more): the asker can ask for it, and you can change it under **Advanced**. The
   program and everything it started is stopped at the limit.
 - **A small environment.** A program gets only the basic variables (`PATH`, `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`,
   `TEMP`, `ProgramFiles`, ...; `TERM=dumb`, `CI=1`, `NO_COLOR=1` are set; `YAWBLE_HOST_TASK` is the task's name and `YAWBLE_TEAM` the team's name), plus **a secret from a Connection**: a
@@ -37,28 +37,29 @@ page is about the shape a release or deploy job should have, so that the request
 - **Your answer: Allow once or Always allow.** The request shows the program's full path, each argument, the folder,
   the script with its repository and branch, the time limit and the secret's Connection, and offers **Allow once**,
   **Always allow for this team** and **Don't allow**. Always allow covers exactly what was shown: it asks again when
-  the command, the script, a file under **Extra files whose change asks you again**, or the secret's place changes,
+  the command, the script, a file under **Ask me again if these files change**, or the secret's place changes,
   and the new request shows what changed. Replacing an expired token inside a Connection does not ask.
 - **The list.** What you allowed is in **Settings > Integrations > Programs agents may run**, per team, and on each team's **Settings > Programs** tab. **Advanced**
-  on an entry holds its name, time limit, secret, **What to check after it ran** (a health URL, a release page: it
+  on an entry holds its name, time limit, secret, **Check afterwards** (a health URL, a release page: it
   goes back to whoever asked with the result, so they know what to look at) and the extra files. Saving a change to what
-  runs asks you again the next time; a new description alone does not. Each entry has three controls side by side: **Always allow**, **Ask me each time** and
-  **Revoke**. **Always allow** first shows what it covers (the program, its arguments, the folder, the script and the
+  runs asks you again the next time; a new description alone does not. Beside **Run now** and **Advanced**, each entry has an **Always allow** switch and
+  **Revoke**. Turning on **Always allow** first shows what it covers (the program, its arguments, the folder, the script and the
   files it pins, the secrets' places) and turns on only when you confirm; any later change to those asks again.
-  **Ask me each time** keeps the entry and asks before every run; **Revoke** takes it off the list.
+  With the switch off, the entry stays and you are asked before every run; **Revoke** takes it off the list.
 
 ## Asking for it
 
 Ask in your own words: "make a release", "deploy the cloud". The Concierge, or the team's Manager, runs the entry
 that fits when the list has one, and asks for the program when it has none. A request appears under the bell and on
 the team's page. Answer **Allow once** (or **Always allow for this team** for a job you run often). The result and
-the log path come back when the run ends; then check what **What to check after** says.
+the log path come back when the run ends; then do the check that **Check afterwards** names.
 
 You can also press **Run now** on the entry: the same checks, no request.
 
 ## Example: the Yawble desktop release
 
-The repository's `scripts/release.ps1` checks that the checkout is clean and on `origin/main`, runs the suites, tags
+The repository's `scripts/release.ps1` checks that the checkout is clean and on `origin/main`, runs the release's test
+suites ([which ones](development.md#tests-at-release)), tags
 `v<yyyy.mm.dd.N>`, pushes the tag, builds the signed Windows installer (`packaging/build.mjs --sign`) and publishes
 the GitHub release with `Yawble-Setup-<version>-x64.exe` and `SHA256SUMS`. It takes no input; `-DryRun` checks and
 tests only, `-TagOnly` stops after the tag.
@@ -73,7 +74,7 @@ tests only, `-TagOnly` stops after the tag.
    `Windows Kits\10\bin`) the program needs nothing more.
    For a tool in another place, `packaging/windows-signing.cjs` reads `SIGNING_DLIB` (the full path of
    `Azure.CodeSigning.Dlib.dll`) and `SIGNTOOL` (the full path of `signtool.exe`). Give one to the program under
-   **A secret from a Connection**, from a field of a Connection. (Built by hand, the script also reads
+   **Secret from a Connection**, from a field of a Connection. (Built by hand, the script also reads
    `YAWBLE_SIGNING_DLIB` and `YAWBLE_SIGNTOOL`; a program can never be given a `YAWBLE_` name.)
 3. **The request** (team of your choice, repository `main`), as it is asked and as its entry reads once allowed:
 
@@ -90,8 +91,8 @@ tests only, `-TagOnly` stops after the tag.
 
    | | |
    |---|---|
-   | Extra files whose change asks you again | `scripts/release-functions.ps1`, `packaging/**` |
-   | What to check after it ran | `https://github.com/djlsystems/Yawble/releases/latest shows the new version with the installer and SHA256SUMS` |
+   | Ask me again if these files change | `scripts/release-functions.ps1`, `packaging/**` |
+   | Check afterwards | `https://github.com/djlsystems/Yawble/releases/latest shows the new version with the installer and SHA256SUMS` |
 
    `gh release create` reads `GH_TOKEN`, so `gh` needs no separate sign-in for the program.
 4. The same script with `-DryRun` added to its arguments shows the next version and runs the suites without tagging
@@ -112,10 +113,13 @@ In the yawble-cloud repository, two steps make a deploy:
    section 5) and `scripts/deploy.ps1`'s error message also give the command.
 2. **`scripts/deploy.ps1`**: checks the tree is clean and on `origin/main`, checks the screens image exists (and stops,
    printing the step 1 command, if not), prints the rollback command, builds `yawble-cloud:<short sha>` in the
-   registry `djlacr` with `az acr build`, rolls the container app `yawble-cloud` (resource group `yawble-cloud`) onto
-   it and waits for `https://cloud.yawble.ai/api/health` to answer the new version. `-Version <yyyy.mm.dd.N>`
-   ships with that desktop release, `-Release` is a cloud-only release, `-DryRun` prints what it would do. It takes
-   no input.
+   registry `djlacr` with `az acr build`, runs the database migration job `yawble-cloud-migrate` on that image, and
+   only when the job ends **Succeeded** rolls the container app `yawble-cloud` (resource group `yawble-cloud`) onto the
+   image. It then waits up to 5 minutes for the latest ready revision to run the new image, and stops with an error if
+   it does not. Last, it makes one request to `https://cloud.yawble.ai/api/health` and only warns when the version
+   there is not the new one. When the migration job fails or does not end in time, the app stays on the version it
+   runs. `-Version <yyyy.mm.dd.N>` ships with that desktop release and `-Release` is a cloud-only
+   release; both tag the yawble-cloud repository and push the tag. `-DryRun` prints what it would do. It takes no input.
 
 (`scripts/build-remote-ui.ps1` builds the screens into `remote-ui/` locally, for development; it is not part of a
 deploy.)
@@ -131,10 +135,10 @@ goes into the request.
 | Program | `pwsh` |
 | Arguments | `-NoProfile`, `-File`, `scripts/deploy.ps1` |
 | Runs in | the repository `yawble-cloud`, folder `.` |
-| Time limit | `2400` (the script waits up to 20 minutes for the image build and 5 for the new revision) |
+| Time limit | `4200` (the script waits up to 20 minutes for the image build, 35 for the migration job and 5 for the new revision) |
 | Name | `deploy-cloud` |
-| Extra files whose change asks you again (Advanced) | `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json` |
-| What to check after it ran (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
+| Ask me again if these files change (Advanced) | `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json` |
+| Check afterwards (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
 
 The same script with `-DryRun` is a cheap first request to allow: it runs no `az` that changes anything.
 
@@ -155,10 +159,10 @@ registry check first.
 | Program | `pwsh` |
 | Arguments | `-NoProfile`, `-File`, `scripts/deploy-with-screens.ps1` (with `-Version`, `<yyyy.mm.dd.N>` or `-Release` as for `deploy-cloud`) |
 | Runs in | the repository `yawble-cloud`, folder `.` |
-| Time limit | `3600` (a screens image build, then the deploy's image build and rollout) |
+| Time limit | `7200` (a screens image build, then the deploy's image build, migration job and rollout) |
 | Name | `deploy-cloud-with-screens` |
-| Extra files whose change asks you again (Advanced) | `scripts/deploy.ps1`, `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json`, `remote-ui-build/**` |
-| What to check after it ran (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
+| Ask me again if these files change (Advanced) | `scripts/deploy.ps1`, `scripts/version-functions.ps1`, `Dockerfile`, `remote-ui.lock.json`, `remote-ui-build/**` |
+| Check afterwards (Advanced) | `https://cloud.yawble.ai/api/health answers 200 with the new version` |
 
 Adding `scripts/deploy.ps1` and `remote-ui-build/**` to the extra files, beside the script the command names, means a
 change to any step asks you again. The setup is the same as for `deploy-cloud` (`az login` with rights on
@@ -167,8 +171,8 @@ change to any step asks you again. The setup is the same as for `deploy-cloud` (
 Do not split the job into two programs that must run in order (a screens build, then the deploy): each would be
 allowed and run on its own, and nothing would stop the second one running when the first one failed.
 
-Ask: "deploy the cloud". Allow it; the result holds the rollback command the script printed, and **What to check
-after** says where to confirm it is live.
+Ask: "deploy the cloud". Allow it; the result holds the rollback command the script printed, and **Check
+afterwards** says where to confirm it is live.
 
 ## Example: the macOS and Linux parts of a desktop release, unattended
 
@@ -253,7 +257,7 @@ The same setup can be made by hand, with the key files instead of a Connection. 
 | Runs in | the repository, folder `.` |
 | Time limit | `5400` (npm installs, the .NET publish, the build and, on the Mac, notarization) |
 | Name | `release-mac` (or `release-linux`), set to **Always allow** |
-| What to check after it ran (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip`, `SHA256SUMS-mac` and `.sig` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
+| Check afterwards (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip`, `SHA256SUMS-mac` and `.sig` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
 
 What it does: it picks the newest published release named `v<yyyy.mm.dd.N>`, stops with "nothing to do" when the
 release already has the platform's files and refuses when it has only some of them. Otherwise it builds at that tag in

@@ -143,6 +143,82 @@ public class TeamNotCarriedTests : IDisposable
         Assert.All(notCarried, g => Assert.IsType<long>(g["count"]!.GetValue<long>()));
     }
 
+    /// <summary>A team with a hire list of three rows (a count, a ratio, a plain one), exported.</summary>
+    private async Task<(BusEngine Engine, string File)> TeamWithHireList()
+    {
+        var (engine, _, _) = await NewPc("home");
+        var id = await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.SetHireListAsync(id,
+        [
+            new HireListRow("Developer", "codex", "fast", 3),
+            new HireListRow("Tester", "claude", null, null, "Developer", 2),
+            new HireListRow("Reviewer", "claude", "opus"),
+        ], Ct);
+        var file = Path.Combine(_dir, "hire.yawble-team");
+        await engine.ExportTeamAsync(id, file, Ct, ExportOptions.Everything);
+        return (engine, file);
+    }
+
+    [Fact]
+    public async Task TheHireList_IsCarried_AndArrivesOnASecondComputerWithEveryField()
+    {
+        var (_, file) = await TeamWithHireList();
+        var (other, _, _) = await NewPc("other");
+
+        var result = await other.ImportTeamAsync(file, null, Ct);
+
+        var arrived = await other.HireListAsync(result.TeamId, Ct);
+        Assert.Equal(
+            [("Developer", "codex", "fast", 3, (string?)null, (int?)null), ("Tester", "claude", null, null, "Developer", 2), ("Reviewer", "claude", "opus", null, null, null)],
+            arrived.Select(r => (r.Role, r.Agent, r.Model, r.Count, r.RatioOf, r.RatioEvery)));
+    }
+
+    [Fact]
+    public async Task TheHireList_IsNotInTheNotCarriedList_OfTheManifestOrThePreview()
+    {
+        var (_, file) = await TeamWithHireList();
+        var (other, _, _) = await NewPc("other");
+
+        var manifest = ManifestOf(file)["notCarried"]!.ToJsonString();
+        var preview = TeamRoutes.PreviewJson(await other.ImportPreviewAsync(file, null, Ct))["notCarried"]!.ToJsonString();
+
+        foreach (var text in new[] { manifest, preview })
+        {
+            Assert.DoesNotContain("\"roles\"", text);
+            Assert.DoesNotContain("hire list", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("Roles", text);
+        }
+    }
+
+    [Fact]
+    public async Task AnOlderFileNamingTheRolesTable_ShowsTheRolesLabel_AndOneNamingTheHireListTableShowsNoGroup()
+    {
+        var (_, file) = await TeamWithHireList();
+        var older = Path.Combine(_dir, "older-roles.yawble-team");
+        File.Copy(file, older);
+        using (var zip = ZipFile.Open(older, ZipArchiveMode.Update))
+        {
+            var entry = zip.GetEntry("manifest.json")!;
+            JsonObject manifest;
+            using (var s = entry.Open()) manifest = JsonNode.Parse(s)!.AsObject();
+            manifest["notCarried"] = new JsonArray(
+                new JsonObject { ["table"] = "roles", ["why"] = "shared by the whole computer" },
+                new JsonObject { ["table"] = "team_hire_list", ["why"] = "made again there" });
+            entry.Delete();
+            using var w = new StreamWriter(zip.CreateEntry("manifest.json").Open());
+            w.Write(manifest.ToJsonString());
+        }
+        var (other, _, _) = await NewPc("other");
+
+        var preview = await other.ImportPreviewAsync(older, null, Ct);
+
+        var group = Assert.Single(preview.NotCarried);
+        Assert.Equal("roles", group.Key);
+        Assert.Equal("The computer's roles", group.Label);
+        Assert.DoesNotContain("hire list", group.Label + group.Why, StringComparison.OrdinalIgnoreCase);
+        Assert.Null(TeamNotCarried.GroupOf("team_hire_list"));
+    }
+
     [Fact]
     public async Task AFileFromBeforeTheGroups_ListsItsTablesAsGroups_WithANullCount_AndNoTableName()
     {

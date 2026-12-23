@@ -18,6 +18,7 @@ public class TeamMoveTargetTests : IDisposable
 
     private readonly string _dir = Directory.CreateTempSubdirectory("yawble-movein-").FullName;
     private readonly List<IDisposable> _dbs = [];
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _log = new();
 
     public void Dispose()
     {
@@ -53,7 +54,14 @@ public class TeamMoveTargetTests : IDisposable
             return Parts[n];
         }
 
-        public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, done, total, note));
+        public Action<string, long>? OnProgress { get; set; }
+
+        public void Progress(string moveId, string state, long done, long total, string? note)
+        {
+            Progresses.Add((state, done, total, note));
+            OnProgress?.Invoke(state, done);
+        }
+
         public void Ready(MoveReady ready) => Readies.Add(ready);
     }
 
@@ -63,7 +71,7 @@ public class TeamMoveTargetTests : IDisposable
         Directory.CreateDirectory(root);
         var db = new TempDb();
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
-            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = _log.Enqueue })
         { DrainPoll = TimeSpan.FromMilliseconds(10), TeamBundler = new FakeBundler() };
         await engine.StartAsync(Ct);
         _dbs.Add(db);
@@ -528,6 +536,161 @@ public class TeamMoveTargetTests : IDisposable
         Assert.False(lost["ok"]!.GetValue<bool>());
         Assert.Equal("restarted", lost["failed"]![0]!.GetValue<string>());
         Assert.Equal("restored", s.Move.StateOf(MoveId));
+    }
+
+    // ---- the things to know about the move (the lines the import gives)
+
+    private const string SignInLine = "Sign in to the agent CLIs this team uses, if they are not signed in here";
+
+    /// <summary>What a delete does to the team's folder in the app: these engines have no repositories service, so it stays and the next import is refused.</summary>
+    private void ClearTeamFolders() => TestFiles.DeleteTree(Path.Combine(_dir, "target", "teams"));
+
+    private static string RecordOf(Setup s, string moveId = MoveId) => Path.Combine(s.StateDir, "in-" + moveId + ".json");
+
+    [Fact]
+    public async Task Notes_TheImportsLines_AreKeptBeforeItIsStaged_Logged_AndShownOnceActive_AlsoAfterARestart()
+    {
+        var s = await NewTarget();
+        var atImported = "";
+        s.Cloud.OnProgress = (state, done) => { if (state == "importing" && done == 100) atImported = File.ReadAllText(RecordOf(s)); };
+        await s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), 1000, s.Parts, s.Hash, "Source PC");
+        await s.Move.WaitAsync(MoveId);
+
+        var kept = JsonNode.Parse(atImported)!;
+        Assert.Equal("importing", kept["state"]!.GetValue<string>());
+        Assert.Contains(SignInLine, kept["lines"]!.AsArray().Select(l => l!.GetValue<string>()));
+        var team = Assert.Single(await s.Target.TeamsAsync(Ct));
+        Assert.Equal(team.Id, kept["teamId"]!.GetValue<long>());
+        Assert.Contains($"import Alpha: needs: {SignInLine}", _log);
+
+        // Staged: not the person's team yet.
+        s.Target.MovesIn = s.Move;
+        Assert.Null(await s.Target.MoveNotesAsync(team.Id, Ct));
+        s.Move.Activate(MoveId);
+        var notes = await s.Target.MoveNotesAsync(team.Id, Ct);
+        Assert.Equal("Source PC", notes!.From);
+        Assert.Contains(SignInLine, notes.Lines);
+
+        s.Target.MovesIn = new TeamMoveTarget(s.Target, s.Cloud, s.StateDir);
+        Assert.Equal(notes.Lines, (await s.Target.MoveNotesAsync(team.Id, Ct))!.Lines);
+    }
+
+    [Fact]
+    public async Task Notes_WithNoSourceName_AreFromAnotherComputer_AndDismissedForGood()
+    {
+        var s = await NewTarget();
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        s.Move.Activate(MoveId);
+        s.Target.MovesIn = s.Move;
+        var team = Assert.Single(await s.Target.TeamsAsync(Ct));
+        Assert.Equal("another computer", (await s.Target.MoveNotesAsync(team.Id, Ct))!.From);
+
+        await s.Target.DismissMoveNotesAsync(team.Id, Ct);
+        await s.Target.DismissMoveNotesAsync(team.Id, Ct);
+        s.Move.Activate(MoveId);
+        Assert.Null(await s.Target.MoveNotesAsync(team.Id, Ct));
+        Assert.Null(new TeamMoveTarget(s.Target, s.Cloud, s.StateDir).NotesOf(s.Uid, team.Id));
+        Assert.Equal("active", s.Move.StateOf(MoveId));
+    }
+
+    [Fact]
+    public async Task Notes_GoWhenTheMoveFails_OrIsCancelled()
+    {
+        var s = await NewTarget();
+        s.Cloud.OnProgress = (state, _) => { if (state == "verifying") throw new InvalidOperationException("stop"); };
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.Empty(JsonNode.Parse(File.ReadAllText(RecordOf(s)))!["lines"]!.AsArray());
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
+
+        s.Cloud.OnProgress = null;
+        ClearTeamFolders();
+        File.Delete(RecordOf(s));
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        Assert.NotEmpty(JsonNode.Parse(File.ReadAllText(RecordOf(s)))!["lines"]!.AsArray());
+        await s.Move.CancelAsync(MoveId, "person", Ct);
+        Assert.Equal("restored", s.Move.StateOf(MoveId));
+        Assert.Empty(JsonNode.Parse(File.ReadAllText(RecordOf(s)))!["lines"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Notes_ATeamImportedFromAFile_AndOneDeletedAndImportedAgain_HaveNone()
+    {
+        var s = await NewTarget();
+        s.Target.MovesIn = s.Move;
+        var imported = await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
+        Assert.NotEmpty(imported.Needs);
+        Assert.Null(await s.Target.MoveNotesAsync(imported.TeamId, Ct));
+        await s.Target.DeleteTeamAsync("Alpha", Ct);
+        ClearTeamFolders();
+
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        s.Move.Activate(MoveId);
+        var moved = Assert.Single(await s.Target.TeamsAsync(Ct));
+        Assert.NotNull(await s.Target.MoveNotesAsync(moved.Id, Ct));
+
+        // The same uid, and the same id: an import counts on from the highest id here, and the deleted team had it.
+        await s.Target.DeleteTeamAsync("Alpha", Ct);
+        ClearTeamFolders();
+        var again = await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
+        Assert.Equal(moved.Id, again.TeamId);
+        Assert.Null(await s.Target.MoveNotesAsync(again.TeamId, Ct));
+    }
+
+    private static void WriteRecord(Setup s, string moveId, JsonObject record)
+    {
+        Directory.CreateDirectory(s.StateDir);
+        File.WriteAllText(RecordOf(s, moveId), record.ToJsonString());
+    }
+
+    private static JsonObject ActiveRecord(string uid, long teamId, string at, string line, string state = "active") => new()
+    {
+        ["state"] = state, ["team"] = "Alpha", ["uid"] = uid, ["from"] = "PC " + line, ["teamId"] = teamId, ["at"] = at, ["lines"] = new JsonArray(line),
+    };
+
+    [Fact]
+    public async Task Notes_MatchByUidAndTeamId_TheNewestActiveMove_AndADismissClearsTheOlderToo()
+    {
+        var s = await NewTarget();
+        var other = Guid.NewGuid().ToString("D");
+        WriteRecord(s, "older0123456789", ActiveRecord(s.Uid, 7, "2026-12-01T10:00:00.0000000+00:00", "older"));
+        WriteRecord(s, "newer0123456789", ActiveRecord(s.Uid, 7, "2026-12-02T10:00:00.0000000+00:00", "newer"));
+        WriteRecord(s, "staged0123456789", ActiveRecord(s.Uid, 7, "2026-12-03T10:00:00.0000000+00:00", "staged", "staged"));
+        WriteRecord(s, "uid00123456789", ActiveRecord(other, 7, "2026-12-04T10:00:00.0000000+00:00", "uid"));
+        WriteRecord(s, "team0123456789", ActiveRecord(s.Uid, 8, "2026-12-05T10:00:00.0000000+00:00", "team"));
+
+        var notes = s.Move.NotesOf(s.Uid.ToUpperInvariant(), 7)!;
+        Assert.Equal("PC newer", notes.From);
+        Assert.Equal(["newer"], notes.Lines);
+        Assert.Null(s.Move.NotesOf(s.Uid, 9));
+        Assert.Null(s.Move.NotesOf("", 7));
+
+        s.Move.DismissNotes(s.Uid, 7);
+        Assert.Null(s.Move.NotesOf(s.Uid, 7));
+        Assert.Equal(["uid"], s.Move.NotesOf(other, 7)!.Lines);
+        Assert.Equal(["team"], s.Move.NotesOf(s.Uid, 8)!.Lines);
+    }
+
+    [Fact]
+    public async Task Notes_ARecordOfAnOlderVersionStillLoads_AndOneThatCannotBeReadIsPassedOver()
+    {
+        var s = await NewTarget();
+        WriteRecord(s, "before0123456789", new JsonObject { ["state"] = "active", ["team"] = "Alpha", ["uid"] = s.Uid, ["from"] = "PC" });
+        WriteRecord(s, "odd000123456789", new JsonObject { ["state"] = "active", ["uid"] = s.Uid, ["teamId"] = "x", ["at"] = 5, ["lines"] = "x" });
+        File.WriteAllText(RecordOf(s, "broken0123456789"), "{ not json");
+        File.WriteAllText(RecordOf(s, "twice00123456789"), "{\"state\":\"active\",\"state\":\"active\"}");
+        Assert.Equal("active", s.Move.StateOf("before0123456789"));
+        Assert.Equal("active", s.Move.StateOf("odd000123456789"));
+        Assert.Null(s.Move.NotesOf(s.Uid, 7));
+
+        WriteRecord(s, "good000123456789", ActiveRecord(s.Uid, 7, "not a time", "good"));
+        WriteRecord(s, "locked0123456789", ActiveRecord(s.Uid, 7, "2026-12-02T10:00:00.0000000+00:00", "locked"));
+        using (new FileStream(RecordOf(s, "locked0123456789"), FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Equal(["good"], s.Move.NotesOf(s.Uid, 7)!.Lines);
     }
 
     private sealed class NoSourceCloud : ITeamMoveCloud
