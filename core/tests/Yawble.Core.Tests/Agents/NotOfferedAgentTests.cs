@@ -26,6 +26,34 @@ public class NotOfferedAgentTests
         return (db, store, new AgentProfileRpc(store, log));
     }
 
+    /// <summary>A custom agent based on the not-offered built-in, as one saved before the switch: written straight to the table, since Duplicate refuses it now.</summary>
+    internal static AgentProfile OnTheHidden(TempDb db, AgentProfileStore store, string name)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "INSERT INTO agent_profiles (name, base_cli, custom, default_model, created_at, updated_at) VALUES ($n, 'grok-unified', 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');";
+        cmd.Parameters.AddWithValue("$n", name);
+        cmd.ExecuteNonQuery();
+        return store.Get(name)!;
+    }
+
+    [Fact]
+    public async Task Duplicate_OfTheNotOfferedBuiltIn_IsRefusedWithTheNotice_AndAnOfferedOneStillWorks()
+    {
+        var (db, store, rpc) = Make();
+        using var _ = db;
+        var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agentProfiles.duplicate",
+            new JsonObject { ["baseCli"] = "grok-unified", ["name"] = "Copy" }, Ct));
+        Assert.Equal("invalid_params", ex.Code);
+        Assert.Equal(AgentClis.NotOfferedNotice, ex.Message);
+        Assert.Null(store.Get("Copy"));
+        Assert.NotNull(await rpc.DispatchAsync("agentProfiles.duplicate", new JsonObject { ["baseCli"] = "grok", ["name"] = "Copy" }, Ct));
+        // The default model of the built-in is still set as before.
+        var set = await rpc.DispatchAsync("agentProfiles.setDefaultModel", new JsonObject { ["baseCli"] = "grok-unified", ["model"] = "m" }, Ct);
+        Assert.Equal("m", (string?)set!["defaultModel"]);
+    }
+
     private static RpcDispatcher Dispatcher(params DetectedCli[] clis) =>
         new(new SandboxPlatformInfo(), () => [], agents: new FakeCliDetector(clis));
 
@@ -110,7 +138,7 @@ public class NotOfferedAgentTests
     {
         var (db, store, rpc) = Make();
         using var _ = db;
-        store.Duplicate(AgentCli.GrokUnified, "Mine");
+        OnTheHidden(db, store, "Mine");
         var rows = (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Select(r => r!.AsObject()).ToList();
         Assert.DoesNotContain(rows, r => !(bool)r["custom"]! && (string?)r["baseCli"] == "grok-unified");
         var mine = Assert.Single(rows, r => (string?)r["name"] == "Mine");
@@ -134,7 +162,7 @@ public class NotOfferedAgentTests
         var (db, store, rpc) = Make();
         using var _ = db;
         var log = new AgentChangeLog(db.ConnectionString);
-        var made = store.Duplicate(AgentCli.GrokUnified, "Mine");
+        var made = OnTheHidden(db, store, "Mine");
         store.Update(made.Id, "Mine", "", ["--effort=high"], ["--flag=x"], [], AgentChangeLog.HowSettings, Actor.Window);
 
         var row = (await rpc.DispatchAsync("agentProfiles.changeBase", Change(made.Id, "grok", "m1"), Ct))!.AsObject();
@@ -157,7 +185,7 @@ public class NotOfferedAgentTests
         Assert.Equal("invalid_params", ex.Code);
         Assert.Equal(AgentCli.Claude, store.CliOf("Claude copy"));
 
-        var mine = store.Duplicate(AgentCli.GrokUnified, "Mine");
+        var mine = OnTheHidden(db, store, "Mine");
         ex = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agentProfiles.changeBase", Change(mine.Id, "grok-unified"), Ct));
         Assert.Equal("invalid_params", ex.Code);
         ex = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agentProfiles.changeBase", Change(mine.Id, "nope"), Ct));

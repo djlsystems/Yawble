@@ -286,6 +286,39 @@ public class CliSwitchGuardTests
     }
 
     [Fact]
+    public async Task ChangeBase_ChecksTheMembersOnTheAgent_RefusesWithTheDeleteText_ChangesNothing_AndTheFlagAcceptsIt()
+    {
+        await using var world = new World();
+        var mine = NotOfferedAgentTests.OnTheHidden(world.Db, world.Store, "Mine");
+        var team = await world.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        var ada = await world.Engine.AddMemberAsync(team, "Ada", "Mine", Ct);
+        SaveLoosen(world.Db.ConnectionString, ada.Id, Patch([Child], null, ["pypi.org"]));
+        var rpc = new AgentProfileRpc(world.Store, new AgentChangeLog(world.Db.ConnectionString));
+
+        // The refusal is the one a member switch to that CLI gives (the text agentProfiles.delete gives for a move).
+        var viaSwitch = await Assert.ThrowsAsync<BusRefusal>(() => world.Engine.UpdateMemberAsync(ada.Id, "claude", "", "", "default", Ct));
+        var asked = new JsonObject { ["id"] = mine.Id, ["baseCli"] = "claude", ["defaultModel"] = "m1" };
+        var refused = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agentProfiles.changeBase", asked, Ct));
+        Assert.Equal("cli_guardrail", refused.Code);
+        Assert.Contains("overlaps the implicitly denied", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("overlaps the implicitly denied", viaSwitch.Message, StringComparison.Ordinal);
+        Assert.Contains("Alpha/Ada", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(AgentCli.GrokUnified, world.Store.CliOf("Mine"));
+        Assert.Equal("", world.Store.Get("Mine")!.DefaultModel);
+        Assert.Equal([Child], Loosen(world.Db.ConnectionString, ada.Id).Filesystem!.Readonly);
+
+        asked["removeConflictingGrants"] = true;
+        var done = (await rpc.DispatchAsync("agentProfiles.changeBase", asked, Ct))!.AsObject();
+        Assert.Equal("claude", (string?)done["baseCli"]);
+        Assert.Equal("Mine", (string?)done["name"]);
+        Assert.Equal(AgentCli.Claude, world.Store.CliOf("Mine"));
+        Assert.Equal("Mine", Row(world.Db, ada.Id).Cli);
+        var left = Loosen(world.Db.ConnectionString, ada.Id);
+        Assert.Null(left.Filesystem);
+        Assert.Equal(["pypi.org"], left.Network!.AllowHosts);
+    }
+
+    [Fact]
     public async Task OneConflictMovesNobodyUntilTheFlagStripsOnlyThoseGrants()
     {
         await using var world = new World();
