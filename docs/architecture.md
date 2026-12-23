@@ -304,7 +304,23 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
     `auth.json` whose tokens are the run token, or in a terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's
     sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
-  - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
+  - **One Grok agent is offered: Grok Build (xAI)** (`grok`), on Grok CLI 1.0.x. Grok 2.x is not supported yet. Its agent,
+    **Grok (unified)** (`grok-unified`), is hidden, not removed: `AgentClis.NotOffered` is the one switch, and emptying it
+    offers the agent again everywhere. `Ids` and `Parse` still know it, so a stored setting stays as it is and is never
+    rewritten.
+    - `agents.detect` and `agentProfiles.list` leave the hidden built-in out; the pickers offer what `agentProfiles.list`
+      names. A custom agent based on it stays in `agentProfiles.list`.
+    - `agents.notOffered {detect?}` names it, with the sentence the screens show (`notice`) and the agent to switch to
+      (`switchTo`); with `detect: true` also its detected CLI (`detected`).
+    - The switch is the person's click, through each screen's own save call. For a custom agent it is
+      `agentProfiles.changeBase {id, baseCli, defaultModel?}`: only from a hidden base to an offered one, keeping the name
+      and the arguments; an argument the new base refuses is `invalid_params` naming it, and nothing is changed.
+    - Existing uses keep running where they ran. Where the sandbox cannot run grok 2.x (`notOnThisSystem`), its runs, its
+      Terminal or Test session, `agents.signIn`, `agents.install` and `agents.checkForUpdates` are refused with the same
+      sentence.
+    - Install commands are xAI's standard installer with no version: `irm https://x.ai/cli/install.ps1 | iex` on Windows,
+      `curl -fsSL https://x.ai/cli/install.sh | bash` elsewhere.
+  - **How a kept Grok (unified) setting runs** (mode `GrokUnifiedGatewaySignIn`): xAI's grok 2.x the same way as Grok Build
     (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
     `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
     `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`, plus one such entry for
@@ -314,20 +330,14 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     `GROK_CLOUD_AGENTS=0`, `GROK_CURSOR_RELAY_LOGIN=0`, `GROK_SIGN_IN_CHOOSER=0` and `GROK_DISABLE_EXPERIMENTS=1` keep
     its Cursor-only and remote paths off, and `YAWBLE_GROK_AUTH_JSON=1` makes yawble-grok-auth print
     `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
-    exits and leaves no daemon behind. While there is no usable xAI session, `agents.detect`'s
+    exits and leaves no daemon behind. While there is no usable xAI session, the detected CLI's
     `signIn` says why (`reason`) and what to do (`detail`). `agents.signIn {cli: "grok-unified"}` can open grok's own
     sign-in in a terminal on the computer (a cloud viewer is refused), but it refuses while that sign-in cannot help: grok
     2.0.25 saved a Cursor session even with Grok chosen. `signInCommand` is then null, and the screens show the detail
     alone, with no button, command or note (`signInNote`). One switch for this and all the words are in `GrokSignIn.cs`.
     `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
     `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
-    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. On Windows grok 2.x cannot run
-    in the sandbox yet, so there `grok-unified` works with no grok: `agents.detect` answers `notOnThisSystem: true` for it,
-    installed or not, with the reason in `wrongAgent` (found) or `installHelp` (not found). Its runs and its Terminal or
-    Test session are refused with that reason, and so are `agents.signIn`, `agents.install` and `agents.checkForUpdates`
-    (`unavailable`). The agent for Windows is `grok` with Grok 1.0.x; its install command names the release
-    (`GrokDetector.WindowsInstall`: `$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex`), as xAI's
-    installer otherwise gives its latest stable one. For both Grok agents
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For either agent
     `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
     only entries whose every id, model and name is a `grok-*` id, and a request whose `model` is not one is refused
     (403) before it goes upstream.

@@ -234,7 +234,8 @@ still needs you (the Team page lists it, see [Ready on this computer](#ready-on-
   restored from the file, or that this computer already had, needs nothing;
 - link each Connection and integration you left for later;
 - choose the team's folders on this computer again;
-- sign in to the agent CLIs the team uses, if they are not signed in on this computer.
+- sign in to the agent CLIs the team uses, if they are not signed in on this computer;
+- switch what uses Grok 2.x (the **Grok (unified)** agent), which Yawble does not offer yet, to **Grok Build (xAI)**.
 
 The imported team is **paused** until you resume it, so nothing runs before you have checked it.
 
@@ -319,6 +320,10 @@ is not listed. The team can work while items are open.
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
+- A team that uses the **Grok (unified)** agent (Grok 2.x) keeps that setting, and the box has an **Agent not offered** item
+  for it, whether or not a Grok CLI is installed here. It says who uses the agent, and: "Yawble does not offer Grok 2.x yet.
+  Switch to Grok Build (xAI), which uses Grok 1.0.x." The switch is one click where the agent is set (see
+  [Agent CLIs](features.md#agent-clis)). The item goes when no member of the team uses that agent.
 - A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
   it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
