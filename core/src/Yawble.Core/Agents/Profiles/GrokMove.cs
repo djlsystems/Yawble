@@ -173,12 +173,12 @@ public static class GrokMove
             IReadOnlyList<string>? removedArgs = null, bool credentialReset = false) =>
             _items.Add(new AgentMoveItem(kind, team, name, fromAgent, toAgent, fromModel, toModel, removedArgs ?? [], credentialReset));
 
-        private void Change(string kind, string subject, string? fromAgent, string? toAgent, string? fromModel, string? toModel, string? detail = null)
+        private void Change(string kind, string subject, string? fromAgent, string? toAgent, string? fromModel, string? toModel, string? detail = null, string? inEffect = null)
         {
             if (!record) return;
-            var effective = !string.IsNullOrWhiteSpace(toModel) ? toModel
+            var effective = inEffect ?? (!string.IsNullOrWhiteSpace(toModel) ? toModel
                 : OriginOf(toAgent) is not null ? _grokDefault
-                : toAgent is not null && _custom.TryGetValue(toAgent.Trim(), out var p) ? p.Default : "";
+                : toAgent is not null && _custom.TryGetValue(toAgent.Trim(), out var p) ? p.Default : "");
             AgentChangeLog.Insert(c, tx, _at, kind, subject, fromAgent, toAgent, fromModel, toModel,
                 string.IsNullOrWhiteSpace(effective) ? AgentChangeLog.CliDefault : effective, new Actor(Actor.Host, null), AgentChangeLog.HowMigration, detail);
         }
@@ -230,7 +230,7 @@ public static class GrokMove
                     ("$c", AgentClis.Grok), ("$m", model), ("$b", before), ("$a", after), ("$r", removals), ("$t", _at), ("$i", p.Id));
                 Item("customAgent", null, p.Name, p.Base, AgentClis.Grok, p.Model, model, removed);
                 var subject = AgentChangeLog.AgentSubject(p.Name);
-                if (baseChanged) Change(AgentChangeLog.KindCustomAgentBase, subject, p.Base, AgentClis.Grok, null, null);
+                if (baseChanged) Change(AgentChangeLog.KindCustomAgentBase, subject, p.Base, AgentClis.Grok, null, null, inEffect: model);
                 if (model != p.Model) Change(AgentChangeLog.KindAgentDefaultModel, subject, p.Name, p.Name, p.Model, model);
                 if (removed.Count > 0) Change(AgentChangeLog.KindCustomAgentArgs, subject, p.Name, p.Name, model, model, "taken out: " + string.Join(" ", removed));
             }
@@ -379,12 +379,12 @@ public static class GrokMove
             if (c.ScalarString(tx, "SELECT value FROM app_defaults WHERE key = $k;", ("$k", key)) is not { } json) return null;
             try
             {
-                // DeepClone reads all of it: a field given twice is refused only when it is reached.
-                if (JsonNode.Parse(json)?.DeepClone() is not { } node) return null;
+                // Duplicates are refused here: otherwise a field given twice would throw only later, when it is reached.
+                if (JsonNode.Parse(json, documentOptions: new JsonDocumentOptions { AllowDuplicateProperties = false }) is not { } node) return null;
                 if (shape(node) is { } value) return value;
                 Log($"the saved default {key} is not what the app writes there; left as it is");
             }
-            catch (Exception e) when (e is JsonException or ArgumentException or InvalidOperationException)
+            catch (JsonException e)
             {
                 Log($"the saved default {key} cannot be read and is left as it is: {e.Message}");
             }
