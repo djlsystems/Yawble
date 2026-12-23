@@ -1,6 +1,6 @@
 // Plain words for what a team needs on this computer: the dependency check of an import or move preview, the team's
 // "Ready on this computer" checklist, and a program's approval carried from another computer.
-import type { DependencyKind, ReadyItemKind, TaskAskCarried } from '../../shared/coreTypes';
+import type { DependencyKind, NotOfferedAgent, ReadyItemKind, TaskAskCarried } from '../../shared/coreTypes';
 
 const DEPENDENCY_WORDS: Record<DependencyKind, string> = {
   program: 'Program', repo: 'Repository', folder: 'Folder', toolchain: 'Toolchain', cli: 'Agent CLI',
@@ -19,6 +19,15 @@ export function dependencyKindWords(kind: string): string {
 export function readyKindWords(kind: string): string {
   return (READY_WORDS as Record<string, string>)[kind] ?? kind;
 }
+
+/**
+ * The agent an item is about when Yawble does not offer it (agents.notOffered), by its id or its name; null for any other
+ * item. Its kind is cliMissing, but nothing is missing: the row says "Agent not offered", with the agent's name.
+ */
+export function notOfferedItem(item: { kind: string; name: string }, notOffered: readonly NotOfferedAgent[]): NotOfferedAgent | null {
+  return item.kind === 'cliMissing' ? notOffered.find((a) => a.cli === item.name || a.name === item.name) ?? null : null;
+}
+export const NOT_OFFERED_WORDS = 'Agent not offered';
 
 /** "Approved on LAPTOP-7, asked again here because:" for a re-asked carried approval. */
 export function carriedIntro(carried: TaskAskCarried): string {

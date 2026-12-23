@@ -43,17 +43,9 @@ export function wrongBuildLabel(cliId: string): string {
   return 'Cannot run this build';
 }
 
-/** What the tile's chip and the agent pickers say of an agent that cannot run on this system (Windows is the only one so far). */
-export const notHereLabel = 'Not on Windows yet';
-
-/** The core's reason why an agent cannot run on this system, installed or not (agents.detect's notOnThisSystem); null when it can, or from an older core. */
-export const notHereReason = (cli: DetectedCli | null | undefined): string | null =>
-  (cli?.notOnThisSystem ? cli.wrongAgent || cli.installHelp : null);
-
 /** Whether an agent can be picked for a chat on this computer, and in a few words why not. */
 export function agentAvailability(cli: DetectedCli): { ready: boolean; unavailableReason: string | null } {
-  const unavailableReason = cli.notOnThisSystem ? notHereLabel
-    : !cli.found ? 'Not installed'
+  const unavailableReason = !cli.found ? 'Not installed'
     : cli.wrongAgent ? 'Wrong CLI version'
     : cli.signIn?.status !== 'signed-in' ? 'Not signed in' : null;
   return { ready: unavailableReason === null, unavailableReason };

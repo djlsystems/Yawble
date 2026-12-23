@@ -5,7 +5,7 @@
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import { cliLabel, notHereLabel } from '../agentClis';
+import { cliLabel } from '../agentClis';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
@@ -210,7 +210,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <div class="pickers" data-test="script-code-pickers">
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
-        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : a.unavailableReason === notHereLabel ? ` (${notHereLabel})` : ' (not signed in)' }}</option>
+        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
       </select>
       <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
         <option value="">{{ defaultModelText }}</option>

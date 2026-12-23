@@ -85,12 +85,12 @@ describe('a new chat and the saved Concierge default agent', () => {
     expect(await sentCli(fakeCore('codex'))).not.toHaveProperty('cli');
   });
 
-  it('the picker says "Not on Windows yet" for Grok (unified) there, found or not, and for an agent based on it', async () => {
+  it('with an older core that still lists Grok (unified), the picker says why it cannot run, in the same words on Windows, and so for an agent based on it', async () => {
     const wrongAgent = 'Grok (unified) does not work on Windows.';
     const unified = { cliId: 'grok-unified', signIn: { status: 'signed-in', detail: null }, problems: [], installHelp: wrongAgent };
     for (const [detected, reason] of [
-      [{ ...unified, found: true, wrongAgent, notOnThisSystem: true }, 'Not on Windows yet'],
-      [{ ...unified, found: false, wrongAgent: null, notOnThisSystem: true }, 'Not on Windows yet'],
+      [{ ...unified, found: true, wrongAgent, notOnThisSystem: true }, 'Wrong CLI version'],
+      [{ ...unified, found: false, wrongAgent: null, notOnThisSystem: true }, 'Not installed'],
       [{ ...unified, found: true, wrongAgent }, 'Wrong CLI version'], // a core without the field
       [{ ...unified, found: false, wrongAgent: null }, 'Not installed'],
     ] as const) {
