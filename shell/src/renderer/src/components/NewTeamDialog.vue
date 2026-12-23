@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { canonicalCli, type AgentCliId } from '../agentClis';
+import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -127,7 +127,7 @@ watch([() => models.policy.defaultChoice.value, defaultsRead], ([d, read]) => {
 function roleChanged(row: { name: string; cli: AgentCliId; model: string; role: string }) {
   const r = roles.value.find((x) => x.name === row.role);
   if (!r) return;
-  row.cli = canonicalCli(r.agent) as AgentCliId;
+  row.cli = r.agent as AgentCliId;
   row.model = r.model ?? '';
   if (!row.name.trim()) row.name = r.name;
   void loadModels(row.cli);
@@ -149,8 +149,8 @@ onMounted(async () => {
   defaultsRead.value = true;
   // (a field the person already changed while this loaded is kept)
   if (d.manager?.name && form.managerName === 'Manager') form.managerName = d.manager.name;
-  if (d.manager?.cli) { const cli = canonicalCli(d.manager.cli) as AgentCliId; if (form.managerCli === 'claude') form.managerCli = cli; memberCli.value = cli; }
-  const rows = (d.members ?? []).filter((m) => m.name?.trim()).map((m) => ({ ...m, cli: canonicalCli(m.cli) }));
+  if (d.manager?.cli) { if (form.managerCli === 'claude') form.managerCli = d.manager.cli as AgentCliId; memberCli.value = d.manager.cli as AgentCliId; }
+  const rows = (d.members ?? []).filter((m) => m.name?.trim());
   members.push(...rows.filter((m) => m.onNewTeams).map((m) => ({ name: m.name, cli: m.cli as AgentCliId, model: '', role: '', error: null })));
   hireList.push(...(d.hireList ?? []).map(hireRowOf));
   for (const c of new Set([form.managerCli, ...members.map((m) => m.cli)])) void loadModels(c);

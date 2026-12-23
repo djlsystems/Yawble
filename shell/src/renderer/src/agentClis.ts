@@ -1,10 +1,11 @@
-﻿import type { AgentProfileRow, DetectedCli } from '../../shared/coreTypes';
+﻿import type { DetectedCli } from '../../shared/coreTypes';
 import { dateTime } from './time';
 
 // The agent CLI presets the app can run (core: Policy/AgentClis.cs), in the order the UI lists them.
 export const agentClis = [
   { id: 'claude', label: 'Claude Code' },
-  { id: 'grok', label: 'Grok' },
+  { id: 'grok', label: 'Grok (xAI)' },
+  { id: 'grok-unified', label: 'Grok (unified)' },
   { id: 'codex', label: 'Codex (OpenAI)' },
   { id: 'copilot', label: 'GitHub Copilot' },
   { id: 'antigravity', label: 'Antigravity (Google)' },
@@ -15,53 +16,30 @@ export type AgentCliId = (typeof agentClis)[number]['id'];
 
 /**
  * The CLIs the tile offers Install for: those whose maker documents an install command the app runs in a terminal (core:
- * Agents/AgentModels.cs InstallCommands), and Yawble Agent, which the core installs itself. Not Grok: its install ends in
- * grok's default sign-in, which Yawble cannot use yet, so its tile has the core's install help and no button.
+ * Agents/AgentModels.cs InstallCommands), and Yawble Agent, which the core installs itself.
  */
-export const installable: readonly string[] = ['claude', 'codex', 'copilot', 'yawble-agent'];
+export const installable: readonly string[] = ['claude', 'grok', 'codex', 'copilot', 'yawble-agent'];
+
+export const cliLabel = (id: string): string => agentClis.find((c) => c.id === id)?.label ?? id;
 
 /**
- * An agent's id as the app uses it now. "grok-unified" (any letter case, spaces around it) is an older name of "grok":
- * stored settings, old history and an older core may still say it, and it is read as "grok" everywhere.
+ * Which build of a CLI is installed, as agents.detect's variant names it (core: Agents/GrokDetector.cs): the 'grok' command
+ * is either the 1.0.x CLI ("Grok" agent) or the unified 2.x CLI ("Grok (unified)" agent). Null for no or an unknown variant.
  */
-export const canonicalCli = (id: string): string => (/^\s*grok-unified\s*$/i.test(id) ? 'grok' : id);
-
-export const cliLabel = (id: string): string => agentClis.find((c) => c.id === canonicalCli(id))?.label ?? id;
-
-/** agents.detect's rows with one Grok: an older core sends two, and the "grok-unified" one is the one that describes Grok 2.x. */
-export function oneGrok(rows: DetectedCli[]): DetectedCli[] {
-  const older = rows.find((r) => r.cliId !== 'grok' && canonicalCli(r.cliId) === 'grok');
-  if (!older) return rows;
-  const row = { ...older, cliId: 'grok' };
-  return rows.some((r) => r.cliId === 'grok')
-    ? rows.filter((r) => r !== older).map((r) => (r.cliId === 'grok' ? row : r))
-    : rows.map((r) => (r === older ? row : r));
-}
-
-/** agentProfiles.list's rows with one built-in Grok (as oneGrok), and the person's own agents based on it by its id now. */
-export function oneGrokProfiles(rows: AgentProfileRow[]): AgentProfileRow[] {
-  const isOlder = (r: AgentProfileRow) => !r.custom && r.name !== 'grok' && canonicalCli(r.name) === 'grok';
-  const older = rows.find(isOlder);
-  const grok = rows.find((r) => !r.custom && r.name === 'grok');
-  const merged = older && { ...older, name: 'grok', baseCli: 'grok', defaultModel: older.defaultModel || grok?.defaultModel || '' };
-  return rows
-    .filter((r) => !(grok && isOlder(r)))
-    .map((r) => (merged && (r === grok || r === older) ? merged : { ...r, baseCli: canonicalCli(r.baseCli) }));
-}
-
-/** Which Grok is installed, as agents.detect's variant names it (core: Agents/GrokDetector.cs). Null for no or an unknown variant. */
 export function cliVariantLabel(variant: string | null | undefined): string | null {
-  if (variant === 'unified') return 'the Grok CLI 2.x';
+  if (variant === 'unified') return 'the unified Grok CLI (2.x)';
   if (variant === 'legacy') return 'the Grok CLI 1.0.x';
   return null;
 }
 
 /**
- * The status chip of an agent that cannot run the version of its CLI installed here (agents.detect's wrongAgent is set:
- * Grok 1.0.x). Its runs stop before they start, so the tile says what it needs instead of "Found".
+ * The status chip of an agent whose CLI is installed in the other build (agents.detect's wrongAgent is set: Grok 1.0.x for
+ * "Grok (unified)", 2.x for "Grok"). Its runs stop before they start, so the tile says what it needs instead of "Found".
  */
 export function wrongBuildLabel(cliId: string): string {
-  return canonicalCli(cliId) === 'grok' ? 'Needs Grok 2.x' : 'Cannot run this build';
+  if (cliId === 'grok-unified') return 'Needs Grok 2.x';
+  if (cliId === 'grok') return 'Needs Grok 1.0.x';
+  return 'Cannot run this build';
 }
 
 /**
@@ -93,13 +71,13 @@ export const cliName = (id: string): string => cliLabel(id).replace(/\s*\([^)]*\
 export interface SignInOffer { command: string; note: string | null }
 
 /**
- * Whether the app can start this CLI's sign-in (agents.signIn): Grok, installed in the version it needs, not signed in,
- * from a core that names the command. Null otherwise: the core's detail stands alone, with no button, note or command.
- * The core names no command while the app's sign-in cannot help (core: Agents/GrokSignIn.cs decides that, and its detail
- * says what to do instead); an older core names none either.
+ * Whether the app can start this CLI's sign-in (agents.signIn): Grok (unified), installed in the build it needs, not
+ * signed in, from a core that names the command. Null otherwise: the core's detail stands alone, with no button, note or
+ * command. The core names no command while the app's sign-in cannot help (core: Agents/GrokSignIn.cs decides that, and
+ * its detail says what to do instead); an older core names none either.
  */
 export function signInOffer(cli: DetectedCli | null | undefined): SignInOffer | null {
-  if (!cli || canonicalCli(cli.cliId) !== 'grok' || !cli.found || cli.wrongAgent) return null;
+  if (cli?.cliId !== 'grok-unified' || !cli.found || cli.wrongAgent) return null;
   const s = cli.signIn;
   if (s?.status !== 'not-signed-in' || !s.signInCommand) return null;
   return { command: s.signInCommand, note: s.signInNote || null };

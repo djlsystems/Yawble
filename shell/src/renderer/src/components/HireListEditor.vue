@@ -2,7 +2,6 @@
 import { computed, reactive, ref, watch } from 'vue';
 import type { HireRow, RoleRow } from '../../../shared/coreTypes';
 import type { useAgentModels } from '../agentModels';
-import { canonicalCli } from '../agentClis';
 import AgentModelPicker from './AgentModelPicker.vue';
 import Modal from './Modal.vue';
 import { vAutofocus } from '../autofocus';
@@ -20,10 +19,8 @@ const props = withDefaults(defineProps<{
 }>(), { readOnly: false, dialogs: false });
 const emit = defineEmits<{ changed: [] }>();
 
-/** The roles, each suggested agent by the id it has now. */
-const roleRows = computed(() => props.roles.map((r) => ({ ...r, agent: canonicalCli(r.agent) })));
-const roleOf = (name: string) => roleRows.value.find((r) => r.name === name);
-const free = computed(() => roleRows.value.filter((r) => !props.rows.some((x) => x.role === r.name)));
+const roleOf = (name: string) => props.roles.find((r) => r.name === name);
+const free = computed(() => props.roles.filter((r) => !props.rows.some((x) => x.role === r.name)));
 const agentLabel = (id: string) => props.agents.find((a) => a.id === id)?.label ?? id;
 watch(() => props.rows.map((r) => r.agent), (clis) => { for (const c of new Set(clis)) void props.models.loadModels(c); }, { immediate: true });
 
@@ -36,7 +33,7 @@ function balanceLabel(row: HireRow): string {
 
 /* eslint-disable vue/no-mutating-props -- the editor changes the caller's list in place and says so with `changed` */
 function addInline() {
-  const r = free.value[0] ?? roleRows.value[0];
+  const r = free.value[0] ?? props.roles[0];
   if (!r) return;
   props.rows.push({ role: r.name, agent: r.agent, model: r.model ?? null });
   emit('changed');
@@ -107,7 +104,7 @@ function draftOtherRoles(): string[] {
 function openDialog(index: number | null) {
   problem.value = null;
   if (index === null) {
-    const r = free.value[0] ?? roleRows.value[0];
+    const r = free.value[0] ?? props.roles[0];
     if (!r) return;
     fillDraft({ role: r.name, agent: r.agent, model: r.model ?? null });
   } else fillDraft(props.rows[index]!);

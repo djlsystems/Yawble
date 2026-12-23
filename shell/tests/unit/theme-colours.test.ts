@@ -156,19 +156,19 @@ describe('the agent CLI chips', () => {
     return {};
   }
 
-  it('Grok has a chip rule with theme colours, and a row under its older id has the same', () => {
+  it('Grok (unified) has a chip rule with theme colours, the same as Grok\'s', () => {
     const { light, dark } = lightAndDark(stylesCss);
-    const grok = chipColours('.chip.cli-grok');
-    expect(grok.background).toMatch(/^var\(--[\w-]+\)$/);
-    expect(grok.color).toMatch(/^var\(--[\w-]+\)$/);
-    for (const v of [grok.background!, grok.color!]) {
+    const unified = chipColours('.chip.cli-grok-unified');
+    expect(unified.background).toMatch(/^var\(--[\w-]+\)$/);
+    expect(unified.color).toMatch(/^var\(--[\w-]+\)$/);
+    for (const v of [unified.background!, unified.color!]) {
       const name = /^var\((--[\w-]+)\)$/.exec(v)![1]!;
       expect(light.has(name) && dark.has(name), name).toBe(true);
     }
-    expect(chipColours('.chip.cli-grok-unified')).toEqual(grok);
+    expect(unified).toEqual(chipColours('.chip.cli-grok'));
   });
 
-  it('does not take the older id as a match for another selector', () => {
+  it('does not take Grok (unified) as a match for another selector', () => {
     expect(chipColours('.chip.cli-grok-unified-x')).toEqual({});
   });
 });

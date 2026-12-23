@@ -341,16 +341,16 @@ export interface DetectedCli {
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
   signIn?: {
     status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null;
-    /** Grok only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
+    /** Grok (unified) only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
     reason?: 'none' | 'cursor-only' | 'expired' | 'unreadable' | 'refused' | null;
     /** The exact command agents.signIn runs, for that computer's shell. Null while the app's sign-in cannot help: no Sign in then, the detail says what to do. */
     signInCommand?: string | null;
     /** What to know before starting, shown only beside a command: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
     signInNote?: string | null;
   } | null;
-  /** Which Grok is installed ('legacy' 1.0.x or 'unified' 2.x); null for another CLI or from an older core. */
+  /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
   variant?: 'legacy' | 'unified' | string | null;
-  /** Why this agent cannot run the version installed here (Grok 1.0.x), and how to update; null when it can. Also in problems. */
+  /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */
   wrongAgent?: string | null;
 }
 

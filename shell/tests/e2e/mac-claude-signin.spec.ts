@@ -33,7 +33,7 @@ const macClaude = (signedIn: boolean) => ({
     : { status: 'not-signed-in', detail: NOT_SIGNED_IN, files: [{ path: 'Claude Code-credentials', access: 'hostStore', present: false }], environment: {} },
 });
 const macGrok = {
-  cliId: 'grok', found: true, launcherPath: '/Users/alice/.grok/bin/grok', executablePath: '/Users/alice/.grok/bin/grok', version: '2.0.9',
+  cliId: 'grok', found: true, launcherPath: '/Users/alice/.grok/bin/grok', executablePath: '/Users/alice/.grok/bin/grok', version: '1.0.0',
   installKind: 'native', readOnlyFolders: ['/Users/alice/.grok/bin'], configFolders: ['/Users/alice/.grok'], problems: [], installHelp: '',
   signIn: { status: 'signed-in', detail: 'Signed in on this computer (/Users/alice/.grok/auth.json).', files: [], environment: {} },
 };

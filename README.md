@@ -26,8 +26,8 @@ merge the result. Every agent run happens inside its own sandbox, with no access
 model credentials stay outside it (Antigravity runs get a copy of that CLI's sign-in).
 
 Yawble is agent-agnostic. Each member of a team picks its own agent CLI and model, so different agents work side by
-side in one team: Claude Code, Codex, Grok (xAI's Grok CLI 2.x; its default sign-in cannot be used yet), GitHub Copilot
-and Antigravity, as you already installed them. Yawble does
+side in one team: Claude Code, Codex, Grok (xAI's Grok CLI 1.0.x or the unified Grok CLI 2.x), GitHub Copilot and
+Antigravity, as you already installed them. Yawble does
 not ship, pin or update them; it finds the ones you installed and runs them from where they are.
 
 - **Teams.** A Manager and members, each with its own CLI, model and instructions. Teams share one global run limit.
