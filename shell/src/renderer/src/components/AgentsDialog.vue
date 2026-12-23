@@ -2,7 +2,9 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createPoll, setIfChanged, type Poll } from '../usePoll';
 import { AGENT_TEST_CHANGED } from '../../../shared/coreTypes';
-import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, YawbleAgentCredentials } from '../../../shared/coreTypes';
+import type { AgentProfileChangeBaseParams, AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialStatus, DetectedCli, NotOfferedAgent, YawbleAgentCredentials } from '../../../shared/coreTypes';
+import type { AgentSwitch } from '../notOffered';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
@@ -63,6 +65,9 @@ const builtInRow = (cliId: string): AgentProfileRow =>
   profiles.value.find((p) => !p.custom && p.name === cliId)
   ?? { id: 0, name: cliId, baseCli: cliId, custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] };
 
+/** The not-offered built-in a custom agent's tile is based on; null for every other tile. */
+const hiddenOf = (t: Tile): NotOfferedAgent | null => (t.custom ? hidden.value.find((h) => h.cli === t.cliId) ?? null : null);
+
 const byName = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 const tiles = computed<Tile[]>(() => {
   const ids = (clis.value ?? []).map((c) => c.cliId);
@@ -71,8 +76,8 @@ const tiles = computed<Tile[]>(() => {
   for (const c of customs) if (!ids.includes(c.baseCli)) ids.push(c.baseCli);
   const list: Tile[] = [];
   for (const id of ids) {
-    const detected = clis.value?.find((c) => c.cliId === id) ?? null;
-    if (profiles.value.some((p) => !p.custom && p.name === id) || detected)
+    const detected = clis.value?.find((c) => c.cliId === id) ?? hidden.value.find((h) => h.cli === id)?.detected ?? null;
+    if (profiles.value.some((p) => !p.custom && p.name === id) || clis.value?.some((c) => c.cliId === id))
       list.push({ key: id, dataTest: `agent-cli-${id}`, title: titleOf(id), cliId: id, custom: false, detected, profile: builtInRow(id) });
     for (const c of customs.filter((x) => x.baseCli === id))
       list.push({ key: `custom:${c.id}`, dataTest: `agent-custom-${c.name}`, title: c.name, cliId: id, custom: true, detected, profile: c });
@@ -81,10 +86,22 @@ const tiles = computed<Tile[]>(() => {
   return list.sort((a, b) => byName.compare(a.title, b.title) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 });
 
+// The built-ins that are not offered, with their CLI as detected here: they have no card of their own, but a custom agent
+// based on one keeps its card, with Terminal and Test where its CLI runs. Asked only while there is a custom agent.
+const hidden = ref<NotOfferedAgent[]>([]);
+async function loadHidden() {
+  if (!profiles.value.some((p) => p.custom)) return;
+  try {
+    const rows = await api.call('agents.notOffered', { detect: true });
+    hidden.value = Array.isArray(rows) ? rows : [];
+  } catch { /* an older core: it lists every built-in itself */ }
+}
+
 /** Detects the CLIs again. quiet: in the background (after Install, or back in the window), without the busy label. */
 async function detect(quiet = false) {
   if (!quiet) detecting.value = true;
   if (!quiet) error.value = null;
+  void loadHidden();
   try {
     clis.value = await api.call('agents.detect');
   } catch (e) {
@@ -137,7 +154,10 @@ async function loadAgents() {
     agentsLoading.value = false;
     return;
   }
+  await loadHidden();
   const builtIns = profiles.value.filter((p) => !p.custom).map((p) => p.name);
+  // A not-offered base of a custom agent is not in the list, but that agent's card shows its lines too.
+  for (const h of hidden.value) if (!builtIns.includes(h.cli) && profiles.value.some((p) => p.custom && p.baseCli === h.cli)) builtIns.push(h.cli);
   void loadSignInModes(builtIns);
   const found = await Promise.all(builtIns.map((cli) => api.call('agents.versionStatus', { cli }).catch(() => null)));
   const next: Record<string, AgentVersionStatus> = {};
@@ -402,6 +422,36 @@ async function saved(message: string) {
   await loadAgents();
 }
 
+/** agentProfiles.changeBase's params, with the answer to its refusal: the same field agentProfiles.delete takes. */
+type ChangeBase = AgentProfileChangeBaseParams & { removeConflictingGrants?: boolean };
+/** The custom agent whose switch is being saved. */
+const switching = ref<number | null>(null);
+
+/** The notice's button on a custom agent's card: the agent moves to the offered base, keeping its name and arguments. */
+async function switchBase(p: AgentProfileRow, to: AgentSwitch) {
+  if (switching.value !== null) return;
+  switching.value = p.id;
+  notice.value = null;
+  error.value = null;
+  const params: ChangeBase = { id: p.id, baseCli: to.cli, defaultModel: to.model };
+  try {
+    try { await api.call('agentProfiles.changeBase', params); }
+    catch (e) {
+      // Members on the agent hold grants the new CLI would refuse: nothing changed. Cancel leaves it so.
+      if (errorCode(e) !== 'cli_guardrail') throw e;
+      if (!await confirmDialog({ message: errorText(e), okLabel: 'Remove the conflicting grants', danger: true })) return;
+      const again: ChangeBase = { ...params, removeConflictingGrants: true };
+      await api.call('agentProfiles.changeBase', again);
+    }
+    notice.value = `${p.name} is now based on ${titleOf(to.cli)}.`;
+    await loadAgents();
+  } catch (e) {
+    error.value = errorText(e);
+  } finally {
+    switching.value = null;
+  }
+}
+
 // Which delete button was clicked (Delete, or Move … and delete): that one shows the spinner.
 const deletingMove = ref(false);
 async function remove(moveToBase: boolean, removeConflictingGrants = false) {
@@ -476,7 +526,10 @@ onBeforeUnmount(() => { closed = true; offChanged?.(); offChanged = null; watchi
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink"
-        :session-models="sessionModelsFor(t)" :session-model="sessionModels[t.key] ?? ''" @update:session-model="(m: string) => pickSessionModel(t, m)" />
+        :session-models="sessionModelsFor(t)" :session-model="sessionModels[t.key] ?? ''" @update:session-model="(m: string) => pickSessionModel(t, m)"
+        :not-offered="hiddenOf(t)">
+        <NotOfferedNotice v-if="hiddenOf(t)" :api="api" :agent="t.profile.name" :model="t.profile.defaultModel" :profiles="profiles" :disabled="switching !== null" @switch="switchBase(t.profile, $event)" />
+      </AgentTile>
     </div>
     <p v-if="api.remote && mayInstall" class="muted small" data-test="agents-remote-note">Install and Update open a terminal on the computer; finish there. Yawble Agent's need no terminal: the computer installs and updates it by itself.</p>
 

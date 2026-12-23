@@ -6,7 +6,9 @@ import { callByName, errorText } from '../api';
 import { cliLabel } from '../agentClis';
 import type { useAgentModels } from '../agentModels';
 import { readOnly, vChange } from '../remoteAccess';
+import type { AgentSwitch } from '../notOffered';
 import AgentModelPicker from './AgentModelPicker.vue';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
 import { vAutofocus } from '../autofocus';
@@ -56,6 +58,11 @@ async function save() {
   });
   if (ok) editing.value = null;
 }
+/** The notice's button beside a role: saves that role with the other agent, as Edit and its Save would. */
+const switchRole = (r: RoleRow, to: AgentSwitch) =>
+  run('roles.save', { name: r.name, job: r.job, agent: to.cli, model: to.model || null, originalName: r.name });
+/** In the open form it fills the form, as picking the agent there does; the form's Save keeps it. */
+function switchDraft(to: AgentSwitch) { draft.agent = to.cli; draft.model = to.model; void props.models.loadModels(to.cli); }
 const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
 </script>
 
@@ -72,6 +79,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
       </div>
       <button v-change :data-test="`role-edit-${r.name}`" :disabled="busy" @click="open(r)">Edit</button>
       <button v-change class="danger-link" :data-test="`role-remove-${r.name}`" :disabled="busy" @click="remove(r)">Remove</button>
+      <NotOfferedNotice :api="api" :agent="r.agent" :model="r.model" :profiles="models.profiles.value" :disabled="busy" @switch="switchRole(r, $event)" />
     </div>
     <button v-change data-test="role-add" :disabled="busy" @click="open(null)">+ Add a role</button>
     <Modal v-if="editing" :title="editing.originalName === null ? 'Add a role' : `Edit role ${editing.originalName}`" @close="cancel">
@@ -89,6 +97,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
           <AgentModelPicker :key="`${draft.agent}-${models.modelsOf(draft.agent).length}`" v-model="draft.model" test-id="role-model" :models="models.modelsOf(draft.agent)"
             :default-label="models.defaultLabel(draft.agent)" :offered="models.offeredOf(draft.agent)" :note="false" @incomplete="incomplete = $event" /></label>
       </div>
+      <NotOfferedNotice :api="api" :agent="draft.agent" :model="draft.model" :profiles="models.profiles.value" :disabled="busy" @switch="switchDraft" />
       <p v-if="error" class="error" data-test="role-form-error">{{ error }}</p>
       <div class="actions">
         <button type="button" data-test="role-cancel" :disabled="busy" @click="cancel">Cancel</button>
@@ -106,7 +115,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
 .error { color: var(--bad); }
 .warn { color: var(--warn); margin: 0; }
 .row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
-.role { display: flex; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.role { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-start; padding: 6px 0; border-top: 1px solid var(--line-soft); }
 .role .job { margin: 2px 0 0; }
 .grow { flex: 1; min-width: 0; }
 .form { display: flex; flex-direction: column; gap: 6px; }

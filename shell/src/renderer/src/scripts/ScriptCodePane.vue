@@ -11,7 +11,9 @@ import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
 import { copyCodeFrom, renderMarkdown } from '../markdown';
 import { vChange } from '../remoteAccess';
+import type { AgentSwitch } from '../notOffered';
 import BusyLabel from '../components/BusyLabel.vue';
+import NotOfferedNotice from '../components/NotOfferedNotice.vue';
 import type { AgentOption } from '../components/Composer.vue';
 import { useAgentModels } from '../agentModels';
 import { modelOptionText, type ModelOption } from '../modelOptions';
@@ -150,6 +152,16 @@ async function pickAgent(e: Event) {
   catch (err) { error.value = errorText(err); }
 }
 
+/** The notice's button: the other agent, and the model that goes with it, in one call. A refusal puts the picker back. */
+async function switchAgent(to: AgentSwitch) {
+  const before = { agent: agent.value, model: model.value };
+  agent.value = to.cli;
+  model.value = to.model;
+  error.value = null;
+  try { await props.api.call('scripts.codeAgent', { id: props.script.id, cli: to.cli, model: to.model }); }
+  catch (err) { agent.value = before.agent; model.value = before.model; error.value = errorText(err); }
+}
+
 /** The model of the picked agent, for the next turn; '' is the agent's default. */
 async function pickModel(e: Event) {
   const picked = (e.target as HTMLSelectElement).value;
@@ -205,6 +217,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
         <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
       </select>
     </div>
+    <NotOfferedNotice :api="api" :agent="agent" :model="model" :profiles="agentModels.profiles.value" :disabled="running" @switch="switchAgent" />
     <div ref="scroller" class="thread" data-test="script-code-thread">
       <p v-if="!messages.length && !pending && !running" class="muted small intro" data-test="script-code-empty">
         Say what this script should do, or what is wrong with it. The agent edits the script's files for you: it cannot run or save the script, and nothing it writes runs on a trigger until you press Save.
