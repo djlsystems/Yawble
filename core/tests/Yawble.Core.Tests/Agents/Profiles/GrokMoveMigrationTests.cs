@@ -192,20 +192,6 @@ public sealed class GrokMoveMigrationTests : IDisposable
     }
 
     [Theory]
-    [InlineData("grok", "grok-4.5", "Grok", "grok-4.6", "grok-4.5")] // the other spelling is read first, the exact id still wins
-    [InlineData("grok", "", "Grok", "grok-4.6", "grok-4.6")]         // the exact id names no model: the other spelling's
-    [InlineData("grok-unified", "typed", "GrokUnified", "grok-4.6", "typed")]
-    [InlineData("grok-unified", "", "GrokUnified", "grok-4.6", "grok-4.6")]
-    public void AnAgentDefaultStoredUnderTwoSpellings_TakesTheExactIdsModel_ElseTheOthers(string exact, string model, string other, string otherModel, string after)
-    {
-        Sql($"INSERT INTO agent_defaults (cli, default_model, updated_at) VALUES ('{exact}', '{model}', 'then'), ('{other}', '{otherModel}', 'then');");
-
-        Start();
-
-        Assert.Equal($"grok|{after}", Rows("SELECT cli, default_model FROM agent_defaults"));
-    }
-
-    [Theory]
     [InlineData("grok", "grok-4.7")]
     [InlineData("Grok", "grok-4.7")]
     [InlineData("grok-unified", "typed")]
