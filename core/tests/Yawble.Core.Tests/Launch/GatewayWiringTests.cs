@@ -90,13 +90,11 @@ public class GatewayWiringTests
         Assert.Equal(CredentialMode.ClaudeApiKey, modes.ModeFor(AgentCli.Claude));
 
         FakeSecrets.WriteGrokAuth(f.GrokHome, FakeSecrets.GrokSession1, DateTimeOffset.UtcNow.AddMinutes(-5)); // expired: the keeper renews
-        Assert.Equal(CredentialMode.GrokGatewaySignIn, modes.ModeFor(AgentCli.Grok));
-        // The xAI API key is kept for the gateway but is no way to run: the mode is the sign-in one whatever the key setting says.
+        Assert.Equal(CredentialMode.GrokLogin, modes.ModeFor(AgentCli.Grok));
         f.Credentials.GrokMode = GrokMode.ApiKey;
-        f.Credentials.Set(CredentialSlot.XaiApiKey, FakeSecrets.XaiKey);
-        Assert.Equal(CredentialMode.GrokGatewaySignIn, modes.ModeFor(AgentCli.Grok));
-        File.Delete(f.GrokHome.AuthFile);
         Assert.Null(modes.ModeFor(AgentCli.Grok));
+        f.Credentials.Set(CredentialSlot.XaiApiKey, FakeSecrets.XaiKey);
+        Assert.Equal(CredentialMode.GrokApiKey, modes.ModeFor(AgentCli.Grok));
     }
 
     [Fact]

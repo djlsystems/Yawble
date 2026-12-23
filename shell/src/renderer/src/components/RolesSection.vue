@@ -3,7 +3,6 @@ import { reactive, ref } from 'vue';
 import type { RoleRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { callByName, errorText } from '../api';
-import { canonicalCli } from '../agentClis';
 import type { useAgentModels } from '../agentModels';
 import { readOnly, vChange } from '../remoteAccess';
 import AgentModelPicker from './AgentModelPicker.vue';
@@ -29,7 +28,7 @@ const incomplete = ref(false);
 function open(r: RoleRow | null) {
   error.value = null;
   editing.value = { originalName: r?.name ?? null };
-  Object.assign(draft, r ? { name: r.name, job: r.job, agent: canonicalCli(r.agent), model: r.model ?? '' } : { name: '', job: '', agent: props.agents[0]?.id ?? 'claude', model: '' });
+  Object.assign(draft, r ? { name: r.name, job: r.job, agent: r.agent, model: r.model ?? '' } : { name: '', job: '', agent: props.agents[0]?.id ?? 'claude', model: '' });
   void props.models.loadModels(draft.agent);
 }
 function agentChanged() { draft.model = ''; void props.models.loadModels(draft.agent); }
@@ -67,7 +66,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
     <p v-if="!roles.length" class="muted small" data-test="roles-empty">No roles yet.</p>
     <div v-for="r in roles" :key="r.name" class="role" :data-test="`role-${r.name}`">
       <div class="grow">
-        <b>{{ r.name }}</b> <span class="muted small">{{ agents.find((a) => a.id === canonicalCli(r.agent))?.label ?? r.agent }} · {{ r.model ?? 'agent default' }}</span>
+        <b>{{ r.name }}</b> <span class="muted small">{{ agents.find((a) => a.id === r.agent)?.label ?? r.agent }} · {{ r.model ?? 'agent default' }}</span>
         <p class="small job">{{ r.job }}</p>
       </div>
       <button v-change :data-test="`role-edit-${r.name}`" :disabled="busy" @click="open(r)">Edit</button>

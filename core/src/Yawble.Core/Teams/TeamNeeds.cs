@@ -16,12 +16,6 @@ public sealed record TeamNeeds
     [JsonPropertyName("connections")] public IReadOnlyList<TeamConnectionNeed> Connections { get; init; } = [];
     [JsonPropertyName("folders")] public IReadOnlyList<TeamFolderNeed> Folders { get; init; } = [];
 
-    /// <summary>
-    /// Set by the source of a move between computers in its preview: its "grok" is the one Grok agent (2.x). Not there: the source is
-    /// from before that. A package does not carry it: its list of schema steps says it (<see cref="TeamOneGrok.MadeBefore"/>).
-    /// </summary>
-    [JsonPropertyName("oneGrok")] public bool? OneGrok { get; init; }
-
     private static readonly JsonSerializerOptions Options = new() { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
     public string ToJson() => JsonSerializer.Serialize(this, Options);

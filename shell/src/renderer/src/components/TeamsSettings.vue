@@ -3,7 +3,6 @@ import { computed, onMounted, reactive, ref } from 'vue';
 import type { HireRow, RoleRow, TeamDefaultMember, TeamDefaults } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { canonicalCli } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
 import { readOnly, vChange } from '../remoteAccess';
 import BusyLabel from './BusyLabel.vue';
@@ -79,8 +78,8 @@ const agentLabel = (id: string) => agentOptions.value.find((o) => o.id === id)?.
 
 function apply(d: TeamDefaults) {
   manager.name = d.manager?.name || 'Manager';
-  manager.cli = canonicalCli(d.manager?.cli || 'claude');
-  members.splice(0, members.length, ...(d.members ?? []).map((m) => ({ name: m.name, cli: canonicalCli(m.cli), onNewTeams: !!m.onNewTeams })));
+  manager.cli = d.manager?.cli || 'claude';
+  members.splice(0, members.length, ...(d.members ?? []).map((m) => ({ name: m.name, cli: m.cli, onNewTeams: !!m.onNewTeams })));
   namesText.value = (d.memberNames ?? []).join('\n');
   countries.value = d.countries ?? [];
   country.value = d.country || countries.value[0]?.code || 'en-US';

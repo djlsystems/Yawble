@@ -35,6 +35,15 @@ public sealed record DetectedCli(
     /// when it can. A run of this agent stops with it before it starts; the Agents tile shows it.
     /// </summary>
     public string? WrongAgent { get; init; }
+
+    /// <summary>
+    /// This agent cannot run on this operating system, whether its CLI is installed or not (Grok (unified) on Windows).
+    /// The reason is <see cref="WrongAgent"/> when the CLI is found and <see cref="InstallHelp"/> when it is not.
+    /// </summary>
+    public bool NotOnThisSystem { get; init; }
+
+    /// <summary>Why the agent cannot run on this system; null when <see cref="NotOnThisSystem"/> is false.</summary>
+    internal string? NotOnThisSystemReason => NotOnThisSystem ? WrongAgent ?? InstallHelp : null;
 }
 
 /// <summary>Finds every supported agent CLI on the host. Real time: no cache.</summary>

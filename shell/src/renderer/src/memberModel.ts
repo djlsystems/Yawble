@@ -1,11 +1,11 @@
 import type { AgentModelShown } from '../../shared/coreTypes';
 import { ago } from './board/cards';
-import { canonicalCli, cliName } from './agentClis';
+import { cliName } from './agentClis';
 
 /** The member pane's agent pill: "<agent>/<model>" (core teams.agents' agentModel); just the agent when the core sent none. */
 export function agentPillText(agent: string, m: AgentModelShown | null | undefined): string {
-  const id = canonicalCli(agent);
-  return m ? `${id}/${m.name || 'default'}` : id;
+  if (!m) return agent;
+  return `${agent}/${m.name || 'default'}`;
 }
 
 /** The pill's tooltip: the whole text and where the model's name comes from. */

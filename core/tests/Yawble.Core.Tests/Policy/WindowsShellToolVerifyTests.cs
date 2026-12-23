@@ -119,6 +119,8 @@ public class WindowsShellToolVerifyTests
 
     [Theory]
     [InlineData("psmodulepath")]
+    [InlineData("PSMODULEPATH")]
+    [InlineData("PsModulePath")]
     public void Bypass_EvenTheRightValueUnderAnotherCaseIsRefused(string key)
     {
         // A second key with the exact system value, and the only key renamed: both refused (the name is exact too).
@@ -167,6 +169,9 @@ public class WindowsShellToolVerifyTests
     }
 
     [Theory]
+    [InlineData(CredentialMode.GrokLogin)]
+    [InlineData(CredentialMode.GrokApiKey)]
+    [InlineData(CredentialMode.GrokHostSignIn)]
     [InlineData(CredentialMode.GrokGatewaySignIn)]
     [InlineData(CredentialMode.CodexHostSignIn)]
     [InlineData(CredentialMode.CodexGatewaySignIn)]
@@ -193,9 +198,9 @@ public class WindowsShellToolVerifyTests
 
     [Theory]
     [InlineData(TargetOs.Linux, CredentialMode.ClaudeSubscription)]
-    [InlineData(TargetOs.Linux, CredentialMode.GrokGatewaySignIn)]
+    [InlineData(TargetOs.Linux, CredentialMode.GrokLogin)]
     [InlineData(TargetOs.MacOS, CredentialMode.ClaudeGatewaySignIn)]
-    [InlineData(TargetOs.MacOS, CredentialMode.GrokGatewaySignIn)]
+    [InlineData(TargetOs.MacOS, CredentialMode.GrokLogin)]
     public void Bypass_AnyPSModulePathOffWindowsIsRefusedInAnyCase(TargetOs os, CredentialMode mode)
     {
         foreach (var key in new[] { "PSModulePath", "psmodulepath", "PSMODULEPATH" })
@@ -226,7 +231,7 @@ public class WindowsShellToolVerifyTests
             Assert.Contains("FOO=1", lines);
             Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));
         }
-        foreach (var (os, mode) in new[] { (TargetOs.Windows, CredentialMode.GrokGatewaySignIn), (TargetOs.Windows, CredentialMode.CodexHostSignIn),
+        foreach (var (os, mode) in new[] { (TargetOs.Windows, CredentialMode.GrokLogin), (TargetOs.Windows, CredentialMode.CodexHostSignIn),
                      (TargetOs.Windows, CredentialMode.CopilotHostSignIn), (TargetOs.Linux, CredentialMode.ClaudeSubscription), (TargetOs.MacOS, CredentialMode.ClaudeGatewaySignIn) })
         {
             var (c, run) = Compile(os, mode, team);
@@ -297,6 +302,9 @@ public class WindowsShellToolVerifyTests
     }
 
     [Theory]
+    [InlineData(CredentialMode.GrokLogin)]
+    [InlineData(CredentialMode.GrokApiKey)]
+    [InlineData(CredentialMode.GrokHostSignIn)]
     [InlineData(CredentialMode.GrokGatewaySignIn)]
     [InlineData(CredentialMode.CodexHostSignIn)]
     [InlineData(CredentialMode.CodexGatewaySignIn)]

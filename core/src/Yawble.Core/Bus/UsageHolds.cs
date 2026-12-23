@@ -46,13 +46,13 @@ public static class UsageLimitPolicy
     public const string AgentScope = "agent", MemberScope = "member";
 
     /// <summary>The longest unknown wait, per agent CLI: its provider's own usage window, as its documentation describes it.</summary>
-    public static TimeSpan AgentWindow(string? agent) => (agent is null ? null : Policy.AgentClis.Canonical(agent)) switch
+    public static TimeSpan AgentWindow(string? agent) => agent switch
     {
         "claude" => TimeSpan.FromHours(5),       // the plan's five-hour session window
         "codex" => TimeSpan.FromHours(5),        // the primary window (x-codex-primary-window-minutes 300)
         "antigravity" => TimeSpan.FromHours(5),  // the quota refresh window
         "copilot" => TimeSpan.FromHours(1),
-        "grok" => TimeSpan.FromHours(2),
+        "grok" or "grok-unified" => TimeSpan.FromHours(2),
         "yawble-agent" => TimeSpan.FromHours(1),
         _ => TimeSpan.FromHours(5),
     };
@@ -69,23 +69,6 @@ public static class UsageLimitPolicy
     public static string AgentKey(string agent, string credential) => $"agent:{agent}/{credential}";
 
     public static string MemberKey(string qualified) => $"member:{qualified}";
-
-    /// <summary>
-    /// A stored hold key as it is read now: "agent:grok-unified/..." (any letter case) is "agent:grok/...", because the one Grok
-    /// agent was stored under both ids. Any other key is returned unchanged. The bus log is not rewritten.
-    /// </summary>
-    public static string ReadKey(string key)
-    {
-        const string prefix = "agent:";
-        if (key is null || !key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return key!;
-        var slash = key.IndexOf('/', prefix.Length);
-        var agent = slash < 0 ? key[prefix.Length..] : key[prefix.Length..slash];
-        var canonical = Policy.AgentClis.Canonical(agent);
-        return canonical == agent.Trim() && canonical == agent ? key : prefix + canonical + (slash < 0 ? "" : key[slash..]);
-    }
-
-    /// <summary>A stored hold agent id as it is read now (see <see cref="ReadKey"/>).</summary>
-    public static string? ReadAgent(string? agent) => agent is null ? null : Policy.AgentClis.Canonical(agent);
 }
 
 /// <summary>
@@ -107,7 +90,7 @@ public sealed record UsageHold(
     /// <summary>Whether this hold holds <paramref name="member"/> (team/name) whose agent account key is <paramref name="agentKey"/>.</summary>
     public bool Holds(string member, string? agentKey) =>
         Active && (Scope == UsageLimitPolicy.AgentScope
-            ? agentKey is not null && string.Equals(UsageLimitPolicy.ReadKey(Key), UsageLimitPolicy.ReadKey(agentKey), StringComparison.OrdinalIgnoreCase)
+            ? agentKey is not null && string.Equals(Key, agentKey, StringComparison.OrdinalIgnoreCase)
             : string.Equals(Member, member, StringComparison.OrdinalIgnoreCase));
 
     public JsonObject ToJson() => new()
@@ -154,7 +137,7 @@ internal static class UsageHolds
         var completed = store.RecentOfType(MessageTypes.Completed, Window);
         var cleared = new List<(long Seq, string Key, string By)>();
         foreach (var c in store.RecentOfType(UsageLimitPolicy.ClearedType, Window))
-            if (Payload(c) is { } p && Text(p, UsageLimitFields.Key) is { } key) cleared.Add((c.Seq, UsageLimitPolicy.ReadKey(key), Text(p, "by") ?? "person"));
+            if (Payload(c) is { } p && Text(p, UsageLimitFields.Key) is { } key) cleared.Add((c.Seq, key, Text(p, "by") ?? "person"));
         var newest = rows.GroupBy(r => r.Key, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.Max(r => r.FailedSeq), StringComparer.OrdinalIgnoreCase);
 
         var result = new List<UsageHold>(rows.Count);
@@ -180,7 +163,7 @@ internal static class UsageHolds
 
     private static bool OnHold(UsageHold h, string source, Func<string, string?> agentKeyOf) =>
         h.Scope == UsageLimitPolicy.AgentScope
-            ? agentKeyOf(source) is { } ak && string.Equals(UsageLimitPolicy.ReadKey(ak), h.Key, StringComparison.OrdinalIgnoreCase)
+            ? string.Equals(agentKeyOf(source), h.Key, StringComparison.OrdinalIgnoreCase)
             : string.Equals(source, h.Member, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>A failed row of class "rate" as a hold (not yet judged active), or null.</summary>
@@ -191,7 +174,7 @@ internal static class UsageHolds
         var reason = Text(p, "reason");
         DateTimeOffset? until = run is not null && Text(run, UsageLimitFields.RetryAfter) is { } ra
             && DateTimeOffset.TryParse(ra, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null;
-        var key = run is null ? null : Text(run, UsageLimitFields.Key) is { } stored ? UsageLimitPolicy.ReadKey(stored) : null;
+        var key = run is null ? null : Text(run, UsageLimitFields.Key);
         if (key is null)
         {
             // Rows from before holds had keys: a transcript rate limit held its member; a usage limit held nobody.
@@ -206,7 +189,7 @@ internal static class UsageHolds
         var step = run[UsageLimitFields.Step] is JsonValue sv && sv.TryGetValue<int>(out var s) ? s : 0;
         if (until is null && !actionRequired) return null;
         return new UsageHold(failed.Seq, failed.CorrelationId, failed.Source, key,
-            Text(run, UsageLimitFields.Scope) ?? UsageLimitPolicy.MemberScope, UsageLimitPolicy.ReadAgent(Text(run, UsageLimitFields.Agent)), Text(run, UsageLimitFields.Credential),
+            Text(run, UsageLimitFields.Scope) ?? UsageLimitPolicy.MemberScope, Text(run, UsageLimitFields.Agent), Text(run, UsageLimitFields.Credential),
             Text(run, UsageLimitFields.Kind) ?? UsageLimitKinds.Rate, until, known, actionRequired, step, reason, Text(run, UsageLimitFields.Evidence),
             failed.OccurredAt, true, null);
     }
@@ -220,7 +203,7 @@ internal static class UsageHolds
     internal static int NextStep(BusStore store, string key, string scope, string member, DateTimeOffset now, Func<string, string?> agentKeyOf)
     {
         var last = store.RecentOfType(MessageTypes.Failed, Window).Select(FromRow).OfType<UsageHold>()
-            .Where(h => !h.Unkeyed && string.Equals(h.Key, UsageLimitPolicy.ReadKey(key), StringComparison.OrdinalIgnoreCase)).LastOrDefault();
+            .Where(h => !h.Unkeyed && string.Equals(h.Key, key, StringComparison.OrdinalIgnoreCase)).LastOrDefault();
         if (last is null || now - last.Since > UsageLimitPolicy.StreakWindow) return 0;
         var probe = last with { Scope = scope, Member = member };
         if (store.RecentOfType(MessageTypes.Completed, Window).Any(m => m.Seq > last.FailedSeq && OnHold(probe, m.Source, agentKeyOf))) return 0;

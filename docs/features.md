@@ -8,8 +8,6 @@ The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban b
 
 While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list, headed "Notifications (n)": one list, newest first, with each thing that waits and each piece of finished work, each with its team. Choosing one opens that team's page. The n counts every listed item, asks and finished work, and is the bell's number. The bell is purple only while at least one ask waits; when only finished work is listed it shows quiet, with no purple and no pulse; when nothing is listed it is gone. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list; those marks count the asks, and with finished work only they are quiet and say "1 notification". A finished export or import is not something that waits: it is a notice that needs no answer, never in the tray or the Yawble needs you notification, and makes no sound. The x and Clear all remove it for good, also from the Teams page; clicking it opens the Teams page and removes it from the bell only, so its row there keeps Open folder and the full error.
 
-When an update moved your members and settings to the one Grok agent, the bell says so once: "Grok is one agent now: 6 members and 3 settings were moved". It needs no answer and is not counted as needing you. Click it for the list: each team's members and settings with the agent and model before and after, the arguments taken out and a sign-in choice that was reset, and what Grok needs on this computer. Reading it does not close it, and Clear all leaves it. **Close notice** (or its x in the bell) removes it for good.
-
 The window has light and dark themes: the sun or moon button right of the Cloud Link icon in the title bar switches them (also **View > Theme** and **Toggle theme**); until you choose, the theme follows the OS, and **Theme: Use system setting** follows it again. The Monitor is always dark.
 
 ## Teams and members
@@ -108,9 +106,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     oldest first.
   - **Archive** keeps a quiet team whole and paused. **Unarchive** brings it back paused.
   - **Export** on a team's tile or row writes the team to a `.yawble-team` file, and **Import team** on the Teams page
-    adds a team from one, paused ([Export team and Import team](export-import-team.md)). A file from before the one Grok
-    agent has its members, hire list, scripts and chats moved to it: the preview lists them and the import's result says so
-    ([details](export-import-team.md#a-file-from-before-the-one-grok-agent)).
+    adds a team from one, paused ([Export team and Import team](export-import-team.md)).
   - **Move team** in the cloud web (Settings > Teams) moves a team to another of your computers through Yawble Cloud,
     on Trial, Pro and Enterprise, when both computers have Team moves on; the old team is archived only after the new
     one is active, and a cancel or failure puts everything back ([Move team](move-team.md)).
@@ -221,8 +217,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   fine and a running one is refused. Clicking the item sends `opened: true`: the bell item is gone for good, and the
   Teams page row stays, with Open folder and the full error, until its own dismiss. The Teams page's dismiss also takes
   the item off the bell, and a later import of the same team shows as a new item. `alerts.dismissed`
-  lists what is kept. The notice of the move to one Grok agent (kind `agentMove`) is a notification too, with `outcome`
-  null and its list in `details`: it stays with `opened: true`, and without it the notice is deleted, so it never comes back.
+  lists what is kept.
   While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
   (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
   automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and
@@ -309,59 +304,70 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 ## Agent CLIs
 
-- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok**, **Codex (OpenAI)**, **GitHub Copilot**,
-  **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and an agent can be
-  changed later (Member settings, or the Concierge when asked).
-- **Grok.** One agent, for xAI's Grok CLI 2.x (`grok 2.0.9 (…, public 1.0.100) [unified]`), which xAI installs as
-  `agent-host` and also as `~/.grok/bin/grok` (`~\.grok\bin\grok.exe` on Windows).
-  - The app reads the version from `grok --version`, and the Grok card in Settings > Agents says which one is installed.
-    On a computer with Grok 1.0.x the card shows **Needs Grok 2.x**, says what is installed and how to update, and has
-    no Terminal, Test or Update. A member on Grok does not start there: its run fails at once and says why.
-  - It uses Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
+- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok (xAI)**, **Grok (unified)**, **Codex (OpenAI)**,
+  **GitHub Copilot**, **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and
+  an agent can be changed later (Member settings, or the Concierge when asked).
+- **The two Grok agents.** xAI's `grok` command is one of two CLIs, and each has its own agent:
+  - **Grok (xAI)** (its card in Settings > Agents is **Grok Build (xAI)**) runs the Grok CLI 1.0.x
+    (`grok 1.0.100 (…) [stable]`). **Grok (unified)** runs the unified Grok CLI 2.x
+    (`grok 2.0.9 (…, public 1.0.100) [unified]`), which xAI installs as `agent-host` and also as `~/.grok/bin/grok`.
+  - Both agents run the same program (`~\.grok\bin\grok.exe` on Windows), so only the agent that matches the installed
+    CLI can run. The app tells them apart from `grok --version`, and each Grok card in Settings > Agents says which CLI
+    is installed. A member whose Grok agent does not match the installed CLI does not start: its run fails at once and
+    says which agent to choose.
+  - **On Windows, Grok (unified) does not work yet**: grok 2.x cannot run in the Windows sandbox. Use the **Grok (xAI)**
+    agent with Grok 1.0.x there. Its **Install** runs xAI's PowerShell installer for a fixed 1.0.x release:
+    `$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex`.
+    - The Grok (unified) card, and the card of an agent of your own based on it, says **Not on Windows yet** and why,
+      whichever Grok is installed, or none. It has no **Test**, **Terminal**, **Install**, **Update** or **Sign in**.
+    - The Concierge's agent pickers show it as "Not on Windows yet" and it cannot be picked there. The other agent lists
+      (a new team, the hire list, Member settings) still offer it; a member set to it does not start, and its run says why.
+    - **Settings > Health** lists it as `not on Windows yet: grok-unified`: not a ready agent, and not a warning.
+  - Both use Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
     of the model list and refuses a request for one.
-  - It uses a Grok (xAI) session that is already in `~/.grok/auth.json`, also when a Cursor one is beside it. Yawble
-    holds it: the gateway adds the session to each model request, and the app has your own grok renew it before it
-    expires. The runs never see it.
-  - **The default sign-in of Grok 2.x cannot be used yet.** Signing in to grok 2.x can save a Cursor session, which
-    Yawble cannot use. This was seen on grok 2.0.25 on Linux, even with Grok chosen at the sign-in: the new Cursor
-    session replaced the earlier Cursor one, and no Grok (xAI) session was saved. Other 2.x versions were not tried.
-    - While Grok is not signed in, its card in Settings > Agents and the banner over its Terminal or Test session say
-      why (no sign-in, a sign-in Yawble cannot use yet, expired, not readable, or refused). They have no **Sign in**
+  - Both use your xAI/Grok session in `~/.grok/auth.json`, held by Yawble: the gateway adds the session to each model
+    request, and the app has your own grok renew it before it expires. The runs never see it. For Grok (xAI) you sign in
+    once, with `grok login` in your own terminal. Grok (unified) uses only a Grok (xAI) session that is already in that
+    file, also when a Cursor one is beside it.
+  - **Yawble cannot sign you in to Grok (unified) yet.** Signing in to grok 2.x can save a Cursor session, which Yawble
+    cannot use. This was seen on grok 2.0.25 on Linux, even with Grok chosen at the sign-in: the new Cursor session
+    replaced the earlier Cursor one, and no Grok (xAI) session was saved. Other 2.x versions were not tried.
+    - While Grok (unified) is not signed in, its card in Settings > Agents and the banner over its Terminal or Test session
+      say why (no sign-in, a sign-in Yawble cannot use yet, expired, not readable, or refused). They have no **Sign in**
       button for now, in the window or in a remote view.
     - The card and the banner check again by themselves: the card when you come back to the window, the banner every few
       seconds.
     - A run never opens a sign-in: a run that finds no Grok sign-in says so instead.
   - A Cursor sign-in is not used. On a Cursor sign-in grok 2.x sends its model turns to Cursor whatever Yawble points
-    it at, so a Grok run is never a Cursor login: its sign-in command and its addresses are the gateway's, and each Grok
-    model's own address is the gateway too. Cursor's hosts are never reachable from a run.
-  - Grok runs have cloud agents, the Cursor relay sign-in, the sign-in chooser and experiments turned off, and
+    it at, so a Grok (unified) run is never a Cursor login: it gets the same sign-in command and gateway addresses as a
+    Grok run, and each Grok model's own address is the gateway too. Cursor's hosts are never reachable from a run.
+  - Grok (unified) runs have cloud agents, the Cursor relay sign-in, the sign-in chooser and experiments turned off, and
     are offered `grok-4.7` (the default), `grok-4.6` and `grok-4.5`; a custom Grok model name you type gets its own
-    gateway address too. A run with no model of its own records `grok-4.7` as its model. A custom Grok agent
+    gateway address too. A run with no model of its own records `grok-4.7` as its model. A custom Grok (unified) agent
     cannot add flags that change permissions, folders, sessions, the prompt or the model (`--yolo`,
     `--permission-mode`, `--allow`, `--deny`, `--sandbox`, `--tools`, `--disallowed-tools`, `--leader`, `--no-leader`,
-    `--add-dir`, `--cwd`, `-w`/`--worktree`, `--fork-session`, `--prompt-json`, `--prompt-file` and the ones the app
-    sets itself), nor name grok's own commands (`cloud`, `worker`, `agent`, `login`, `logout`, `update`, `team`,
+    `--add-dir`, `--cwd`, `-w`/`--worktree`, `--fork-session`, `--prompt-json`, `--prompt-file` and the ones the Grok
+    agent locks), nor name grok's own commands (`cloud`, `worker`, `agent`, `login`, `logout`, `update`, `team`,
     `automations`, `persist`, `env`); each refusal says why. A run exits when it is done and leaves no grok process behind.
 - Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
   every launch and runs it by absolute path.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
   off in the sandbox.
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
-  command: a PowerShell install script for Claude Code, npm for Codex, winget for GitHub Copilot. Antigravity
+  command: PowerShell install scripts for Claude Code and Grok, npm for Codex, winget for GitHub Copilot. Antigravity
   installs from its site. You sign in to each CLI in that terminal, your own way, then press **Detect again**.
-  Grok has no **Install** button for now, since its default sign-in cannot be used yet (see Grok, above): its card says
-  how to install it yourself.
+  Grok (unified) is different: signing in to it can save a session Yawble cannot use (see the two Grok agents, above).
   Yawble Agent is the exception: the app installs and updates it itself, with no terminal, from Yawble Cloud's release
   list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
 - A member's **Credential** setting picks the sign-in its runs use:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
-  - The other CLIs, Grok among them: their own sign-in on this computer. An xAI API key saved in Yawble is kept, and no
-    run uses it.
+  - Grok: the app's switch, your Grok login, or an xAI API key.
+  - The other CLIs (Grok (unified) among them): their own sign-in on this computer.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
 - Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
   for each run kind:
-  - **sign-in held by Yawble**: Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal sessions). The
+  - **sign-in held by Yawble**: Claude Code, both Grok agents, GitHub Copilot, and Codex (headless runs and terminal sessions). The
     run has only its run token; the gateway adds your sign-in to each model request.
   - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
     which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the

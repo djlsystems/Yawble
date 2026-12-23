@@ -190,7 +190,7 @@ public class AgentProfileTests
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "mine"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "Claude"));
         Assert.Throws<AgentProfileException>(() => store.Duplicate(AgentCli.Claude, "  "));
-        Assert.Equal(7, store.Choices().Count); // six built-ins and one custom agent
+        Assert.Equal(8, store.Choices().Count); // seven built-ins and one custom agent
     }
 
     [Fact]
@@ -251,7 +251,7 @@ public class AgentProfileTests
         await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = "claude", ["model"] = "opus" }, Ct);
         var history = (await rpc.DispatchAsync("agentProfiles.history", new() { ["agent"] = "claude" }, Ct))!.AsArray();
         Assert.Equal("opus", (string?)history[0]!["effectiveModel"]);
-        Assert.Equal(7, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
+        Assert.Equal(8, (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Count);
     }
 
     [Fact]
@@ -265,33 +265,16 @@ public class AgentProfileTests
         Assert.Equal(AgentClis.Ids.Order(), builtIns.Select(r => (string)r["baseCli"]!).Order());
         Assert.All(builtIns, r => Assert.Equal((string?)r["name"], (string?)r["baseCli"]));
         Assert.Contains(builtIns, r => (string?)r["baseCli"] == "yawble-agent");
-        Assert.Contains(builtIns, r => (string?)r["baseCli"] == "grok");
-        Assert.DoesNotContain(builtIns, r => (string?)r["baseCli"] == "grok-unified");
+        Assert.Contains(builtIns, r => (string?)r["baseCli"] == "grok-unified");
 
         // A duplicate of each sends its base CLI's id too, and that id is what the RPC's own calls take back.
-        foreach (var id in new[] { "yawble-agent", "grok" })
+        foreach (var id in new[] { "yawble-agent", "grok-unified" })
         {
             var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = id, ["name"] = "Mine " + id }, Ct))!.AsObject();
             Assert.Equal(id, (string?)made["baseCli"]);
             var set = (await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = (string?)made["baseCli"], ["model"] = "m-" + id }, Ct))!.AsObject();
             Assert.Equal(id, (string?)set["baseCli"]);
         }
-    }
-
-    [Theory]
-    [InlineData("grok-unified")]
-    [InlineData("  Grok-Unified ")]
-    [InlineData("GrokUnified")]
-    public async Task TheOldGrokId_ReadsAsGrok_InTheProfileRpc_AndIsNeverAnAgentsName(string old)
-    {
-        var (db, store, log) = Make();
-        using var _ = db;
-        var rpc = new AgentProfileRpc(store, log);
-        var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = old, ["name"] = "Mine " + old.Trim() }, Ct))!.AsObject();
-        Assert.Equal("grok", (string?)made["baseCli"]);
-        Assert.Equal(AgentCli.Grok, AgentProfileStore.BuiltIn(old));
-        var e = await Assert.ThrowsAnyAsync<Exception>(() => rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = "grok", ["name"] = old }, Ct));
-        Assert.Contains("built-in agent's name", e.Message);
     }
 
     [Fact]
@@ -304,7 +287,7 @@ public class AgentProfileTests
         await using var kit = await Yawble.Core.Tests.Launch.LaunchKit.StartAsync();
         var info = new Yawble.Core.Agents.AgentInfoRpc(kit.Launcher, kit.Defaults, new Yawble.Core.Agents.ModelCatalog(), kit.Clis, kit.Records,
             new Yawble.Core.Launch.SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
-        foreach (var id in new[] { "yawble-agent", "grok" })
+        foreach (var id in new[] { "yawble-agent", "grok-unified" })
         {
             Assert.Contains(id, sent);
             var models = await info.DispatchAsync("agents.models", new() { ["cli"] = id }, Ct);
@@ -316,10 +299,10 @@ public class AgentProfileTests
 
     [Theory]
     [InlineData("YawbleAgent", AgentCli.YawbleAgent)]
-    [InlineData("GrokUnified", AgentCli.Grok)]
+    [InlineData("GrokUnified", AgentCli.GrokUnified)]
     [InlineData("Claude", AgentCli.Claude)]
     [InlineData("yawble-agent", AgentCli.YawbleAgent)]
-    [InlineData("grok-unified", AgentCli.Grok)]
+    [InlineData("grok-unified", AgentCli.GrokUnified)]
     [InlineData("codex", AgentCli.Codex)]
     public async Task ACustomAgentStoredInTheOldOrTheNewFormStillReads(string stored, AgentCli cli)
     {

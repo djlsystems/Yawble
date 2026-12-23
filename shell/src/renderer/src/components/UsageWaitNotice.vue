@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import type { AgentCard, UsageHold } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
-import { cardText, headerText, headline, holdAgentName, loadUsageHolds, needsPerson, resumeHold, sameAgent } from '../usageHolds';
+import { cardText, headerText, headline, holdAgentName, loadUsageHolds, needsPerson, resumeHold } from '../usageHolds';
 import BusyLabel from './BusyLabel.vue';
 
 // The team's usage-limit wait, as a notice under the header: what it waits for, until when, and the two ways out:
@@ -14,7 +14,7 @@ const props = defineProps<{ api: YawbleApi; holds: UsageHold[]; cards: AgentCard
 const emit = defineEmits<{ switch: [cards: AgentCard[]]; changed: [] }>();
 
 const shown = computed(() => headline(props.holds));
-const affected = computed(() => props.cards.filter((c) => props.holds.some((h) => h.scope === 'member' ? h.member.toLowerCase() === `${c.member.team}/${c.member.name}`.toLowerCase() : sameAgent(c.member.cli, h.agent))));
+const affected = computed(() => props.cards.filter((c) => props.holds.some((h) => h.scope === 'member' ? h.member.toLowerCase() === `${c.member.team}/${c.member.name}`.toLowerCase() : c.member.cli === h.agent)));
 const busy = ref(false);
 const error = ref<string | null>(null);
 

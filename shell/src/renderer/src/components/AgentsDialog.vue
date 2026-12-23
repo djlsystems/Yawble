@@ -6,7 +6,7 @@ import type { AgentProfileRow, AgentTestSession, AgentVersionStatus, CredentialS
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
-import { canonicalCli, cliLabel, oneGrok, oneGrokProfiles } from '../agentClis';
+import { cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -53,7 +53,7 @@ const starting = ref<{ key: string; kind: 'terminal' | 'test' } | null>(null);
 const updating = ref<string | null>(null);
 const stoppingTest = ref(false);
 
-const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)', 'yawble-agent': 'Yawble Agent' };
+const names: Record<string, string> = { claude: 'Claude Code', grok: 'Grok Build (xAI)', codex: 'Codex (OpenAI)', copilot: 'GitHub Copilot CLI', antigravity: 'Antigravity (Google)', 'yawble-agent': 'Yawble Agent' };
 const titleOf = (cliId: string) => names[cliId] ?? cliLabel(cliId);
 
 interface Tile { key: string; dataTest: string; title: string; cliId: string; custom: boolean; detected: DetectedCli | null; profile: AgentProfileRow }
@@ -85,7 +85,7 @@ async function detect(quiet = false) {
   if (!quiet) detecting.value = true;
   if (!quiet) error.value = null;
   try {
-    clis.value = oneGrok(await api.call('agents.detect'));
+    clis.value = await api.call('agents.detect');
   } catch (e) {
     if (!quiet) error.value = errorText(e);
   } finally {
@@ -130,7 +130,7 @@ function onFocus() { void detect(true); }
 
 async function loadAgents() {
   try {
-    profiles.value = oneGrokProfiles(await api.call('agentProfiles.list'));
+    profiles.value = await api.call('agentProfiles.list');
   } catch (e) {
     error.value = errorText(e);
     agentsLoading.value = false;
@@ -176,7 +176,7 @@ let offChanged: (() => void) | null = null;
 
 /** The tile's running session: any on its CLI for the built-in tile; on a custom tile, the one started as that agent. */
 function runningFor(t: Tile): AgentTestSession | null {
-  return sessions.value.find((s) => canonicalCli(s.cli) === t.cliId && (!t.custom || s.agent === t.profile.name)) ?? null;
+  return sessions.value.find((s) => s.cli === t.cliId && (!t.custom || s.agent === t.profile.name)) ?? null;
 }
 
 /** Stops the CLI's session; with runId, only that run (an old pane cannot stop a newer session of the same CLI). */
@@ -305,7 +305,7 @@ const signingIn = ref<string | null>(null);
 
 /** Sign in: a terminal on this computer runs the CLI's own sign-in, then its card updates by itself (watchFor). */
 async function signIn(cliId: string) {
-  if (cliId !== 'grok' || signingIn.value) return;
+  if (cliId !== 'grok-unified' || signingIn.value) return;
   notice.value = null;
   error.value = null;
   signingIn.value = cliId;

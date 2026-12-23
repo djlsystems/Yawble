@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue';
 import type { AgentCard, AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { agentDefaultLabel } from '../agentArgs';
-import { agentClis, cliLabel, oneGrokProfiles } from '../agentClis';
+import { agentClis, cliLabel } from '../agentClis';
 import { errorCode, errorText } from '../api';
 import { vAutofocus } from '../autofocus';
 import { modelOptions, modelOptionText, type ModelOption } from '../modelOptions';
@@ -58,7 +58,7 @@ async function onAgent() {
 onMounted(async () => {
   try {
     const rows = await props.api.call('agentProfiles.list');
-    profiles.value = Array.isArray(rows) ? oneGrokProfiles(rows) : [];
+    profiles.value = Array.isArray(rows) ? rows : [];
   } catch { profiles.value = []; }
   if (!cli.value && choices.value[0]) cli.value = choices.value[0].id;
   await loadModels();

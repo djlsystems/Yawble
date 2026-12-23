@@ -12,7 +12,6 @@ public sealed partial class BusEngine
     /// answer (a finished export or import) is closed for good: without <paramref name="opened"/> the finished op is taken
     /// off <see cref="BackgroundOps"/>, so the Teams page row goes too and nothing is kept (an op already gone is fine, a
     /// running one is refused); with it (the person clicked the item) the dismissal is kept and the Teams page row stays.
-    /// The notice of moved agents is deleted without <paramref name="opened"/>, and stays with it.
     /// </summary>
     public async Task<AlertDismissal> DismissAlertAsync(string kind, string id, string fingerprint, bool opened = false, CancellationToken ct = default)
     {
@@ -20,13 +19,6 @@ public sealed partial class BusEngine
         {
             if (string.IsNullOrWhiteSpace(id)) throw new BusRefusal("bad_id", "the notification's id is required");
             if (!BackgroundOps.Dismiss(id)) throw new BusRefusal("running", "that export or import is still running; cancel it or wait for it to end");
-            return new AlertDismissal(kind, id, fingerprint);
-        }
-        // The notice of moved agents is closed for good by deleting it. Opening it only shows it: nothing is kept then.
-        if (kind == Ui.Routes.OverviewRoutes.AgentMoveKind)
-        {
-            if (string.IsNullOrWhiteSpace(id)) throw new BusRefusal("bad_id", "the notification's id is required");
-            if (!opened) await CloseAgentMoveNoticeAsync(id, ct);
             return new AlertDismissal(kind, id, fingerprint);
         }
         // A question (open, or an old one of an ended deliverable) is closed as obsolete: nobody is woken, nothing is

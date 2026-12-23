@@ -11,16 +11,10 @@ const props = (cliId: string, help: string, extra: Record<string, unknown> = {})
 
 describe('installing an agent CLI', () => {
   it('OffersInstallForAMissingCliWithACommand_NeverUpdate', async () => {
-    const w = mount(AgentTile, { props: props('codex', 'Install it. Official page: https://example.com/codex') });
+    const w = mount(AgentTile, { props: props('grok', 'Install it. Official page: https://x.ai/cli') });
     expect(w.find('[data-test=tile-update]').exists()).toBe(false);
     await w.find('[data-test=tile-install-btn]').trigger('click');
     expect(w.emitted('install')).toHaveLength(1);
-  });
-
-  it('OffersNoInstallForGrok_ItsDefaultSignInCannotBeUsedYet_OnlyTheCoresHelp', () => {
-    const w = mount(AgentTile, { props: props('grok', 'Install it. Official page: https://x.ai/cli') });
-    expect(w.find('[data-test=tile-install-btn]').exists()).toBe(false);
-    expect(w.get('[data-test=cli-install-help]').text()).toBe('Install it. Official page: https://x.ai/cli');
   });
 
   it('OffersNoInstallWhereTheMakerHasNoCommand_AndACloudViewerWithoutInstallsSeesItDisabled', () => {
@@ -39,7 +33,7 @@ describe('installing an agent CLI', () => {
   });
 
   it('AnotherClisBusyInstallAndUpdate_SayOpening', () => {
-    expect(mount(AgentTile, { props: props('claude', 'x', { updating: true }) }).get('[data-test=tile-install-btn]').text()).toContain('Opening…');
+    expect(mount(AgentTile, { props: props('grok', 'x', { updating: true }) }).get('[data-test=tile-install-btn]').text()).toContain('Opening…');
     const codex = mount(AgentTile, { props: props('codex', 'x', { updating: true, detected: { ...missing('codex', ''), found: true } }) });
     expect(codex.get('[data-test=tile-update]').text()).toContain('Opening…');
     expect(codex.get('[data-test=tile-update]').attributes('title')).toBeUndefined();

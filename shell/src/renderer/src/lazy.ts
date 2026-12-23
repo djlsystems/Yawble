@@ -62,7 +62,6 @@ export const TeamKeyClashDialog = defineAsyncComponent(() => import('./component
 export const TeamKeyNotice = defineAsyncComponent(() => import('./components/TeamKeyNotice.vue'));
 
 // ---- dialogs opened by a click
-export const AgentMoveDialog = dialog(() => import('./components/AgentMoveDialog.vue'));
 export const NewTeamDialog = dialog(() => import('./components/NewTeamDialog.vue'));
 export const ImportTeamDialog = dialog(() => import('./components/ImportTeamDialog.vue'));
 export const TeamManageDialog = dialog(() => import('./components/TeamManageDialog.vue'));

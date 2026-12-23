@@ -5,7 +5,7 @@
 // with Undo on the latest turn. It cannot run or save the script: the person does. A Visitor reads the chat.
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import { canonicalCli } from '../agentClis';
+import { notHereLabel } from '../agentClis';
 import { errorText } from '../api';
 import { useBusy } from '../busy';
 import { confirmDialog } from '../confirm';
@@ -89,7 +89,7 @@ async function load() {
     if (id !== props.script.id) return;
     chat.value = c ?? null;
     pending.value = null;
-    if (c?.agent) agent.value = canonicalCli(c.agent);
+    if (c?.agent) agent.value = c.agent;
     model.value = c?.model ?? '';
     const was = running.value;
     turn.value = c?.turn ?? null;
@@ -198,7 +198,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <div class="pickers" data-test="script-code-pickers">
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
-        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
+        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : a.unavailableReason === notHereLabel ? ` (${notHereLabel})` : ' (not signed in)' }}</option>
       </select>
       <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
         <option value="">{{ defaultModelText }}</option>
@@ -228,7 +228,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
             <li v-for="(x, i) in m.changes.leftOut" :key="i"><b v-if="x.path">{{ x.path }}: </b>{{ x.path ? `not taken, ${x.why}` : x.why }}</li>
           </ul>
           <p class="foot">
-            <span class="muted small">{{ canonicalCli(m.cli ?? '') }}</span>
+            <span class="muted small">{{ m.cli }}</span>
             <button v-if="m.undo === 'ready' && m.id === lastId && !running" v-change type="button" class="undo" data-test="script-code-undo" :disabled="busy.is('undo')"
               title="Put the script's files back as they were before this turn" @click="undo(m)"><BusyLabel :busy="busy.is('undo')" text="Undoing…">Undo</BusyLabel></button>
             <span v-else-if="m.undo === 'undone'" class="muted small" data-test="script-code-undone">Undone: the files are as they were before this turn.</span>

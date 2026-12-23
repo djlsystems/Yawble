@@ -108,6 +108,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
                 ClaudeLine(line);
                 break;
             case AgentCli.Grok:
+            case AgentCli.GrokUnified:
                 GrokLine(line);
                 break;
             case AgentCli.Antigravity:
@@ -203,7 +204,7 @@ public sealed partial class ConciergeOutput(AgentCli cli)
         if (_object is null)
         {
             // Grok 2.x may print the summary object on one line.
-            if (line.Length > 1 && line[0] == '{' && line[^1] == '}') json = line;
+            if (cli == AgentCli.GrokUnified && line.Length > 1 && line[0] == '{' && line[^1] == '}') json = line;
             else
             {
                 if (line == "{") _object = new StringBuilder("{\n");
