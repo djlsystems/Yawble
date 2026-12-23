@@ -70,7 +70,7 @@ public static class SchemaMigrator
             {
                 using var tx = connection.BeginTransaction();
                 Execute(connection, tx, sql);
-                if (CodeSteps.TryGetValue(name, out var step)) step(connection, tx);
+                if (CodeSteps.TryGetValue(name, out var step)) step(connection, tx, log);
                 if (keysOff) CheckForeignKeys(connection, tx, name);
                 if (log is not null && Reports.TryGetValue(name, out var report)) report(connection, tx, log);
                 connection.Exec(tx, "INSERT INTO schema_migrations (name, applied_at) VALUES ($n, $t);", ("$n", name), ("$t", DateTimeOffset.UtcNow.ToString("O")));
@@ -86,16 +86,18 @@ public static class SchemaMigrator
 
     /// <summary>
     /// Migrations whose rows need code SQL cannot say (a rule written once, in C#): run right after the migration's SQL,
-    /// in its transaction, so the step and the schema change commit or roll back together.
+    /// in its transaction, so the step and the schema change commit or roll back together. The last argument is the log, or null.
     /// </summary>
-    private static readonly Dictionary<string, Action<SqliteConnection, SqliteTransaction>> CodeSteps = new(StringComparer.Ordinal)
+    private static readonly Dictionary<string, Action<SqliteConnection, SqliteTransaction, Action<string>?>> CodeSteps = new(StringComparer.Ordinal)
     {
         // Every existing team gets its uid and key.
-        ["0098_team_keys"] = Teams.TeamKeys.Backfill,
+        ["0098_team_keys"] = (c, tx, _) => Teams.TeamKeys.Backfill(c, tx),
         // Every existing Connection gets its uid.
-        ["0104_connection_uid"] = Connections.ConnectionUids.Backfill,
+        ["0104_connection_uid"] = (c, tx, _) => Connections.ConnectionUids.Backfill(c, tx),
         // Every absolute machine path a team points at is copied into team_bindings.
-        ["0108_team_bindings"] = Teams.TeamBindings.Backfill,
+        ["0108_team_bindings"] = (c, tx, _) => Teams.TeamBindings.Backfill(c, tx),
+        // Everything stored for either of the two former Grok agents moves to the one Grok agent.
+        ["0122_one_grok_agent"] = Agents.Profiles.GrokMove.Migrate,
     };
 
     /// <summary>

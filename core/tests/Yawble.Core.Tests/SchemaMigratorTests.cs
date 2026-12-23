@@ -271,6 +271,7 @@ public class SchemaMigratorTests
         "0119_team_ready_not_linked",
         "0120_setup_note",
         "0121_team_ready_link_entry",
+        "0122_one_grok_agent",
     ];
 
     /// <summary>
