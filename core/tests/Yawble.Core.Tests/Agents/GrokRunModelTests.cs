@@ -293,7 +293,7 @@ public sealed class GrokRunModelTests
             var offered = await catalog.OfferedAsync(AgentCli.Grok, Ct);
             var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, offered);
             Assert.Equal(("", ModelSources.Cli, "grok-4.7-build-fast"), (r.Model, r.Source, r.Replaced));
-            Assert.Equal("The model grok-4.7-build-fast is no longer offered by Grok; this run uses the CLI's default.", AgentModels.ReplacedNote(r, AgentCli.Grok));
+            Assert.Equal("The model grok-4.7-build-fast is no longer offered by Grok Build (xAI); this run uses the CLI's default.", AgentModels.ReplacedNote(r, AgentCli.Grok));
 
             // A member's own model the list offers is kept.
             var kept = AgentModels.Resolve("grok-4.6", "grok-4.7-build-fast", () => null, offered);

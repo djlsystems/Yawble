@@ -53,7 +53,7 @@ public sealed class StaleModelTests
     {
         var r = AgentModels.Resolve("grok-4-fast", "grok-4.7", () => null, Offers("grok-4.7", "grok-4.6"));
         Assert.Equal(new ModelResolution("grok-4.7", ModelSources.Agent, "grok-4-fast"), r);
-        Assert.Equal("The model grok-4-fast is no longer offered by Grok; this run uses the agent's default (grok-4.7).",
+        Assert.Equal("The model grok-4-fast is no longer offered by Grok Build (xAI); this run uses the agent's default (grok-4.7).",
             AgentModels.ReplacedNote(r, AgentCli.Grok));
     }
 
@@ -63,13 +63,13 @@ public sealed class StaleModelTests
         var settings = new FakeSettings("grok-4.6");
         var viaSettings = AgentModels.Resolve(null, "grok-4-fast", () => settings.DefaultModel(AgentCli.Grok), Offers("grok-4.6"));
         Assert.Equal(new ModelResolution("grok-4.6", ModelSources.Settings, "grok-4-fast"), viaSettings);
-        Assert.Equal("The model grok-4-fast is no longer offered by Grok; this run uses the model your Grok settings name (grok-4.6).",
+        Assert.Equal("The model grok-4-fast is no longer offered by Grok Build (xAI); this run uses the model your Grok Build (xAI) settings name (grok-4.6).",
             AgentModels.ReplacedNote(viaSettings, AgentCli.Grok));
 
         // Member, agent and settings all stale: the CLI's own default; the member's name is the one reported.
         var viaCli = AgentModels.Resolve("grok-3", "grok-4-fast", () => "grok-2", Offers("grok-4.7"));
         Assert.Equal(new ModelResolution("", ModelSources.Cli, "grok-3"), viaCli);
-        Assert.Equal("The model grok-3 is no longer offered by Grok; this run uses the CLI's default.", AgentModels.ReplacedNote(viaCli, AgentCli.Grok));
+        Assert.Equal("The model grok-3 is no longer offered by Grok Build (xAI); this run uses the CLI's default.", AgentModels.ReplacedNote(viaCli, AgentCli.Grok));
     }
 
     [Fact]
@@ -197,7 +197,7 @@ public sealed class StaleModelTests
         Assert.Equal(("grok-4.7", ModelSources.Agent), (r.Model, r.ModelSource));
         Assert.Contains("grok-4.7", Argv(r));
         Assert.DoesNotContain(Argv(r), a => a.Contains("grok-4-fast"));
-        var note = "The model grok-4-fast is no longer offered by Grok; this run uses the agent's default (grok-4.7).";
+        var note = "The model grok-4-fast is no longer offered by Grok Build (xAI); this run uses the agent's default (grok-4.7).";
         Assert.Contains(log, l => l.EndsWith(": " + note, StringComparison.Ordinal));
         Assert.Contains(kit.Messages(), m => m.Source == "alpha/dev2" && m.Type == MessageTypes.Progress && Status(m) == note);
     }
@@ -213,7 +213,7 @@ public sealed class StaleModelTests
         Assert.Equal(("", ModelSources.Cli), (r.Model, r.ModelSource));
         Assert.DoesNotContain(Argv(r), a => a.Contains("grok-4.9-gone"));
         Assert.Contains(kit.Messages(), m => m.Type == MessageTypes.Progress
-            && Status(m) == "The model grok-4.9-gone is no longer offered by Grok; this run uses the CLI's default.");
+            && Status(m) == "The model grok-4.9-gone is no longer offered by Grok Build (xAI); this run uses the CLI's default.");
     }
 
     [Fact]
@@ -396,7 +396,7 @@ public sealed class StaleModelTests
         }
     }
 
-    private static string NoteName(AgentCli cli) => cli == AgentCli.Grok ? "Grok" : "Grok (unified)";
+    private static string NoteName(AgentCli cli) => cli == AgentCli.Grok ? "Grok Build (xAI)" : "Grok (unified)";
 
     [Theory]
     [MemberData(nameof(RetiredSpellings))]
