@@ -23,13 +23,12 @@ public class GrokNotOnWindowsTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private const string Reason = "Grok 2.x cannot run in the Windows sandbox yet, so Grok (unified) does not work on Windows. "
-        + "A computer with Grok 1.0.x uses the 'Grok Build (xAI)' agent.";
+    private const string Reason = "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.";
 
     private const string Unknown = "not grok at all";
 
     /// <summary>A computer with that --version output; null: no grok.</summary>
-    private static FakeHost Computer(TargetOs os, string? version)
+    internal static FakeHost Computer(TargetOs os, string? version)
     {
         if (os == TargetOs.Windows)
         {
@@ -79,7 +78,7 @@ public class GrokNotOnWindowsTests
         Assert.True(AgentReadiness.Of(AgentClis.GrokUnified, two).Ready);
 
         var one = await Unified(os, GrokUnifiedTests.LegacyVersion);
-        Assert.Equal("grok 1.0.100 is installed; Grok (unified) needs Grok 2.x. Set the team or member to the 'Grok' agent, which runs 1.0.x.", one.WrongAgent);
+        Assert.Equal("grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. " + Reason, one.WrongAgent);
 
         var unknown = await Unified(os, Unknown);
         Assert.Null(unknown.WrongAgent);
@@ -91,8 +90,8 @@ public class GrokNotOnWindowsTests
         Assert.All(new[] { two, one, unknown, none }, c => Assert.False(c.NotOnThisSystem));
 
         var grok = await new GrokDetector().DetectAsync(Computer(os, GrokUnifiedTests.UnifiedVersion).Host(), Ct);
-        Assert.Equal("The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
-            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", grok.WrongAgent);
+        Assert.Equal("Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer (grok 2.0.9). "
+            + "To install Grok 1.0.x, run in a terminal: curl -fsSL https://x.ai/cli/install.sh | bash", grok.WrongAgent);
         Assert.DoesNotContain("GROK_VERSION", new GrokDetector().InstallHelp(os));
     }
 
@@ -100,8 +99,8 @@ public class GrokNotOnWindowsTests
     public async Task OnWindows_TheGrokAgentWith2xInstalled_AsksFor1x_AndSaysHowToInstallIt()
     {
         var grok = await new GrokDetector().DetectAsync(Computer(TargetOs.Windows, GrokUnifiedTests.UnifiedVersion).Host(), Ct);
-        Assert.Equal("The Grok CLI on this computer is 2.0.9, the unified CLI (grok 2.x). The 'Grok Build (xAI)' agent needs Grok 1.0.x, the version that works on Windows. "
-            + "To install it, in PowerShell: $env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex", grok.WrongAgent);
+        Assert.Equal("Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer (grok 2.0.9). "
+            + "To install Grok 1.0.x, run in a terminal: irm https://x.ai/cli/install.ps1 | iex", grok.WrongAgent);
         Assert.DoesNotContain("unified)", grok.WrongAgent);
         Assert.False(grok.NotOnThisSystem);
 
@@ -111,7 +110,9 @@ public class GrokNotOnWindowsTests
 
         var help = new GrokDetector().InstallHelp(TargetOs.Windows);
         Assert.Contains(GrokDetector.WindowsInstall, help);
-        Assert.Contains("needs Grok 1.0.x, the version that works on Windows", help);
+        Assert.DoesNotContain("Windows", help);
+        Assert.DoesNotContain("GROK_VERSION", help);
+        Assert.Equal(help.Replace(GrokDetector.WindowsInstall, GrokDetector.PosixInstall), new GrokDetector().InstallHelp(TargetOs.Linux));
     }
 
     [Fact]
@@ -166,7 +167,7 @@ public class GrokNotOnWindowsTests
         using var db = new TempDb();
         AgentProfileStore? store = null;
         store = new AgentProfileStore(db.ConnectionString, new AgentChangeLog(db.ConnectionString, null, (a, m) => store!.ResolveModel(a, m)), new SqliteAgentUsage(db.ConnectionString));
-        store.Duplicate(AgentCli.GrokUnified, "Mine");
+        NotOfferedAgentTests.OnTheHidden(db, store, "Mine");
         var hub = new TerminalHub(new AppEvents());
         var tests = new AgentTestSessions(null, "no launcher", hub, new FakeCliDetector(await Unified(TargetOs.Windows, version)), agents: store);
         foreach (var agent in new[] { null, "Mine" })

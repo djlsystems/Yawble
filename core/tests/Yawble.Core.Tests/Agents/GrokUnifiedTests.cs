@@ -109,7 +109,8 @@ public class GrokUnifiedTests
         Assert.Equal(GrokDetector.Unified, legacy.Variant);
         Assert.NotNull(legacy.WrongAgent);
         Assert.Contains("2.0.9", legacy.WrongAgent);
-        Assert.Contains("needs Grok 1.0.x, the version that works on Windows", legacy.WrongAgent);
+        Assert.Contains("needs Grok 1.0.x, but only Grok 2.x is installed on this computer", legacy.WrongAgent);
+        Assert.Contains("run in a terminal: irm https://x.ai/cli/install.ps1 | iex", legacy.WrongAgent);
         Assert.Contains(legacy.WrongAgent, legacy.Problems);
         // The legacy detector still finds the program: the keeper runs the person's own grok, whichever build it is.
         Assert.Equal(@"C:\Users\u\.grok\bin\grok.exe", legacy.ExecutablePath);
@@ -129,7 +130,7 @@ public class GrokUnifiedTests
         Assert.Equal("1.0.100", unified.Version);
         Assert.Equal(GrokDetector.Legacy, unified.Variant);
         Assert.NotNull(unified.WrongAgent);
-        Assert.Contains("'Grok Build (xAI)' agent", unified.WrongAgent);
+        Assert.Contains(AgentClis.NotOfferedNotice, unified.WrongAgent);
         Assert.Contains(unified.WrongAgent, unified.Problems);
     }
 

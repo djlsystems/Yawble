@@ -84,10 +84,8 @@ public class GrokSignInMatrixTests
         _ = state;
         var found = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.UnifiedVersion, auth).Host(), Ct);
         var wrong = found.WrongAgent!;
-        Assert.StartsWith("The Grok CLI on this computer is ", wrong);
-        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
-            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", wrong);
-        Assert.DoesNotContain("install", wrong);
+        Assert.StartsWith("Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer", wrong);
+        Assert.Contains("To install Grok 1.0.x, run in a terminal: ", wrong);
         Assert.Null(found.SignIn!.SignInCommand);
         AssertNoSignInWords(wrong);
     }
@@ -98,7 +96,7 @@ public class GrokSignInMatrixTests
     {
         _ = state;
         var found = await new GrokUnifiedDetector().DetectAsync(Install(GrokUnifiedTests.LegacyVersion, auth).Host(), Ct);
-        Assert.Matches(@"^grok \S+ is installed; Grok \(unified\) needs Grok 2\.x\. Set the team or member to the 'Grok' agent, which runs 1\.0\.x\.$", found.WrongAgent);
+        Assert.Matches(@"^grok \S+ is installed, and Grok \(unified\) needs Grok 2\.x\. Yawble does not offer Grok 2\.x yet\. Switch to Grok Build \(xAI\), which uses Grok 1\.0\.x\.$", found.WrongAgent);
         Assert.Null(found.SignIn!.SignInCommand);
     }
 
