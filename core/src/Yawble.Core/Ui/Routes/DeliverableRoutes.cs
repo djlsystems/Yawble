@@ -47,7 +47,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
             var team = await TeamNameOf(teamId, ct);
             var accounts = await bus.AgentAccountsOfTeamAsync(team, ct);
             holds = [.. holds.Where(h => h.Member.StartsWith(team + "/", StringComparison.OrdinalIgnoreCase)
-                || (h.Scope == UsageLimitPolicy.AgentScope && accounts.Select(UsageLimitPolicy.ReadKey).Contains(h.Key, StringComparer.OrdinalIgnoreCase)))];
+                || (h.Scope == UsageLimitPolicy.AgentScope && accounts.Contains(h.Key, StringComparer.OrdinalIgnoreCase)))];
         }
         return new JsonObject
         {

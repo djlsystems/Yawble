@@ -304,8 +304,8 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
     `auth.json` whose tokens are the run token, or in a terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's
     sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
-  - **Grok** (`grok`, mode `GrokGatewaySignIn`; the id `grok-unified` older versions stored is read as `grok`) runs xAI's
-    grok 2.x: `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
+  - **Grok (unified)** (`grok-unified`, mode `GrokUnifiedGatewaySignIn`) runs xAI's grok 2.x the same way as the Grok agent
+    (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
     `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
     `base_url` is `http://grok.yawble.internal/v1` and whose `env_key` is `YAWBLE_RUN_TOKEN`, plus one such entry for
     the run's own model when it is not one of those (`AgentPresets.Seeds`). The gateway puts the
@@ -315,14 +315,14 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     its Cursor-only and remote paths off, and `YAWBLE_GROK_AUTH_JSON=1` makes yawble-grok-auth print
     `{"access_token":"<run token>","expires_in":3600,"issuer":"https://auth.x.ai"}` on every call. A `grok -p` run
     exits and leaves no daemon behind. While there is no usable xAI session, `agents.detect`'s
-    `signIn` says why (`reason`) and what to do (`detail`). `agents.signIn {cli: "grok"}` can open grok's own
+    `signIn` says why (`reason`) and what to do (`detail`). `agents.signIn {cli: "grok-unified"}` can open grok's own
     sign-in in a terminal on the computer (a cloud viewer is refused), but it refuses while that sign-in cannot help: grok
     2.0.25 saved a Cursor session even with Grok chosen. `signInCommand` is then null, and the screens show the detail
     alone, with no button, command or note (`signInNote`). One switch for this and all the words are in `GrokSignIn.cs`.
     `GrokDetector.KindOf` tells the two CLIs apart from `grok --version` (a trailing
-    `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); an installed 1.0.x
-    gets `DetectedCli.WrongAgent` (what is installed, that Yawble needs Grok 2.x and how to update), its runs stop before they start,
-    and `agents.checkForUpdates` refuses with that text. `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
+    `[unified]` or `[stable]`, else the first version after `grok `, major 2 and up being 2.x); the agent that cannot run
+    the installed one gets `DetectedCli.WrongAgent`, and its runs stop before they start. For both Grok agents
+    `grok.yawble.internal` offers and allows Grok models only (`RunGateway.GrokOnly.cs`): a `/v1/models` reply keeps
     only entries whose every id, model and name is a `grok-*` id, and a request whose `model` is not one is refused
     (403) before it goes upstream.
   - **Codex's terminal UI** reads the same `config.toml` as `codex exec`: `chatgpt_base_url` and a model provider with
