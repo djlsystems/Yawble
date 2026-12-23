@@ -324,7 +324,13 @@ is not listed. The team can work while items are open.
   for it, whether or not a Grok CLI is installed here. It says who uses the agent, and: "Yawble does not offer Grok 2.x yet.
   Switch to Grok Build (xAI), which uses Grok 1.0.x." The switch is one click where the agent is set (see
   [Agent CLIs](features.md#agent-clis)). The item goes when no member of the team uses that agent. The import's own check
-  lists it with the same words; choose **Go ahead anyway** there and switch after the import.
+  lists it with the same words. Checking again does not change it: choose **Go ahead anyway** there, then switch the agent
+  once the team is here.
+- A custom agent on this computer that is based on **Grok (unified)** has the same item under its own name, for example
+  "Ada uses My Grok, which is based on Grok (unified)." and the same notice. Switch it in **Settings > Agents**; you can do
+  that before the import, then **Check again**. The item goes when its base is changed or no member of the team uses it.
+- Any other custom agent on this computer is checked by the CLI it is based on: that CLI is what must be installed and
+  signed in.
 - A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
   it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
