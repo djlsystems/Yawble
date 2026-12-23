@@ -2,13 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import type { AgentModelList, AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { cliLabel } from '../agentClis';
+import { cliLabel, oneGrokProfiles } from '../agentClis';
 import { agentDefaultLabel } from '../agentArgs';
 import { errorText } from '../api';
 import { vAutofocus } from '../autofocus';
 import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 import Modal from './Modal.vue';
-import { conciergeDefaults as defaults, rememberConciergeDefaults } from '../conciergeDefault';
+import { conciergeDefaults as defaults, defaultsByIdNow, rememberConciergeDefaults } from '../conciergeDefault';
 
 const props = defineProps<{ api: YawbleApi; agents: { id: string; label: string; ready: boolean; unavailableReason?: string | null }[]; running?: boolean }>();
 const open = ref(false);
@@ -76,12 +76,12 @@ async function show() {
   const version = ++defaultsVersion;
   try {
     const [next, rows] = await Promise.all([
-      props.api.call('concierge.defaults'),
+      props.api.call('concierge.defaults').then(defaultsByIdNow),
       props.api.call('agentProfiles.list').catch(() => [] as AgentProfileRow[]),
     ]);
     if (!open.value || version !== defaultsVersion) return;
     rememberConciergeDefaults(next);
-    profiles.value = Array.isArray(rows) ? rows : [];
+    profiles.value = Array.isArray(rows) ? oneGrokProfiles(rows) : [];
     agent.value = next.savedAgent ?? next.effectiveAgent ?? '';
     model.value = next.savedModel ?? '';
     await loadModels();

@@ -15,7 +15,7 @@ import { noteChangeEvents, OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePol
 import type { ConversationSummary, LinkStatus, Overview, TeamAlert, TeamSummary } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import { errorText, resolveApi } from './api';
-import { cliLabel } from './agentClis';
+import { cliLabel, oneGrok, oneGrokProfiles } from './agentClis';
 import HostChecksBanner from './components/HostChecksBanner.vue';
 import NeedsYouBanners from './components/NeedsYouBanners.vue';
 import ReleaseChecklists from './components/ReleaseChecklists.vue';
@@ -197,7 +197,7 @@ async function loadConversations() {
 
 async function loadAgents() {
   try {
-    const found = await api.call('agents.detect');
+    const found = oneGrok(await api.call('agents.detect'));
     agents.value = found.map((c) => ({
       id: c.cliId,
       label: cliLabel(c.cliId),
@@ -206,7 +206,7 @@ async function loadAgents() {
     }));
   } catch { agents.value = []; } finally { agentsLoaded.value = true; }
   try {
-    const rows = await api.call('agentProfiles.list');
+    const rows = oneGrokProfiles(await api.call('agentProfiles.list'));
     customAgents.value = rows.filter((r) => r.custom).map((r) => ({ name: r.name, baseCli: r.baseCli }));
   } catch { customAgents.value = []; /* an older core: built-ins only */ }
 }
