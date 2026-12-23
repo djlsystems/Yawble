@@ -49,9 +49,9 @@ internal static class TeamNotCarried
         new("dispatches", "Which deliverable each backlog item started",
             "the backlog items come, but what they started stays on this computer",
             ["backlog_dispatches"], []),
-        new("roles", "Roles and the hire list",
-            "roles are shared by the whole computer, so the hire list is made again there",
-            ["roles", "team_hire_list"], []),
+        new("roles", "The computer's roles",
+            "roles are shared by the whole computer and stay on it",
+            ["roles"], []),
     ];
 
     /// <summary>The group a table not carried belongs to, or null when it has none.</summary>
