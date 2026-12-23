@@ -329,6 +329,7 @@ public sealed partial class BusEngine
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway, linking), ct);
         var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy);
+        await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
         if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;

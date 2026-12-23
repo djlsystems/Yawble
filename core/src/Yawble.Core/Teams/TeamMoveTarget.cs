@@ -389,8 +389,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     /// <summary>
     /// The things to know about the move that brought this team here, until they are dismissed; null when there are none. The
-    /// team is matched by its uid and its id here: the same team deleted and imported again has another id and gets none.
-    /// With several moves, the newest. A record that cannot be read is passed over.
+    /// team is matched by its uid and its id here; the same team deleted and imported again gets none (its import clears them, as
+    /// it can have the same id). With several moves, the newest. A record that cannot be read is passed over.
     /// </summary>
     public MoveNotes? NotesOf(string teamUid, long teamId) =>
         WithLines(teamUid, teamId).OrderByDescending(r => r.At ?? DateTimeOffset.MinValue).FirstOrDefault() is { } rec

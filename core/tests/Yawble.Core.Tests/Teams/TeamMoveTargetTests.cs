@@ -542,6 +542,9 @@ public class TeamMoveTargetTests : IDisposable
 
     private const string SignInLine = "Sign in to the agent CLIs this team uses, if they are not signed in here";
 
+    /// <summary>What a delete does to the team's folder in the app: these engines have no repositories service, so it stays and the next import is refused.</summary>
+    private void ClearTeamFolders() => TestFiles.DeleteTree(Path.Combine(_dir, "target", "teams"));
+
     private static string RecordOf(Setup s, string moveId = MoveId) => Path.Combine(s.StateDir, "in-" + moveId + ".json");
 
     [Fact]
@@ -603,6 +606,7 @@ public class TeamMoveTargetTests : IDisposable
         Assert.Empty(await s.Target.TeamsAsync(Ct));
 
         s.Cloud.OnProgress = null;
+        ClearTeamFolders();
         File.Delete(RecordOf(s));
         await Start(s);
         await s.Move.WaitAsync(MoveId);
@@ -621,6 +625,7 @@ public class TeamMoveTargetTests : IDisposable
         Assert.NotEmpty(imported.Needs);
         Assert.Null(await s.Target.MoveNotesAsync(imported.TeamId, Ct));
         await s.Target.DeleteTeamAsync("Alpha", Ct);
+        ClearTeamFolders();
 
         await Start(s);
         await s.Move.WaitAsync(MoveId);
@@ -628,10 +633,11 @@ public class TeamMoveTargetTests : IDisposable
         var moved = Assert.Single(await s.Target.TeamsAsync(Ct));
         Assert.NotNull(await s.Target.MoveNotesAsync(moved.Id, Ct));
 
-        // The same uid, another id.
+        // The same uid, and the same id: an import counts on from the highest id here, and the deleted team had it.
         await s.Target.DeleteTeamAsync("Alpha", Ct);
+        ClearTeamFolders();
         var again = await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
-        Assert.NotEqual(moved.Id, again.TeamId);
+        Assert.Equal(moved.Id, again.TeamId);
         Assert.Null(await s.Target.MoveNotesAsync(again.TeamId, Ct));
     }
 
