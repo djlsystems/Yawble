@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { ImportLink, ImportPreviewAnswer, NotCarriedGroup } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
+import { moveChanges, moveWhat } from '../agentMoves';
 import { errorCode, errorText, resolveApi } from '../api';
 import { leftOutLine, packageLine } from '../exportTeams';
 import Modal from './Modal.vue';
@@ -305,6 +306,16 @@ function notCarriedLine(g: NotCarriedGroup): string {
           <ul v-if="notes.length" class="notes" data-test="import-notes">
             <li v-for="i in notes" :key="i.code" class="small muted">{{ i.message }}</li>
           </ul>
+          <section v-if="preview.agentMoves?.length" class="moves-step" aria-labelledby="import-moves-title" data-test="import-agent-moves">
+            <h4 id="import-moves-title">Grok is one agent now</h4>
+            <p class="small muted">This file is from before that, so the import changes these to the one Grok agent. Grok needs Grok 2.x on this computer and a Grok (xAI) sign-in that Yawble can use.</p>
+            <ul class="moves" tabindex="0" aria-labelledby="import-moves-title" data-test="import-agent-moves-list">
+              <li v-for="(m, i) in preview.agentMoves" :key="i" class="small" data-test="import-agent-move">
+                <strong><bdi>{{ moveWhat(m) }}</bdi></strong>
+                <span v-for="c in moveChanges(m)" :key="c" class="muted">{{ c }}</span>
+              </li>
+            </ul>
+          </section>
           <section v-if="linkStep" class="links-step" aria-labelledby="import-links-title" data-test="import-links">
             <h4 id="import-links-title">Connect this team</h4>
             <p class="small muted">The file says which Connections and integrations the team uses. Choose what to link each one to on this computer, or leave it for later.</p>
@@ -364,8 +375,12 @@ function notCarriedLine(g: NotCarriedGroup): string {
 .copy-step { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
 .copy-step p { margin: 0; }
 .blocking, .notes, .not-carried { margin: 0; padding-left: 18px; }
-.links-step { display: flex; flex-direction: column; gap: 6px; }
-.links-step h4, .links-step p { margin: 0; }
+.links-step, .moves-step { display: flex; flex-direction: column; gap: 6px; }
+.links-step h4, .links-step p, .moves-step h4, .moves-step p { margin: 0; }
+/* A long list scrolls by itself, so the buttons below stay in reach. */
+.moves { list-style: none; margin: 0; padding: 0 10px; max-height: 30vh; overflow-y: auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+.moves > li { display: flex; flex-direction: column; padding: 6px 0; }
+.moves > li + li { border-top: 1px solid var(--line); }
 .links { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .links > li { min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
 .warn { color: var(--warn); }
