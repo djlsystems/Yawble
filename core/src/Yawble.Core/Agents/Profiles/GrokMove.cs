@@ -197,8 +197,13 @@ public static class GrokMove
             var rows = c.Query(tx, "SELECT cli, default_model FROM agent_defaults ORDER BY cli;", r => (Cli: r.GetString(0), Model: r.GetString(1)))
                 .Where(r => OriginOf(r.Cli) is not null).ToList();
             if (rows.Count == 0) return;
-            string? Set(GrokOrigin origin) => rows.Where(r => OriginOf(r.Cli) == origin && !string.IsNullOrWhiteSpace(r.Model))
-                .OrderByDescending(r => r.Cli is AgentClis.Grok or AgentClis.GrokUnified).Select(r => ModelAfter(origin, r.Model)).FirstOrDefault();
+            // One agent can have several rows, its id spelled differently: the exact id's row wins, else the first that names a model.
+            string? Set(GrokOrigin origin)
+            {
+                var named = rows.Where(r => OriginOf(r.Cli) == origin && !string.IsNullOrWhiteSpace(r.Model)).ToList();
+                var exact = named.FirstOrDefault(r => r.Cli is AgentClis.Grok or AgentClis.GrokUnified);
+                return ModelAfter(origin, exact.Model ?? named.FirstOrDefault().Model);
+            }
             _grokDefault = Set(GrokOrigin.Unified) ?? Set(GrokOrigin.Old) ?? "";
             if (rows is [{ Cli: AgentClis.Grok } only] && only.Model == _grokDefault) return;
             foreach (var r in rows) c.Exec(tx, "DELETE FROM agent_defaults WHERE cli = $c;", ("$c", r.Cli));
