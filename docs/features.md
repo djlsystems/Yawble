@@ -8,6 +8,8 @@ The sidebar has **Concierge**, **Documents**, **Backlog**, **Teams**, **Kanban b
 
 While something waits for you (a member's question, an approval, a program to run on this computer, or a network, tool or folder request), a **bell** with the count shows in the title bar, between the theme switch and the Settings gear. Click it for the list, headed "Notifications (n)": one list, newest first, with each thing that waits and each piece of finished work, each with its team. Choosing one opens that team's page. The n counts every listed item, asks and finished work, and is the bell's number. The bell is purple only while at least one ask waits; when only finished work is listed it shows quiet, with no purple and no pulse; when nothing is listed it is gone. The same bell with the team's own count marks the team on its row in the sidebar and on its tile in the Teams list; those marks count the asks, and with finished work only they are quiet and say "1 notification". A finished export or import is not something that waits: it is a notice that needs no answer, never in the tray or the Yawble needs you notification, and makes no sound. The x and Clear all remove it for good, also from the Teams page; clicking it opens the Teams page and removes it from the bell only, so its row there keeps Open folder and the full error.
 
+When an update moved your members and settings to the one Grok agent, the bell says so once: "Grok is one agent now: 6 members and 3 settings were moved". It needs no answer and is not counted as needing you. Click it for the list: each team's members and settings with the agent and model before and after, the arguments taken out and a sign-in choice that was reset, and what Grok needs on this computer. Reading it does not close it, and Clear all leaves it. **Close notice** (or its x in the bell) removes it for good.
+
 The window has light and dark themes: the sun or moon button right of the Cloud Link icon in the title bar switches them (also **View > Theme** and **Toggle theme**); until you choose, the theme follows the OS, and **Theme: Use system setting** follows it again. The Monitor is always dark.
 
 ## Teams and members
@@ -217,7 +219,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   fine and a running one is refused. Clicking the item sends `opened: true`: the bell item is gone for good, and the
   Teams page row stays, with Open folder and the full error, until its own dismiss. The Teams page's dismiss also takes
   the item off the bell, and a later import of the same team shows as a new item. `alerts.dismissed`
-  lists what is kept.
+  lists what is kept. The notice of the move to one Grok agent (kind `agentMove`) is a notification too, with `outcome`
+  null and its list in `details`: it stays with `opened: true`, and without it the notice is deleted, so it never comes back.
   While a nudged deliverable stays at the dead end (nothing moved since the nudge), or its raise stands, the deliverable
   (its row in the Deliverables list and its pane) and its team (tile and Details row) say "stalled since HH:MM, nudged
   automatically" in local time (", raised to you" once raised); the Concierge's team_list, team_status and
