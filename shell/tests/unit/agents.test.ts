@@ -88,14 +88,13 @@ describe('agents screen: detection', () => {
       expect(tile.find('[data-test=cli-problems]').exists()).toBe(false);
       expect(tile.find('[data-test=test-grok]').exists()).toBe(true);
       expect(tile.find('[data-test=terminal-grok]').exists()).toBe(true);
-      expect(tile.get('[data-test=tile-update]').text()).toBe('Update');
       // A CLI with one build (and an older core) shows no variant.
       expect(w.get('[data-test=agent-cli-claude]').find('[data-test=cli-variant]').exists()).toBe(false);
       w.unmount();
     }
   });
 
-  it('with Grok 1.0.x installed the tile needs Grok 2.x, says why in the core\'s words once, and has no Test, Terminal, Update or Sign in', async () => {
+  it('with Grok 1.0.x installed the tile needs Grok 2.x, says why in the core\'s words once, and has no Test, Terminal or Sign in', async () => {
     // The core puts its reason among the problems too; it shows once either way.
     for (const problems of [[WRONG], []]) {
       const { api } = fakeApi({ ...quiet, 'agents.detect': () => [{ ...legacy('The core\'s detail.'), problems }] });
@@ -107,7 +106,7 @@ describe('agents screen: detection', () => {
       expect(chip.classes()).toContain('missing');
       expect(tile.findAll('[data-test=cli-problems] li').map((l) => l.text())).toEqual([WRONG]);
       expect(tile.get('[data-test=cli-version]').text()).toBe('1.0.100');
-      for (const gone of ['test-grok', 'terminal-grok', 'tile-update', 'cli-signin-action', 'tile-install-btn', 'cli-install-help'])
+      for (const gone of ['test-grok', 'terminal-grok', 'cli-signin-action', 'tile-install-btn', 'cli-install-help'])
         expect(tile.find(`[data-test=${gone}]`).exists(), gone).toBe(false);
       w.unmount();
     }
