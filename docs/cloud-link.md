@@ -115,7 +115,9 @@ teams, answering their questions, the board and backlog, approving integration r
 requests (allowing a host an agent was refused, like any other policy change), running the guardrail check, and
 changing agents and teams. A network request shows in the remote view's **Needs you** with the same four buttons; if
 the computer refuses the answer, the item says why and to answer it in the window. A tool request shows there too,
-with **Not now** only: it says to install it in the Yawble window on the computer.
+with the same **Install** and **Not now** as the window (and **Check again**, where the app offers it), for a viewer
+with full access; a Workgroup Visitor sees the request without the buttons. The install runs on the computer, and
+Windows may ask there for an administrator's permission.
 
 A team's environment variables show their names only. Each value reads **set on the computer** and never leaves it,
 for a full viewer and a Workgroup Visitor alike. A full viewer can add a variable, remove one, or type a new value over a hidden
@@ -336,7 +338,8 @@ remote view uses, with that key beside it:
   in that order. Only a call that passes all of them is **held**, and
   the window shows its request: "**Approve this browser and run**" or "**Not now**". A forged, stale or replayed call
   never makes a request. The fingerprint shown is computed from `publicKey`; `deviceKey.fingerprint` is not used. At most
-  3 requests wait per user and 10 in all; over that the call is refused at once as `unknown key`.
+  6 requests wait per user and 20 in all (the same limits as enrolment requests, counted apart); over that the call is
+  refused at once as `unknown key`.
   - **Approve this browser and run** enrols the key for the call's `user`, as `link.approveDevice` does (a person new to
     this computer gets `full`; a person already here keeps their access), then checks `ts` again and runs the held call
     with `p`. Its next Yuri action, and the remote view from that browser, need no prompt.
@@ -439,6 +442,12 @@ The window reads and changes all of this; every one of these is refused from the
   "Approvals from Yawble Cloud" below.
 
 ### Approvals from Yawble Cloud
+
+This version of the app does not keep Org Admin browser keys yet. Each call listed at the end of this section answers
+`unavailable` ("this computer does not keep Org Admin browser keys yet"), and `link.devices` carries none of the extra
+fields below. The window shows the **Approvals from Yawble Cloud** heading with "No admin browser can approve browsers
+on this computer." and its switch, and approves browsers itself as described above. What follows is what the window is
+built to show once the app keeps those keys.
 
 An Org Admin can approve a browser's request from Yawble Cloud as well as in the window. The computer accepts a
 cloud approval only when it is signed by an Org Admin's browser key that this computer trusts, so the site alone
@@ -561,6 +570,13 @@ When it connects, the app sends a hello: `{"type": "hello", "name", "os", "versi
 | `summary` | The app answers `org.summary`, `org.summary.watch` and `org.summary.unwatch`, and pushes `org.summaryChanged` while watched (below). |
 | `logsTail` | The app answers `logs.tail` and `logs.untail`, and pushes `logs.tailEntry` while tailed (below). |
 | `actions` | The app takes signed organization actions (below, "Organization actions"). |
+| `killSwitch` | The app answers `computer.killSwitch`: pause every team and stop every run (the cloud lets only an Org Admin send it). The cloud tells an older computer apart by it. |
+| `killHold` | The app keeps the Kill Switch hold (`computer.killSwitch` with hold, and `computer.killSwitchOn`). |
+| `deviceList` | The app reports the enrolled browsers up (`devices.report`) and takes `device.remove` down. |
+| `agentAccess` | Listed only while the yawble-agent item is on: the app takes yawble-agent's access on the link (`agent.access`, `agent.access.renew`, `agent.access.ended`). |
+| `teamKeys` | Listed once team key reservations are wired: the app reserves its teams' keys and branch parts over the link. |
+| `policy2` | Listed once wired: the computer policy messages (`desktop.latest`, `policy.status`, `policy.applied`, `agents.report`). |
+| `teamMoves` | Listed once wired: the app takes part in moving a team over the link. |
 
 `actionKid` is the organization key the app pinned (64 hex), or `null` before the first. `policy` is `{"version": n}`, the
 computer policy applied, or `null` when none.
@@ -733,7 +749,7 @@ team, and an unknown or malformed id opens the usual start page. The deliverable
 (in its `&team=` team's Deliverables when that hint is given). A Workgroup Visitor can open both. `#terminal/{memberId}` is
 still an agent's terminal window.
 
-### `org.summary` (contract version 1)
+### `org.summary` (contract version 2)
 
 `org.summary` (no parameters) answers one snapshot of this computer:
 
@@ -748,8 +764,8 @@ still an agent's terminal window.
   },
   "teams": [
     {
-      "name": "web", "paused": false, "archived": false, "scripts": 2,
-      "agents": { "total": 5, "running": 1, "queued": 1, "waitsForRun": 1, "held": 0, "pending": 0, "idle": 1, "errored": 1, "stopped": 0, "waitingOnYou": 1 },
+      "name": "web", "uid": "...", "key": "WEB", "paused": false, "archived": false, "deliverableExpiryDays": 7, "scripts": 2,
+      "agents": { "total": 5, "running": 1, "queued": 1, "waitsForRun": 1, "held": 0, "pending": 0, "idle": 1, "errored": 1, "stopped": 0, "pausedForLimit": 0, "waitingOnYou": 1 },
       "running": [ { "member": "Manager", "role": "Manager", "doing": "card 7: plan the login page", "since": "2026-11-16T11:55:00Z" } ],
       "waiting": [
         { "member": "Ines", "state": "queued", "waitsFor": null },
@@ -759,21 +775,24 @@ still an agent's terminal window.
   ],
   "deliverables": [
     {
-      "id": 10, "team": "web", "title": "Build the login page",
+      "id": "WEB-D10", "team": "web", "title": "Build the login page",
       "item": { "id": "B048", "title": "Live org summary" },
       "state": "running", "cards": { "done": 2, "total": 5 },
-      "startedAt": "2026-11-16T10:00:00Z", "lastActivityAt": "2026-11-16T11:59:00Z", "owner": "Manager"
+      "startedAt": "2026-11-16T10:00:00Z", "lastActivityAt": "2026-11-16T11:59:00Z", "owner": "Manager",
+      "endedAt": null, "expiredAt": null, "expiresAt": "2026-11-23T11:59:00Z", "time": { ... }, "waitingFor": null
     }
   ],
   "needsYou": {
-    "total": 4, "decisions": 1, "toolCalls": 1, "networkRequests": 1, "toolRequests": 1,
+    "total": 4, "decisions": 1, "toolCalls": 1, "networkRequests": 1, "toolRequests": 1, "folderRequests": 0, "syncNotes": 0,
     "teams": [
       {
         "team": "web", "total": 2,
         "decisions": { "count": 1, "titles": ["Which login provider?"] },
         "toolCalls": { "count": 1, "titles": ["Ines: gh pr create"] },
         "networkRequests": { "count": 0, "titles": [] },
-        "toolRequests": { "count": 0, "titles": [] }
+        "toolRequests": { "count": 0, "titles": [] },
+        "folderRequests": { "count": 0, "titles": [] },
+        "syncNotes": { "count": 0, "titles": [] }
       }
     ]
   },
@@ -785,14 +804,17 @@ still an agent's terminal window.
 
 - **computer**: the computer's name, `label` (its name on the cloud site; null when not attached), the Yawble version,
   the OS, when the core started and its uptime, the run slots in use and in total, and the runs waiting for a slot.
-- **teams**: every team, by name, paused or archived. `scripts` counts the scripts enabled on it (a script stands by
+- **teams**: every team, by name, with its `uid` (stable) and `key` (what its identifiers start with; null for a team not
+  yet keyed), paused or archived, and `deliverableExpiryDays` (the team's setting: an open deliverable nobody works
+  expires after that many days). `scripts` counts the scripts enabled on it (a script stands by
   itself and may be enabled on several teams: each of them counts it); the team's member for a script is not an
   agent, so it is in none of the agent counts or lists (older cores leave `scripts` out: read absent as 0).
   `agents` counts its agents: `running`; work not started, by why it waits
   (`queued` only in the run queue, for a run slot; `waitsForRun` a hand-back held until the run that sent it ends; `held`
   the team is paused or archived; `pending` anything else); `idle`, and
   `errored` (idle, and its last run failed; not also counted as idle), and `stopped` (idle agents whose last run the
-  person stopped: also counted in `idle`, never in `errored`). `waitingOnYou` counts the agents with an
+  person stopped: also counted in `idle`, never in `errored`), and `pausedForLimit` (idle agents whose last run a usage
+  or rate limit ended: also counted in `idle`, never in `errored`; they resume by themselves). `waitingOnYou` counts the agents with an
   open `needs_decision` for the person, whatever their state (older cores leave it out: read absent as 0). `running`
   lists each running agent: member
   name, role (`Manager` or `Member`), what it is doing (its open card on the board, else its last status line) and
@@ -813,9 +835,12 @@ still an agent's terminal window.
   | `failed` | Open with nobody working it, and its owner's last run failed. |
   | `completed` | Declared done. |
   | `closed` | Closed by a person. |
+  | `expired` | Closed by the app after the team's days of quiet (`expiredAt` says when; `endedAt` is its last real activity). |
 
-  `completed` and `closed` are the ended states. Every other state, `failed` included, is open, so the deliverable is
-  listed however long ago its last activity was.
+  `completed`, `closed` and `expired` are the ended states. Every other state, `failed` included, is open, so the
+  deliverable is listed however long ago its last activity was. `id` is the deliverable's identifier as the screens show it
+  (`WEB-D10`; the bare number as text for a team without a key), never a JSON number. `expiresAt` is when an open,
+  unworked deliverable expires if nothing happens (null while it is worked, and once ended).
 
   `time` is the deliverable's overall time and where it went, the same object as on the `bus.deliverables` item:
   `createdAt`, `startedAt`, `endedAt` and `endedHow` (null while open), `open`, `overallMs`, `rebuilt` (from history,
@@ -823,8 +848,9 @@ still an agent's terminal window.
   It is null when the app has no board. The timeline itself is `timeline.get { "deliverable": id }` (or `{ "card": id }`),
   which a Workgroup Visitor may call.
 
-- **needsYou**: what waits for the person: decisions (questions), tool-call approvals, network requests and tool
-  requests. The totals across every team, then per team the count and the first five short titles of each kind.
+- **needsYou**: what waits for the person: decisions (questions), tool-call approvals, network requests, tool
+  requests, folder requests and sync notes (`decisions`, `toolCalls`, `networkRequests`, `toolRequests`,
+  `folderRequests`, `syncNotes`). The totals across every team, then per team the count and the first five short titles of each kind.
 - **problems**: the last 20 warning and error entries of the last hour, newest first: failed or cut-short runs,
   refused network calls, and the app's own diagnostics lines that report an error or a warning. Each has its source,
   team and member (null when the entry names none), time, `level` (`warning` or `error`) and a one-line message.
@@ -911,8 +937,11 @@ These are changes (a full viewer only; each is recorded in the audit log).
 
 ## What people may do from the browser
 
-The organization's roles decide, and the site enforces them: the computer has no list of its own of what the browser
-may do.
+The organization's roles decide who gets which access, and the site enforces them: it sends each call with the
+viewer's access, `full` or `read`. The computer does not know the organization's roles. It does keep its own
+table of what each method does (a read or a change, `RemoteAccess`), and it refuses a change from a `read` viewer
+and any method it does not list (see [Read-only viewers](#read-only-viewers-workgroup-visitors)); a signed call
+runs with the lower of the site's access and the one recorded on this computer.
 
 - **Org Admins, and the Workgroup Owners and Workgroup Members of the computer's workgroup** may do everything the
   Cloud Link offers on the computer: tell teams what to do, answer their questions and requests, merge their work,

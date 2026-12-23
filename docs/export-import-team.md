@@ -20,6 +20,10 @@ On the **Teams** page:
 - **Tiles:** each team's tile has an **Export** button, next to **Settings**. An archived team's tile has no Export
   button, so export it from the Details view.
 - **Details view:** each row, archived teams included, has an Export icon button next to Settings.
+- **The head of the page:** an **Export** button beside **Import team** (a remote view has no Import, and keeps
+  Export). It exports the teams you have ticked, or opens the list when none is ticked. Its arrow offers **Export
+  selected teams…**, **Choose teams to export…** and **Export all teams…** (the teams that are not archived). The
+  selection toolbar of the Details view has an Export too.
 
 When you click Export:
 

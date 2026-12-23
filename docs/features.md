@@ -1230,7 +1230,8 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   action, the argument names and only the argument values that are not message content: a body, message, subject or
   title (or a CLI's `--body`, `--title`, `-m`...) keeps only its length, a long or multi-line value keeps only its
   length, and a phone number keeps only its last 4 digits (`...0001`). Rows written before this are not rewritten.
-- Over the Cloud Link the logs can be read, never pruned, and retention cannot be changed.
+- Over the Cloud Link every viewer can read the logs. A viewer with full access can also preview a prune, prune and
+  change retention, as in the window; a Workgroup Visitor cannot (even the preview is refused).
 - A Cloud Link viewer can tail the logs live (`logs.tail`): new entries are pushed as they are written, filtered on
   this computer by level (warnings, errors and deliverable events by default, everything but debug with `all`, or
   everything with `debug`), team and member, and
@@ -1406,8 +1407,8 @@ what it means and asks for the next program of what you asked for, so a plan of 
 from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
 after 16 such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
 undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
-waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, at this
-computer only, with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
+waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, in the
+window or from a Cloud Link view with full access (never for a Workgroup Visitor), with no "always" choice. Approve runs exactly what was listed, once; if what it would change moved on
 since, nothing runs and the new list waits. The outcome is posted in the chat and the Concierge carries on from there.
 Typing yes in the chat still works. When a program fails and its output does not show why, the
 Concierge asks for one program that only reads (a log, a status) to find the cause; anything that changes something
@@ -1967,7 +1968,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 - `org.summary` answers one snapshot of this computer (`summaryVersion` 2): the computer (name, label, version,
   platform, uptime, run slots, queued runs), each team's agents (running, queued, idle, errored, and what each running
   agent is doing), the open deliverables and those ended in the last 24 hours (state, including expired; backlog item,
-  cards done of total, owner, endedAt and expiredAt), what waits for the person per team (decisions, tool-call approvals, network and tool requests), and the
+  cards done of total, owner, endedAt and expiredAt), what waits for the person per team (decisions, tool-call approvals, network, tool and folder requests, and sync notes), and the
   last 20 warnings and errors of the last hour.
 - While a viewer watches (`org.summary.watch`), the app pushes `org.summaryChanged` with the changed sections, at most
   once every 2 seconds. Nothing is built or pushed while nobody watches; unwatching or disconnecting stops it.
