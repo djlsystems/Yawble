@@ -1274,6 +1274,11 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - When the team repository has an origin, branches are pushed with your own git setup at each run's end. Pushes are
   never forced. The origin can be on any git host, or there can be none: a team repository with no origin keeps
   every branch on this computer.
+- Which branches the push takes: every local branch in the team's repository that has commits origin lacks, except
+  `main`, `master` and the repository's base branch. When the team works on a folder you picked, that includes your own
+  branches in it. The one exception is a main repository whose **Pull requests** setting is **Never**: the app then
+  also pushes its base branch, as a fast-forward of origin's copy only (or when origin has none), never forced and
+  never when the two have diverged. Added repositories do not get this: their base branch is never pushed.
 - A team's own branches (`team/<team>`, `members/<team>/<name>`) are deleted on origin once their work is all in
   origin's base branch: right after **Merge**, and at a run's end when the merge happened somewhere else (a pull
   request merged on the host). They stay in the team repository and the members' clones, are not pushed again while
@@ -1305,7 +1310,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   pattern go back to detection.
 - **Team settings > Repositories > Pull requests** (the main repository and each writable one, saved as soon as you
   change it): **Open automatically after a finished deliverable** (the default) or **Never (the team merges into
-  the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it.
+  the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it. For the main repository, **Never** also makes the app push the base branch at each run's end (see the push paragraph above).
 - **Open on GitHub** (or GitLab, Bitbucket, Azure DevOps, Gitea; **Open in the browser** for a link pattern): the Git
   dialog links the base and team branches, the member branches, their commits (the short commit is the link), the
   conflicting files at the team branch's commit, and **Compare with** the base. A link shows only when the provider
