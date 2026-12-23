@@ -270,13 +270,16 @@ public class AgentProfileTests
         Assert.Contains(store.Choices(), a => a.BaseCli == AgentCli.GrokUnified && !a.Custom);
 
         // A duplicate of each sends its base CLI's id too, and that id is what the RPC's own calls take back.
-        foreach (var id in new[] { "yawble-agent", "grok-unified" })
+        foreach (var id in new[] { "yawble-agent", "grok" })
         {
             var made = (await rpc.DispatchAsync("agentProfiles.duplicate", new() { ["baseCli"] = id, ["name"] = "Mine " + id }, Ct))!.AsObject();
             Assert.Equal(id, (string?)made["baseCli"]);
             var set = (await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = (string?)made["baseCli"], ["model"] = "m-" + id }, Ct))!.AsObject();
             Assert.Equal(id, (string?)set["baseCli"]);
         }
+        // The not-offered built-in keeps its own default model call.
+        var hidden = (await rpc.DispatchAsync("agentProfiles.setDefaultModel", new() { ["baseCli"] = "grok-unified", ["model"] = "m-hidden" }, Ct))!.AsObject();
+        Assert.Equal("grok-unified", (string?)hidden["baseCli"]);
     }
 
     [Fact]
