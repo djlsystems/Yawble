@@ -33,7 +33,7 @@ public sealed class AgentProfileRpc(AgentProfileStore store, AgentChangeLog log)
         // the resolver, hiring and the Concierge read it too and must still find the agent.)
         "agentProfiles.list" => new JsonArray([.. store.Choices().Where(a => a.Custom || a.BaseCli.IsOffered()).Select(Json)]),
         // A custom agent based on a not-offered built-in moves to an offered one, keeping its name and arguments.
-        "agentProfiles.changeBase" => Json(store.ChangeBase(Id(p), Cli(p), p.OptFilled("defaultModel"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),
+        "agentProfiles.changeBase" => Json(store.ChangeBase(Id(p), Cli(p), p.OptFilled("defaultModel"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window, p.Flag("removeConflictingGrants"))),
         "agentProfiles.duplicate" => Json(store.Duplicate(Cli(p), p.Filled("name"), p.OptFilled("defaultModel"))),
         "agentProfiles.update" => Json(store.Update(Id(p), p.Filled("name"), p.OptFilled("defaultModel") ?? "", Strings(p, "argsBefore"), Strings(p, "argsAfter"),
             Strings(p, "removedArgs"), AgentChangeLog.HowSettings, Actor.Current ?? Actor.Window)),

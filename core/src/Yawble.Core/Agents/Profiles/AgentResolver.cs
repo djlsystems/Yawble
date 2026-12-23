@@ -29,7 +29,22 @@ public static class AgentResolvers
         name = (name ?? "").Trim();
         if (resolver?.Find(name) is { } found) return found;
         if (resolver is null) { var cli = AgentClis.Parse(name); return new ResolvedAgent(cli.Id(), cli, false, "", null); }
-        throw new ArgumentException($"'{name}' is not an agent ({string.Join(", ", resolver.Names())})");
+        throw new ArgumentException($"'{name}' is not an agent ({string.Join(", ", resolver.OfferedNames())})");
+    }
+
+    /// <summary>
+    /// The names a person is offered: <see cref="IAgentResolver.Names"/> without the built-ins that are not offered. The resolver
+    /// itself still finds them. With no resolver, the offered built-in ids.
+    /// </summary>
+    public static IReadOnlyList<string> OfferedNames(this IAgentResolver? resolver) =>
+        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase))];
+
+    /// <summary>Whether a name (a built-in's id or a custom agent's name) runs a CLI that is offered; a name that does not resolve counts as offered.</summary>
+    public static bool RunsOfferedCli(this IAgentResolver? resolver, string? name)
+    {
+        var id = (name ?? "").Trim();
+        if (resolver?.Find(id) is { } found) return found.Cli.IsOffered();
+        return AgentClis.IsOffered(id);
     }
 
     /// <summary>The stored form of a name: a built-in's lower-case id, or the custom agent's name as saved. Null when unknown.</summary>
