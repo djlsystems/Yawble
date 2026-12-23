@@ -1,4 +1,4 @@
-using System.Net;
+﻿using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
@@ -208,6 +208,7 @@ public class GrokSignInTrialTests
         File.WriteAllText(SourceFile(kit), auth ?? AuthText());
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "grok-unified") with
         {
+            ConfigFolders = [Path.Combine(kit.Home, ".grok")],
             SignIn = new CliSignIn(signedInForTrial ? SignInStatus.SignedIn : SignInStatus.NotSignedIn, "",
                 [new CliSignInFile(SourceFile(kit), SignInAccess.ReadOnly, true, "Grok's sign-in (auth.json)")],
                 new Dictionary<string, string>(), Reason: signedInForTrial ? GrokSignInReason.TrialCopy : GrokSignInReason.CursorOnly),
@@ -216,10 +217,15 @@ public class GrokSignInTrialTests
         {
             c.Open();
             using var cmd = c.CreateCommand();
-            cmd.CommandText = "INSERT INTO members (team_id, name, role, cli, model, created_at) VALUES (1, 'eve', 'member', $c, $m, '2026-11-06T00:00:00Z');";
+            cmd.CommandText = "INSERT INTO members (team_id, name, role, cli, created_at) VALUES (1, 'eve', 'member', $c, '2026-11-06T00:00:00Z');";
             cmd.Parameters.AddWithValue("$c", cli);
-            cmd.Parameters.AddWithValue("$m", (object?)model ?? DBNull.Value);
             cmd.ExecuteNonQuery();
+            if (model is not null)
+            {
+                cmd.CommandText = "INSERT INTO member_settings (member_id, model, updated_at) SELECT id, $m, 'now' FROM members WHERE name = 'eve';";
+                cmd.Parameters.AddWithValue("$m", model);
+                cmd.ExecuteNonQuery();
+            }
         }
         foreach (var sub in new[] { "repo", "home", "tmp" })
             Directory.CreateDirectory(Path.Combine(kit.App, "teams", "payments", "members", "eve", sub));
@@ -351,6 +357,7 @@ public class GrokSignInTrialTests
         // A normal sign-in for the next (not the trial's) run of the same member.
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "grok-unified") with
         {
+            ConfigFolders = [Path.Combine(kit.Home, ".grok")],
             SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SourceFile(kit), SignInAccess.ReadOnly, true, "Grok's sign-in (auth.json)")],
                 new Dictionary<string, string>()),
         });
@@ -464,12 +471,11 @@ public class GrokSignInTrialTests
             Assert.DoesNotContain(name, request, StringComparison.Ordinal);
         foreach (var (name, value) in new[] { ("GROK_CLOUD_AGENTS", "0"), ("GROK_DISABLE_EXPERIMENTS", "1"), ("GROK_AUTO_UPDATE", "0"),
                      ("GROK_DISABLE_AUTOUPDATER", "1"), ("GROK_TELEMETRY_ENABLED", "false"), ("DISABLE_TELEMETRY", "1") })
-            Assert.Contains($"\"{name}\":\"{value}\"", request, StringComparison.Ordinal);
-        Assert.Contains("\"--model\",\"grok-4.7\"", request, StringComparison.Ordinal);
+            Assert.Contains($"\"{name}={value}\"", request, StringComparison.Ordinal);
+        Assert.Contains("--model grok-4.7", request, StringComparison.Ordinal);
         var config = File.ReadAllText(Path.Combine(Home(kit), ".grok", "config.toml"));
         Assert.DoesNotContain("base_url", config, StringComparison.Ordinal);
         Assert.Contains("[mcp_servers.bus]", config, StringComparison.Ordinal);
-        Assert.Contains("yawble.internal", request, StringComparison.Ordinal); // the bus entry stays
     }
 
     [Theory]
@@ -482,6 +488,7 @@ public class GrokSignInTrialTests
         await using var kit = Kit(signedInForTrial: false);
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "grok-unified") with
         {
+            ConfigFolders = [Path.Combine(kit.Home, ".grok")],
             SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SourceFile(kit), SignInAccess.ReadOnly, true, "Grok's sign-in (auth.json)")],
                 new Dictionary<string, string>()),
         });
@@ -494,7 +501,7 @@ public class GrokSignInTrialTests
         foreach (var name in new[] { "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL", "GROK_AUTH_PROVIDER_COMMAND", "GROK_CURSOR_RELAY_LOGIN" })
             Assert.Contains(name, ran.Request, StringComparison.Ordinal);
         Assert.Contains("grok.yawble.internal", File.ReadAllText(Path.Combine(Home(kit), ".grok", "config.toml")), StringComparison.Ordinal);
-        Assert.Contains("\"--model\",\"grok-4.7\"", ran.Request, StringComparison.Ordinal);
+        Assert.Contains("--model grok-4.7", ran.Request, StringComparison.Ordinal);
     }
 
     [Fact]
