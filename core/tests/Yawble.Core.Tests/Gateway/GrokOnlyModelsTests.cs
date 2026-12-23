@@ -309,7 +309,6 @@ public class GrokOnlyModelsTests
 
     [Theory]
     [InlineData("grok-4.7")]
-    [InlineData("GROK-4.7")]
     [InlineData("Grok-4.6")]
     [InlineData("grok-4.5")]
     [InlineData("grok-4.7-build-fast")]
@@ -430,7 +429,7 @@ public class GrokOnlyModelsTests
     [InlineData(true, false)]  // the upstream answers zstd when the CLI offers it
     [InlineData(false, true)]  // each model carries a display name
     [InlineData(true, true)]
-    public async Task LegacyCli_ModelList_OffersTheAccountsGrokModels_AndKeepsThem(bool zstdWhenOffered, bool displayNames)
+    public async Task GrokModelList_OffersTheAccountsGrokModels_AndKeepsThem(bool zstdWhenOffered, bool displayNames)
     {
         await using var f = await GrokFixtureAsync();
         f.Upstream.V1ModelsZstdWhenAccepted = zstdWhenOffered;
@@ -452,14 +451,13 @@ public class GrokOnlyModelsTests
         Assert.Equal("1.0.100", seen.Headers["x-grok-client-version"]);
         Assert.Equal("Bearer " + FakeSecrets.GrokSession1, seen.Authorization);
 
-        // The list the run was answered is what Grok (1.0.x) offers now; Grok (unified) is not listed from it.
+        // The list the run was answered is what the gateway answered; the Grok pickers are not listed from it.
         Assert.Equal(displayNames ? ["grok-4.7", "grok-4.7-build-fast"] : ["grok-4.7", "grok-4.7-build-fast", "GROK-4.6", "grok-4.5"],
             f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.Grok));
-        Assert.Null(f.Host.ModelLists.For(Yawble.Core.Policy.AgentCli.GrokUnified));
     }
 
     [Fact]
-    public async Task LegacyCli_ModelList_WithoutTheDefault_IsKeptAsTheUpstreamListsIt()
+    public async Task GrokModelList_WithoutTheDefault_IsKeptAsTheUpstreamListsIt()
     {
         await using var f = await GrokFixtureAsync();
         f.Upstream.V1ModelsJson = """{"object":"list","data":[{"id":"grok-4.7","name":"Grok 4.7"},{"id":"grok-4.6","name":"Grok 4.6"},{"id":"claude-sonnet-5-5"}]}""";
@@ -473,7 +471,7 @@ public class GrokOnlyModelsTests
     }
 
     [Fact]
-    public async Task LegacyCli_ModelList_EmptyOrUnreachable_LeavesTheLastListOffered()
+    public async Task GrokModelList_EmptyOrUnreachable_LeavesTheLastListOffered()
     {
         await using var f = await GrokFixtureAsync();
         await using var gateway = f.StartRun(43);

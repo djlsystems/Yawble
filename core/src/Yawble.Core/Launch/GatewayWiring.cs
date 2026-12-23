@@ -51,7 +51,8 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
     {
         var (readWebSetting, readWebTrust) = ReadWebFor(run.Team);
         var cli = run.Cli.Id();
-        var grokMode = run.Credential == CredentialMode.GrokApiKey ? GrokMode.ApiKey : GrokMode.Session;
+        // No run presents the xAI API key: the Grok run is always the session route (the key's vhost and slot stay in the gateway).
+        var grokMode = GrokMode.Session;
         var copilotFromHost = run.Credential == CredentialMode.CopilotGatewaySignIn;
         var vhosts = new HashSet<string>(RunGatewaySpec.VhostsFor(cli, grokMode), StringComparer.OrdinalIgnoreCase);
         if (copilotFromHost) vhosts.Add(Vhosts.Copilot);
@@ -216,12 +217,9 @@ public sealed class ServiceCredentialModes(CredentialService credentials, GrokHo
             if (value is null) return null;
             return mode == ClaudeMode.Subscription ? CredentialMode.ClaudeSubscription : CredentialMode.ClaudeApiKey;
         }
-        // Grok 2.x runs only with the person's own xAI/Grok sign-in held by the gateway.
-        if (cli == AgentCli.GrokUnified) return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokUnifiedGatewaySignIn : null;
-        if (credentials.GrokMode == GrokMode.ApiKey)
-            return credentials.Get(CredentialSlot.XaiApiKey) is null ? null : CredentialMode.GrokApiKey;
-        // Login mode: a Grok login in the host Grok home (expired is fine: the gateway asks the keeper to refresh it).
-        return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokLogin : null;
+        // Grok 2.x runs only with the person's own xAI/Grok sign-in held by the gateway (expired is fine: the gateway asks the keeper
+        // to refresh it). The xAI API key is not a way to run.
+        return File.Exists(grokHome.AuthFile) ? CredentialMode.GrokGatewaySignIn : null;
     }
 }
 

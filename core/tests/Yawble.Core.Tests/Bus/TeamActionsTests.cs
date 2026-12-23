@@ -171,7 +171,7 @@ public class TeamActionsTests
     public static TheoryData<TargetOs, CredentialMode> SecretNameRuns() => new()
     {
         { TargetOs.Linux, CredentialMode.ClaudeSubscription }, { TargetOs.Windows, CredentialMode.ClaudeApiKey },
-        { TargetOs.MacOS, CredentialMode.ClaudeGatewaySignIn }, { TargetOs.Linux, CredentialMode.GrokApiKey },
+        { TargetOs.MacOS, CredentialMode.ClaudeGatewaySignIn }, { TargetOs.Linux, CredentialMode.GrokGatewaySignIn },
         { TargetOs.Windows, CredentialMode.CopilotGatewaySignIn },
     };
 

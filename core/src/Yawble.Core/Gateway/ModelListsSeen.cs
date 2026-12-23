@@ -49,8 +49,7 @@ public sealed class ModelListsSeen(string? file = null)
     }
 
     /// <summary>
-    /// The latest list <paramref name="cli"/>'s runs were answered, or null. Grok (1.0.x) picks its model from the
-    /// grok.yawble.internal list; Grok (unified) is given its models in its config, so its list is not asked here.
+    /// The latest list <paramref name="cli"/>'s runs were answered, or null. The Grok list is kept for the record of what the gateway answered; the Grok model pickers do not use it, because Grok is given its models in its config.
     /// </summary>
     public IReadOnlyList<string>? For(AgentCli cli)
     {

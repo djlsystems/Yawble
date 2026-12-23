@@ -132,8 +132,8 @@ public sealed class MemberFolderLinkTests : IDisposable
         var theirs = Path.Combine(behind, "auth.json");
         File.WriteAllText(theirs, """{"key":"the person's own session","auth_mode":"oauth"}""");
 
-        var after = Assert.Single(PostRunChecks.Run(layout, CredentialMode.GrokLogin, "yawrt_this-run"));
-        var before = Assert.Single(PostRunChecks.PreRun(layout, CredentialMode.GrokLogin));
+        var after = Assert.Single(PostRunChecks.Run(layout, CredentialMode.GrokGatewaySignIn, "yawrt_this-run"));
+        var before = Assert.Single(PostRunChecks.PreRun(layout, CredentialMode.GrokGatewaySignIn));
 
         Assert.True(File.Exists(theirs));
         Assert.Equal(PostRunChecks.GrokAuthFile, after.Kind);
@@ -153,7 +153,7 @@ public sealed class MemberFolderLinkTests : IDisposable
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         if (!TestLinks.TryFileLink(file, theirs)) Assert.Skip("this file system refuses a symbolic link");
 
-        var found = Assert.Single(PostRunChecks.Run(layout, CredentialMode.GrokLogin, token));
+        var found = Assert.Single(PostRunChecks.Run(layout, CredentialMode.GrokGatewaySignIn, token));
 
         Assert.Equal("deleted", found.Action);
         Assert.False(PathLinks.IsLink(file));

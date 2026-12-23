@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 using Yawble.Core.Policy;
 using Yawble.Core.Sandboxing;
 using Xunit;
@@ -20,9 +20,9 @@ public class WindowsPSModulePathRequiredVerifyTests
 
     private static readonly CredentialMode[] NonClaudeModes =
     [
-        CredentialMode.GrokLogin, CredentialMode.GrokApiKey, CredentialMode.GrokHostSignIn, CredentialMode.GrokGatewaySignIn,
+        CredentialMode.GrokGatewaySignIn,
         CredentialMode.CodexHostSignIn, CredentialMode.CodexGatewaySignIn, CredentialMode.CopilotHostSignIn, CredentialMode.CopilotGatewaySignIn, CredentialMode.AntigravityHostSignIn,
-        CredentialMode.GrokUnifiedGatewaySignIn, CredentialMode.YawbleAgentGatewayModel,
+        CredentialMode.YawbleAgentGatewayModel,
     ];
 
     private static string Pinned => AgentPresets.WindowsPowerShellModulePath;

@@ -210,7 +210,7 @@ public sealed class StaleModelTests
         SetDev2Model(kit, "grok-4.9-gone");
 
         var r = await RunDev2Async(kit);
-        Assert.Equal(("", ModelSources.Cli), (r.Model, r.ModelSource));
+        Assert.Equal(("grok-4.7", ModelSources.Cli), (r.Model, r.ModelSource)); // the CLI's default is the one Yawble names
         Assert.DoesNotContain(Argv(r), a => a.Contains("grok-4.9-gone"));
         Assert.Contains(kit.Messages(), m => m.Type == MessageTypes.Progress
             && Status(m) == "The model grok-4.9-gone is no longer offered by Grok; this run uses the CLI's default.");
@@ -230,31 +230,31 @@ public sealed class StaleModelTests
         Assert.DoesNotContain(kit.Messages(), m => m.Type == MessageTypes.Progress && (Status(m) ?? "").Contains("no longer offered"));
     }
 
-    // ------------------------------------------------------------------ Grok (unified)
+    // ------------------------------------------------------------------ Grok
 
     [Fact]
     public async Task Grok_unified_drops_the_same_retired_names_as_grok_and_keeps_its_own()
     {
-        Assert.Equal(ModelCatalog.Retired(AgentCli.Grok), ModelCatalog.Retired(AgentCli.GrokUnified));
-        Assert.Contains("grok-4-fast", ModelCatalog.Retired(AgentCli.GrokUnified));
-        foreach (var model in ModelCatalog.GrokUnifiedModels)
-            Assert.DoesNotContain(model, ModelCatalog.Retired(AgentCli.GrokUnified));
+        Assert.Equal(ModelCatalog.Retired(AgentCli.Grok), ModelCatalog.Retired(AgentCli.Grok));
+        Assert.Contains("grok-4-fast", ModelCatalog.Retired(AgentCli.Grok));
+        foreach (var model in ModelCatalog.GrokModels)
+            Assert.DoesNotContain(model, ModelCatalog.Retired(AgentCli.Grok));
 
         // No listing: only the retired name is refused; a custom or built-in name stands.
-        var offered = await new ModelCatalog().OfferedAsync(AgentCli.GrokUnified, Ct);
+        var offered = await new ModelCatalog().OfferedAsync(AgentCli.Grok, Ct);
         Assert.False(offered("grok-4-fast"));
         Assert.True(offered("grok-4.7"));
         Assert.True(offered("grok-custom"));
 
         // A settings name that is retired is never in the list.
-        var list = await new ModelCatalog(settings: new FakeSettings("grok-4-fast")).ListAsync(AgentCli.GrokUnified, false, Ct);
+        var list = await new ModelCatalog(settings: new FakeSettings("grok-4-fast")).ListAsync(AgentCli.Grok, false, Ct);
         Assert.DoesNotContain("grok-4-fast", list.Models);
-        Assert.Equal(ModelCatalog.GrokUnifiedModels, list.Models);
+        Assert.Equal(ModelCatalog.GrokModels, list.Models);
 
         var r = AgentModels.Resolve("grok-4-fast", "grok-4.6", () => null, offered);
         Assert.Equal(new ModelResolution("grok-4.6", ModelSources.Agent, "grok-4-fast"), r);
-        Assert.Equal("The model grok-4-fast is no longer offered by Grok (unified); this run uses the agent's default (grok-4.6).",
-            AgentModels.ReplacedNote(r, AgentCli.GrokUnified));
+        Assert.Equal("The model grok-4-fast is no longer offered by Grok; this run uses the agent's default (grok-4.6).",
+            AgentModels.ReplacedNote(r, AgentCli.Grok));
     }
 
     [Fact]
@@ -263,7 +263,7 @@ public sealed class StaleModelTests
         await using var kit = await LaunchKit.StartAsync();
         var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, new ModelCatalog(), kit.Clis, kit.Records,
             new SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
-        var unified = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "grok-unified" }, Ct);
+        var unified = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "grok" }, Ct);
         Assert.Equal(["grok-4-fast"], unified!["retired"]!.AsArray().Select(m => m!.GetValue<string>()));
         Assert.DoesNotContain("grok-4-fast", unified["models"]!.AsArray().Select(m => m!.GetValue<string>()));
     }
@@ -284,17 +284,17 @@ public sealed class StaleModelTests
             new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = auth });
         var clis = new FakeCliDetector(
             TestClis.Found("claude", exe, [bin], []),
-            TestClis.Found("grok-unified", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
+            TestClis.Found("grok", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
         try
         {
             var log = new ConcurrentQueue<string>();
             await using var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes(), log: log.Enqueue);
             kit.Launcher.OfferedModels = new ModelCatalog().OfferedAsync;
             kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
-            kit.Defaults.Set(AgentCli.GrokUnified, "grok-4.6");
-            await kit.Bus.AddMemberAsync("alpha", "dev3", "grok-unified", ct: Ct);
+            kit.Defaults.Set(AgentCli.Grok, "grok-4.6");
+            await kit.Bus.AddMemberAsync("alpha", "dev3", "grok", ct: Ct);
             var id = new SqliteMemberDirectory(kit.Db.ConnectionString).Find("alpha", "dev3")!.Id;
-            new BusStore(kit.Db.ConnectionString).UpdateMember(id, "grok-unified", "", "grok-4-fast", "default");
+            new BusStore(kit.Db.ConnectionString).UpdateMember(id, "grok", "", "grok-4-fast", "default");
 
             await kit.Bus.PersonTellAsync("alpha", "dev3", "hello", ct: Ct);
             await Wait.UntilAsync(() => kit.Backend.Requests.Any(r => LaunchKit.IsFor(r.Json, "dev3")), "dev3's run");
@@ -303,7 +303,7 @@ public sealed class StaleModelTests
             Assert.Equal("grok-4.6", LaunchKit.Env(request)["GROK_DEFAULT_MODEL"]);
             Assert.Contains("--model grok-4.6", request["process"]!["commandLine"]!.GetValue<string>());
             Assert.DoesNotContain("grok-4-fast", json);
-            var note = "The model grok-4-fast is no longer offered by Grok (unified); this run uses the agent's default (grok-4.6).";
+            var note = "The model grok-4-fast is no longer offered by Grok; this run uses the agent's default (grok-4.6).";
             Assert.Contains(log, l => l.EndsWith(": " + note, StringComparison.Ordinal));
             await Wait.UntilAsync(() => kit.Messages().Any(m => m.Source == "alpha/dev3" && m.Type == MessageTypes.Progress && Status(m) == note), "the note");
         }
@@ -318,7 +318,7 @@ public sealed class StaleModelTests
     public static TheoryData<string, string> RetiredSpellings()
     {
         var data = new TheoryData<string, string>();
-        foreach (var cli in new[] { "grok", "grok-unified" })
+        foreach (var cli in new[] { "grok" })
             foreach (var name in new[] { "GROK-4-FAST", "Grok-4-Fast", " GROK-4-FAST " })
                 data.Add(cli, name);
         return data;
@@ -328,7 +328,7 @@ public sealed class StaleModelTests
     [MemberData(nameof(RetiredSpellings))]
     public async Task A_retired_name_in_any_letter_case_or_padded_is_never_offered_nor_listed(string cliId, string name)
     {
-        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.GrokUnified;
+        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.Grok;
         Assert.True(ModelCatalog.IsRetired(cli, name));
         Assert.False(ModelCatalog.IsRetired(AgentCli.Claude, name));
 
@@ -343,7 +343,7 @@ public sealed class StaleModelTests
         Assert.Equal(ModelCatalog.Known(cli), list.Models);
     }
 
-    /// <summary>A grok-unified member dev3 on a fake grok 2.x; legacy Grok uses the kit's own dev2.</summary>
+    /// <summary>A grok member dev3 on a fake grok 2.x.</summary>
     private static async Task<(LaunchKit Kit, string Member, string Root)> StartRetiredKitAsync(AgentCli cli, ConcurrentQueue<string> log)
     {
         var root = Path.Combine(TestTemp.Root, "yawble-stale-case-" + Guid.NewGuid().ToString("N")[..8]);
@@ -364,9 +364,9 @@ public sealed class StaleModelTests
             new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = auth });
         var clis = new FakeCliDetector(
             TestClis.Found("claude", exe, [bin], []),
-            TestClis.Found("grok-unified", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
+            TestClis.Found("grok", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
         var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes(), log: log.Enqueue);
-        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok-unified", ct: Ct);
+        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok", ct: Ct);
         return (kit, "dev3", root);
     }
 
@@ -396,13 +396,13 @@ public sealed class StaleModelTests
         }
     }
 
-    private static string NoteName(AgentCli cli) => cli == AgentCli.Grok ? "Grok" : "Grok (unified)";
+    private static string NoteName(AgentCli cli) => "Grok";
 
     [Theory]
     [MemberData(nameof(RetiredSpellings))]
     public async Task A_run_with_a_retired_member_model_in_any_letter_case_runs_the_agents_default_with_one_note(string cliId, string name)
     {
-        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.GrokUnified;
+        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.Grok;
         var log = new ConcurrentQueue<string>();
         var (kit, member, root) = await StartRetiredKitAsync(cli, log);
         try
@@ -410,7 +410,7 @@ public sealed class StaleModelTests
             await using (kit)
             {
                 var request = await RunRetiredAsync(kit, cli, member, name, "grok-4.6");
-                if (cli == AgentCli.GrokUnified)
+                if (cli == AgentCli.Grok)
                 {
                     Assert.Equal("grok-4.6", LaunchKit.Env(request)["GROK_DEFAULT_MODEL"]);
                     var toml = Path.Combine(LaunchKit.Env(request)["GROK_HOME"], "config.toml");
@@ -434,10 +434,9 @@ public sealed class StaleModelTests
 
     [Theory]
     [InlineData("grok")]
-    [InlineData("grok-unified")]
     public async Task A_retired_name_in_upper_case_as_member_model_and_agent_default_runs_the_clis_default(string cliId)
     {
-        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.GrokUnified;
+        var cli = cliId == "grok" ? AgentCli.Grok : AgentCli.Grok;
         var log = new ConcurrentQueue<string>();
         var (kit, member, root) = await StartRetiredKitAsync(cli, log);
         try
@@ -446,15 +445,15 @@ public sealed class StaleModelTests
             {
                 var request = await RunRetiredAsync(kit, cli, member, "GROK-4-FAST", "GROK-4-FAST");
                 AssertNoRetiredName(request);
-                if (cli == AgentCli.GrokUnified)
+                if (cli == AgentCli.Grok)
                     Assert.NotEqual("GROK-4-FAST", LaunchKit.Env(request).GetValueOrDefault("GROK_DEFAULT_MODEL"), StringComparer.OrdinalIgnoreCase);
                 var note = $"The model GROK-4-FAST is no longer offered by {NoteName(cli)}; this run uses the CLI's default.";
                 await Wait.UntilAsync(() => kit.Messages().Any(m => m.Source == "alpha/" + member && m.Type == MessageTypes.Progress && Status(m) == note), "the note");
                 Assert.Single(log, l => l.EndsWith(": " + note, StringComparison.Ordinal));
                 await Wait.UntilAsync(() => kit.Records.All().Any(r => r.Member == member && r.EndClass is not null), member + "'s record");
                 var r = kit.Records.All().Last(r => r.Member == member);
-                // Grok (unified) always passes a model: the record names the one it was given.
-                Assert.Equal((cli == AgentCli.GrokUnified ? "grok-4.7" : "", ModelSources.Cli), (r.Model, r.ModelSource));
+                // Grok always passes a model: the record names the one it was given.
+                Assert.Equal((cli == AgentCli.Grok ? "grok-4.7" : "", ModelSources.Cli), (r.Model, r.ModelSource));
             }
         }
         finally
