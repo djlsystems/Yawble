@@ -109,19 +109,38 @@ public partial class GrokDetector : AgentCliDetector
         ? line
         : string.Join("\n", Lines(stdout).Where(l => !GrokVersionOrNotice().IsMatch(l)));
 
-    protected override DetectedCli WithVersionOutput(DetectedCli found, string? versionOutput)
+    protected override DetectedCli WithVersionOutput(DetectionHost h, DetectedCli found, string? versionOutput)
     {
-        if (KindOf(versionOutput) is not { } kind) return found;
+        var kind = KindOf(versionOutput);
+        // An agent that cannot run on this system is refused whichever build is installed, a build it cannot name included.
+        if (found.NotOnThisSystem) return Refused(found, kind, InstallHelp(h.Os));
+        if (kind is null) return found;
         if (kind == Runs) return found with { Variant = kind };
-        var wrong = kind == Unified
+        return Refused(found, kind, kind == Unified
             ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). "
-              + "The 'Grok' agent needs Grok 1.0.x. "
-              + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in."
+              + (h.Os == TargetOs.Windows
+                  ? $"The 'Grok Build (xAI)' agent needs Grok 1.0.x, the version that works on Windows. To install it, in PowerShell: {WindowsInstall}"
+                  : "The 'Grok' agent needs Grok 1.0.x. "
+                    + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.")
             : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
-              + "Set the team or member to the 'Grok' agent, which runs 1.0.x.";
-        // The other build is installed: no sign-in command for this agent.
-        return found with { Variant = kind, WrongAgent = wrong, Problems = [.. found.Problems, wrong], SignIn = found.SignIn is { } s ? s with { SignInCommand = null } : null };
+              + "Set the team or member to the 'Grok' agent, which runs 1.0.x.");
     }
+
+    /// <summary>The installed CLI is not one this agent runs: the reason, and no sign-in command.</summary>
+    private static DetectedCli Refused(DetectedCli found, string? kind, string why) => found with
+    {
+        Variant = kind, WrongAgent = why, Problems = [.. found.Problems, why],
+        SignIn = found.SignIn is { } s ? s with { SignInCommand = null } : null,
+    };
+
+    /// <summary>The 1.0.x release the Windows install command asks for: one that runs in the Windows sandbox.</summary>
+    public const string WindowsVersion = "1.0.112";
+
+    /// <summary>
+    /// xAI's documented PowerShell command for a chosen version. Without a version its installer gives the latest stable
+    /// release, which need not be 1.0.x. Single quotes: the install window drops a double quote.
+    /// </summary>
+    public const string WindowsInstall = "$env:GROK_VERSION='" + WindowsVersion + "'; irm https://x.ai/cli/install.ps1 | iex";
 
     /// <summary>The unified agent's sign-in command: grok by name when its folder is on the PATH, else its full path quoted.</summary>
     protected override DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) =>
@@ -175,8 +194,8 @@ public partial class GrokDetector : AgentCliDetector
             : "Its --version output does not look like xAI's Grok Build CLI ('grok <version> ...').";
 
     public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
-        ? "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal. In PowerShell: irm https://x.ai/cli/install.ps1 | iex . "
-          + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
+        ? $"Install xAI's Grok Build CLI yourself, then sign in once in your own terminal. In PowerShell: {WindowsInstall} . "
+          + $"This agent needs Grok 1.0.x, the version that works on Windows. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
         : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
           + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
           + "(not the community 'grok-cli' npm package).";
@@ -185,6 +204,7 @@ public partial class GrokDetector : AgentCliDetector
 /// <summary>
 /// The "Grok (unified)" agent's CLI: xAI's grok 2.x, found exactly as <see cref="GrokDetector"/> finds grok (same command,
 /// install folders, config folders and sign-in file). Its runs use the person's own xAI/Grok session, held by the gateway.
+/// On Windows it runs nothing: grok 2.x cannot start in the Windows sandbox, so every installed grok is refused there.
 /// </summary>
 public sealed class GrokUnifiedDetector : GrokDetector
 {
@@ -192,7 +212,15 @@ public sealed class GrokUnifiedDetector : GrokDetector
 
     protected override string Runs => Unified;
 
-    public override string InstallHelp(TargetOs os) =>
-        "Install xAI's Grok CLI 2.x (the unified CLI) yourself. Yawble uses only a Grok (xAI) session; a Cursor sign-in is not used. "
-        + $"{GrokSignIn.Middle} Then reopen this dialog. Official page: https://x.ai/cli";
+    /// <summary>Why this agent cannot run on Windows, whatever grok is installed there, or none.</summary>
+    public const string NotOnWindows =
+        "Grok 2.x cannot run in the Windows sandbox yet, so Grok (unified) does not work on Windows. "
+        + "A computer with Grok 1.0.x uses the 'Grok Build (xAI)' agent.";
+
+    protected override bool NotOnThisSystem(TargetOs os) => os == TargetOs.Windows;
+
+    public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
+        ? NotOnWindows
+        : "Install xAI's Grok CLI 2.x (the unified CLI) yourself. Yawble uses only a Grok (xAI) session; a Cursor sign-in is not used. "
+          + $"{GrokSignIn.Middle} Then reopen this dialog. Official page: https://x.ai/cli";
 }

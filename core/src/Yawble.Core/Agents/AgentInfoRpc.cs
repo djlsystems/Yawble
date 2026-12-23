@@ -91,8 +91,9 @@ public sealed class AgentInfoRpc(
             throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? SignInWindowOnly : "signing in is started by the person, in the app's window on this computer");
         var asked = p?["cli"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         if (asked != AgentClis.GrokUnified) throw new RpcException("bad_params", "cli must be \"grok-unified\": only Grok (unified) is signed in from here");
-        if (!GrokSignIn.SignInAvailable) throw new RpcException("unavailable", GrokSignIn.SignInUnavailable);
         var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == AgentClis.GrokUnified);
+        RefuseNotOnThisSystem(found);
+        if (!GrokSignIn.SignInAvailable) throw new RpcException("unavailable", GrokSignIn.SignInUnavailable);
         if (found is not { Found: true } || (found.LauncherPath ?? found.ExecutablePath) is not { Length: > 0 } path)
             throw new RpcException("unavailable", "Grok (unified) is not installed on this computer; install it first (Agents, Install).");
         if (found.WrongAgent is { } wrong) throw new RpcException("unavailable", wrong);
@@ -111,6 +112,12 @@ public sealed class AgentInfoRpc(
             throw new RpcException("unavailable", $"Could not open a terminal. Open your own terminal and run: {command}");
         }
         return new JsonObject { ["opened"] = true, ["command"] = command };
+    }
+
+    /// <summary>An agent that cannot run on this system is not signed in, installed or updated from here: "unavailable", with its reason.</summary>
+    private static void RefuseNotOnThisSystem(DetectedCli? found)
+    {
+        if (found?.NotOnThisSystemReason is { } reason) throw new RpcException("unavailable", reason);
     }
 
     public async Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct)
@@ -231,6 +238,7 @@ public sealed class AgentInfoRpc(
                         : "an update is started by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
+                RefuseNotOnThisSystem(found); // the grok it would update is the other agent's
                 if (found is not { Found: true, ExecutablePath: { } exe })
                     throw new RpcException("unavailable", $"{cli.Id()} is not installed on this computer");
                 if (cli == AgentCli.YawbleAgent)
@@ -263,6 +271,7 @@ public sealed class AgentInfoRpc(
                         : "an agent CLI is installed by the person, in the app's window on this computer");
                 var cli = Cli(p);
                 var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == cli.Id());
+                RefuseNotOnThisSystem(found);
                 if (found is { Found: true })
                     throw new RpcException("unavailable", $"{cli.Id()} is already installed ({found.ExecutablePath}); use Update");
                 if (cli == AgentCli.YawbleAgent)

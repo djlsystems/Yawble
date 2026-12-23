@@ -373,7 +373,7 @@ public static class InstallCommands
     public static IReadOnlyList<string>? For(AgentCli cli) => cli switch
     {
         AgentCli.Claude => PowerShell("irm https://claude.ai/install.ps1 | iex; " + ClaudeOnPath),
-        AgentCli.Grok => PowerShell($"irm https://x.ai/cli/install.ps1 | iex; Write-Host 'Next: here, {GrokSignIn.LoginWords.Replace("'", "''")}.'"),
+        AgentCli.Grok => PowerShell($"{GrokDetector.WindowsInstall}; Write-Host 'Next: here, {GrokSignIn.LoginWords.Replace("'", "''")}.'"),
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex"],
         AgentCli.Copilot => ["winget", "install", "--id", "GitHub.Copilot", "--exact", "--source", "winget"],
         // Yawble Agent is installed by the core from Yawble Cloud's release list (YawbleAgentInstaller), with no terminal.
