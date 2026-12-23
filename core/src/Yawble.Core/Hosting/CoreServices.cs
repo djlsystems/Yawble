@@ -652,7 +652,8 @@ public sealed class CoreServices : IAsyncDisposable
             {
                 using var c = Yawble.Core.Storage.Db.OpenReadOnly(database);
                 return Yawble.Core.Teams.TeamBindings.HostPath(c, teamId, Yawble.Core.Teams.TeamBindings.TeamFolder, binding);
-            });
+            },
+            agents: AgentResolver);
         Bus.ReadyChecklist.Probe = probe;
         // The import and move previews and starts check a team arriving here with the same probe.
         Bus.DependencyProbe = probe;

@@ -34,14 +34,16 @@ public static class AgentClis
     public static bool IsNotOfferedBuiltIn(string? id) => NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
 
     /// <summary>
-    /// Who uses an agent that is not offered, then the notice: "Ada uses Grok (unified). Yawble does not offer ...". With no
-    /// names, "The members who use it". Shown by an import's dependency check and the Ready checklist, on every system.
+    /// Who uses an agent that is not offered, then the notice: "Ada uses Grok (unified). Yawble does not offer ...", or for a
+    /// custom agent based on it (<paramref name="custom"/>, its name) "Ada uses My Grok, which is based on Grok (unified). ...".
+    /// With no names, "Members of this team". Shown by an import's dependency check and the Ready checklist, on every system.
     /// </summary>
-    public static string NotOfferedUse(string id, IReadOnlyCollection<string> members)
+    public static string NotOfferedUse(string id, IReadOnlyCollection<string> members, string? custom = null)
     {
         var name = Parse(id).DisplayName();
-        var who = members.Count == 0 ? $"The members who use {name}" : string.Join(", ", members);
-        return $"{who} {(members.Count == 1 ? "uses" : "use")} {name}. {NotOfferedNotice}";
+        var who = members.Count == 0 ? "Members of this team" : string.Join(", ", members);
+        var what = custom is null ? name : $"{custom}, which is based on {name}";
+        return $"{who} {(members.Count == 1 ? "uses" : "use")} {what}. {NotOfferedNotice}";
     }
 
     /// <summary>What a person does about a not-offered agent in use, in the Ready checklist's "fix" words.</summary>
