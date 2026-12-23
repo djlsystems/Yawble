@@ -41,9 +41,9 @@ transcripts and logs. Nothing of one user's is visible to another.
 
 What each person sets up for themselves:
 
-- **Agent CLIs** (Claude Code, Codex, Grok, GitHub Copilot, Antigravity): installed and signed in to by each person, or
-  deployed by IT where their makers offer an all-users install. Yawble finds them on PATH and in each maker's install
-  folders.
+- **Agent CLIs** (Claude Code, Codex, Grok Build (xAI), GitHub Copilot, Antigravity): installed and signed in to by each
+  person, or deployed by IT where their makers offer an all-users install. Yawble finds them on PATH and in each maker's
+  install folders. Grok Build (xAI) needs Grok CLI 1.0.x; Grok 2.x is not supported yet.
 - **Sign-ins and connections:** kept in that person's Windows Credential Manager.
 
 ## Requirements
