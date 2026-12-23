@@ -259,7 +259,6 @@ public sealed class ModelCatalog(
         AgentCli.Claude => AgentModels.ClaudeModels,
         AgentCli.Codex => CodexModels,
         AgentCli.Grok => GrokModels,
-        AgentCli.GrokUnified => GrokUnifiedModels,
         AgentCli.Copilot => CopilotModels,
         AgentCli.Antigravity => AntigravityModels,
         AgentCli.YawbleAgent => YawbleAgentModels,
@@ -268,12 +267,11 @@ public sealed class ModelCatalog(
 
     /// <summary>
     /// Names a CLI is known to have dropped: never offered, and a run whose stored model is one of them runs on the
-    /// agent's default instead, whether or not the CLI gives a listing. Grok (unified) reads Grok's settings and listing,
-    /// so it drops the same names.
+    /// agent's default instead, whether or not the CLI gives a listing.
     /// </summary>
     public static IReadOnlyList<string> Retired(AgentCli cli) => cli switch
     {
-        AgentCli.Grok or AgentCli.GrokUnified => GrokRetired,
+        AgentCli.Grok => GrokRetired,
         _ => [],
     };
 
@@ -304,8 +302,7 @@ public sealed class ModelCatalog(
     }
 
     public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
-    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
-    public static IReadOnlyList<string> GrokUnifiedModels => Sandboxing.AgentPresets.GrokUnifiedModels;
+    public static IReadOnlyList<string> GrokModels => Sandboxing.AgentPresets.GrokModels;
     public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     /// <summary>Yawble Agent's own default deployment (what it runs with when nothing names one).</summary>
@@ -344,7 +341,6 @@ public static class UpdateCommands
     {
         AgentCli.Claude => [executable, "update"],
         AgentCli.Grok => [executable, "update"],
-        AgentCli.GrokUnified => [executable, "update"],
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex@latest"],
         AgentCli.Copilot => [executable, "update"],
         AgentCli.Antigravity => [executable, "update"],
@@ -373,7 +369,7 @@ public static class InstallCommands
     public static IReadOnlyList<string>? For(AgentCli cli) => cli switch
     {
         AgentCli.Claude => PowerShell("irm https://claude.ai/install.ps1 | iex; " + ClaudeOnPath),
-        AgentCli.Grok => PowerShell($"irm https://x.ai/cli/install.ps1 | iex; Write-Host 'Next: here, {GrokSignIn.LoginWords.Replace("'", "''")}.'"),
+        AgentCli.Grok => PowerShell("irm https://x.ai/cli/install.ps1 | iex"),
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex"],
         AgentCli.Copilot => ["winget", "install", "--id", "GitHub.Copilot", "--exact", "--source", "winget"],
         // Yawble Agent is installed by the core from Yawble Cloud's release list (YawbleAgentInstaller), with no terminal.

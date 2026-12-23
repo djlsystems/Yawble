@@ -5,6 +5,7 @@ public static class AgentClis
 {
     public const string Claude = "claude";
     public const string Grok = "grok";
+    /// <summary>The id the one Grok agent was briefly stored under: read everywhere as <see cref="Grok"/>, never written, and no custom agent may take it.</summary>
     public const string GrokUnified = "grok-unified";
     public const string Codex = "codex";
     public const string Copilot = "copilot";
@@ -12,13 +13,12 @@ public static class AgentClis
     public const string YawbleAgent = "yawble-agent";
 
     /// <summary>Every preset, in the order the UI lists them.</summary>
-    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity, YawbleAgent];
+    public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, Codex, Copilot, Antigravity, YawbleAgent];
 
     public static string Id(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => Claude,
         AgentCli.Grok => Grok,
-        AgentCli.GrokUnified => GrokUnified,
         AgentCli.Codex => Codex,
         AgentCli.Copilot => Copilot,
         AgentCli.Antigravity => Antigravity,
@@ -31,7 +31,7 @@ public static class AgentClis
     {
         Claude => AgentCli.Claude,
         Grok => AgentCli.Grok,
-        GrokUnified => AgentCli.GrokUnified,
+        GrokUnified or "grokunified" => AgentCli.Grok,
         Codex => AgentCli.Codex,
         Copilot => AgentCli.Copilot,
         Antigravity => AgentCli.Antigravity,
@@ -44,7 +44,6 @@ public static class AgentClis
     {
         AgentCli.Claude => "Claude Code",
         AgentCli.Grok => "Grok",
-        AgentCli.GrokUnified => "Grok (unified)",
         AgentCli.Codex => "Codex",
         AgentCli.Copilot => "GitHub Copilot",
         AgentCli.Antigravity => "Antigravity",
@@ -52,6 +51,13 @@ public static class AgentClis
         _ => cli.ToString(),
     };
 
-    /// <summary>Either Grok agent: both run xAI's grok with the same output, sign-in file and gateway host.</summary>
-    public static bool IsGrok(this AgentCli cli) => cli is AgentCli.Grok or AgentCli.GrokUnified;
+    /// <summary>The id as it is stored and listed: "grok-unified" (any letter case, spaces around it) and the enum name "GrokUnified" are "grok". Anything else is returned trimmed and unchanged.</summary>
+    public static string Canonical(string? id)
+    {
+        var t = (id ?? "").Trim();
+        return t.Equals(GrokUnified, StringComparison.OrdinalIgnoreCase) || t.Equals("GrokUnified", StringComparison.OrdinalIgnoreCase) ? Grok : t;
+    }
+
+    /// <summary>Whether this is the Grok agent.</summary>
+    public static bool IsGrok(this AgentCli cli) => cli is AgentCli.Grok;
 }

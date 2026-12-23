@@ -107,7 +107,7 @@ public class NoBusToolsRunTests : IDisposable
         public CredentialMode? ModeFor(AgentCli cli) => cli switch
         {
             AgentCli.Claude => CredentialMode.ClaudeSubscription,
-            AgentCli.Grok => CredentialMode.GrokLogin,
+            AgentCli.Grok => CredentialMode.GrokGatewaySignIn,
             _ => AgentPresets.HostSignInMode(cli),
         };
     }

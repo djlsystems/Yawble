@@ -33,7 +33,7 @@ public class WindowsProcessContainerTests
     [Theory]
     [InlineData(CredentialMode.ClaudeSubscription)]
     [InlineData(CredentialMode.ClaudeHostSignIn)]
-    [InlineData(CredentialMode.GrokHostSignIn)]
+    [InlineData(CredentialMode.GrokGatewaySignIn)]
     public void WindowsKeepsWin32kButEveryOtherUiLimitIsExplicitAndStrict(CredentialMode mode)
     {
         var (c, _) = Compile(TargetOs.Windows, mode);

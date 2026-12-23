@@ -184,16 +184,15 @@ public class SignInTests
         {
             var s = SignInCatalog.Grok(new FakeHost(TargetOs.Linux, "/home/alice").File(file, text).Host(), GrokNow);
             Assert.Equal(SignInStatus.NotSignedIn, s.Status);
-            Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ".", s.Detail);
-            Assert.Equal("Not signed in: run `grok` in your own terminal and sign in", SignInCatalog.GrokNotSignedIn);
-            Assert.Contains(why, s.Detail);
+            Assert.NotNull(s.Reason);
+            Assert.Null(s.SignInCommand); // Yawble's Sign in cannot help with Grok 2.x yet
             Assert.DoesNotContain("FAKE-grok", s.Detail);
             Assert.True(Assert.Single(s.Files).Present); // the file is there; it just holds no sign-in
             Assert.Equal(file, s.Environment["GROK_AUTH_PATH"]);
         }
         var missing = SignInCatalog.Grok(new FakeHost(TargetOs.Linux, "/home/alice").Host(), GrokNow);
         Assert.Equal(SignInStatus.NotSignedIn, missing.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". " + file + " is missing", missing.Detail);
+        Assert.Equal(GrokSignInReason.None, missing.Reason);
     }
 
     [Fact]
@@ -260,7 +259,7 @@ public class SignInTests
         watch.Refused(GrokNow, reason, GrokHome.Parse(auth));
         var refused = await Tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request was refused: ", refused.Detail);
+        Assert.StartsWith("The app's last Grok request was refused: ", refused.Detail);
         Assert.Contains("was refused: " + reason, refused.Detail);
         Assert.Equal(GrokNow.ToUniversalTime(), refused.RefusedAt); // the instant is its own field, UTC
         Assert.Equal(TimeSpan.Zero, refused.RefusedAt!.Value.Offset);
@@ -400,7 +399,7 @@ public class SignInTests
     [Fact]
     public void TheInvariantsRefuseACredentialVariableOrAMissingPointerInHostSignInMode()
     {
-        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokHostSignIn);
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn);
         var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run);
         var env = compiled.Request["process"]!["env"]!.AsArray().Select(n => n!.GetValue<string>()).ToDictionary(e => e[..e.IndexOf('=')], e => e[(e.IndexOf('=') + 1)..]);
         Assert.Empty(SandboxRequestInvariants.CheckCredentials(env, run));
@@ -408,10 +407,10 @@ public class SignInTests
         var withKey = new Dictionary<string, string>(env) { ["XAI_API_KEY"] = run.RunToken };
         Assert.Contains(SandboxRequestInvariants.CheckCredentials(withKey, run), p => p.Contains("never sets XAI_API_KEY"));
         var noPointer = new Dictionary<string, string>(env);
-        noPointer.Remove("GROK_AUTH_PATH");
-        Assert.Contains(SandboxRequestInvariants.CheckCredentials(noPointer, run), p => p.Contains("GROK_AUTH_PATH"));
+        noPointer.Remove("GROK_AUTH_PROVIDER_COMMAND");
+        Assert.Contains(SandboxRequestInvariants.CheckCredentials(noPointer, run), p => p.Contains("GROK_AUTH_PROVIDER_COMMAND"));
         // And the pointer never appears in another mode.
-        var old = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokLogin);
+        var old = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn);
         var oldEnv = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, old).Request["process"]!["env"]!.AsArray()
             .Select(n => n!.GetValue<string>()).ToDictionary(e => e[..e.IndexOf('=')], e => e[(e.IndexOf('=') + 1)..]);
         oldEnv["GROK_AUTH_PATH"] = "/home/alice/.grok/auth.json";
@@ -625,7 +624,7 @@ public class SignInTests
             File.WriteAllText(f.GrokHome.AuthFile, text);
             var s = await tile();
             Assert.Equal(SignInStatus.NotSignedIn, s.Status);
-            Assert.StartsWith("Not signed in: run `grok` in your own terminal and sign in. ", s.Detail);
+            Assert.NotNull(s.Reason);
         }
         File.Delete(f.GrokHome.AuthFile);
         Assert.Equal(SignInStatus.NotSignedIn, (await tile()).Status);
@@ -653,7 +652,7 @@ public class SignInTests
         Assert.Equal(HttpStatusCode.Unauthorized, await AskGrok(http, gateway));
         var refused = await tile();
         Assert.Equal(SignInStatus.NotSignedIn, refused.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request was refused: ", refused.Detail);
+        Assert.StartsWith("The app's last Grok request was refused: ", refused.Detail);
         Assert.NotNull(refused.RefusedAt);
         Assert.DoesNotContain("FAKE-", refused.Detail);
 
@@ -697,6 +696,6 @@ public class SignInTests
         // Not signed out, but the tile still says to sign in (xAI refused this session) and does not read Signed in.
         var s = await GatewayTile(f.GrokHome, f.Host.GrokSignIn)();
         Assert.Equal(SignInStatus.NotSignedIn, s.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn, s.Detail);
+        Assert.StartsWith("The app's last Grok request was refused: ", s.Detail);
     }
 }

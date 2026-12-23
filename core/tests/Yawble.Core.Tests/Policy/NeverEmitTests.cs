@@ -294,7 +294,7 @@ public class NeverEmitTests
 
     [Fact]
     public void CatchesGrokLoginWithAnApiKey() =>
-        AssertCaught(TargetOs.Linux, r => Env(r).Add($"XAI_API_KEY={PolicyFixtures.Token}"), "never sets XAI_API_KEY", CredentialMode.GrokLogin);
+        AssertCaught(TargetOs.Linux, r => Env(r).Add($"XAI_API_KEY={PolicyFixtures.Token}"), "never sets XAI_API_KEY", CredentialMode.GrokGatewaySignIn);
 
     [Fact]
     public void CatchesGrokWithoutAllThreeBaseUrls() =>
@@ -303,11 +303,11 @@ public class NeverEmitTests
             var env = Env(r);
             var i = env.Select(e => e!.GetValue<string>()).ToList().FindIndex(e => e.StartsWith("GROK_MODELS_BASE_URL="));
             env.RemoveAt(i);
-        }, "all three base URLs", CredentialMode.GrokLogin);
+        }, "all three base URLs", CredentialMode.GrokGatewaySignIn);
 
     [Fact]
     public void CatchesGrokOidcVariables() =>
-        AssertCaught(TargetOs.Linux, r => Env(r).Add("GROK_OIDC_CLIENT_ID=x"), "GROK_OIDC", CredentialMode.GrokLogin);
+        AssertCaught(TargetOs.Linux, r => Env(r).Add("GROK_OIDC_CLIENT_ID=x"), "GROK_OIDC", CredentialMode.GrokGatewaySignIn);
 
     [Fact]
     public void SeedsNeverHoldACredentialsFile()
@@ -415,7 +415,7 @@ public class NeverEmitTests
     [InlineData(TargetOs.Windows)]
     public void ASymlinkedAppDataRootCompilesWithACanonicalHome(TargetOs os)
     {
-        var run = PolicyFixtures.Run(os, os == TargetOs.Windows ? CredentialMode.ClaudeApiKey : CredentialMode.GrokLogin);
+        var run = PolicyFixtures.Run(os, os == TargetOs.Windows ? CredentialMode.ClaudeApiKey : CredentialMode.GrokGatewaySignIn);
         var root = run.Layout.AppDataRoot;
         var real = os == TargetOs.Windows ? @"D:\real" : "/private/real";
         string Canon(string p) => p.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? real + p[root.Length..] : p;

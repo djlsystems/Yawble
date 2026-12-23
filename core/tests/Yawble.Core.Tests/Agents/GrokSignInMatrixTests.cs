@@ -58,9 +58,9 @@ public class GrokSignInMatrixTests
 
     [Theory]
     [MemberData(nameof(States))]
-    public async Task Grok2xInstalled_UnifiedAgent_SaysWhatWorks_AndOffersNoSignIn(string? auth, string state)
+    public async Task Grok2xInstalled_SaysWhatWorks_AndOffersNoSignIn(string? auth, string state)
     {
-        var found = await new GrokUnifiedDetector().DetectAsync(Install(GrokUnifiedTests.UnifiedVersion, auth).Host(), Ct);
+        var found = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.UnifiedVersion, auth).Host(), Ct);
         Assert.Null(found.WrongAgent);
         var s = found.SignIn!;
         Assert.Null(s.SignInCommand);
@@ -79,66 +79,20 @@ public class GrokSignInMatrixTests
 
     [Theory]
     [MemberData(nameof(States))]
-    public async Task Grok2xInstalled_GrokAgent_NamesTheNeedFirst_AndNoTextSendsThePersonRoundTheSignIn(string? auth, string state)
+    public async Task Grok1xInstalled_IsTheWrongBuild_WithTheUpdateWords_AndNoSignInCommand(string? auth, string state)
     {
         _ = state;
-        var found = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.UnifiedVersion, auth).Host(), Ct);
-        var wrong = found.WrongAgent!;
-        Assert.StartsWith("The Grok CLI on this computer is ", wrong);
-        Assert.Contains(", the unified CLI (grok 2.x). The 'Grok' agent needs Grok 1.0.x. "
-            + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.", wrong);
-        Assert.DoesNotContain("install", wrong);
-        Assert.Null(found.SignIn!.SignInCommand);
-        AssertNoSignInWords(wrong);
-    }
-
-    [Theory]
-    [MemberData(nameof(States))]
-    public async Task Grok1xInstalled_UnifiedAgent_IsTheWrongAgent_WithNoSignInCommand(string? auth, string state)
-    {
-        _ = state;
-        var found = await new GrokUnifiedDetector().DetectAsync(Install(GrokUnifiedTests.LegacyVersion, auth).Host(), Ct);
-        Assert.Matches(@"^grok \S+ is installed; Grok \(unified\) needs Grok 2\.x\. Set the team or member to the 'Grok' agent, which runs 1\.0\.x\.$", found.WrongAgent);
-        Assert.Null(found.SignIn!.SignInCommand);
-    }
-
-    [Theory]
-    [MemberData(nameof(States))]
-    public async Task Grok1xInstalled_GrokAgent_KeepsItsStart_AndSaysWhenOnlyACursorSignInIsThere(string? auth, string state)
-    {
         var found = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.LegacyVersion, auth).Host(), Ct);
-        Assert.Null(found.WrongAgent);
-        var s = found.SignIn!;
-        Assert.Null(s.SignInCommand);
-        Assert.Null(s.Reason);
-        if (state == "signed-in")
-        {
-            Assert.Equal(SignInStatus.SignedIn, s.Status);
-            return;
-        }
-        Assert.Equal(SignInStatus.NotSignedIn, s.Status);
-        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". ", s.Detail);
-        if (state == "cursor-only")
-            Assert.Contains(AuthFile + " holds only a Cursor sign-in, which Yawble cannot use (grok clears the file when xAI refuses to renew a sign-in); then reopen this dialog.", s.Detail);
-        else
-            Assert.DoesNotContain("Cursor", s.Detail);
+        Assert.Equal("grok 1.0.100 is installed; Yawble needs Grok 2.x. To update, run xAI's installer: curl -fsSL https://x.ai/cli/install.sh | bash (see https://x.ai/cli).", found.WrongAgent);
+        Assert.Null(found.SignIn!.SignInCommand);
+        AssertNoSignInWords(found.WrongAgent!);
     }
 
     [Fact]
-    public async Task Grok1xInstalled_GrokAgent_ACursorEntryBesideAnUnreadableOrExpiredSession_KeepsTheOldWords()
-    {
-        var expired = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.LegacyVersion, "{" + Cursor + "," + XaiExpired + "}").Host(), Ct);
-        Assert.Contains("has expired and cannot be renewed", expired.SignIn!.Detail);
-        Assert.DoesNotContain("holds only a Cursor", expired.SignIn.Detail);
-        var empty = await new GrokDetector().DetectAsync(Install(GrokUnifiedTests.LegacyVersion, "{}").Host(), Ct);
-        Assert.Contains("holds no sign-in (grok clears it when xAI refuses to renew it)", empty.SignIn!.Detail);
-    }
-
-    [Fact]
-    public void TheInstallTextsOfBothAgents_NeverNameTheChooserVariable_OrPressSignIn()
+    public void TheInstallTexts_NeverNameTheChooserVariable_OrPressSignIn()
     {
         foreach (var os in new[] { TargetOs.Windows, TargetOs.MacOS, TargetOs.Linux })
-            foreach (var text in new[] { new GrokDetector().InstallHelp(os), new GrokUnifiedDetector().InstallHelp(os) })
+            foreach (var text in new[] { new GrokDetector().InstallHelp(os), new GrokDetector().InstallHelp(os) })
             {
                 Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", text);
                 Assert.DoesNotContain("press Sign in", text);

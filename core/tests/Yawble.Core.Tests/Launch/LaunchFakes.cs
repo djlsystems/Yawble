@@ -19,7 +19,7 @@ internal sealed class ScaledTimeProvider(double factor) : TimeProvider
 }
 
 /// <summary>Fixed credential modes (the credential service decides these for real).</summary>
-internal sealed class FakeCredentialModes(CredentialMode? claude = CredentialMode.ClaudeSubscription, CredentialMode? grok = CredentialMode.GrokLogin) : ICredentialModes
+internal sealed class FakeCredentialModes(CredentialMode? claude = CredentialMode.ClaudeSubscription, CredentialMode? grok = CredentialMode.GrokGatewaySignIn) : ICredentialModes
 {
     public CredentialMode? ModeFor(AgentCli cli) => cli == AgentCli.Claude ? claude : grok;
 }

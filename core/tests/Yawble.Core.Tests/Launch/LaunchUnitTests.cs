@@ -76,11 +76,11 @@ public class LaunchUnitTests
             Directory.CreateDirectory(home);
             var file = Path.Combine(home, "auth.json");
             File.WriteAllText(file, $$"""{"key":"{{NewToken()}}","auth_mode":"external"}""");
-            Assert.Empty(PostRunChecks.PreRun(layout, CredentialMode.GrokLogin));
+            Assert.Empty(PostRunChecks.PreRun(layout, CredentialMode.GrokGatewaySignIn));
             Assert.False(File.Exists(file));
 
             File.WriteAllText(file, """{"key":"fake-session","auth_mode":"oauth"}""");
-            var events = PostRunChecks.PreRun(layout, CredentialMode.GrokLogin);
+            var events = PostRunChecks.PreRun(layout, CredentialMode.GrokGatewaySignIn);
             Assert.Equal(PostRunChecks.GrokAuthFile, Assert.Single(events).Kind);
             Assert.False(File.Exists(file));
         }
@@ -149,8 +149,8 @@ public class LaunchUnitTests
         foreach (var (mode, key) in new[]
         {
             (CredentialMode.ClaudeSubscription, "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"),
-            (CredentialMode.GrokLogin, "GROK_AUTO_UPDATE"),
-            (CredentialMode.GrokLogin, "GROK_CHANGELOG_OFFLINE"),
+            (CredentialMode.GrokGatewaySignIn, "GROK_AUTO_UPDATE"),
+            (CredentialMode.GrokGatewaySignIn, "GROK_CHANGELOG_OFFLINE"),
         })
         {
             var run = PolicyFixtures.Run(TargetOs.Linux, mode);
@@ -167,7 +167,7 @@ public class LaunchUnitTests
     {
         var a = NewToken();
         Assert.NotEqual(a, NewToken());
-        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokLogin) with { RunToken = a };
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn) with { RunToken = a };
         Assert.NotNull(SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, run));
     }
 
