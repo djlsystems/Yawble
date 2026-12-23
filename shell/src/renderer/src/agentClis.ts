@@ -42,6 +42,22 @@ export function wrongBuildLabel(cliId: string): string {
   return 'Cannot run this build';
 }
 
+/** What the tile's chip and the agent pickers say of an agent that cannot run on this system (Windows is the only one so far). */
+export const notHereLabel = 'Not on Windows yet';
+
+/** The core's reason why an agent cannot run on this system, installed or not (agents.detect's notOnThisSystem); null when it can, or from an older core. */
+export const notHereReason = (cli: DetectedCli | null | undefined): string | null =>
+  (cli?.notOnThisSystem ? cli.wrongAgent || cli.installHelp : null);
+
+/** Whether an agent can be picked for a chat on this computer, and in a few words why not. */
+export function agentAvailability(cli: DetectedCli): { ready: boolean; unavailableReason: string | null } {
+  const unavailableReason = cli.notOnThisSystem ? notHereLabel
+    : !cli.found ? 'Not installed'
+    : cli.wrongAgent ? 'Wrong CLI version'
+    : cli.signIn?.status !== 'signed-in' ? 'Not signed in' : null;
+  return { ready: unavailableReason === null, unavailableReason };
+}
+
 /**
  * Where an agent's model sign-in is during its runs, as agents.commandLine's signInMode says it: "held" (the run's gateway
  * holds it; the run has a run token only) or "copied" (the sign-in itself is inside the run). Antigravity's says why.
@@ -77,7 +93,7 @@ export interface SignInOffer { command: string; note: string | null }
  * its detail says what to do instead); an older core names none either.
  */
 export function signInOffer(cli: DetectedCli | null | undefined): SignInOffer | null {
-  if (cli?.cliId !== 'grok-unified' || !cli.found || cli.wrongAgent) return null;
+  if (cli?.cliId !== 'grok-unified' || !cli.found || cli.wrongAgent || cli.notOnThisSystem) return null;
   const s = cli.signIn;
   if (s?.status !== 'not-signed-in' || !s.signInCommand) return null;
   return { command: s.signInCommand, note: s.signInNote || null };
