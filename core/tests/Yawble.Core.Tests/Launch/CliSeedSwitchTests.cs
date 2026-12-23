@@ -136,8 +136,8 @@ public class CliSeedSwitchTests
             var grokToml = AgentPresets.Seeds(grok, CredentialMode.GrokGatewaySignIn).Single().Path;
             RunFolders.Prepare(grok, AgentPresets.Seeds(grok, CredentialMode.GrokGatewaySignIn));
             File.WriteAllText(grokToml, "member = true\n");
-            var unified = layout with { Cli = AgentCli.Grok };
-            var unifiedSeed = AgentPresets.Seeds(unified, CredentialMode.GrokGatewaySignIn).Single();
+            var unified = layout with { Cli = AgentCli.GrokUnified };
+            var unifiedSeed = AgentPresets.Seeds(unified, CredentialMode.GrokUnifiedGatewaySignIn).Single();
             RunFolders.Prepare(unified, [unifiedSeed]);
             Assert.Equal(unifiedSeed.Content, File.ReadAllText(grokToml));
         });
@@ -249,7 +249,11 @@ public class CliSeedSwitchTests
     }
 
     [Theory]
+    [InlineData(CredentialMode.GrokLogin)]
+    [InlineData(CredentialMode.GrokApiKey)]
+    [InlineData(CredentialMode.GrokHostSignIn)]
     [InlineData(CredentialMode.GrokGatewaySignIn)]
+    [InlineData(CredentialMode.GrokUnifiedGatewaySignIn)]
     public void CompiledGrokEnvironmentDoesNotNameAClaudeConfig(CredentialMode mode)
     {
         foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux, TargetOs.MacOS })
@@ -275,6 +279,7 @@ public class CliSeedSwitchTests
 
     [Theory]
     [InlineData(AgentCli.Grok, CredentialMode.GrokGatewaySignIn)]
+    [InlineData(AgentCli.GrokUnified, CredentialMode.GrokUnifiedGatewaySignIn)]
     public void AClaudeSettingsFileInTheCloneStays(AgentCli cli, CredentialMode mode)
     {
         Use(cli, (layout, _) =>

@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Agents;
@@ -58,7 +58,7 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     public static string BuiltInName(AgentCli cli) => cli.Id();
 
     public static AgentCli? BuiltIn(string name) =>
-        Enum.GetValues<AgentCli>().Cast<AgentCli?>().FirstOrDefault(c => string.Equals(BuiltInName(c!.Value), AgentClis.Canonical(name), StringComparison.OrdinalIgnoreCase));
+        Enum.GetValues<AgentCli>().Cast<AgentCli?>().FirstOrDefault(c => string.Equals(BuiltInName(c!.Value), name, StringComparison.OrdinalIgnoreCase));
 
     private string Now() => _clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
 

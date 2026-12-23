@@ -48,7 +48,7 @@ public class GrokUnifiedSignInTests
         var host = new FakeHost(TargetOs.Linux, "/home/alice");
         if (auth is not null) host.File(Auth, auth);
         more?.Invoke(host);
-        return SignInCatalog.Grok(host.Host(), Now);
+        return SignInCatalog.GrokUnified(host.Host(), Now);
     }
 
     // ------------------------------------------------------------------ auth.json: reason and words
@@ -182,7 +182,7 @@ public class GrokUnifiedSignInTests
             .File("/srv/grok/config.toml", "[auth]\nforce_cursor_sign_in = true")
             .File("/home/alice/.grok/config.toml", "[auth]\nforce_cursor_sign_in = false");
         host.Vars["GROK_HOME"] = "/srv/grok";
-        var s = SignInCatalog.Grok(host.Host(), Now);
+        var s = SignInCatalog.GrokUnified(host.Host(), Now);
         Assert.Equal(GrokSignIn.ForceCursorNote("/srv/grok/config.toml") + " " + GrokSignIn.CursorNote, s.SignInNote);
         Assert.Equal(GrokSignInReason.CursorOnly, s.Reason);
     }
@@ -231,7 +231,7 @@ public class GrokUnifiedSignInTests
     public void ForceCursorSignIn_OnWindows_NoEtcGrokIsRead_AndTheProjectFileNeverCounts()
     {
         var host = new FakeHost(TargetOs.Windows, @"C:\Users\alice").File("/etc/grok/managed_config.toml", On);
-        Assert.Null(SignInCatalog.Grok(host.Host(), Now).SignInNote);
+        Assert.Null(SignInCatalog.GrokUnified(host.Host(), Now).SignInNote);
         Assert.Null(Unified("{}", h => h.File("/work/proj/.grok/config.toml", On)).SignInNote);
     }
 
@@ -269,7 +269,7 @@ public class GrokUnifiedSignInTests
         {
             var f = LinuxInstall("/home/u", true);
             if (auth is not null) f.File("/home/u/.grok/auth.json", auth);
-            var found = await new GrokDetector().DetectAsync(f.Host(), Ct);
+            var found = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
             Assert.NotEqual(SignInStatus.SignedIn, found.SignIn!.Status);
             Assert.Null(found.SignIn.SignInCommand);
             Assert.DoesNotContain("grok login", found.SignIn.Detail);
@@ -280,13 +280,13 @@ public class GrokUnifiedSignInTests
     public async Task Detected_OnLinux_TheCommandNamesGrokOnPath_OrItsQuotedFullPath()
     {
         GrokSignIn.SignInAvailable = true;
-        var onPath = await new GrokDetector().DetectAsync(LinuxInstall("/home/u", true).Host(), Ct);
+        var onPath = await new GrokUnifiedDetector().DetectAsync(LinuxInstall("/home/u", true).Host(), Ct);
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 grok login", onPath.SignIn!.SignInCommand);
 
-        var off = await new GrokDetector().DetectAsync(LinuxInstall("/home/u", false).Host(), Ct);
+        var off = await new GrokUnifiedDetector().DetectAsync(LinuxInstall("/home/u", false).Host(), Ct);
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 '/home/u/.grok/bin/grok' login", off.SignIn!.SignInCommand);
 
-        var spaced = await new GrokDetector().DetectAsync(LinuxInstall("/home/u v", false).Host(), Ct);
+        var spaced = await new GrokUnifiedDetector().DetectAsync(LinuxInstall("/home/u v", false).Host(), Ct);
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 '/home/u v/.grok/bin/grok' login", spaced.SignIn!.SignInCommand);
     }
 
@@ -304,11 +304,11 @@ public class GrokUnifiedSignInTests
             f.VersionOutput = GrokUnifiedTests.UnifiedVersion;
             return f;
         }
-        var onPath = await new GrokDetector().DetectAsync(Win(true).Host(), Ct);
+        var onPath = await new GrokUnifiedDetector().DetectAsync(Win(true).Host(), Ct);
         Assert.Equal("$env:GROK_SIGN_IN_CHOOSER='1'; grok login", onPath.SignIn!.SignInCommand);
         Assert.Equal(GrokSignInReason.None, onPath.SignIn.Reason);
 
-        var off = await new GrokDetector().DetectAsync(Win(false).Host(), Ct);
+        var off = await new GrokUnifiedDetector().DetectAsync(Win(false).Host(), Ct);
         Assert.Equal(@"$env:GROK_SIGN_IN_CHOOSER='1'; & 'C:\Users\u\.grok\bin\grok.exe' login", off.SignIn!.SignInCommand);
     }
 
@@ -317,22 +317,31 @@ public class GrokUnifiedSignInTests
     {
         var f = LinuxInstall("/home/u", true);
         f.VersionOutput = GrokUnifiedTests.LegacyVersion;
-        var wrong = await new GrokDetector().DetectAsync(f.Host(), Ct);
+        var wrong = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
         Assert.NotNull(wrong.WrongAgent);
         Assert.Null(wrong.SignIn!.SignInCommand);
 
-        var missing = await new GrokDetector().DetectAsync(new FakeHost(TargetOs.Linux, "/home/u").Host(), Ct);
+        var missing = await new GrokUnifiedDetector().DetectAsync(new FakeHost(TargetOs.Linux, "/home/u").Host(), Ct);
         Assert.False(missing.Found);
         Assert.Null(missing.SignIn!.SignInCommand);
         Assert.Equal(GrokSignInReason.None, missing.SignIn.Reason);
     }
 
     [Fact]
-    public async Task OtherClis_HaveNoNewFields()
+    public async Task OtherClis_HaveNoNewFields_AndTheLegacyGrokKeepsItsWords()
     {
+        var legacyHost = LinuxInstall("/home/u", true);
+        legacyHost.VersionOutput = GrokUnifiedTests.LegacyVersion;
+        var legacy = await new GrokDetector().DetectAsync(legacyHost.Host(), Ct);
+        Assert.Null(legacy.SignIn!.Reason);
+        Assert.Null(legacy.SignIn.SignInCommand);
+        Assert.Null(legacy.SignIn.SignInNote);
+        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ".", legacy.SignIn.Detail);
+
         var claude = SignInCatalog.Claude(new FakeHost(TargetOs.Linux, "/home/alice").File("/home/alice/.claude/.credentials.json", "{}").Host());
         var codex = SignInCatalog.Codex(new FakeHost(TargetOs.Linux, "/home/alice").Host());
-        foreach (var s in new[] { claude, codex })
+        var plainGrok = SignInCatalog.Grok(new FakeHost(TargetOs.Linux, "/home/alice").File(Auth, "{\"cursor::s\":{\"key\":\"x\"}}").Host(), Now);
+        foreach (var s in new[] { claude, codex, plainGrok })
         {
             Assert.Null(s.Reason);
             Assert.Null(s.SignInCommand);
@@ -362,9 +371,9 @@ public class GrokUnifiedSignInTests
     public async Task Refused_HasItsOwnWordsAndReason_AndLetsGoWhenAuthJsonChanges()
     {
         var auth = "{" + XaiUsable + "}";
-        var inner = new Moving(() => TestClis.Found("grok", "/home/alice/.grok/bin/grok", [], []) with
+        var inner = new Moving(() => TestClis.Found("grok-unified", "/home/alice/.grok/bin/grok", [], []) with
         {
-            SignIn = SignInCatalog.Grok(new FakeHost(TargetOs.Linux, "/home/alice").File(Auth, auth).Host(), Now) with { SignInCommand = "GROK_SIGN_IN_CHOOSER=1 grok login" },
+            SignIn = SignInCatalog.GrokUnified(new FakeHost(TargetOs.Linux, "/home/alice").File(Auth, auth).Host(), Now) with { SignInCommand = "GROK_SIGN_IN_CHOOSER=1 grok login" },
         });
         var watch = new GrokSignInWatch();
         var overlay = new GatewaySignInOverlay(inner, watch, p => p == Auth ? auth : null);
@@ -386,6 +395,21 @@ public class GrokUnifiedSignInTests
         Assert.Equal(SignInStatus.SignedIn, after.Status);
         Assert.Null(after.Reason);
         Assert.Null(after.RefusedAt);
+    }
+
+    [Fact]
+    public async Task Refused_ForTheLegacyGrok_KeepsTheLegacyWords_AndNoReason()
+    {
+        var auth = "{" + XaiUsable + "}";
+        var inner = new Moving(() => TestClis.Found("grok", "/home/alice/.grok/bin/grok", [], []) with
+        {
+            SignIn = SignInCatalog.Grok(new FakeHost(TargetOs.Linux, "/home/alice").File(Auth, auth).Host(), Now),
+        });
+        var watch = new GrokSignInWatch();
+        watch.Refused(Now, "why", GrokHome.Parse(auth));
+        var tile = (await new GatewaySignInOverlay(inner, watch, p => p == Auth ? auth : null).DetectAllAsync(Ct)).Single().SignIn!;
+        Assert.StartsWith(SignInCatalog.GrokNotSignedIn + ". The app's last Grok request was refused: why", tile.Detail);
+        Assert.Null(tile.Reason);
     }
 
     // ------------------------------------------------------------------ the terminal
@@ -509,12 +533,12 @@ public class GrokUnifiedSignInTests
     }
 
     private static DetectedCli Installed(string path = "/home/u/.grok/bin/grok", string? command = "GROK_SIGN_IN_CHOOSER=1 grok login") =>
-        TestClis.Found("grok", path, [], []) with
+        TestClis.Found("grok-unified", path, [], []) with
         {
             SignIn = new CliSignIn(SignInStatus.NotSignedIn, "d", [], new Dictionary<string, string>(), null, GrokSignInReason.None, command, null),
         };
 
-    private static JsonObject Cli(string? cli = "grok") => cli is null ? new JsonObject() : new JsonObject { ["cli"] = cli };
+    private static JsonObject Cli(string? cli = "grok-unified") => cli is null ? new JsonObject() : new JsonObject { ["cli"] = cli };
 
     [Fact]
     public async Task SignIn_WhileTheSwitchIsOff_IsUnavailable_WithAPlainSentence_AndOpensNothing()
@@ -551,7 +575,7 @@ public class GrokUnifiedSignInTests
     public async Task SignIn_WithoutADetectedCommand_BuildsTheFullPathOne()
     {
         GrokSignIn.SignInAvailable = true;
-        await using var rig = await StartAsync(TestClis.Found("grok", "/opt/g x/grok", [], []));
+        await using var rig = await StartAsync(TestClis.Found("grok-unified", "/opt/g x/grok", [], []));
         JsonNode? answer;
         using (Actor.Use(Actor.Window)) answer = await rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct);
         Assert.Equal("GROK_SIGN_IN_CHOOSER=1 '/opt/g x/grok' login", answer!["command"]!.GetValue<string>());
@@ -570,9 +594,11 @@ public class GrokUnifiedSignInTests
     }
 
     [Theory]
+    [InlineData("grok")]
     [InlineData("claude")]
     [InlineData("codex")]
     [InlineData("")]
+    [InlineData("GROK-UNIFIED")]
     [InlineData(null)]
     public async Task SignIn_AnyOtherCli_IsBadParams(string? cli)
     {
@@ -582,25 +608,11 @@ public class GrokUnifiedSignInTests
         Assert.Empty(rig.Started);
     }
 
-    [Theory]
-    [InlineData("grok")]
-    [InlineData("grok-unified")]
-    [InlineData("  GROK-UNIFIED ")]
-    [InlineData("GrokUnified")]
-    public async Task SignIn_TheOneGrokAgent_ByItsIdOrTheOldOne(string cli)
-    {
-        GrokSignIn.SignInAvailable = true;
-        await using var rig = await StartAsync(TestClis.Found("grok", "/opt/g x/grok", [], []));
-        JsonNode? answer;
-        using (Actor.Use(Actor.Window)) answer = await rig.Rpc.DispatchAsync("agents.signIn", Cli(cli), Ct);
-        Assert.True(answer!["opened"]!.GetValue<bool>());
-    }
-
     [Fact]
     public async Task SignIn_NotInstalled_OrTheOtherBuild_IsUnavailable_AndOpensNothing()
     {
         GrokSignIn.SignInAvailable = true;
-        await using (var rig = await StartAsync(TestClis.Missing("grok")))
+        await using (var rig = await StartAsync(TestClis.Missing("grok-unified")))
         using (Actor.Use(Actor.Window))
         {
             var e = await Assert.ThrowsAsync<RpcException>(() => rig.Rpc.DispatchAsync("agents.signIn", Cli(), Ct));
@@ -658,30 +670,30 @@ public class GrokUnifiedSignInTests
     // ------------------------------------------------------------------ the shared words
 
     [Fact]
-    public void TheInstallTexts_NameXaisInstaller_AndSendNobodyRoundTheSignIn()
+    public void TheInstallTexts_UseTheLoginWordsForGrokOnePointZero_AndSendNobodyRoundTheUnifiedSignIn()
     {
         var words = GrokSignIn.LoginWords;
         Assert.Equal("run 'grok login' and sign in with your Grok (xAI) account", words);
         Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", words);
-        Assert.Contains("irm https://x.ai/cli/install.ps1 | iex", new GrokDetector().InstallHelp(TargetOs.Windows));
-        Assert.Contains("curl -fsSL https://x.ai/cli/install.sh | bash", new GrokDetector().InstallHelp(TargetOs.MacOS));
-        Assert.Contains("curl -fsSL https://x.ai/cli/install.sh | bash", new GrokDetector().InstallHelp(TargetOs.Linux));
+        Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.Windows));
+        Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.MacOS));
+        Assert.Contains("needs Grok 1.0.x", new GrokDetector().InstallHelp(TargetOs.Linux));
         foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux })
         {
-            var help = new GrokDetector().InstallHelp(os);
+            var help = new GrokUnifiedDetector().InstallHelp(os);
             Assert.Contains("Yawble uses only a Grok (xAI) session", help);
             Assert.Contains(Middle, help);
-            Assert.Contains("https://x.ai/cli", help);
             Assert.DoesNotContain("1.0", help);
             Assert.DoesNotContain("press Sign in", help);
             Assert.DoesNotContain("grok login", help);
             Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", help);
         }
-        var login = Assert.Single(Yawble.Core.Sandboxing.AgentPresets.CustomizationProblems(AgentCli.Grok, new ArgvCustomization([], ["login"], [])));
+        var login = Assert.Single(Yawble.Core.Sandboxing.AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([], ["login"], [])));
         Assert.DoesNotContain("grok login", login.Reason);
         Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", login.Reason);
         var install = InstallCommands.For(AgentCli.Grok)!;
-        Assert.Equal("irm https://x.ai/cli/install.ps1 | iex", install[^1]);
+        Assert.StartsWith("irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
+        Assert.Contains(words.Replace("'", "''"), install[^1]);
         Assert.DoesNotContain('"', install[^1]); // the install window drops a double quote
     }
 }

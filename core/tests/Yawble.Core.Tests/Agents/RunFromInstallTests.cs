@@ -27,7 +27,7 @@ public class RunFromInstallTests
     public void GrokInsideItsConfigFolderGetsItsSiblingsDeniedOneByOne()
     {
         var exe = "/home/alice/.grok/downloads/grok-1.0.77-linux-x86_64";
-        var install = Linux(TestClis.Found("grok", exe, ["/home/alice/.grok/downloads"], ["/home/alice/.grok"]) with { SignIn = null },
+        var install = Linux(TestClis.Found("grok", exe, ["/home/alice/.grok/downloads"], ["/home/alice/.grok"]),
             exe, "/home/alice/.grok/downloads/grok-1.0.76-linux-x86_64", "/home/alice/.grok/auth.json", "/home/alice/.grok/bin/grok",
             "/home/alice/.grok/sessions/a/b.jsonl");
 

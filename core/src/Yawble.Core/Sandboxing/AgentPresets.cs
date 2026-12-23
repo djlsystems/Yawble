@@ -12,6 +12,12 @@ public enum CredentialMode
     /// <summary>Claude Code with an Anthropic Console API key. Sandbox: ANTHROPIC_AUTH_TOKEN=&lt;run token&gt;.</summary>
     ClaudeApiKey,
 
+    /// <summary>Grok with the person's own Grok login. Sandbox: GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth.</summary>
+    GrokLogin,
+
+    /// <summary>Grok with an xAI API key (a fallback). Sandbox: XAI_API_KEY=&lt;run token&gt;.</summary>
+    GrokApiKey,
+
     /// <summary>
     /// Host sign-in: Claude Code uses the host's own sign-in, read through
     /// CLAUDE_SECURESTORAGE_CONFIG_DIR from the exact .credentials.json granted. No credential variable; the gateway
@@ -25,6 +31,17 @@ public enum CredentialMode
     /// at every request and puts its access token on the request (Credentials/ClaudeHostSession). The default for Claude.
     /// </summary>
     ClaudeGatewaySignIn,
+
+    /// <summary>Host sign-in: Grok uses the host's own ~/.grok/auth.json through GROK_AUTH_PATH; the gateway forwards it.</summary>
+    GrokHostSignIn,
+
+    /// <summary>
+    /// Grok with the person's own sign-in held by the GATEWAY (the default for Grok).
+    /// The sandbox is GrokLogin's: GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth (a placeholder) and no sign-in file. The
+    /// gateway reads the person's OWN Grok home (GROK_HOME or ~/.grok) at every request, and the keeper has the person's
+    /// grok renew it before it expires (`grok models` renews an expired session).
+    /// </summary>
+    GrokGatewaySignIn,
 
     /// <summary>
     /// Codex with the person's own sign-in (~/.codex/auth.json), COPIED into the member's CODEX_HOME before each run
@@ -62,14 +79,13 @@ public enum CredentialMode
     AntigravityHostSignIn,
 
     /// <summary>
-    /// Grok CLI 2.x with the person's own xAI/Grok sign-in held by the GATEWAY (the default for Grok): the sandbox gets an
-    /// external auth provider (GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth, a placeholder; never a Cursor sign-in) and no
-    /// sign-in file, with the 2.x switches that keep cloud agents, the Cursor relay login, the sign-in chooser and
-    /// experiments off, and every Grok model's base URL on the gateway in the member's own config.toml. The gateway reads
-    /// the person's OWN Grok home (GROK_HOME or ~/.grok) at every request, and the keeper has the person's grok renew it
-    /// before it expires (`grok models` renews an expired session). An xAI API key is not a launch mode: no run presents it.
+    /// Grok CLI 2.x (the unified CLI) with the person's own xAI/Grok sign-in held by the GATEWAY: the sandbox is
+    /// <see cref="GrokGatewaySignIn"/>'s (an external auth provider, never a Cursor sign-in), with the 2.x switches that keep
+    /// cloud agents, the Cursor relay login, the sign-in chooser and experiments off, and every Grok model's base URL on
+    /// the gateway in the member's own config.toml.
     /// </summary>
-    GrokGatewaySignIn,
+    GrokUnifiedGatewaySignIn,
+
     /// <summary>
     /// Yawble Agent (yawble-agent) with its model held by the GATEWAY: the agent loop, its tools and MCP (the bus, by
     /// --mcp-config) stay in the sandbox; only its model calls leave, to YAWBLE_AGENT_GATEWAY_URL=http://yawble-agent.yawble.internal
@@ -147,6 +163,7 @@ public static class AgentPresets
     public const string BusHost = "bus.yawble.internal";
     public const string ClaudeModelHost = "model.yawble.internal";
     public const string GrokLoginHost = "grok.yawble.internal";
+    public const string GrokApiKeyHost = "xai.yawble.internal";
     public const string CopilotHost = "copilot.yawble.internal";
     public const string CodexHost = "codex.yawble.internal";
     public const string YawbleAgentModelHost = Gateway.Vhosts.YawbleAgent;
@@ -212,7 +229,8 @@ public static class AgentPresets
     public static AgentCli CliOf(CredentialMode mode) => mode switch
     {
         CredentialMode.ClaudeSubscription or CredentialMode.ClaudeApiKey or CredentialMode.ClaudeHostSignIn or CredentialMode.ClaudeGatewaySignIn => AgentCli.Claude,
-        CredentialMode.GrokGatewaySignIn => AgentCli.Grok,
+        CredentialMode.GrokLogin or CredentialMode.GrokApiKey or CredentialMode.GrokHostSignIn or CredentialMode.GrokGatewaySignIn => AgentCli.Grok,
+        CredentialMode.GrokUnifiedGatewaySignIn => AgentCli.GrokUnified,
         CredentialMode.CodexHostSignIn or CredentialMode.CodexGatewaySignIn => AgentCli.Codex,
         CredentialMode.CopilotHostSignIn or CredentialMode.CopilotGatewaySignIn => AgentCli.Copilot,
         CredentialMode.AntigravityHostSignIn => AgentCli.Antigravity,
@@ -221,7 +239,7 @@ public static class AgentPresets
     };
 
     /// <summary>Host sign-in: the CLI uses the host's own sign-in, and the gateway passes it through.</summary>
-    public static bool IsHostSignIn(CredentialMode mode) => mode is CredentialMode.ClaudeHostSignIn
+    public static bool IsHostSignIn(CredentialMode mode) => mode is CredentialMode.ClaudeHostSignIn or CredentialMode.GrokHostSignIn
         or CredentialMode.CodexHostSignIn or CredentialMode.CopilotHostSignIn or CredentialMode.AntigravityHostSignIn;
 
     /// <summary>
@@ -232,11 +250,11 @@ public static class AgentPresets
 
     /// <summary>The person's own sign-in on this computer, held by the gateway: the sandbox gets a run token or placeholder only.</summary>
     public static bool IsGatewayHeld(CredentialMode mode) => mode is CredentialMode.ClaudeGatewaySignIn or CredentialMode.GrokGatewaySignIn
-        or CredentialMode.CopilotGatewaySignIn or CredentialMode.CodexGatewaySignIn;
+        or CredentialMode.GrokUnifiedGatewaySignIn or CredentialMode.CopilotGatewaySignIn or CredentialMode.CodexGatewaySignIn;
 
     /// <summary>The modes whose sandbox runs Grok with yawble-grok-auth as its external auth provider (the gateway swaps in the session).</summary>
     public static bool IsGrokAuthProvider(CredentialMode mode) =>
-        mode is CredentialMode.GrokGatewaySignIn;
+        mode is CredentialMode.GrokLogin or CredentialMode.GrokGatewaySignIn or CredentialMode.GrokUnifiedGatewaySignIn;
 
     /// <summary>Where a run's model sign-in is (<see cref="SignInMode"/>): outside the sandbox, at the gateway.</summary>
     public const string SignInHeld = "held";
@@ -256,6 +274,7 @@ public static class AgentPresets
     {
         AgentCli.Claude => CredentialMode.ClaudeGatewaySignIn,
         AgentCli.Grok => CredentialMode.GrokGatewaySignIn,
+        AgentCli.GrokUnified => CredentialMode.GrokUnifiedGatewaySignIn,
         AgentCli.Codex => CredentialMode.CodexGatewaySignIn,
         AgentCli.Copilot => CredentialMode.CopilotGatewaySignIn,
         AgentCli.Antigravity => CredentialMode.AntigravityHostSignIn,
@@ -508,8 +527,9 @@ public static class AgentPresets
         }
         else
         {
-            // Grok 2.x always gets a model: its own default would be whatever the model list puts first.
-            model = GrokModel(model);
+            // Grok (1.0.x and 2.x take the same arguments). 2.x always gets a model: its own default would be whatever
+            // the model list puts first.
+            if (cli == AgentCli.GrokUnified) model = GrokUnifiedModel(model);
             g.Add(new(["--no-auto-update"], false));
             g.Add(new(["--session-id", sessionId], true));
             if (kind == RunKind.Headless)
@@ -525,10 +545,10 @@ public static class AgentPresets
     }
 
     /// <summary>The Grok models a Grok CLI 2.x run is offered, each with its base URL on the gateway; the first is the default.</summary>
-    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.6", "grok-4.5"];
+    public static IReadOnlyList<string> GrokUnifiedModels { get; } = ["grok-4.7", "grok-4.6", "grok-4.5"];
 
-    /// <summary>A Grok CLI 2.x run's model: the member's (or the agent's) model, else <see cref="GrokModels"/>' first.</summary>
-    public static string GrokModel(string? model) => string.IsNullOrWhiteSpace(model) ? GrokModels[0] : model.Trim();
+    /// <summary>A Grok CLI 2.x run's model: the member's (or the agent's) model, else <see cref="GrokUnifiedModels"/>' first.</summary>
+    public static string GrokUnifiedModel(string? model) => string.IsNullOrWhiteSpace(model) ? GrokUnifiedModels[0] : model.Trim();
 
     /// <summary>
     /// Why a custom agent's changes are refused, one plain sentence each (empty = fine). See <see cref="CustomizationProblems"/>.
@@ -560,9 +580,9 @@ public static class AgentPresets
         CheckList(custom.After, "the prompt");
         // Grok 2.x reads its first positional argument as a command; where that is depends on which flags take a value, so
         // a command name is refused as any item of either list (as a flag's value, write it attached: --flag=value).
-        if (cli == AgentCli.Grok)
+        if (cli == AgentCli.GrokUnified)
             foreach (var a in custom.Before.Concat(custom.After))
-                if (a is not null && GrokCommands.TryGetValue(a.Trim(), out var why))
+                if (a is not null && GrokUnifiedCommands.TryGetValue(a.Trim(), out var why))
                     problems.Add((a, $"'{a.Trim()}' would start grok's own '{a.Trim()}' command instead of the run: {why}"));
         // yawble-agent reads a command name before its options too (an interactive run's prompt would be read as one).
         if (cli == AgentCli.YawbleAgent)
@@ -628,6 +648,15 @@ public static class AgentPresets
         ],
         AgentCli.Grok =>
         [
+            new(SessionWhy, "--session-id", "-r", "--resume", "-c", "--continue"),
+            new(PromptWhy, "-p", "--prompt"),
+            new(ParseWhy, "--output-format"),
+            new(SandboxWhy, "--always-approve"),
+            new(ToolsWhy, "--mcp-config"),
+            new(ModelWhy, "-m", "--model"),
+        ],
+        AgentCli.GrokUnified =>
+        [
             new(SessionWhy, "--session-id", "-s", "-r", "--resume", "-c", "--continue", "--fork-session"),
             new(PromptWhy, "-p", "--prompt", "--single", "--prompt-json", "--prompt-file"),
             new(ParseWhy, "--output-format"),
@@ -691,7 +720,7 @@ public static class AgentPresets
     };
 
     /// <summary>Grok 2.x's commands a run's arguments may never name, each with the reason shown when one is refused.</summary>
-    public static IReadOnlyDictionary<string, string> GrokCommands { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+    public static IReadOnlyDictionary<string, string> GrokUnifiedCommands { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
     {
         ["cloud"] = "it hands this checkout or a session to a cloud agent, outside the sandbox",
         ["worker"] = "it registers this computer as a worker for cloud agents",
@@ -826,24 +855,34 @@ public static class AgentPresets
                     env[PowerShellModulePathVariable] = WindowsPowerShellModulePath;
                 }
                 break;
+            case CredentialMode.GrokLogin:
             case CredentialMode.GrokGatewaySignIn:
+            case CredentialMode.GrokApiKey:
+            case CredentialMode.GrokHostSignIn:
+            case CredentialMode.GrokUnifiedGatewaySignIn:
                 env["GROK_HOME"] = GrokHome(l);
-                var baseUrl = "http://" + GrokLoginHost + "/v1";
-                // All three: with fewer, traffic leaves by CONNECT api.x.ai.
+                var baseUrl = "http://" + (mode == CredentialMode.GrokApiKey ? GrokApiKeyHost : GrokLoginHost) + "/v1";
+                // All three, in both modes: with fewer, traffic leaves by CONNECT api.x.ai.
                 env["GROK_CLI_CHAT_PROXY_BASE_URL"] = baseUrl;
                 env["GROK_XAI_API_BASE_URL"] = baseUrl;
                 env["GROK_MODELS_BASE_URL"] = baseUrl;
-                env["GROK_AUTH_PROVIDER_COMMAND"] = GrokAuthPath(l);
-                // Grok 2.x: an external auth provider is never a Cursor sign-in, and these keep its Cursor-only and
-                // remote paths off: cloud agents (and the handoff of a checkout or session to one), the Cursor relay
-                // login, the sign-in chooser, and experiments (which can change the channel or settings).
-                env["GROK_CLOUD_AGENTS"] = "0";
-                env["GROK_CURSOR_RELAY_LOGIN"] = "0";
-                env["GROK_SIGN_IN_CHOOSER"] = "0";
-                env["GROK_DISABLE_EXPERIMENTS"] = "1";
-                env["GROK_DEFAULT_MODEL"] = GrokModel(model);
-                // yawble-grok-auth answers in the JSON form, with the issuer, on every call.
-                env[GrokAuthJsonVariable] = "1";
+                if (IsGrokAuthProvider(mode)) env["GROK_AUTH_PROVIDER_COMMAND"] = GrokAuthPath(l);
+                else if (mode == CredentialMode.GrokApiKey) env["XAI_API_KEY"] = runToken;
+                // Host sign-in: GROK_AUTH_PATH is the host's auth.json (granted alone); GROK_HOME stays the member's own.
+                else foreach (var (k, v) in l.CliInstall.SignInEnvironment) env[k] = v;
+                if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
+                {
+                    // Grok 2.x: an external auth provider is never a Cursor sign-in, and these keep its Cursor-only and
+                    // remote paths off: cloud agents (and the handoff of a checkout or session to one), the Cursor relay
+                    // login, the sign-in chooser, and experiments (which can change the channel or settings).
+                    env["GROK_CLOUD_AGENTS"] = "0";
+                    env["GROK_CURSOR_RELAY_LOGIN"] = "0";
+                    env["GROK_SIGN_IN_CHOOSER"] = "0";
+                    env["GROK_DISABLE_EXPERIMENTS"] = "1";
+                    env["GROK_DEFAULT_MODEL"] = GrokUnifiedModel(model);
+                    // yawble-grok-auth answers in the JSON form, with the issuer, on every call.
+                    env[GrokAuthJsonVariable] = "1";
+                }
                 env["GROK_DISABLE_AUTOUPDATER"] = "1";
                 // With these, no CONNECTs to x.ai (update) or storage.googleapis.com (changelog). They work as a
                 // set; which one each CONNECT needs is not known.
@@ -925,7 +964,7 @@ public static class AgentPresets
     /// <summary>
     /// Every path <see cref="Seeds"/> writes for any CLI in this layout, each once. Yawble Agent is asked with a
     /// policy, so its policy file is included; a run that does not write that path drops it. Two CLIs that share a
-    /// path (Claude and Yawble Agent share <c>mcp.json</c>) contribute
+    /// path (Grok and Grok (unified) share <c>config.toml</c>; Claude and Yawble Agent share <c>mcp.json</c>) contribute
     /// it once. Credential files <see cref="Seeds"/> does not write are absent.
     /// </summary>
     internal static IReadOnlyList<string> SeedPaths(RunLayout layout)
@@ -944,7 +983,7 @@ public static class AgentPresets
 
     /// <summary>
     /// The config the host seeds; never a credentials file (the credential invariants). <paramref name="model"/> is the
-    /// run's model: a Grok 2.x run whose model is outside <see cref="GrokModels"/> gets a gateway entry for it too.
+    /// run's model: a Grok 2.x run whose model is outside <see cref="GrokUnifiedModels"/> gets a gateway entry for it too.
     /// <paramref name="agentPolicy"/>: a Yawble Agent run's computer policy, seeded as its file (none without one).
     /// </summary>
     public static IReadOnlyList<SeedFile> Seeds(RunLayout l, CredentialMode mode, string? model = null, YawbleAgentPolicyFile? agentPolicy = null)
@@ -1085,13 +1124,13 @@ public static class AgentPresets
         var grokConfig = $"[mcp_servers.bus]\ncommand = '{bridge}'\nargs = []\n";
         // Grok 2.x: each Grok model's own entry points at the gateway too, so no model turn can go to a host the base-URL
         // variables do not move; the key it sends is the run token, which the gateway checks and replaces with the session.
-        if (mode == CredentialMode.GrokGatewaySignIn)
+        if (mode == CredentialMode.GrokUnifiedGatewaySignIn)
         {
             // The run's own model as well when it is not one of them (a model the person's grok lists, or a typed name).
-            var runModel = GrokModel(model);
-            var models = GrokModels.Any(m => string.Equals(m, runModel, StringComparison.OrdinalIgnoreCase)) || !IsTomlKeySafe(runModel)
-                ? GrokModels
-                : [.. GrokModels, runModel];
+            var runModel = GrokUnifiedModel(model);
+            var models = GrokUnifiedModels.Any(m => string.Equals(m, runModel, StringComparison.OrdinalIgnoreCase)) || !IsTomlKeySafe(runModel)
+                ? GrokUnifiedModels
+                : [.. GrokUnifiedModels, runModel];
             foreach (var name in models)
                 grokConfig += $"\n[model.\"{TomlEscape(name)}\"]\nbase_url = \"http://{GrokLoginHost}/v1\"\nenv_key = \"{RunTokenVariable}\"\n";
         }
@@ -1153,9 +1192,15 @@ public static class AgentPresets
                 ["POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models", "HEAD /api/hello"]),
             CredentialMode.ClaudeGatewaySignIn => new GatewayVhost(ClaudeModelHost, "model", "https://api.anthropic.com", "host-sign-in-held-by-gateway",
                 ["POST /v1/messages", "POST /v1/messages/count_tokens", "GET /v1/models", "HEAD /api/hello"]),
-            CredentialMode.GrokGatewaySignIn => new GatewayVhost(GrokLoginHost, "model", "https://cli-chat-proxy.grok.com", "host-sign-in-held-by-gateway",
+            CredentialMode.GrokHostSignIn => new GatewayVhost(GrokLoginHost, "model", "https://cli-chat-proxy.grok.com", "host-sign-in",
                 ["GET /v1/user", "GET /v1/settings", "GET /v1/models", "GET /v1/bundle/archive", "GET /"]),
-            _ => throw new ArgumentOutOfRangeException(nameof(mode)),
+            // The login-mode paths Grok uses.
+            CredentialMode.GrokLogin => new GatewayVhost(GrokLoginHost, "model", "https://cli-chat-proxy.grok.com", "grok-login",
+                ["GET /v1/user", "GET /v1/settings", "GET /v1/models", "GET /v1/bundle/archive", "GET /"]),
+            CredentialMode.GrokGatewaySignIn or CredentialMode.GrokUnifiedGatewaySignIn => new GatewayVhost(GrokLoginHost, "model", "https://cli-chat-proxy.grok.com", "host-sign-in-held-by-gateway",
+                ["GET /v1/user", "GET /v1/settings", "GET /v1/models", "GET /v1/bundle/archive", "GET /"]),
+            _ => new GatewayVhost(GrokApiKeyHost, "model", "https://api.x.ai", "xai-api-key",
+                ["GET /v1/models", "GET /v1/api-key", "POST /v1/responses", "POST /v1/chat/completions"]),
         },
     ];
 

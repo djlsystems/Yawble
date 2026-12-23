@@ -489,7 +489,7 @@ public sealed class CoreServices : IAsyncDisposable
             async ct =>
             {
                 var found = await Clis.DetectAllAsync(ct);
-                foreach (var id in new[] { "claude", "codex", "grok", "copilot", "antigravity", "yawble-agent" })
+                foreach (var id in new[] { "claude", "codex", "grok", "grok-unified", "copilot", "antigravity", "yawble-agent" })
                     if (found.FirstOrDefault(c => c.CliId == id) is { Found: true, SignIn.Status: Yawble.Core.Agents.SignInStatus.SignedIn }) return id;
                 return "claude";
             },

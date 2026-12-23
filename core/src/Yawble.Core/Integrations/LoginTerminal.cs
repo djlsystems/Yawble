@@ -118,7 +118,7 @@ public static class LoginTerminal
         + "if [ -n \"$1\" ]; then export GROK_HOME=\"$1\"; fi; shift; \"$@\"; exec \"${SHELL:-/bin/sh}\" -i";
 
     /// <summary>
-    /// The terminal that signs the installed Grok in against the person's own Grok home: `grok login` with
+    /// The terminal that signs the installed Grok (unified) in against the person's own Grok home: `grok login` with
     /// GROK_SIGN_IN_CHOOSER=1, started by the detected absolute <paramref name="path"/>. The variable is also written into the
     /// macOS script and the Linux shell's own arguments, because `open` and a terminal server do not hand the starter's
     /// environment on; <paramref name="grokHome"/> (the person's GROK_HOME, if set) goes the same way. The credentials in

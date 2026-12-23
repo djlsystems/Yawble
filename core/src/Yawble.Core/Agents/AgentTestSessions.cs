@@ -87,10 +87,11 @@ public sealed class AgentTestSessions(
         model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
         if (model is not null && !AgentModels.IsValidModel(model))
             throw new RpcException("bad_params", "model must be a model name (letters, digits and . _ : / @ -, at most 128)");
-        var cli = AgentClis.Canonical(cliId) switch
+        var cli = cliId switch
         {
             "claude" => AgentCli.Claude,
             "grok" => AgentCli.Grok,
+            "grok-unified" => AgentCli.GrokUnified,
             "codex" => AgentCli.Codex,
             "copilot" => AgentCli.Copilot,
             "antigravity" => AgentCli.Antigravity,
