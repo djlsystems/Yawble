@@ -150,7 +150,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     {
         var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets).ConfigureAwait(false);
         answer["dependencies"] = needs is null ? null
-            : (await engine.MoveDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
+            : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
         return answer;
     }

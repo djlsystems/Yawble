@@ -97,7 +97,7 @@ public static class SchemaMigrator
         // Every absolute machine path a team points at is copied into team_bindings.
         ["0108_team_bindings"] = (c, tx, _) => Teams.TeamBindings.Backfill(c, tx),
         // Everything stored for either of the two former Grok agents moves to the one Grok agent.
-        [Agents.Profiles.GrokMove.Migration] = Agents.Profiles.GrokMove.Migrate,
+        ["0122_one_grok_agent"] = Agents.Profiles.GrokMove.Migrate,
     };
 
     /// <summary>

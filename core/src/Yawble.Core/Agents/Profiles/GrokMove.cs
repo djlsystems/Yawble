@@ -23,9 +23,6 @@ public sealed record GrokRuling(GrokOrigin? Origin, string? Agent, string? Model
 /// </summary>
 public static class GrokMove
 {
-    /// <summary>The schema step that ran the move: a database or package that lists it has only the one Grok agent.</summary>
-    public const string Migration = "0122_one_grok_agent";
-
     // Written here on purpose: what an old database or package becomes must not change when the offered list does.
     private const string DefaultModel = "grok-4.7", RetiredModel = "grok-4-fast";
     private static readonly string[] KeptModels = ["grok-4.7", "grok-4.6", "grok-4.5"];
@@ -125,14 +122,11 @@ public static class GrokMove
     /// setting, and each member of the old Grok even when nothing stored about it changed.
     /// <paramref name="record"/>: also write the agent_changes rows (changed values only) and the notice (<see cref="AgentMoveNotice"/>,
     /// only when something moved). A value that cannot be read, or a name that is no agent, is left alone and goes to <paramref name="log"/>.
-    /// <paramref name="customHere"/>: custom agents the database itself does not hold (an imported team's rows can name one of this
-    /// computer), each with the Grok its users are judged by, or null when it is based on another agent.
     /// </summary>
-    public static IReadOnlyList<AgentMoveItem> Run(SqliteConnection c, SqliteTransaction tx, bool record, Action<string>? log = null, TimeProvider? clock = null,
-        IReadOnlyDictionary<string, GrokOrigin?>? customHere = null) =>
-        new Mover(c, tx, record, log, (clock ?? TimeProvider.System).GetUtcNow(), customHere).Run();
+    public static IReadOnlyList<AgentMoveItem> Run(SqliteConnection c, SqliteTransaction tx, bool record, Action<string>? log = null, TimeProvider? clock = null) =>
+        new Mover(c, tx, record, log, (clock ?? TimeProvider.System).GetUtcNow()).Run();
 
-    private sealed class Mover(SqliteConnection c, SqliteTransaction tx, bool record, Action<string>? log, DateTimeOffset now, IReadOnlyDictionary<string, GrokOrigin?>? customHere)
+    private sealed class Mover(SqliteConnection c, SqliteTransaction tx, bool record, Action<string>? log, DateTimeOffset now)
     {
         private readonly string _at = now.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         private readonly List<AgentMoveItem> _items = [];
@@ -145,7 +139,6 @@ public static class GrokMove
         public IReadOnlyList<AgentMoveItem> Run()
         {
             // The agents first: who uses a custom agent is judged by its old base, kept in memory here.
-            foreach (var (name, origin) in customHere ?? new Dictionary<string, GrokOrigin?>()) _custom[name.Trim()] = (origin, "");
             AgentDefaults();
             CustomAgents();
             Members();
