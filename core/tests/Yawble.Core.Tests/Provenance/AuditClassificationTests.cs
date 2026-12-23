@@ -231,8 +231,10 @@ public class AuditClassificationTests
         "teams.releaseKey",
         "teams.keyClashes.recheck",
         "teams.dismissKeyNotice",
-        // A team renamed (its key, folder and branches stay).
         "teams.readyLink",
+        // The things to know about a move that brought the team here, dismissed for good.
+        "teams.moveNotesDismiss",
+        // A team renamed (its key, folder and branches stay).
         "teams.rename",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
         "teams.releaseCheckAgain",

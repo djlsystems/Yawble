@@ -20,6 +20,10 @@ On the **Teams** page:
 - **Tiles:** each team's tile has an **Export** button, next to **Settings**. An archived team's tile has no Export
   button, so export it from the Details view.
 - **Details view:** each row, archived teams included, has an Export icon button next to Settings.
+- **The head of the page:** an **Export** button beside **Import team** (a remote view has no Import, and keeps
+  Export). It exports the teams you have ticked, or opens the list when none is ticked. Its arrow offers **Export
+  selected teams…**, **Choose teams to export…** and **Export all teams…** (the teams that are not archived). The
+  selection toolbar of the Details view has an Export too.
 
 When you click Export:
 
@@ -92,7 +96,8 @@ can leave the page, or even close the window's page, while the work goes on.
 
 ### What the file holds
 
-- The team, its members and their settings, the Board, the deliverables, the messages and the run history.
+- The team, its members and their settings, its **hire list** (each row's role, agent, model, position, count and
+  ratio), the Board, the deliverables, the messages and the run history.
 - The team's **backlog**: the items whose team is this team. A link of an item to a deliverable or a team that is not in
   the file is cleared; the item stays. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
@@ -192,7 +197,10 @@ has no field of its own: its description uses the note of its Connection.
   - **Old team keys**: an old key belongs to the organization's reservations;
   - **The setup checklist**: the computer it lands on writes its own;
   - **Which deliverable each backlog item started**: the items come, but what they started stays on this computer;
-  - **Roles and the hire list**: roles are shared by the whole computer.
+  - **The computer's roles**: roles are shared by the whole computer and stay on it. The team's hire list is not in this
+    group: it is in the file (see *What the file holds*) and arrives with each row's role, agent, model, position, count
+    and ratio. A row whose role is not on the computer it lands on still arrives; the role has no job text there until
+    it is added under Settings > Teams > Roles.
 
   A file made before the counts were written shows the same groups with no count. A file made before scripts, backlog
   and goals were carried shows a note, *This file was made before scripts, backlog and goals were carried. Export the

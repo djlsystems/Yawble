@@ -3,9 +3,35 @@ using Yawble.Core.Teams;
 
 namespace Yawble.Core.Bus;
 
-/// <summary>The engine's part of a cloud team move: finding a team by the uid the cloud names it with.</summary>
+/// <summary>The engine's part of a cloud team move: finding a team by the uid the cloud names it with, and what is to know about a move that brought one here.</summary>
 public sealed partial class BusEngine
 {
+    /// <summary>The moves that brought teams to this computer (set by the host; null: none).</summary>
+    public TeamMoveTarget? MovesIn { get; set; }
+
+    /// <summary>The things to know about the move that brought the team here (<see cref="TeamMoveTarget.NotesOf"/>); null when there are none.</summary>
+    public async Task<MoveNotes?> MoveNotesAsync(long teamId, CancellationToken ct = default) =>
+        MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid ? await Task.Run(() => moves.NotesOf(uid, teamId), ct) : null;
+
+    /// <summary>Clears them for good; safe to repeat, and nothing happens for a team that has none.</summary>
+    public async Task DismissMoveNotesAsync(long teamId, CancellationToken ct = default)
+    {
+        if (MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid) await Task.Run(() => moves.DismissNotes(uid, teamId), ct);
+    }
+
+    /// <summary>
+    /// A team just imported has no active move yet, so lines kept under its uid and id are an older team's: an import counts its
+    /// ids on from the highest one here, and a team deleted and imported again can get the same id. A failure is logged; the import stands.
+    /// </summary>
+    private async Task ForgetOlderMoveNotesAsync(ImportResult result)
+    {
+        try { await DismissMoveNotesAsync(result.TeamId, CancellationToken.None); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: what an older move said about it was not cleared: {e.Message}"); }
+    }
+
+    private async Task<string?> UidForScreenAsync(long teamId, CancellationToken ct) =>
+        (await TeamKeysForScreenAsync(ct)).FirstOrDefault(k => k.TeamId == teamId)?.Uid;
+
     /// <summary>The team with this uid (its id and name); null when this computer holds none.</summary>
     public Task<(long Id, string Name)?> FindTeamByUidAsync(Guid uid, CancellationToken ct = default) =>
         WithGate<(long Id, string Name)?>(() =>

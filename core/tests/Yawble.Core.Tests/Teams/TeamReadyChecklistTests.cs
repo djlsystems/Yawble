@@ -84,11 +84,48 @@ public class TeamReadyChecklistTests
     {
         await using var rig = await Rig.StartAsync();
         var answer = (await rig.Rpc.DispatchAsAsync(Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = rig.Alpha }, Ct))!.AsObject();
-        Assert.Equal(["items"], answer.Select(p => p.Key));
+        Assert.Equal(["items", "moveNotes"], answer.Select(p => p.Key));
         Assert.Empty(answer["items"]!.AsArray());
+        Assert.Null(answer["moveNotes"]);
 
         rig.List.Write(rig.Alpha, []);
         Assert.Empty(await rig.Items(rig.Alpha));
+    }
+
+    [Fact]
+    public async Task MoveNotes_AreFromAndLines_BesideTheItems_UntilDismissed_AndAReadOnlyViewerCannotDismiss()
+    {
+        await using var rig = await Rig.StartAsync();
+        var dir = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "movenotes-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        try
+        {
+            var uid = (await rig.Engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == rig.Alpha).Uid;
+            File.WriteAllText(Path.Combine(dir, "in-move0123456789.json"), new JsonObject
+            {
+                ["state"] = "active", ["team"] = "Alpha", ["uid"] = uid, ["from"] = "Source PC", ["teamId"] = rig.Alpha,
+                ["at"] = "2026-12-01T10:00:00.0000000+00:00", ["lines"] = new JsonArray("one", "two"),
+            }.ToJsonString());
+            File.WriteAllText(Path.Combine(dir, "in-broken0123456789.json"), "{ not json");
+            rig.Engine.MovesIn = new TeamMoveTarget(rig.Engine, null!, dir);
+
+            async Task<JsonObject> Read(JsonNode teamId, Actor? actor = null) =>
+                (await rig.Rpc.DispatchAsAsync(actor ?? Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = teamId }, Ct))!.AsObject();
+            foreach (var actor in new[] { Actor.Window, Actor.CloudViewer("vera", RemoteAccess.Read) })
+                Assert.Equal("""{"items":[],"moveNotes":{"from":"Source PC","lines":["one","two"]}}""", (await Read(uid!, actor)).ToJsonString());
+            Assert.Null((await Read(rig.Beta))["moveNotes"]);
+
+            const string dismiss = "teams.moveNotesDismiss";
+            Assert.True(RemoteAccess.OnAllowList(dismiss));
+            Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[dismiss]);
+            Assert.Equal(RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(dismiss, new JsonObject { ["teamId"] = uid }, RemoteAccess.Read));
+            Assert.Null(RemoteAccess.Refusal(dismiss, new JsonObject { ["teamId"] = uid }, RemoteAccess.Full));
+            Assert.False(AuditLog.IsReadOnly(dismiss));
+
+            for (var i = 0; i < 2; i++)
+                Assert.Equal("""{"ok":true}""", (await rig.Rpc.DispatchAsAsync(Actor.Window, dismiss, new JsonObject { ["teamId"] = uid }, Ct))!.ToJsonString());
+            Assert.Null((await Read(rig.Alpha))["moveNotes"]);
+        }
+        finally { TestFiles.DeleteTree(dir); }
     }
 
     [Fact]

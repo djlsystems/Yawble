@@ -1,5 +1,7 @@
 # The work chart widget: `<yawble-work-chart>`
 
+This is an internal contract, for people who work on Yawble's desktop app and Yawble Cloud.
+
 The work-over-time chart of the Deliverables page (`shell/src/renderer/src/charts/WorkChart.vue`) is also built as a
 standalone custom element, so the cloud's workgroup and org pages draw the same chart without a copy of it.
 
@@ -11,7 +13,7 @@ standalone custom element, so the cloud's workgroup and org pages draw the same 
     shell/out/renderer/widgets/work-chart.js
 
 It is in the same build output the cloud already pins by commit (`remote-ui.lock.json`). The cloud's remote-ui build
-copies `remote.html`, `theme-boot.js` and `assets/` today; copy `widgets/` beside them to serve it.
+copies `widgets/` with the screens and serves the module at `/remote-ui/widgets/work-chart.js`.
 
 ## Using it
 
@@ -38,7 +40,7 @@ also work as attributes.
 
 | Property | Type | What |
 |---|---|---|
-| `buckets` | `{ start, deliverables: { open, completed, closed }, agentMs, scriptMs, busyMs?, agents?, peakAgents? }[]` | The periods, oldest first, as `stats.workSeries` returns them (`start` a UTC ISO instant; the chart shows it as a local date). Empty periods are given as zeros. `agentMs` is every agent's time added up, `busyMs` the clock time with any agent running, `agents` and `peakAgents` the agents that ran and the most at once. Leave the last three out when a computer's core does not give them: no Busy point, no agent line in the tooltip and "—" in the table, not 0. |
+| `buckets` | `{ start, deliverables: { open, completed, closed }, agentMs, scriptMs, busyMs?, hostMs?, agents?, peakAgents? }[]` | The periods, oldest first, as `stats.workSeries` returns them (`start` a UTC ISO instant; the chart shows it as a local date). Empty periods are given as zeros. `agentMs` is every agent's time added up, `busyMs` the clock time with any agent running, `hostMs` every host run's time added up, `agents` and `peakAgents` the agents that ran and the most at once. Leave the optional ones out when a computer's core does not give them: no Busy or Host run time point, no line for them in the tooltip and "—" in the table, not 0. |
 | `bucket` | `'day' \| 'week' \| 'month' \| 'quarter' \| 'year'` | The period the buckets are in: the switch shows it and the labels use it. |
 | `breakdowns` | `{ label, buckets }[]` (optional) | Per-point split for the tooltip (per computer, per workgroup), matched to a period by `start`; a part without that period says "no data". |
 | `footnote` | `string` (optional) | A line under the chart ("2 of 3 computers"). |
@@ -56,7 +58,7 @@ same edges as the core's default for a call that names no bucket.
 ## Look
 
 The styles are inside the shadow root. The colours come from the page's theme variables, which a custom element
-inherits: `--accent` (Deliverables), `--state-decision` (Agent hours), `--state-running` (Busy hours), `--state-blocked` (Script run time), `--ink`,
+inherits: `--accent` (Deliverables), `--state-decision` (Agent hours), `--state-running` (Busy hours), `--state-blocked` (Script run time), `--state-waiting` (Host run time), `--ink`,
 `--ink-soft`, `--muted`, `--line`, `--line-soft`, `--line-strong`, `--surface`; each has a light fallback for a page
 without them. Set them on the page (as the desktop's `styles.css` does for light and dark) and the chart follows.
 Below 760 px wide the buttons are 44 px tall and the period switch takes its own row. Labels are in the viewer's

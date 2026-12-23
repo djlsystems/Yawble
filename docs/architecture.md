@@ -21,7 +21,7 @@ core/
   src/Yawble.Core/          the core: IPC server, bus, scheduler, policy, launcher, gateway, storage
   src/Yawble.CodeBrowser/   read-only browsing of team repositories and branches
   tests/                    xUnit v3
-  tools/Yawble.Companion/   yawble: the companion CLI and MCP server
+  tools/Yawble.Companion/   yawble-companion: the companion CLI and MCP server
   tools/Yawble.SandboxCheck/  the sandbox release gate
 bridge/
   src/Yawble.Bridge/        yawble-bridge: runs inside each sandbox, relays the CLI's MCP to the gateway
@@ -35,6 +35,9 @@ shell/                      Electron + Vue 3 + TypeScript
   src/preload/              window.yawble, the renderer's only API
   src/renderer/             the window
   src/shared/               frame codec and API types shared with the core
+shared/                     test cases the core's and the shell's tests both read
+scripts/                    build, test and release scripts
+docs/                       these documents
 packaging/                  installers per OS
 toolchain/                  fetches wxc-exec.exe for Windows from the pinned sandbox release
 sandbox.lock.json           the pinned sandbox release, request contract and telemetry setting
@@ -122,7 +125,8 @@ homes and temp folders) and `grok-home/`.
 - **Delivery.** The pump writes each delivery in the same transaction that moves the subscriber's cursor.
 - **Runs.** A member with undelivered work joins the global run queue. The scheduler admits the oldest entry whenever
   fewer than `app.maxConcurrentAgents` sandboxes are open. Member runs, Manager runs and interactive terminal sessions
-  all share that one limit, first come, first served across teams. One admission takes up to 16 deliveries of the
+  all share that one limit, first come, first served across teams. The memory budget and, on Windows, the kernel memory
+  hold can also make a run wait ([Run limits](run-limits.md)). One admission takes up to 16 deliveries of the
   oldest deliverable as one numbered batch.
 - **A run that cannot start.** When the host cannot get a run ready (the member's clone, the team's shared view), the
   agent never starts. The batch goes back to the member's queue and is tried again 20 seconds later, up to 3 tries in
@@ -427,7 +431,7 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   offered, or null when only the exact host may be. The list is a pinned copy embedded in the core
   (`core/src/Yawble.Core/Policy/public_suffix_list.dat`, VERSION 2026-11-13_14-44-35_UTC, publicsuffix/list commit
   71c235dd3f88, SHA-256 8576b335b871dea99dc0fccd04138311bd43f7a8da256c31bf964f11e2f7c179) and is never fetched at run
-  time; a newer copy is a reviewed change to that file and to the hash in `PublicSuffixTests`.
+  time; a newer copy is a reviewed change to that file and to the hash in `DomainPatternTests`.
 - **Credentials.** Kept in Windows Credential Manager, the macOS Keychain or the Linux Secret Service; when no Secret
   Service answers, in a 0600 file under `data/credentials/` with a warning. Sign-ins the CLIs make themselves run in
   host terminal panes outside any sandbox, with every other credential withheld from their environment.
@@ -495,14 +499,23 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   credential files, records what it found, and fetches the member's branch into the team repository. Once an agent
   has used a clone, the host never runs git inside it again: its hooks and config are untrusted.
 - **Host git** for clones reads no system or global config, drops inherited `GIT_*` and allows only the `file`
-  transport. Pushing to the person's remote uses the person's own git, only through actions the person approves.
+  transport. Pushing to the person's remote uses the person's own git and sign-in.
+- **Pushing.** By default, and without asking each time, the app pushes to a repository's origin after each agent run: the
+  team's branches (`team/<team>` and `members/<team>/<name>`) and, in a folder the person picked, any other local branch
+  with commits the origin lacks. Once a team or member branch is merged, the app deletes it on the origin. By itself it
+  never force-pushes over the person's commits, never merges a pull request, and never pushes `main`, `master` or the
+  branch the team started from, with one exception: with **Repositories > Pull requests** set to **Never**, the team
+  merges into the base branch itself and the app also pushes the main repository's base branch, never forced. With
+  **Pause and archive > Pushing** off, nothing is pushed after a run.
 - **Which git.** The core runs the git on PATH, 2.38 or later (merges use `git merge-tree --write-tree`). At start,
   and at each check, a git found only in the person's or the machine's current PATH or in Git for Windows' own
   folders has its folder put first on the core's PATH, so a git installed while the app runs is used at once, by the
   host and on the next run's PATH. `git.check` reports it; `git.install` (the window, or the Cloud Link under Installs and updates)
-  runs `winget install --id Git.Git --scope user`, or `winget upgrade` for an old one.
+  runs `winget install --id Git.Git`, or `winget upgrade` for an old one. It installs for everyone on the computer, so
+  Windows asks for permission.
 - **Hosts.** Nothing in git handling depends on where origin is hosted. Pull requests are the one host-specific
-  feature: read, opened and merged for an origin on github.com only, through the person's `gh`.
+  feature: they are read, opened and merged for GitHub, GitLab and Azure DevOps, through the person's `gh`, `glab` or
+  `az` (`PullRequestProviders`).
 
 ## Guardrail check
 
@@ -520,6 +533,6 @@ allowed only if the file reached the host. Run it from Settings or with
   approval request is held in memory by `CompanionService` until the person decides it, the client cancels or replaces
   it, 7 days pass, or the app restarts. It keeps the key its plan was worked out from, never a confirmation token: on
   approval the plan is worked out again and runs only under the same key, with a token issued then. See the
-  [README](../README.md#the-yawble-companion).
+  [README](../README.md#yawble-companion).
 - **Cloud Link**: the core connects out to the cloud service; no inbound port is opened. Remote viewers get a
   restricted set of methods. See [Cloud Link](cloud-link.md).

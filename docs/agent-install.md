@@ -1,5 +1,8 @@
 # Installing and updating Yawble Agent
 
+This is an internal contract, for people who work on Yawble's code. To use Yawble Agent, read
+[Yawble Agent](yawble-agent.md).
+
 The app installs and updates `yawble-agent` itself, in the core, from Yawble Cloud's release list. Nothing opens a
 terminal and nothing runs a script: the core downloads one binary, checks it, and moves it into place. Every other
 agent CLI is still installed and updated by its maker's own command in a visible terminal ([features.md](features.md)).
@@ -81,7 +84,7 @@ Both are audited.
 `version` is the release list's version just installed; `path` is where it is. Other CLIs keep the terminal answer
 `{ "opened": true, "command": [...] }`.
 
-### `agents.update` `{cli: "yawble-agent"}` (new)
+### `agents.update` `{cli: "yawble-agent"}`
 
 ```json
 { "updated": true, "version": "2026.12.09.1", "path": "..." }

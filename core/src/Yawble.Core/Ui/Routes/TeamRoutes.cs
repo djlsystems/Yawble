@@ -245,7 +245,20 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Read("teams.secretsManifest", async (p, ct) => ManifestJson(await bus.TeamSecretsManifestAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
         // kind secret, signIn, path, programWaiting, cliMissing or notLinked (an integration the original of a copy is offered to and the copy is not). Each item is checked again on every read; empty: nothing to show.
-        routes.Read("teams.readyChecklist", async (p, ct) => Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(await TeamIdAsync(p, ct), ct)));
+        // Beside items, moveNotes: null, or { from, lines } when a move from another computer brought this team here and its lines are not dismissed.
+        routes.Read("teams.readyChecklist", async (p, ct) =>
+        {
+            var teamId = await TeamIdAsync(p, ct);
+            var answer = Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(teamId, ct));
+            answer["moveNotes"] = (await bus.MoveNotesAsync(teamId, ct))?.ToJson();
+            return answer;
+        });
+        // { teamId } -> { ok: true }: clears those lines for good. Safe to repeat.
+        routes.Change("teams.moveNotesDismiss", async (p, ct) =>
+        {
+            await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct);
+            return new JsonObject { ["ok"] = true };
+        });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
         // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
         // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.

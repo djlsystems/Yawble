@@ -1,5 +1,7 @@
 # Folder asks
 
+This is an internal contract, for people who work on Yawble's code: the tools, calls and texts of a folder request.
+
 An agent that needs a folder outside its sandbox (a data folder to read, an output folder to write) asks the person
 with the bus tool `request_folder`. The Concierge asks for the person with its tool `folder_request`. The person
 approves or denies it in Needs you, and says whom an approval covers:
@@ -46,7 +48,7 @@ Answers at once, as text:
     `filesystem.denied`;
   - system folders: Windows `\Windows`, `System Volume Information`, `$Recycle.Bin`, `Recovery` always;
     `Program Files`, `Program Files (x86)`, `ProgramData` for read-write only (read-only may be asked). Linux and
-    macOS: `/proc /sys /dev /boot /etc /System` always; `/usr /bin /sbin /lib /lib64 /opt /var /private /Library
+    macOS: `/proc /sys /dev /boot /etc /private/etc /System` always; `/usr /bin /sbin /lib /lib64 /opt /var /private /Library
     /Applications` for read-write;
   - anything the policy merger itself refuses for the loosen block (`PolicyStore.PreviewLoosen`).
 - `refused: only your Manager may ask ...` / `refused: there is no member named ...` - a member naming someone else, a
@@ -227,4 +229,5 @@ The org summary (`org.summary`) counts them as `needsYou.folderRequests` (per te
   list deleted.
 - Role texts (member.md, manager.md) and the tool's description: "ask with request_folder; never ask the person to
   edit policy by hand".
-- Not done here: the Logs page's Approvals log and `deliverable_digest` do not list folder asks yet.
+- The Logs page's Approvals log lists each folder ask: the access and folder asked for, the reason and the answer.
+- Not done: `deliverable_digest` does not list folder asks.
