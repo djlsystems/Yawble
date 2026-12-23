@@ -360,11 +360,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   installs from its site. You sign in to each CLI in that terminal, your own way, then press **Detect again**.
   Yawble Agent is the exception: the app installs and updates it itself, with no terminal, from Yawble Cloud's release
   list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
-- A member's **Credential** setting picks the sign-in its runs use:
+- A member's **Credential** setting does not change the sign-in its runs use today. It lists these choices:
   - Claude Code: the app's switch, a Claude subscription, or an Anthropic API key.
-  - Grok Build (xAI): the app's switch, your Grok login, or an xAI API key. Whichever you pick, runs use your Grok login:
-    no run uses the xAI API key, and no screen in the app stores one.
-  - The other CLIs: their own sign-in on this computer.
+  - Grok Build (xAI): the app's switch, your Grok login, or an xAI API key.
+
+  Whichever you pick, runs use the sign-in that Claude Code or Grok itself has on this computer. No run uses an API key
+  from this setting, and no screen in the app stores one.
 - Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
   your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
 - Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
