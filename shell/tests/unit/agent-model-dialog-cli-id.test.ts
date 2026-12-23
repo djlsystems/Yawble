@@ -6,12 +6,12 @@ import type { AgentModelList } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 // Settings > Agents > a built-in's default model: the dialog asks agents.models for the agent's baseCli, which the core
-// sends as the CLI's id ('yawble-agent', 'grok'). A fake core that, like the real one, answers only those ids and
+// sends as the CLI's id ('yawble-agent', 'grok-unified'). A fake core that, like the real one, answers only those ids and
 // refuses the enum-name form ('yawbleagent'). No agent, no CLI, no network.
-const ids = ['claude', 'grok', 'codex', 'copilot', 'antigravity', 'yawble-agent'];
+const ids = ['claude', 'grok', 'grok-unified', 'codex', 'copilot', 'antigravity', 'yawble-agent'];
 const lists: Record<string, AgentModelList> = {
   'yawble-agent': { models: ['ya-large', 'ya-small'], source: 'builtin' },
-  grok: { models: ['grok-4.7', 'grok-4.6'], source: 'builtin' },
+  'grok-unified': { models: ['grok-4.7', 'grok-4.6'], source: 'builtin' },
 };
 
 function fakeApi() {
@@ -43,8 +43,8 @@ afterEach(() => { for (const w of wrappers.splice(0)) w.unmount(); document.body
 const q = <T extends Element = HTMLSelectElement>(t: string) => document.querySelector(`[data-test="${t}"]`) as T | null;
 const texts = (t: string) => Array.from(q(t)!.options).map((o) => o.text);
 
-describe('the default-model dialog asks and saves by the agent\'s id', () => {
-  for (const [id, title] of [['yawble-agent', 'Yawble Agent'], ['grok', 'Grok']] as const) {
+describe('the default-model dialog of an agent whose id has a hyphen', () => {
+  for (const [id, title] of [['yawble-agent', 'Yawble Agent'], ['grok-unified', 'Grok (unified)']] as const) {
     it(`${title}: lists its models with no error and saves under its id`, async () => {
       const { api, of } = fakeApi();
       wrappers.push(mount(AgentModelDialog, { props: { api, agent: builtin(id), title }, attachTo: document.body }));

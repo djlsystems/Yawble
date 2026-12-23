@@ -5,7 +5,6 @@ import type {
   ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, TeamSummary,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { canonicalCli } from '../agentClis';
 import { errorText, resolveApi } from '../api';
 import ChatMessage from './ChatMessage.vue';
 import Composer, { type AgentOption } from './Composer.vue';
@@ -93,7 +92,7 @@ async function load() {
     conversation.value = c;
     pending.value = null;
     turn.value = c.turn;
-    cli.value = canonicalCli(c.cli);
+    cli.value = c.cli;
     teamId.value = typeof c.teamId === 'string' ? c.teamId : null;
     if (c.unread > 0) void markRead();
     await scrollDown();
