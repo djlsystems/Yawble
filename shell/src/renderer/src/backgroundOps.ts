@@ -89,11 +89,11 @@ export const needsOf = (op: BackgroundOp): string[] => (op.op === 'import' && op
 
 /** The most lines the core sends; with more, its last line is "and <n> more". */
 const MAX_NEEDS = 100;
-/** "2 things to know about this import", counting those the core's last line only gives the number of. */
-export function needsTitle(needs: readonly string[]): string {
+/** "2 things to know about this import" (or `about` something else), counting those the core's last line only gives the number of. */
+export function needsTitle(needs: readonly string[], about = 'this import'): string {
   const more = needs.length >= MAX_NEEDS ? /^and (\d+) more$/.exec(needs[needs.length - 1]) : null;
   const n = more ? needs.length - 1 + Number(more[1]) : needs.length;
-  return `${n} ${n === 1 ? 'thing' : 'things'} to know about this import`;
+  return `${n} ${n === 1 ? 'thing' : 'things'} to know about ${about}`;
 }
 
 /** Each team's export to show on the Teams page: the running one, else the newest that ended and is not dismissed. */
