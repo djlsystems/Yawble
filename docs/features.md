@@ -311,7 +311,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   `agent-host` and also as `~/.grok/bin/grok` (`~\.grok\bin\grok.exe` on Windows).
   - The app reads the version from `grok --version`, and the Grok card in Settings > Agents says which one is installed.
     On a computer with Grok 1.0.x the card shows **Needs Grok 2.x**, says what is installed and how to update, and has
-    no Terminal or Test. A member on Grok does not start there: its run fails at once and says why.
+    no Terminal, Test or Update. A member on Grok does not start there: its run fails at once and says why.
   - It uses Grok models only (`grok-*`). A Grok account also lists other vendors' models; the gateway leaves them out
     of the model list and refuses a request for one.
   - It uses a Grok (xAI) session that is already in `~/.grok/auth.json`, also when a Cursor one is beside it. Yawble
