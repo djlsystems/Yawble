@@ -291,7 +291,7 @@ public class GrokUnifiedSignInTests
     }
 
     [Fact]
-    public async Task Detected_OnWindows_TheCommandIsPowerShells()
+    public async Task Detected_OnWindows_NoCommandIsOffered_AndTheCommandsWordsArePowerShells()
     {
         GrokSignIn.SignInAvailable = true;
         FakeHost Win(bool onPath)
@@ -305,11 +305,14 @@ public class GrokUnifiedSignInTests
             return f;
         }
         var onPath = await new GrokUnifiedDetector().DetectAsync(Win(true).Host(), Ct);
-        Assert.Equal("$env:GROK_SIGN_IN_CHOOSER='1'; grok login", onPath.SignIn!.SignInCommand);
+        Assert.Null(onPath.SignIn!.SignInCommand);
         Assert.Equal(GrokSignInReason.None, onPath.SignIn.Reason);
 
         var off = await new GrokUnifiedDetector().DetectAsync(Win(false).Host(), Ct);
-        Assert.Equal(@"$env:GROK_SIGN_IN_CHOOSER='1'; & 'C:\Users\u\.grok\bin\grok.exe' login", off.SignIn!.SignInCommand);
+        Assert.Null(off.SignIn!.SignInCommand);
+
+        Assert.Equal("$env:GROK_SIGN_IN_CHOOSER='1'; grok login", GrokSignIn.Command(TargetOs.Windows, null));
+        Assert.Equal(@"$env:GROK_SIGN_IN_CHOOSER='1'; & 'C:\Users\u\.grok\bin\grok.exe' login", GrokSignIn.Command(TargetOs.Windows, @"C:\Users\u\.grok\bin\grok.exe"));
     }
 
     [Fact]
@@ -678,7 +681,7 @@ public class GrokUnifiedSignInTests
         Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.Windows));
         Assert.Contains(words, new GrokDetector().InstallHelp(TargetOs.MacOS));
         Assert.Contains("needs Grok 1.0.x", new GrokDetector().InstallHelp(TargetOs.Linux));
-        foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux })
+        foreach (var os in new[] { TargetOs.MacOS, TargetOs.Linux })
         {
             var help = new GrokUnifiedDetector().InstallHelp(os);
             Assert.Contains("Yawble uses only a Grok (xAI) session", help);
@@ -692,7 +695,7 @@ public class GrokUnifiedSignInTests
         Assert.DoesNotContain("grok login", login.Reason);
         Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", login.Reason);
         var install = InstallCommands.For(AgentCli.Grok)!;
-        Assert.StartsWith("irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
+        Assert.StartsWith("$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
         Assert.Contains(words.Replace("'", "''"), install[^1]);
         Assert.DoesNotContain('"', install[^1]); // the install window drops a double quote
     }

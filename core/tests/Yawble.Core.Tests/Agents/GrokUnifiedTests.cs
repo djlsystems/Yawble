@@ -85,8 +85,8 @@ public class GrokUnifiedTests
         Assert.Equal(@"C:\Users\u\.grok\bin\grok.exe", unified.ExecutablePath);
         Assert.Equal("2.0.9", unified.Version);
         Assert.Equal(GrokDetector.Unified, unified.Variant);
-        Assert.Null(unified.WrongAgent);
-        Assert.Empty(unified.Problems);
+        Assert.Equal(GrokUnifiedDetector.NotOnWindows, unified.WrongAgent);
+        Assert.Equal([GrokUnifiedDetector.NotOnWindows], unified.Problems);
         // The bin folder is granted whole, read-only: grok.exe and agent-host.exe beside it.
         Assert.Equal([@"C:\Users\u\.grok\bin", @"C:\Users\u\AppData\Local\grok\git"], unified.ReadOnlyFolders);
         var paths = new PolicyPaths(TargetOs.Windows, @"C:\Users\u");
@@ -109,7 +109,7 @@ public class GrokUnifiedTests
         Assert.Equal(GrokDetector.Unified, legacy.Variant);
         Assert.NotNull(legacy.WrongAgent);
         Assert.Contains("2.0.9", legacy.WrongAgent);
-        Assert.Contains("'Grok (unified)'", legacy.WrongAgent);
+        Assert.Contains("needs Grok 1.0.x, the version that works on Windows", legacy.WrongAgent);
         Assert.Contains(legacy.WrongAgent, legacy.Problems);
         // The legacy detector still finds the program: the keeper runs the person's own grok, whichever build it is.
         Assert.Equal(@"C:\Users\u\.grok\bin\grok.exe", legacy.ExecutablePath);
@@ -129,8 +129,7 @@ public class GrokUnifiedTests
         Assert.Equal("1.0.100", unified.Version);
         Assert.Equal(GrokDetector.Legacy, unified.Variant);
         Assert.NotNull(unified.WrongAgent);
-        Assert.Contains("1.0.100", unified.WrongAgent);
-        Assert.Contains("'Grok' agent", unified.WrongAgent);
+        Assert.Contains("'Grok Build (xAI)' agent", unified.WrongAgent);
         Assert.Contains(unified.WrongAgent, unified.Problems);
     }
 
@@ -141,8 +140,7 @@ public class GrokUnifiedTests
     {
         var unified = await new GrokUnifiedDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
         Assert.Equal(("2.0.9", GrokDetector.Unified), (unified.Version, unified.Variant));
-        Assert.Null(unified.WrongAgent);
-        Assert.Empty(unified.Problems);
+        Assert.Equal([GrokUnifiedDetector.NotOnWindows], unified.Problems);
 
         var legacy = await new GrokDetector().DetectAsync(WindowsGrok(output).Host(), Ct);
         Assert.Equal(GrokDetector.Unified, legacy.Variant);
@@ -176,12 +174,13 @@ public class GrokUnifiedTests
     }
 
     [Fact]
-    public async Task AFailedVersionProbe_NamesNoBuild_AndRefusesNeitherAgent()
+    public async Task AFailedVersionProbe_NamesNoBuild_AndOnWindowsRefusesOnlyTheUnifiedAgent()
     {
         var f = WindowsGrok("not grok at all");
+        Assert.Null((await new GrokDetector().DetectAsync(f.Host(), Ct)).WrongAgent);
         var g = await new GrokUnifiedDetector().DetectAsync(f.Host(), Ct);
         Assert.Null(g.Variant);
-        Assert.Null(g.WrongAgent);
+        Assert.Equal(GrokUnifiedDetector.NotOnWindows, g.WrongAgent);
         Assert.Contains(g.Problems, p => p.Contains("does not look like xAI's Grok Build CLI"));
     }
 
