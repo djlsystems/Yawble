@@ -111,7 +111,7 @@ public sealed class GrokKeeper : IAsyncDisposable
         var before = _home.ReadSession();
         if (before is null)
         {
-            return new GrokRefreshResult(false, false, "not signed in: run `grok` in your own terminal and sign in", null);
+            return new GrokRefreshResult(false, false, "not signed in to Grok", null);
         }
         if (!force && !before.ExpiredAt(_clock.GetUtcNow(), _options.RefreshAhead))
         {
