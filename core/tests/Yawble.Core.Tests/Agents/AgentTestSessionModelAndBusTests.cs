@@ -125,7 +125,7 @@ public sealed class AgentTestSessionModelAndBusTests
         public CredentialMode? ModeFor(AgentCli cli) => cli switch
         {
             AgentCli.Claude => CredentialMode.ClaudeSubscription,
-            AgentCli.Grok => CredentialMode.GrokLogin,
+            AgentCli.Grok => CredentialMode.GrokGatewaySignIn,
             _ => AgentPresets.HostSignInMode(cli),
         };
 

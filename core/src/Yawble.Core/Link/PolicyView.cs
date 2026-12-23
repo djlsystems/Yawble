@@ -52,24 +52,30 @@ public sealed class PolicyView(ComputerPolicyStore store)
         if (Settings is not { } s || !s.ContainsKey(AllowedKey)) return null;
         var result = new Dictionary<string, HashSet<string>?>(StringComparer.Ordinal);
         if (s[AllowedKey] is not JsonObject agents) return result;
+        // The old name of the one Grok agent is another key for "grok": when both are keys, the "grok-unified" list is the one used.
+        var viaOldName = false;
         foreach (var (agent, models) in agents)
         {
-            if (models is not JsonArray list) { result[agent] = []; continue; }
+            var key = AgentClis.Canonical(agent);
+            var old = key == AgentClis.Grok && !agent.Trim().Equals(AgentClis.Grok, StringComparison.Ordinal);
+            if (key == AgentClis.Grok && viaOldName && !old) continue;
+            if (old) viaOldName = true;
+            if (models is not JsonArray list) { result[key] = []; continue; }
             var names = list.Select(n => n is JsonValue v && v.TryGetValue<string>(out var t) ? t : null).Where(t => t is not null).Select(t => t!).ToList();
-            result[agent] = names.Contains(AllModels, StringComparer.Ordinal) ? null : [.. names];
+            result[key] = names.Contains(AllModels, StringComparer.Ordinal) ? null : [.. names];
         }
         return result;
     }
 
     public bool IsAgentAllowed(AgentCli agent) => IsAgentAllowed(agent.Id());
 
-    public bool IsAgentAllowed(string agentId) => Allowed() is not { } a || a.ContainsKey(agentId);
+    public bool IsAgentAllowed(string agentId) => Allowed() is not { } a || a.ContainsKey(AgentClis.Canonical(agentId));
 
     /// <summary>Whether a run of <paramref name="agentId"/> on <paramref name="model"/> may start. An empty model (the CLI picks) counts only when every model is allowed.</summary>
     public bool IsModelAllowed(string agentId, string? model)
     {
         if (Allowed() is not { } a) return true;
-        if (!a.TryGetValue(agentId, out var models)) return false;
+        if (!a.TryGetValue(AgentClis.Canonical(agentId), out var models)) return false;
         if (models is null) return true;
         return !string.IsNullOrWhiteSpace(model) && models.Contains(model.Trim());
     }
@@ -83,7 +89,7 @@ public sealed class PolicyView(ComputerPolicyStore store)
         var agent = Text(d["agent"]);
         var model = Text(d["model"]);
         if (agent is not { Length: > 0 } || model is not { Length: > 0 } || !AgentModels.IsValidModel(model)) return null;
-        return new PolicyDefault(agent, model);
+        return new PolicyDefault(AgentClis.Canonical(agent), model);
     }
 
     /// <summary>The policy's default model for <paramref name="agent"/>: only when the default is for that agent and allowed.</summary>

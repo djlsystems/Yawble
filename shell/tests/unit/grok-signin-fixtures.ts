@@ -1,7 +1,7 @@
 import type { DetectedCli } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
-// Made-up answers for Grok (unified)'s sign-in (agents.detect, agents.signIn), shared by its card's and its Terminal
+// Made-up answers for Grok's sign-in (agents.detect, agents.signIn), shared by its card's and its Terminal
 // banner's tests. Nothing is installed, run or signed in to.
 type SignIn = NonNullable<DetectedCli['signIn']>;
 
@@ -22,7 +22,7 @@ export const REASONS: [NonNullable<SignIn['reason']>, string][] = [
 ];
 
 const installed: DetectedCli = {
-  cliId: 'grok-unified', found: true, launcherPath: '/usr/bin/grok', executablePath: '/opt/grok/grok', version: '2.0.9',
+  cliId: 'grok', found: true, launcherPath: '/usr/bin/grok', executablePath: '/opt/grok/grok', version: '2.0.9',
   installKind: 'native', readOnlyFolders: [], configFolders: [], problems: [], installHelp: 'install it', variant: 'unified', wrongAgent: null,
 };
 
@@ -42,8 +42,10 @@ export const signedIn = (signIn: Partial<SignIn> = {}): DetectedCli =>
 /** An older core: the detail only, with none of the three fields. */
 export const olderCore = (detail: string): DetectedCli => ({ ...installed, signIn: { status: 'not-signed-in', detail } });
 
-/** Legacy Grok, even if a core sent it the unified agent's fields. */
-export const legacy = (detail: string): DetectedCli => offered({ detail }, { cliId: 'grok', variant: 'legacy' });
+/** The core's made-up words for a computer with Grok 1.0.x. */
+export const WRONG = 'Grok 1.0.100 is installed. Yawble needs Grok 2.x: update it with the installer from https://x.ai/cli.';
+/** Grok 1.0.x installed, even if a core named a sign-in command for it. */
+export const legacy = (detail: string): DetectedCli => offered({ detail }, { variant: 'legacy', version: '1.0.100', problems: [WRONG], wrongAgent: WRONG });
 
 /** A scripted core: what each method answers. `remote`: a cloud viewer. */
 export function signInApi(answers: Record<string, (params: any) => unknown>, remote = false) {

@@ -9,7 +9,7 @@ import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiv
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';
 import { confirmDialog } from '../confirm';
 import FolderAccess from './FolderAccess.vue';
-import { agentClis } from '../agentClis';
+import { agentClis, canonicalCli, oneGrokProfiles } from '../agentClis';
 import { agentDefaultLabel } from '../agentArgs';
 import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 import GuardrailPanel from './GuardrailPanel.vue';
@@ -97,14 +97,13 @@ async function onAgentChange() {
 const previewFor = ref<string>('');
 
 const credentialOptions = computed(() => {
-  if (general.cli !== 'claude' && general.cli !== 'grok') return [['default', 'Its own sign-in on this computer']];
-  const appMode = general.cli === 'claude'
-    ? (creds.value?.claude.mode === 'apiKey' ? 'Anthropic API key' : 'subscription')
-    : (creds.value?.grok.mode === 'apiKey' ? 'xAI API key' : 'Grok login');
-  return general.cli === 'claude'
-    ? [['default', `App switch (now: ${appMode})`], ['subscription', 'Claude subscription'], ['apiKey', 'Anthropic API key']]
-    : [['default', `App switch (now: ${appMode})`], ['login', 'My Grok login'], ['apiKey', 'xAI API key']];
+  if (general.cli !== 'claude') return [['default', 'Its own sign-in on this computer']];
+  const appMode = creds.value?.claude.mode === 'apiKey' ? 'Anthropic API key' : 'subscription';
+  return [['default', `App switch (now: ${appMode})`], ['subscription', 'Claude subscription'], ['apiKey', 'Anthropic API key']];
 });
+// A Grok member may have an older choice stored ("login", "apiKey"). Grok's runs use its own sign-in on this computer
+// whatever is stored, so that is what shows and what a save keeps. The xAI key itself is not touched.
+const credentialOf = (base: string, stored: string) => (canonicalCli(base) === 'grok' ? 'default' : stored);
 
 async function load() {
   error.value = null;
@@ -116,10 +115,11 @@ async function load() {
     ]);
     member.value = m;
     creds.value = c;
-    Object.assign(general, { cli: m.cli, model: m.model, credential: m.credential, instructions: m.instructions });
+    Object.assign(general, { cli: canonicalCli(m.cli), model: m.model, credential: credentialOf(m.cli, m.credential), instructions: m.instructions });
     applyView(v);
     backends.value = await api.getAvailableBackends().catch(() => []);
-    agentChoices.value = await api.call('agentProfiles.list').catch(() => []);
+    agentChoices.value = oneGrokProfiles(await api.call('agentProfiles.list').catch(() => []));
+    general.credential = credentialOf(baseCli.value, general.credential); // an agent of the person's own based on Grok
     await refreshAgentInfo();
   } catch (e) {
     error.value = errorText(e);

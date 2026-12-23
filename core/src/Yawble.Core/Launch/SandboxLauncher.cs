@@ -794,11 +794,11 @@ public sealed class SandboxLauncher(
     public Yawble.Core.Link.PolicyView? Policy { get; set; }
 
     /// <summary>
-    /// The model a run's record names at launch: the resolved one, except that a Grok (unified) run with none is given
-    /// <see cref="AgentPresets.GrokUnifiedModel"/> (its --model and GROK_DEFAULT_MODEL), so it records that.
+    /// The model a run's record names at launch: the resolved one, except that a Grok run with none is given
+    /// <see cref="AgentPresets.GrokModel"/> (its --model and GROK_DEFAULT_MODEL), so it records that.
     /// </summary>
     public static string RecordedModel(AgentCli cli, string resolved) =>
-        cli == AgentCli.GrokUnified ? AgentPresets.GrokUnifiedModel(resolved) : resolved;
+        cli == AgentCli.Grok ? AgentPresets.GrokModel(resolved) : resolved;
 
     /// <summary>The credential mode a run of this CLI and kind uses (the one place it is decided; Describe uses it too).</summary>
     private CredentialMode ModeFor(AgentCli cli, RunKind kind, CredentialMode? configured)
@@ -806,7 +806,6 @@ public sealed class SandboxLauncher(
         var mode = configured ?? cli switch
         {
             AgentCli.Claude => CredentialMode.ClaudeSubscription,
-            AgentCli.Grok => CredentialMode.GrokLogin,
             var other => AgentPresets.HostSignInMode(other),
         };
         // Both run kinds of Codex are gateway-held: its terminal UI reads the same config.toml as exec (chatgpt_base_url and
@@ -834,7 +833,7 @@ public sealed class SandboxLauncher(
     {
         string Root(string p) => host.Canonicalize is { } c ? c(p) : p;
         RunLayout LayoutFor(CredentialMode mode) => RunLayout.Standard(host.Os, Root(host.Home), Root(host.AppDataRoot), Root(host.InstallDir),
-            new Policy.MemberRef("team", "member"), cli, mode is CredentialMode.ClaudeHostSignIn or CredentialMode.GrokHostSignIn or CredentialMode.CodexHostSignIn
+            new Policy.MemberRef("team", "member"), cli, mode is CredentialMode.ClaudeHostSignIn or CredentialMode.CodexHostSignIn
                 or CredentialMode.CopilotHostSignIn or CredentialMode.AntigravityHostSignIn ? install : install with { SignIn = null }, []);
         var configured = credentials.ModeFor(cli);
         var headlessMode = ModeFor(cli, RunKind.Headless, configured);
@@ -895,7 +894,7 @@ public sealed class SandboxLauncher(
             var help = detected?.InstallHelp is { Length: > 0 } h ? " " + h : "";
             throw new ArgumentException($"{id} is not installed on this computer, so this member cannot run.{help}");
         }
-        // The other build of the same command (Grok 1.0.x for the unified agent, 2.x for the legacy one): the run stops here.
+        // The other build of the same command (Grok 1.0.x, which Yawble does not run): the run stops here.
         if (!forProbe && detected.WrongAgent is { } wrong)
             throw new ArgumentException($"This member's agent is '{cli.DisplayName()}', which cannot run the CLI installed here. {wrong}");
         return CliInstall.FromDetected(host.Os, Root(host.Home), detected, host.Folders ?? DiskFolders.Instance, host.Canonicalize);
@@ -1323,7 +1322,7 @@ public sealed class SandboxLauncher(
                     guardrails.AddRange(PostRunChecks.Run(layout, mode, token));
                     var verdict = gateway.Verdict();
                     // A Grok run launched on the CLI's own default: the record names the model its model requests used.
-                    if (member.Cli is AgentCli.Grok or AgentCli.GrokUnified && gateway.ModelUsed is { Length: > 0 } used)
+                    if (member.Cli is AgentCli.Grok && gateway.ModelUsed is { Length: > 0 } used)
                         records.ModelUsed(runKey, used);
                     var end = exit.End;
                     // wxc-exec refuses a request with a structured error line on stderr and its code's exit code; it

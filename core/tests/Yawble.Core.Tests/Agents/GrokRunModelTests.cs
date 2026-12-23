@@ -19,8 +19,8 @@ using Yawble.Core.Tests.Launch;
 namespace Yawble.Core.Tests.Agents;
 
 /// <summary>
-/// The model a Grok run records is the one it got: a Grok (unified) run with no model records the model it is given
-/// (its --model), a legacy Grok run on the CLI's own default records the model its requests used (from the gateway), and
+/// The model a Grok run records is the one it got: a Grok run with no model records the model it is given
+/// (its --model), and
 /// a usage row whose response names no model is filed under the model the request named. Other agents are unchanged.
 /// Fakes only: no real CLI, the in-memory gateway and fake upstream.
 /// </summary>
@@ -34,11 +34,10 @@ public sealed class GrokRunModelTests
     [InlineData("", "grok-4.7")]
     [InlineData("grok-4.6", "grok-4.6")]
     [InlineData("grok-4.7-build-fast", "grok-4.7-build-fast")]
-    public void GrokUnified_RecordsTheModelItIsGiven(string resolved, string recorded) =>
-        Assert.Equal(recorded, SandboxLauncher.RecordedModel(AgentCli.GrokUnified, resolved));
+    public void Grok_RecordsTheModelItIsGiven(string resolved, string recorded) =>
+        Assert.Equal(recorded, SandboxLauncher.RecordedModel(AgentCli.Grok, resolved));
 
     [Theory]
-    [InlineData(AgentCli.Grok)]
     [InlineData(AgentCli.Claude)]
     [InlineData(AgentCli.Codex)]
     [InlineData(AgentCli.Copilot)]
@@ -82,25 +81,17 @@ public sealed class GrokRunModelTests
     }
 
     [Fact]
-    public async Task ALegacyGrokRun_OnTheClisDefault_RecordsTheModelItsRequestsUsed()
+    public async Task AGrokRun_OnTheDefault_RecordsTheModelItWasGiven_WhateverTheRequestsUsed()
     {
         await using var kit = await LaunchKit.StartAsync();
-        kit.Gateways.ModelUsed = "grok-4.7";
+        kit.Gateways.ModelUsed = "grok-4.6";
         var r = await RunAsync(kit, "dev2");
         Assert.Equal(("grok", "grok-4.7", ModelSources.Cli), (r.Cli, r.Model, r.ModelSource));
-        Assert.DoesNotContain("--model", r.Argv!);
+        Assert.Contains("--model", r.Argv!);
     }
 
     [Fact]
-    public async Task ALegacyGrokRun_WithNoModelRequest_StillRecordsNone()
-    {
-        await using var kit = await LaunchKit.StartAsync();
-        var r = await RunAsync(kit, "dev2");
-        Assert.Equal(("", ModelSources.Cli), (r.Model, r.ModelSource));
-    }
-
-    [Fact]
-    public async Task ALegacyGrokRun_WithItsOwnModel_KeepsIt_WhateverTheRequestsUsed()
+    public async Task AGrokRun_WithItsOwnModel_KeepsIt_WhateverTheRequestsUsed()
     {
         await using var kit = await LaunchKit.StartAsync();
         var id = new SqliteMemberDirectory(kit.Db.ConnectionString).Find("alpha", "dev2")!.Id;
@@ -109,7 +100,6 @@ public sealed class GrokRunModelTests
         var r = await RunAsync(kit, "dev2");
         Assert.Equal(("grok-4.6", ModelSources.Member), (r.Model, r.ModelSource));
     }
-
     [Fact]
     public async Task AClaudeRun_IsNotFilledFromTheGateway()
     {
@@ -120,7 +110,7 @@ public sealed class GrokRunModelTests
     }
 
     [Fact]
-    public async Task AGrokUnifiedRun_WithNoModel_RecordsTheModelItWasGiven()
+    public async Task AGrokRunOnA2xComputer_WithNoModel_RecordsTheModelItWasGiven()
     {
         var root = Path.Combine(TestTemp.Root, "yawble-grok-model-" + Guid.NewGuid().ToString("N")[..8]);
         try
@@ -136,9 +126,9 @@ public sealed class GrokRunModelTests
                 new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = auth });
             var clis = new FakeCliDetector(
                 TestClis.Found("claude", exe, [bin], []),
-                TestClis.Found("grok-unified", exe, [bin], [Path.Combine(home, ".grok")], version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
+                TestClis.Found("grok", exe, [bin], [Path.Combine(home, ".grok")], version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
             await using var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes(), log: new ConcurrentQueue<string>().Enqueue);
-            await kit.Bus.AddMemberAsync("alpha", "dev3", "grok-unified", ct: Ct);
+            await kit.Bus.AddMemberAsync("alpha", "dev3", "grok", ct: Ct);
 
             var r = await RunAsync(kit, "dev3");
             Assert.Equal(("grok-4.7", ModelSources.Cli), (r.Model, r.ModelSource));
@@ -266,7 +256,7 @@ public sealed class GrokRunModelTests
         Assert.Null(gateway.GrokModelUsed);
     }
 
-    // ------------------------------------------------------------------ a legacy run's model against the list its runs are answered
+    // ------------------------------------------------------------------ a run's model against the list the gateway answered
 
     /// <summary>Runs nothing: Grok's listing never starts a process.</summary>
     private sealed class NoRunner : ICliProcessRunner
@@ -285,57 +275,13 @@ public sealed class GrokRunModelTests
     }
 
     [Fact]
-    public async Task ALegacyRun_WhoseDefaultTheGatewayListDoesNotOffer_FallsBackToTheClisDefault_AndSaysSo()
+    public async Task AGrokRun_IsNotCheckedAgainstTheGatewayList()
     {
-        var (catalog, _, home) = Catalog("grok-4.7", "grok-4.6");
-        try
-        {
-            var offered = await catalog.OfferedAsync(AgentCli.Grok, Ct);
-            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, offered);
-            Assert.Equal(("", ModelSources.Cli, "grok-4.7-build-fast"), (r.Model, r.Source, r.Replaced));
-            Assert.Equal("The model grok-4.7-build-fast is no longer offered by Grok; this run uses the CLI's default.", AgentModels.ReplacedNote(r, AgentCli.Grok));
-
-            // A member's own model the list offers is kept.
-            var kept = AgentModels.Resolve("grok-4.6", "grok-4.7-build-fast", () => null, offered);
-            Assert.Equal(("grok-4.6", ModelSources.Member, (string?)null), (kept.Model, kept.Source, kept.Replaced));
-            Assert.Equal(["grok-4.7", "grok-4.6"], (await catalog.ListAsync(AgentCli.Grok, false, Ct)).Models);
-        }
-        finally { Directory.Delete(home, true); }
-    }
-
-    [Fact]
-    public async Task ALegacyRun_WhoseDefaultTheGatewayListOffers_KeepsIt()
-    {
-        var (catalog, _, home) = Catalog("grok-4.7", "grok-4.7-build-fast");
-        try
-        {
-            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, await catalog.OfferedAsync(AgentCli.Grok, Ct));
-            Assert.Equal(("grok-4.7-build-fast", ModelSources.Agent, (string?)null), (r.Model, r.Source, r.Replaced));
-        }
-        finally { Directory.Delete(home, true); }
-    }
-
-    [Fact]
-    public async Task BeforeAnyListWasSeen_ALegacyRun_IsCheckedAgainstTheKeepersListingAsBefore()
-    {
-        var (catalog, _, home) = Catalog();
-        try
-        {
-            var r = AgentModels.Resolve(null, "grok-4.7-build-fast", () => null, await catalog.OfferedAsync(AgentCli.Grok, Ct));
-            Assert.Equal(("grok-4.7-build-fast", (string?)null), (r.Model, r.Replaced));
-        }
-        finally { Directory.Delete(home, true); }
-    }
-
-    [Fact]
-    public async Task AGrokUnifiedRun_IsNotCheckedAgainstTheGatewayList()
-    {
-        // Grok (unified) gets each model's gateway entry in its config, so a custom model the list lacks still runs.
+        // Grok gets each model's gateway entry in its config, so a custom model the list lacks still runs.
         var (catalog, lists, home) = Catalog("grok-4.7");
         try
         {
-            Assert.Null(lists.For(AgentCli.GrokUnified));
-            var r = AgentModels.Resolve("grok-4.7-build-fast", null, () => null, await catalog.OfferedAsync(AgentCli.GrokUnified, Ct));
+            var r = AgentModels.Resolve("grok-4.7-build-fast", null, () => null, await catalog.OfferedAsync(AgentCli.Grok, Ct));
             Assert.Equal(("grok-4.7-build-fast", (string?)null), (r.Model, r.Replaced));
         }
         finally { Directory.Delete(home, true); }

@@ -8,7 +8,6 @@
     { "id": "codex", "name": "Codex", "billing": "api" },
     { "id": "copilot", "name": "GitHub Copilot", "billing": "subscription" },
     { "id": "grok", "name": "Grok", "billing": "api" },
-    { "id": "grok-unified", "name": "Grok (unified)", "billing": "api" },
     { "id": "yawble-agent", "name": "Yawble Agent", "billing": "api" }
   ],
   "models": [
@@ -22,11 +21,10 @@
     { "agent": "codex", "id": "gpt-6.1-sol" },
     { "agent": "codex", "id": "gpt-6.1-terra" },
     { "agent": "grok", "id": "grok-4.7" },
-    { "agent": "grok", "id": "grok-4.7-build-fast" },
+    { "agent": "grok", "id": "grok-4.7-build-fast", "state": "retired" },
     { "agent": "grok", "id": "grok-4-fast", "state": "retired" },
-    { "agent": "grok-unified", "id": "grok-4.7" },
-    { "agent": "grok-unified", "id": "grok-4.6" },
-    { "agent": "grok-unified", "id": "grok-4.5" },
+    { "agent": "grok", "id": "grok-4.6" },
+    { "agent": "grok", "id": "grok-4.5" },
     { "agent": "copilot", "id": "mai-code-2-flash" },
     { "agent": "antigravity", "id": "gemini-4-carbon-medium" },
     { "agent": "antigravity", "id": "gemini-4-neon-medium" },

@@ -39,9 +39,9 @@ public sealed record CliSignIn(
     IReadOnlyList<CliSignInFile> Files,               // what the sandbox is granted (empty when Pending)
     IReadOnlyDictionary<string, string> Environment, // how the CLI inside finds the host's files
     DateTimeOffset? RefusedAt = null,                 // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
-    string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
-    string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
-    string? SignInNote = null);                       // grok-unified only: what to know before signing in; null when nothing
+    string? Reason = null,                            // Grok only (GrokSignInReason.*); null when signed in and for every other CLI
+    string? SignInCommand = null,                     // Grok only: the exact command to type in this system's shell
+    string? SignInNote = null);                       // Grok only: what to know before signing in; null when nothing
 
 public static class SignInStatus
 {
@@ -117,9 +117,9 @@ public static class SignInCatalog
     /// leaves `{}` behind when xAI refuses its refresh, so a file that exists says nothing. The file is read here for
     /// that alone; no value from it is kept or shown.
     /// </summary>
-    public static CliSignIn Grok(DetectionHost h) => Grok(h, DateTimeOffset.UtcNow);
+    private static CliSignIn GrokBase(DetectionHost h) => GrokBase(h, DateTimeOffset.UtcNow);
 
-    public static CliSignIn Grok(DetectionHost h, DateTimeOffset now)
+    private static CliSignIn GrokBase(DetectionHost h, DateTimeOffset now)
     {
         var dir = h.FromVar("GROK_HOME") ?? h.Combine(h.Home, ".grok");
         var file = h.Combine(dir, "auth.json");
@@ -142,19 +142,19 @@ public static class SignInCatalog
     }
 
     /// <summary>
-    /// Grok CLI 2.x: the same auth.json as <see cref="Grok(DetectionHost, DateTimeOffset)"/> and the same test (a usable
-    /// xAI/Grok session in it), with the unified CLI's words.
+    /// Grok CLI 2.x: the same auth.json as <see cref="GrokBase(DetectionHost, DateTimeOffset)"/> and the same test (a usable
+    /// xAI/Grok session in it), with the words for Grok 2.x.
     /// </summary>
-    public static CliSignIn GrokUnified(DetectionHost h) => GrokUnified(h, DateTimeOffset.UtcNow);
+    public static CliSignIn Grok(DetectionHost h) => Grok(h, DateTimeOffset.UtcNow);
 
-    public static CliSignIn GrokUnified(DetectionHost h, DateTimeOffset now)
+    public static CliSignIn Grok(DetectionHost h, DateTimeOffset now)
     {
-        var legacy = Grok(h, now);
+        var legacy = GrokBase(h, now);
         var file = legacy.Files[0].Path;
         var text = legacy.Files[0].Present ? GrokAuthText(h, file) : null;
         var state = text is null ? Credentials.GrokAuthState.Missing : Credentials.GrokHome.Inspect(text, now);
         var cursor = Credentials.GrokHome.HoldsCursorEntry(text);
-        var note = GrokUnifiedNote(h, file, cursor);
+        var note = GrokNote(h, file, cursor);
         if (state == Credentials.GrokAuthState.Usable)
             return legacy with
             {
@@ -173,7 +173,7 @@ public static class SignInCatalog
     }
 
     /// <summary>What to know before signing in: the force_cursor_sign_in setting, then the Cursor session's fate. Null when neither applies.</summary>
-    private static string? GrokUnifiedNote(DetectionHost h, string authFile, bool cursor)
+    private static string? GrokNote(DetectionHost h, string authFile, bool cursor)
     {
         var parts = new List<string>();
         var grokHome = h.Parent(authFile) ?? h.Home;
@@ -193,13 +193,13 @@ public static class SignInCatalog
     }
 
     /// <summary>The gateway's last Grok request was refused (<see cref="Gateway.GrokSignInWatch"/>): the tile says so, with the same fix.</summary>
-    public static CliSignIn GrokRefused(CliSignIn signIn, Gateway.GrokRefusal refusal, bool unified = false) =>
+    public static CliSignIn GrokRefused(CliSignIn signIn, Gateway.GrokRefusal refusal) =>
         signIn with
         {
             Status = SignInStatus.NotSignedIn,
-            Detail = unified ? GrokSignIn.RefusedText(refusal.Reason) : $"{GrokNotSignedIn}. The app's last Grok request was refused: {refusal.Reason}.",
+            Detail = GrokSignIn.RefusedText(refusal.Reason),
             RefusedAt = refusal.At.ToUniversalTime(),
-            Reason = unified ? GrokSignInReason.Refused : signIn.Reason,
+            Reason = GrokSignInReason.Refused,
         };
 
     private static string? GrokAuthText(DetectionHost h, string file) =>

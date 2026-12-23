@@ -8,9 +8,6 @@ public enum AgentCli
     Copilot,
     Antigravity,
 
-    /// <summary>xAI's Grok CLI 2.x (the unified CLI, agent-host); <see cref="Grok"/> is the 1.0.x CLI.</summary>
-    GrokUnified,
-
     /// <summary>Yawble's own agent CLI (yawble-agent).</summary>
     YawbleAgent,
 }

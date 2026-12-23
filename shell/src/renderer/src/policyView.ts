@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import type { ComputerPolicyDoc } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
+import { canonicalCli } from './agentClis';
 
 /** The words on an agent or model the policy leaves out ("Not allowed by Acme"); the core words the model ones itself. */
 export function notAllowedText(org: string | null | undefined): string {
@@ -29,13 +30,22 @@ export function complianceLine(p: ComputerPolicyDoc | null | undefined): Complia
   return null;
 }
 
+/** The models the policy allows an agent, or null when it does not list it. Grok: its older id's list when the policy has one, else its own. */
+function allowedModels(p: ComputerPolicyDoc, agent: string): string[] | null {
+  const id = canonicalCli(agent);
+  const keys = Object.keys(p.allowed ?? {});
+  const key = keys.find((k) => k !== id && canonicalCli(k) === id) ?? keys.find((k) => k === id);
+  return key === undefined ? null : p.allowed[key]!;
+}
+
 /** Why a member or team on a choice the policy leaves out is paused, or null when the choice is allowed. */
 export function pausedReason(p: ComputerPolicyDoc | null | undefined, agent: string, model?: string | null): string | null {
   if (!p?.managed || !p.restrictsAgents) return null;
-  const models = Object.prototype.hasOwnProperty.call(p.allowed ?? {}, agent) ? p.allowed[agent] : null;
+  const id = canonicalCli(agent);
+  const models = allowedModels(p, id);
   const m = model?.trim() || '';
   if (models && (!m || models.includes('*') || models.includes(m))) return null;
-  return `${p.org?.trim() || 'Your organization'} does not allow ${m ? `${agent} / ${m}` : agent} here. Choose an allowed one.`;
+  return `${p.org?.trim() || 'Your organization'} does not allow ${m ? `${id} / ${m}` : id} here. Choose an allowed one.`;
 }
 
 /**
@@ -50,12 +60,12 @@ export function usePolicy(api: YawbleApi) {
   function agentReason(agent: string): string | null {
     const p = policy.value;
     if (!p?.managed || !p.restrictsAgents) return null;
-    return Object.prototype.hasOwnProperty.call(p.allowed ?? {}, agent) ? null : notAllowedText(p.org);
+    return allowedModels(p, agent) ? null : notAllowedText(p.org);
   }
   /** The policy's default agent and model when it names an allowed one; else null. */
   const defaultChoice = computed(() => {
     const d = policy.value?.managed ? policy.value.default : null;
-    return d && d.agent && !agentReason(d.agent) && policy.value?.compliance?.defaultAllowed !== false ? d : null;
+    return d && d.agent && !agentReason(d.agent) && policy.value?.compliance?.defaultAllowed !== false ? { ...d, agent: canonicalCli(d.agent) } : null;
   });
   async function load() {
     try { const p = await api.call('policy.view'); policy.value = p && typeof p === 'object' ? p : null; } catch { policy.value = null; }

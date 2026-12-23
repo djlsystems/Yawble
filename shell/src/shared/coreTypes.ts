@@ -341,16 +341,16 @@ export interface DetectedCli {
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
   signIn?: {
     status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null;
-    /** Grok (unified) only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
+    /** Grok only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
     reason?: 'none' | 'cursor-only' | 'expired' | 'unreadable' | 'refused' | null;
     /** The exact command agents.signIn runs, for that computer's shell. Null while the app's sign-in cannot help: no Sign in then, the detail says what to do. */
     signInCommand?: string | null;
     /** What to know before starting, shown only beside a command: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
     signInNote?: string | null;
   } | null;
-  /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
+  /** Which Grok is installed ('legacy' 1.0.x or 'unified' 2.x); null for another CLI or from an older core. */
   variant?: 'legacy' | 'unified' | string | null;
-  /** Why this agent cannot run the CLI installed here (the other Grok agent is the one for it); null when it can. Also in problems. */
+  /** Why this agent cannot run the version installed here (Grok 1.0.x), and how to update; null when it can. Also in problems. */
   wrongAgent?: string | null;
 }
 
@@ -1088,9 +1088,11 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * action, kernelMemoryWarn or kernelMemoryHold (the kernel memory watchdog; the hold offers Run anyway). team / teamId: whose it is (null
  * when it belongs to no team). at: when it was asked (null when the core gives only a team's count).
  * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
- * it ended. A core that does not send info: kind package counts as info.
+ * it ended. A core that does not send info: kinds package and agentMove count as info. details: kind agentMove only.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null; details?: AgentMoveDetails }
+/** What the move to the one Grok agent changed: what Grok needs here, then each team (null: what belongs to none) with its members and settings, each with its lines. */
+export interface AgentMoveDetails { needs: string; groups: { team: string | null; items: { what: string; changes: string[] }[] }[] }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**
@@ -2887,6 +2889,18 @@ export interface ImportPreviewAnswer {
   links?: ImportLink[];
   /** The file is from before links: its entries carry names only. */
   linksOld?: boolean;
+  /** What a file from before the one Grok agent has of the former two, as the import will store it; empty for a later file (absent on an older core). */
+  agentMoves?: ImportAgentMove[];
+}
+
+/** One member, hire list entry, script or Concierge chat of an imported file that moves to the one Grok agent. The agents are stored ids or a custom agent's name. */
+export interface ImportAgentMove {
+  kind: string;
+  name: string | null;
+  fromAgent: string | null;
+  toAgent: string | null;
+  fromModel: string | null;
+  toModel: string | null;
 }
 
 /** One export rule that leaves files out: how many files and how many bytes. */

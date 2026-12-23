@@ -147,8 +147,8 @@ public sealed partial class BusEngine
             foreach (var h in UsageHolds.Read(_store, _store.Clock.GetUtcNow(), AgentKeys()).Where(h => h.Active))
             {
                 var match = !string.IsNullOrWhiteSpace(key)
-                    ? string.Equals(h.Key, key.Trim(), StringComparison.OrdinalIgnoreCase)
-                    : h.Scope == UsageLimitPolicy.AgentScope && string.Equals(h.Agent, agent!.Trim(), StringComparison.OrdinalIgnoreCase);
+                    ? string.Equals(h.Key, UsageLimitPolicy.ReadKey(key.Trim()), StringComparison.OrdinalIgnoreCase)
+                    : h.Scope == UsageLimitPolicy.AgentScope && string.Equals(h.Agent, UsageLimitPolicy.ReadAgent(agent!.Trim()), StringComparison.OrdinalIgnoreCase);
                 if (!match) continue;
                 AppendCleared(h.Key, h.FailedSeq, by);
                 ended.Add(h);

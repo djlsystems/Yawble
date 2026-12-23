@@ -114,8 +114,8 @@ public class GrokUnifiedVerifyTests
         };
         foreach (var s in spellings)
         {
-            Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([s], [], [])), command), $"before: <{s}>");
-            Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([], [s], [])), command), $"after: <{s}>");
+            Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.Grok, new ArgvCustomization([s], [], [])), command), $"before: <{s}>");
+            Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.Grok, new ArgvCustomization([], [s], [])), command), $"after: <{s}>");
         }
         // After "--" (end of options: what follows is positional, so the first item is grok's command).
         foreach (var custom in new[]
@@ -126,20 +126,20 @@ public class GrokUnifiedVerifyTests
                      new ArgvCustomization([], ["--verbose", "--", command.ToUpperInvariant()], []),
                  })
         {
-            var problems = AgentPresets.CustomizationProblems(AgentCli.GrokUnified, custom);
+            var problems = AgentPresets.CustomizationProblems(AgentCli.Grok, custom);
             Assert.True(RefusesCommand(problems, command), string.Join(" | ", problems.Select(p => p.Reason)));
             Assert.Contains(problems, p => p.Argument.Trim() == "--");
-            Assert.Throws<ArgumentException>(() => AgentPresets.Arguments(PolicyFixtures.Layout(TargetOs.Linux, AgentCli.GrokUnified),
-                CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, "p", "s", null, custom));
+            Assert.Throws<ArgumentException>(() => AgentPresets.Arguments(PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Grok),
+                CredentialMode.GrokGatewaySignIn, RunKind.Headless, "p", "s", null, custom));
         }
         // As a separate flag value (the matcher cannot tell which flags take one): refused too.
-        Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.GrokUnified, new ArgvCustomization([], ["--system-prompt", command], [])), command));
+        Assert.True(RefusesCommand(AgentPresets.CustomizationProblems(AgentCli.Grok, new ArgvCustomization([], ["--system-prompt", command], [])), command));
         // Attached as --flag=value it is no command, and neither is a longer word or a word with a suffix.
         foreach (var fine in new[] { "--system-prompt=" + command, "--x=" + command.ToUpperInvariant(), command + "s", command + "=x", "my-" + command })
-            Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.GrokUnified, new ArgvCustomization([], [fine], [])));
+            Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Grok, new ArgvCustomization([], [fine], [])));
         // A refused command never reaches argv.
-        Assert.Throws<ArgumentException>(() => AgentPresets.Arguments(PolicyFixtures.Layout(TargetOs.Windows, AgentCli.GrokUnified),
-            CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Interactive, null, "s", null, new ArgvCustomization([command.ToUpperInvariant()], [], [])));
+        Assert.Throws<ArgumentException>(() => AgentPresets.Arguments(PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Grok),
+            CredentialMode.GrokGatewaySignIn, RunKind.Interactive, null, "s", null, new ArgvCustomization([command.ToUpperInvariant()], [], [])));
     }
 
     // ================================================================ reserved flags
@@ -168,16 +168,16 @@ public class GrokUnifiedVerifyTests
     public void AReservedFlag_IsRefused_InItsOtherSpellings(string arg)
     {
         foreach (var custom in new[] { new ArgvCustomization([arg], [], []), new ArgvCustomization([], [arg], []), new ArgvCustomization([], ["--", arg], []) })
-            Assert.NotEmpty(AgentPresets.ValidateCustomization(AgentCli.GrokUnified, custom));
+            Assert.NotEmpty(AgentPresets.ValidateCustomization(AgentCli.Grok, custom));
     }
 
     [Fact]
     public void AnAllowedFlag_StillPasses_AndTheRunKeepsItsOwnFlags()
     {
         var custom = new ArgvCustomization(["--rules=strict"], ["--disable-web-search", "--max-turns=40", "--system-prompt=be brief"], []);
-        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.GrokUnified, custom));
-        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.GrokUnified);
-        var argv = AgentPresets.Arguments(l, CredentialMode.GrokUnifiedGatewaySignIn, RunKind.Headless, "do it", "s-1", "grok-4.6", custom);
+        Assert.Empty(AgentPresets.ValidateCustomization(AgentCli.Grok, custom));
+        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Grok);
+        var argv = AgentPresets.Arguments(l, CredentialMode.GrokGatewaySignIn, RunKind.Headless, "do it", "s-1", "grok-4.6", custom);
         Assert.Equal([.. l.CliCommand, "--rules=strict", "--no-auto-update", "--session-id", "s-1", "-p", "do it", "--output-format", "json", "--always-approve",
             "--model", "grok-4.6", "--disable-web-search", "--max-turns=40", "--system-prompt=be brief"], argv);
     }
@@ -205,7 +205,7 @@ public class GrokUnifiedVerifyTests
     {
         foreach (var os in new[] { TargetOs.Windows, TargetOs.Linux, TargetOs.MacOS })
         {
-            var run = PolicyFixtures.Run(os, CredentialMode.GrokUnifiedGatewaySignIn);
+            var run = PolicyFixtures.Run(os, CredentialMode.GrokGatewaySignIn);
             var env = new Dictionary<string, string>(AgentPresets.Environment(run.Layout, run.Credential, run.RunToken));
             Assert.Empty(SandboxRequestInvariants.CheckCredentials(env, run));
             if (value is null) env.Remove(key);
@@ -223,7 +223,7 @@ public class GrokUnifiedVerifyTests
     public void TheToken_IsInNoArgumentNoSeedNoDescription_AndOnlyInItsOwnVariable(TargetOs os)
     {
         const string token = PolicyFixtures.Token;
-        var run = PolicyFixtures.Run(os, CredentialMode.GrokUnifiedGatewaySignIn);
+        var run = PolicyFixtures.Run(os, CredentialMode.GrokGatewaySignIn);
         var l = run.Layout;
         foreach (var kind in new[] { RunKind.Headless, RunKind.Interactive })
             foreach (var model in new string?[] { null, "grok-4.5" })
@@ -264,12 +264,11 @@ public class GrokUnifiedVerifyTests
             new Dictionary<string, string> { [SignInCatalog.GrokAuthVariable] = auth });
         var clis = new FakeCliDetector(
             TestClis.Found("claude", exe, [bin], []),
-            TestClis.Found("grok", exe, [bin], config, version: "1.0.100") with { Variant = GrokDetector.Legacy },
-            TestClis.Found("grok-unified", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
+            TestClis.Found("grok", exe, [bin], config, version: "2.0.9") with { Variant = GrokDetector.Unified, SignIn = signedIn });
         var log = new ConcurrentQueue<string>();
         await using var kit = await LaunchKit.StartAsync(clis: clis, credentials: new HostSignInModes(), log: log.Enqueue);
         kit.Backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
-        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok-unified", ct: Ct);
+        await kit.Bus.AddMemberAsync("alpha", "dev3", "grok", ct: Ct);
 
         await kit.Bus.PersonTellAsync("alpha", "dev3", "hello", ct: Ct);
         var outcome = await kit.OutcomeAsync("dev3");
@@ -300,10 +299,10 @@ public class GrokUnifiedVerifyTests
     private const string Entry = "]\nbase_url = \"http://grok.yawble.internal/v1\"\nenv_key = \"YAWBLE_RUN_TOKEN\"\n";
 
     private static string BuiltInEntries() =>
-        string.Concat(AgentPresets.GrokUnifiedModels.Select(m => $"\n[model.\"{m}\"" + Entry));
+        string.Concat(AgentPresets.GrokModels.Select(m => $"\n[model.\"{m}\"" + Entry));
 
     private static string UnifiedConfig(TargetOs os, string? model) =>
-        Assert.Single(AgentPresets.Seeds(PolicyFixtures.Layout(os, AgentCli.GrokUnified), CredentialMode.GrokUnifiedGatewaySignIn, model)).Content;
+        Assert.Single(AgentPresets.Seeds(PolicyFixtures.Layout(os, AgentCli.Grok), CredentialMode.GrokGatewaySignIn, model)).Content;
 
     [Theory]
     [InlineData("grok-4.7-build-fast")]
@@ -312,8 +311,8 @@ public class GrokUnifiedVerifyTests
     [InlineData("  grok-4.7-build-fast\t")]
     public void AModelOutsideTheList_GetsAGatewayEntryOfItsOwn_AfterTheBuiltInOnes(string model)
     {
-        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.GrokUnified);
-        var env = AgentPresets.Environment(l, CredentialMode.GrokUnifiedGatewaySignIn, "t", model);
+        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Grok);
+        var env = AgentPresets.Environment(l, CredentialMode.GrokGatewaySignIn, "t", model);
         Assert.Equal(model.Trim(), env["GROK_DEFAULT_MODEL"]);
         var config = UnifiedConfig(TargetOs.Linux, model);
         Assert.EndsWith(BuiltInEntries() + $"\n[model.\"{model.Trim()}\"" + Entry, config);
@@ -322,8 +321,8 @@ public class GrokUnifiedVerifyTests
         Assert.DoesNotContain(PolicyFixtures.Token, config);
         foreach (var k in new[] { "GROK_CLI_CHAT_PROXY_BASE_URL", "GROK_XAI_API_BASE_URL", "GROK_MODELS_BASE_URL" })
             Assert.Equal("http://grok.yawble.internal/v1", env[k]);
-        Assert.Equal("grok-4.6", AgentPresets.GrokUnifiedModel("  grok-4.6 "));
-        Assert.Equal("grok-4.7", AgentPresets.GrokUnifiedModel(" \t"));
+        Assert.Equal("grok-4.6", AgentPresets.GrokModel("  grok-4.6 "));
+        Assert.Equal("grok-4.7", AgentPresets.GrokModel(" \t"));
     }
 
     [Theory]
@@ -333,8 +332,6 @@ public class GrokUnifiedVerifyTests
     [InlineData("grok-4.7")]
     [InlineData("grok-4.6")]
     [InlineData("grok-4.5")]
-    [InlineData("GROK-4.7")]
-    [InlineData("Grok-4.6")]
     [InlineData(" grok-4.5 ")]
     [InlineData("\tGROK-4.7\n")]
     public void ABuiltInModel_InAnyCaseOrPadded_OrNone_GetsNoSecondEntry_AndTheConfigIsAsBefore(string? model)
@@ -381,7 +378,7 @@ public class GrokUnifiedVerifyTests
     [InlineData(" grok-4.7-build-fast")]
     public void AModelNameTheConfigCouldNotHoldAsIs_IsRefusedByTheCompiler_SoNoRunStarts(string model)
     {
-        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn) with { Model = model };
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn) with { Model = model };
         var e = Assert.Throws<ArgumentException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run));
         Assert.Contains("model must be 1-128 of", e.Message);
     }
@@ -389,20 +386,12 @@ public class GrokUnifiedVerifyTests
     [Fact]
     public void ACompiledRun_WithAModelOutsideTheList_SeedsItsEntry_AndOneWithABuiltInModelSeedsTheGoldenConfig()
     {
-        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokUnifiedGatewaySignIn) with { Model = "grok-4.7-build-fast" };
+        var run = PolicyFixtures.Run(TargetOs.Linux, CredentialMode.GrokGatewaySignIn) with { Model = "grok-4.7-build-fast" };
         var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run);
         var toml = Assert.Single(compiled.Seeds, s => s.Path.EndsWith("config.toml", StringComparison.Ordinal));
         Assert.EndsWith(BuiltInEntries() + "\n[model.\"grok-4.7-build-fast\"" + Entry, toml.Content);
 
         var builtIn = SandboxRequestCompiler.Compile(PolicyFixtures.Global, PolicyFixtures.Override, null, run with { Model = "grok-4.6" });
         Assert.Equal(UnifiedConfig(TargetOs.Linux, null), Assert.Single(builtIn.Seeds, s => s.Path.EndsWith("config.toml", StringComparison.Ordinal)).Content);
-    }
-
-    [Fact]
-    public void TheLegacyGrok_SeedsNoModelEntries_WhateverTheModel()
-    {
-        var l = PolicyFixtures.Layout(TargetOs.Linux, AgentCli.Grok);
-        foreach (var mode in new[] { CredentialMode.GrokGatewaySignIn, CredentialMode.GrokApiKey, CredentialMode.GrokHostSignIn })
-            Assert.DoesNotContain("[model.", Assert.Single(AgentPresets.Seeds(l, mode, "grok-4.7-build-fast")).Content);
     }
 }
