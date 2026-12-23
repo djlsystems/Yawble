@@ -467,7 +467,7 @@ public class GrokUnifiedTests
         var failed = await kit.OutcomeAsync("dev2");
         Assert.Equal(MessageTypes.Failed, failed.Type);
         var reason = System.Text.Json.JsonDocument.Parse(failed.Payload).RootElement.GetProperty("reason").GetString()!;
-        Assert.Contains("agent is 'Grok'", reason);
+        Assert.Contains("agent is 'Grok Build (xAI)'", reason);
         Assert.Contains("the unified CLI", reason);
         Assert.DoesNotContain(kit.Backend.Requests, r => LaunchKit.IsFor(r.Json, "dev2"));
 
