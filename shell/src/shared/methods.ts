@@ -54,7 +54,7 @@ export interface BackgroundOp {
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
 import type { AlertRef, NeedsYouList } from './coreTypes';
-import type { AgentArgLists, AgentProfileDeleted, AgentProfileUpdateParams } from './coreTypes';
+import type { AgentArgLists, AgentProfileChangeBaseParams, AgentProfileDeleted, AgentProfileUpdateParams, NotOfferedAgent } from './coreTypes';
 import type { AgentCommandLineParams, AgentInstalled, AgentSignInOpened, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogAddParams, BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams, BacklogType } from './coreTypes';
@@ -254,6 +254,8 @@ export const CORE_METHODS = {
   /** opened: an info item cleared by opening it; its row on the Teams page stays. Without it that row goes too. */
   'alerts.dismiss': m<AlertRef & { opened?: boolean }, AlertRef>(),
   'alerts.dismissed': m<None, AlertRef[]>(),
+  // A custom agent based on a not-offered built-in moves to an offered one, keeping its name and arguments.
+  'agentProfiles.changeBase': m<AgentProfileChangeBaseParams, AgentProfileRow>(),
   'agentProfiles.check': m<{ baseCli: string } & AgentArgLists, ArgRefusal[]>(),
   'agentProfiles.delete': m<{ id: number; moveToBase?: boolean; removeConflictingGrants?: boolean }, AgentProfileDeleted>(),
   'agentProfiles.duplicate': m<{ baseCli: string; name: string; defaultModel?: string }, AgentProfileRow>(),
@@ -264,6 +266,8 @@ export const CORE_METHODS = {
   'agents.checkForUpdates': m<{ cli: string }, AgentTerminalOpened>(),
   'agents.commandLine': m<AgentCommandLineParams, CommandLines>(),
   'agents.detect': m<None, DetectedCli[]>(),
+  // The built-in agents Yawble does not offer, with the words to show and the agent to switch to.
+  'agents.notOffered': m<{ detect?: boolean }, NotOfferedAgent[]>(),
   // A terminal running the maker's install command; yawble-agent: installed by the core itself.
   'agents.install': m<{ cli: string }, AgentTerminalOpened | AgentInstalled>(),
   'agents.models': m<{ cli: string; refresh?: boolean }, AgentModelList>(),

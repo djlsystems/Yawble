@@ -448,7 +448,7 @@ public sealed partial class BusEngine
 
     /// <summary>The stored form of an agent name (a built-in's id or a custom agent's name), or a refusal naming what is accepted.</summary>
     private string CheckCli(string cli) => AgentResolver.Canonical(cli ?? "")
-        ?? throw new BusRefusal("bad_cli", $"'{cli}' is not an agent ({string.Join(", ", AgentResolver?.Names() ?? AgentClis.Ids)})");
+        ?? throw new BusRefusal("bad_cli", $"'{cli}' is not an agent ({string.Join(", ", AgentResolver.OfferedNames())})");
 
     /// <summary>
     /// Why Yawble Agent cannot be hired now (this computer not linked to Yawble Cloud, or not signed in there): one sentence, or
@@ -494,6 +494,9 @@ public sealed partial class BusEngine
                 Log($"{run.Member.Qualified} hire refused: {message}");
                 throw new BusRefusal("hiring_off", message);
             }
+            // An agent that is not offered is not hired by name. A team whose hire list already names it keeps hiring from that row.
+            if (!string.IsNullOrWhiteSpace(askedCli) && _store.HireList(run.Member.TeamId).Count == 0 && !AgentResolver.RunsOfferedCli(askedCli))
+                throw new BusRefusal("not_offered", AgentClis.NotOfferedNotice);
             var (name, cli, instructions, model, hireRole) = _hiring.HireTerms(run.Member.TeamId, asked, askedCli, askedJob, role);
             // The job word alone gets a first name from the person's list; a full name must have an unused first name.
             var (label, given) = _hiring.HireName(name);
@@ -517,8 +520,15 @@ public sealed partial class BusEngine
             return _store.MemberRows(memberId: m.Id).Single();
         }), ct);
 
-    /// <summary>What the Manager may hire: every preset, with whether it can run on this computer now.</summary>
-    internal async Task<IReadOnlyList<AgentChoice>> HiringAsync(CancellationToken ct)
+    /// <summary>
+    /// What the Manager is offered to hire: every preset that is offered (and every custom agent on one), with whether it can run
+    /// on this computer now. An agent that is not offered is left out; <see cref="HiringLookupAsync"/> still has it.
+    /// </summary>
+    internal async Task<IReadOnlyList<AgentChoice>> HiringAsync(CancellationToken ct) =>
+        [.. (await HiringLookupAsync(ct)).Where(c => AgentResolver.RunsOfferedCli(c.Cli))];
+
+    /// <summary>Every agent's readiness, offered or not: what a hire-list row, a saved setting or an existing member is looked up in.</summary>
+    internal async Task<IReadOnlyList<AgentChoice>> HiringLookupAsync(CancellationToken ct)
     {
         var builtIns = _options.AvailableAgents is { } detect
             ? await detect(ct)

@@ -97,6 +97,7 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     /// <summary>Duplicates a built-in into a named custom agent that inherits the CLI's detection, sign-in, credential mode, grants and hosts (all by base_cli).</summary>
     public AgentProfile Duplicate(AgentCli baseCli, string name, string? defaultModel = null)
     {
+        if (!baseCli.IsOffered()) throw new AgentProfileException(AgentClis.NotOfferedNotice);
         name = CheckName(name, null);
         var model = defaultModel ?? BuiltInRow(baseCli).DefaultModel;
         var now = Now();
@@ -129,6 +130,29 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
         if (!old.ArgsAfter.SequenceEqual(after)) changed.Add("after");
         if (!old.RemovedArgs.SequenceEqual(removed)) changed.Add("removed");
         if (changed.Count > 0) log.RecordArgsChange(name, defaultModel, "changed: " + string.Join(", ", changed), how, actor);
+        return Get(id)!;
+    }
+
+    /// <summary>
+    /// Moves a custom agent from a built-in that is not offered to one that is, keeping its name and arguments. An argument the new
+    /// base refuses refuses the change, naming it, and nothing is saved. A default model not given saves "" (the CLI's default).
+    /// </summary>
+    public AgentProfile ChangeBase(long id, AgentCli newBase, string? defaultModel, string how = AgentChangeLog.HowSettings, Actor? actor = null,
+        bool removeConflictingGrants = false)
+    {
+        var old = Get(id) is { Custom: true } p ? p : throw new AgentProfileException("no such custom agent");
+        if (old.BaseCli.IsOffered()) throw new AgentProfileException($"{old.Name} is based on {old.BaseCli.DisplayName()}, which is offered; only an agent based on one that is not offered changes its base");
+        if (!newBase.IsOffered()) throw new AgentProfileException($"{newBase.DisplayName()} is not offered; choose an offered agent");
+        var problems = AgentArgsValidator.Validate(newBase, old.ArgsBefore, old.ArgsAfter, old.RemovedArgs);
+        if (problems.Count > 0)
+            throw new AgentProfileException(string.Join(" ", problems.Select(x => $"{x.Argument}: {x.Reason}")), problems);
+        var model = (defaultModel ?? "").Trim();
+        // The members on this agent are checked against the new CLI the way a launch is, before anything changes.
+        GuardMoveTo(old.Name, BuiltInName(newBase), removeConflictingGrants);
+        Exec("UPDATE agent_profiles SET base_cli = $c, default_model = $m, updated_at = $t WHERE id = $i;",
+            ("$c", BuiltInName(newBase)), ("$m", model), ("$t", Now()), ("$i", id));
+        if (old.DefaultModel != model) log.RecordDefaultModelChange(old.Name, old.DefaultModel, model, how, actor);
+        log.RecordArgsChange(old.Name, model, $"base: {BuiltInName(old.BaseCli)} -> {BuiltInName(newBase)}", how, actor);
         return Get(id)!;
     }
 

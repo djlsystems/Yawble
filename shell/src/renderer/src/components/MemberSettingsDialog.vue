@@ -9,7 +9,10 @@ import { addedFolders, canon, changedFields, CLIPBOARD, describeChange, effectiv
   folderDraftDirty, newFolderDraft, type FieldDef, type FolderList } from '../policyFields';
 import { confirmDialog } from '../confirm';
 import FolderAccess from './FolderAccess.vue';
-import { agentClis } from '../agentClis';
+import { cliLabel } from '../agentClis';
+import { agentChoicesOf } from '../agentOptions';
+import { useNotOffered, type AgentSwitch } from '../notOffered';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import { agentDefaultLabel } from '../agentArgs';
 import { isOffered, modelOptions, modelOptionText, notOfferedText, type ModelOption } from '../modelOptions';
 import GuardrailPanel from './GuardrailPanel.vue';
@@ -60,9 +63,8 @@ const CUSTOM_MODEL = '__custom__';
 const STALE_MODEL = '__stale__';
 const modelAnswer = ref<AgentModelList | null>(null);
 const modelPick = ref('');
-const agentOptions = computed(() => agentChoices.value.length
-  ? agentChoices.value.map((a) => ({ id: a.name, label: a.custom ? `${a.name} (my agent)` : (agentClis.find((c) => c.id === a.name)?.label ?? a.name) }))
-  : agentClis.map((c) => ({ id: c.id as string, label: c.label as string })));
+const notOffered = useNotOffered(api);
+const agentOptions = computed(() => agentChoicesOf(agentChoices.value, notOffered.value));
 const agentDefault = computed(() => agentChoices.value.find((a) => a.name === general.cli)?.defaultModel ?? '');
 const baseCli = computed(() => agentChoices.value.find((a) => a.name === general.cli)?.baseCli ?? general.cli);
 
@@ -204,31 +206,43 @@ async function teamHostsChanged() {
   try { view.value = await api.call('policy.getMember', { memberId: props.memberId }); } catch (e) { error.value = errorText(e); }
 }
 
-const saveGeneral = () => work.run('general', doSaveGeneral);
-async function doSaveGeneral() {
+const saveGeneral = () => work.run('general', async () => { await updateMember({ ...general }); });
+/** members.update with these General values; whether they were saved. */
+async function updateMember(values: { cli: string; model: string; credential: string; instructions: string }): Promise<boolean> {
   error.value = saved.value = null;
-  const params = { memberId: props.memberId, ...general };
+  const params = { memberId: props.memberId, ...values };
   try {
     member.value = await api.call('members.update', params);
     saved.value = 'Saved.';
     emit('changed');
+    return true;
   } catch (e) {
     // A CLI the launch would refuse is not saved. Cancel puts the agent select back and sends nothing further.
-    if (errorCode(e) !== 'cli_guardrail' || !member.value) { error.value = errorText(e); return; }
+    if (errorCode(e) !== 'cli_guardrail' || !member.value) { error.value = errorText(e); return false; }
     const savedCli = member.value.cli;
     if (!await confirmDialog({ message: errorText(e), okLabel: 'Remove the conflicting grants', danger: true })) {
       general.cli = savedCli;
-      return;
+      return false;
     }
     try {
       member.value = await api.call('members.update', { ...params, removeConflictingGrants: true });
       saved.value = 'Saved.';
       emit('changed');
+      return true;
     } catch (e2) {
       error.value = errorText(e2);
+      return false;
     }
   }
 }
+/** The notice's button: saves the agent and its model alone; what else is typed here stays typed, and unsaved. */
+const switchAgent = (to: AgentSwitch) => work.run('general', async () => {
+  const m = member.value;
+  if (!m || !await updateMember({ cli: to.cli, model: to.model, credential: m.credential, instructions: m.instructions })) return;
+  general.cli = to.cli;
+  general.model = to.model;
+  await refreshAgentInfo();
+});
 
 function overrideDoc(): PolicyPatchDoc {
   const doc: any = {};
@@ -316,6 +330,7 @@ const loosenChanged = () => { preview.value = null; };
       <label>Agent CLI
         <select v-model="general.cli" data-test="member-cli" @change="onAgentChange">
           <option v-for="c in agentOptions" :key="c.id" :value="c.id">{{ c.label }}</option>
+          <option v-if="general.cli && !agentOptions.some((o) => o.id === general.cli)" :value="general.cli">{{ cliLabel(general.cli) }}</option>
         </select>
       </label>
       <label>Model
@@ -327,6 +342,7 @@ const loosenChanged = () => { preview.value = null; };
         </select>
         <input v-if="modelPick === CUSTOM_MODEL" v-model="general.model" placeholder="model name" data-test="member-model" @input="refreshPreview" />
       </label>
+      <NotOfferedNotice class="wide" :api="api" :agent="general.cli" :model="general.model" :profiles="agentChoices" :disabled="busy" @switch="switchAgent" />
       <div v-if="cmdLines" class="wide cmdline" data-test="member-cmdline">
         <span class="muted small">Command line ({{ cmdLines.model.label }}):</span>
         <code class="mono small" data-test="member-cmdline-headless">{{ cmdLines.headless.argv.join(' ') }}</code>

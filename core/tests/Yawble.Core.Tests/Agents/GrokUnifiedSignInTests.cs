@@ -695,7 +695,8 @@ public class GrokUnifiedSignInTests
         Assert.DoesNotContain("grok login", login.Reason);
         Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", login.Reason);
         var install = InstallCommands.For(AgentCli.Grok)!;
-        Assert.StartsWith("$env:GROK_VERSION='1.0.112'; irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
+        Assert.StartsWith("irm https://x.ai/cli/install.ps1 | iex;", install[^1]);
+        Assert.DoesNotContain("GROK_VERSION", install[^1]);
         Assert.Contains(words.Replace("'", "''"), install[^1]);
         Assert.DoesNotContain('"', install[^1]); // the install window drops a double quote
     }

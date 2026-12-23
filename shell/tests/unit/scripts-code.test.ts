@@ -13,7 +13,7 @@ import type { TeamSummary } from '../../src/shared/coreTypes';
 // files a turn changed, Undo on the latest turn, Stop), what a Visitor may do, and the designer around it (the editor
 // read-only while a turn runs and read again after, the pane hidden and shown, one more pane on a phone, and a new
 // script made from its description). A fake core only.
-const agents = [{ id: 'claude', label: 'Claude Code', ready: true }, { id: 'codex', label: 'Codex', ready: true }, { id: 'grok', label: 'Grok', ready: false }];
+const agents = [{ id: 'claude', label: 'Claude Code', ready: true }, { id: 'codex', label: 'Codex', ready: true }, { id: 'grok', label: 'Grok Build (xAI)', ready: false }];
 const teams = [{ id: 'tm-3', name: 'Photos' }] as TeamSummary[];
 
 const said = (id: number, text: string): CodeMessage =>
@@ -111,14 +111,8 @@ describe('the code concierge pane', () => {
     expect(w.get('[data-test=script-code-empty]').text()).toContain('nothing it writes runs on a trigger until you press Save');
     const picker = w.get('[data-test=script-code-agent]');
     expect((picker.element as HTMLSelectElement).value).toBe('claude');
-    expect(picker.findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined])).toEqual([['Claude Code', false], ['Codex', false], ['Grok (not signed in)', true]]);
+    expect(picker.findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined])).toEqual([['Claude Code', false], ['Codex', false], ['Grok Build (xAI) (not signed in)', true]]);
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
-  });
-
-  it('an agent that is not on Windows yet says so in the picker, not that it is not signed in', async () => {
-    const { w } = await pane(fake(), { agents: [...agents, { id: 'grok-unified', label: 'Grok (unified)', ready: false, unavailableReason: 'Not on Windows yet' }] });
-    const options = w.get('[data-test=script-code-agent]').findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined]);
-    expect(options.slice(-2)).toEqual([['Grok (not signed in)', true], ['Grok (unified) (Not on Windows yet)', true]]);
   });
 
   it('the agent and model pickers sit on their own row below the title, not in the title row with the hide button', async () => {

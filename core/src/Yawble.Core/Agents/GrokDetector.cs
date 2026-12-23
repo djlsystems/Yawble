@@ -25,7 +25,7 @@ namespace Yawble.Core.Agents;
 /// <para>
 /// Two builds answer to 'grok': the 1.0.x CLI ("grok 1.0.100 (a43f92cc35ed) [stable]") and the unified 2.x CLI, xAI's
 /// agent-host binary, which the installer also copies to ~/.grok/bin/grok.exe beside agent-host.exe ("grok 2.0.9
-/// (a43f92cc35ed, public 1.0.100) [unified]"). The app runs them as two agents: this detector is the "Grok" agent's (1.0.x),
+/// (a43f92cc35ed, public 1.0.100) [unified]"). The app runs them as two agents: this detector is the "Grok Build (xAI)" agent's (1.0.x),
 /// <see cref="GrokUnifiedDetector"/> the "Grok (unified)" agent's. Both find the same program; <see cref="KindOf"/> tells
 /// which build it is, and the agent that cannot run it gets <see cref="DetectedCli.WrongAgent"/>.
 /// </para>
@@ -117,13 +117,9 @@ public partial class GrokDetector : AgentCliDetector
         if (kind is null) return found;
         if (kind == Runs) return found with { Variant = kind };
         return Refused(found, kind, kind == Unified
-            ? $"The Grok CLI on this computer is {found.Version ?? "of unknown version"}, the unified CLI (grok 2.x). "
-              + (h.Os == TargetOs.Windows
-                  ? $"The 'Grok Build (xAI)' agent needs Grok 1.0.x, the version that works on Windows. To install it, in PowerShell: {WindowsInstall}"
-                  : "The 'Grok' agent needs Grok 1.0.x. "
-                    + "The 'Grok (unified)' agent is the agent for Grok 2.x and works only if this computer already has a Grok (xAI) sign-in.")
-            : $"grok {found.Version ?? "1.0.x"} is installed; Grok (unified) needs Grok 2.x. "
-              + "Set the team or member to the 'Grok' agent, which runs 1.0.x.");
+            ? $"Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer{(found.Version is { } v ? $" (grok {v})" : "")}. "
+              + $"To install Grok 1.0.x, run in a terminal: {InstallCommand(h.Os)}"
+            : $"grok {found.Version ?? "1.0.x"} is installed, and Grok (unified) needs Grok 2.x. {AgentClis.NotOfferedNotice}");
     }
 
     /// <summary>The installed CLI is not one this agent runs: the reason, and no sign-in command.</summary>
@@ -133,14 +129,14 @@ public partial class GrokDetector : AgentCliDetector
         SignIn = found.SignIn is { } s ? s with { SignInCommand = null } : null,
     };
 
-    /// <summary>The 1.0.x release the Windows install command asks for: one that runs in the Windows sandbox.</summary>
-    public const string WindowsVersion = "1.0.112";
+    /// <summary>xAI's standard installer in PowerShell, with no version (the installer's own choice of release).</summary>
+    public const string WindowsInstall = "irm https://x.ai/cli/install.ps1 | iex";
 
-    /// <summary>
-    /// xAI's documented PowerShell command for a chosen version. Without a version its installer gives the latest stable
-    /// release, which need not be 1.0.x. Single quotes: the install window drops a double quote.
-    /// </summary>
-    public const string WindowsInstall = "$env:GROK_VERSION='" + WindowsVersion + "'; irm https://x.ai/cli/install.ps1 | iex";
+    /// <summary>xAI's standard installer for macOS and Linux, with no version.</summary>
+    public const string PosixInstall = "curl -fsSL https://x.ai/cli/install.sh | bash";
+
+    /// <summary>The install command for a system: only the command differs between systems, never the words around it.</summary>
+    public static string InstallCommand(TargetOs os) => os == TargetOs.Windows ? WindowsInstall : PosixInstall;
 
     /// <summary>The unified agent's sign-in command: grok by name when its folder is on the PATH, else its full path quoted.</summary>
     protected override DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) =>
@@ -193,12 +189,10 @@ public partial class GrokDetector : AgentCliDetector
             ? null
             : "Its --version output does not look like xAI's Grok Build CLI ('grok <version> ...').";
 
-    public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
-        ? $"Install xAI's Grok Build CLI yourself, then sign in once in your own terminal. In PowerShell: {WindowsInstall} . "
-          + $"This agent needs Grok 1.0.x, the version that works on Windows. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli"
-        : "Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: curl -fsSL https://x.ai/cli/install.sh | bash . "
-          + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
-          + "(not the community 'grok-cli' npm package).";
+    public override string InstallHelp(TargetOs os) =>
+        $"Install xAI's Grok Build CLI yourself, then sign in once in your own terminal: {InstallCommand(os)} . "
+        + $"This agent needs Grok 1.0.x. Open a new terminal, {GrokSignIn.LoginWords}, then reopen this dialog. Official page: https://x.ai/cli "
+        + "(not the community 'grok-cli' npm package).";
 }
 
 /// <summary>
@@ -212,10 +206,8 @@ public sealed class GrokUnifiedDetector : GrokDetector
 
     protected override string Runs => Unified;
 
-    /// <summary>Why this agent cannot run on Windows, whatever grok is installed there, or none.</summary>
-    public const string NotOnWindows =
-        "Grok 2.x cannot run in the Windows sandbox yet, so Grok (unified) does not work on Windows. "
-        + "A computer with Grok 1.0.x uses the 'Grok Build (xAI)' agent.";
+    /// <summary>Why this agent is refused on Windows, whatever grok is installed there: the notice every system gives for it.</summary>
+    public const string NotOnWindows = AgentClis.NotOfferedNotice;
 
     protected override bool NotOnThisSystem(TargetOs os) => os == TargetOs.Windows;
 

@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue';
 import type { HireRow, RoleRow } from '../../../shared/coreTypes';
+import { cliLabel } from '../agentClis';
 import type { useAgentModels } from '../agentModels';
+import type { YawbleApi } from '../../../shared/ipc';
+import type { AgentSwitch } from '../notOffered';
 import AgentModelPicker from './AgentModelPicker.vue';
 import Modal from './Modal.vue';
+import NotOfferedNotice from './NotOfferedNotice.vue';
 import { vAutofocus } from '../autofocus';
 import { balanceOf, hireRowOf, type HireBalance } from '../hireRows';
 
@@ -15,13 +19,19 @@ import { balanceOf, hireRowOf, type HireBalance } from '../hireRows';
 // Save is pressed. Without it, each row stays an inline form, as the New team dialog and a team's own Settings use.
 const props = withDefaults(defineProps<{
   rows: HireRow[]; roles: RoleRow[]; agents: { id: string; label: string }[]; models: ReturnType<typeof useAgentModels>;
-  testId: string; readOnly?: boolean; dialogs?: boolean;
-}>(), { readOnly: false, dialogs: false });
-const emit = defineEmits<{ changed: [] }>();
+  testId: string; readOnly?: boolean; dialogs?: boolean; api: YawbleApi;
+  /** The screen is saving the list. */
+  busy?: boolean;
+}>(), { readOnly: false, dialogs: false, busy: false });
+const emit = defineEmits<{
+  changed: [];
+  /** The notice's button on a row: `apply` changes that row's agent and model; the screen calls it, and saves as it does. */
+  switch: [apply: () => void];
+}>();
 
 const roleOf = (name: string) => props.roles.find((r) => r.name === name);
 const free = computed(() => props.roles.filter((r) => !props.rows.some((x) => x.role === r.name)));
-const agentLabel = (id: string) => props.agents.find((a) => a.id === id)?.label ?? id;
+const agentLabel = (id: string) => props.agents.find((a) => a.id === id)?.label ?? cliLabel(id);
 watch(() => props.rows.map((r) => r.agent), (clis) => { for (const c of new Set(clis)) void props.models.loadModels(c); }, { immediate: true });
 
 function balanceLabel(row: HireRow): string {
@@ -59,6 +69,9 @@ function roleChanged(row: HireRow) {
   emit('changed');
 }
 function agentChanged(row: HireRow) { row.model = null; emit('changed'); }
+function switchRow(row: HireRow, to: AgentSwitch) {
+  emit('switch', () => { row.agent = to.cli; row.model = to.model || null; emit('changed'); });
+}
 function setModel(row: HireRow, m: string) { row.model = m || null; emit('changed'); }
 
 // How many of a role (saved with the row): none, a count (1-20) of it, or one per N (1-10) busy members of another role
@@ -119,6 +132,8 @@ function draftRoleChanged() {
   void props.models.loadModels(draft.agent);
 }
 function draftAgentChanged() { draft.model = null; void props.models.loadModels(draft.agent); }
+/** In the dialog the notice's button fills the dialog, as picking the agent there does; its Save changes the list. */
+function switchDraft(to: AgentSwitch) { draft.agent = to.cli; draft.model = to.model || null; void props.models.loadModels(to.cli); }
 function setDraftModel(m: string) { draft.model = m || null; }
 function draftSetBalance(b: HireBalance) {
   if (b === 'count') { draft.count = draft.count ?? 1; delete draft.ratioOf; delete draft.ratioEvery; }
@@ -166,7 +181,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
         </select>
         <select v-model="r.agent" :aria-label="`Row ${i + 1} agent`" :data-test="`${testId}-agent-${i}`" :disabled="readOnly" @change="agentChanged(r)">
           <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
-          <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ r.agent }}</option>
+          <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ models.agentText(r.agent, cliLabel(r.agent)) }}</option>
         </select>
         <AgentModelPicker :key="`${i}-${r.agent}-${models.modelsOf(r.agent).length}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
           :default-label="models.defaultLabel(r.agent)" :offered="models.offeredOf(r.agent)" :note="false" :class="{ off: readOnly }" @update:model-value="setModel(r, $event)" />
@@ -189,6 +204,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           <span v-if="balanceOf(r) === 'ratio'" class="muted small">busy</span>
         </template>
         <button v-if="!readOnly" type="button" class="icon danger" title="Remove" :aria-label="`Remove row ${i + 1}`" :data-test="`${testId}-remove-${i}`" @click="remove(i)">✕</button>
+        <NotOfferedNotice :api="api" :agent="r.agent" :model="r.model" :profiles="models.profiles.value" :disabled="busy || readOnly" @switch="switchRow(r, $event)" />
       </div>
     </template>
     <template v-else>
@@ -196,6 +212,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
         <span class="summary" :data-test="`${testId}-summary-${i}`"><b>{{ r.role }}</b> <span class="muted small">{{ agentLabel(r.agent) }} · {{ r.model ?? 'agent default' }} · {{ balanceLabel(r) }}</span></span>
         <button v-if="!readOnly" type="button" :data-test="`${testId}-edit-${i}`" @click="openDialog(i)">Edit</button>
         <button v-if="!readOnly" type="button" class="icon danger" title="Remove" :aria-label="`Remove row ${i + 1}`" :data-test="`${testId}-remove-${i}`" @click="remove(i)">Remove</button>
+        <NotOfferedNotice :api="api" :agent="r.agent" :model="r.model" :profiles="models.profiles.value" :disabled="busy || readOnly" @switch="switchRow(r, $event)" />
       </div>
       <Modal v-if="editing" :title="editing.index === null ? 'Add a role the Manager may hire' : 'Edit a role the Manager may hire'" @close="closeDialog">
         <form class="form" :data-test="`${testId}-form`" @submit.prevent="applyDialog">
@@ -208,7 +225,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           <label>Agent
             <select v-model="draft.agent" aria-label="Agent" :data-test="`${testId}-agent`" :disabled="readOnly" @change="draftAgentChanged">
               <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
-              <option v-if="draft.agent && !agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ draft.agent }}</option>
+              <option v-if="draft.agent && !agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ models.agentText(draft.agent, cliLabel(draft.agent)) }}</option>
             </select>
           </label>
           <label>Model
@@ -216,6 +233,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
               :default-label="models.defaultLabel(draft.agent)" :offered="models.offeredOf(draft.agent)" :note="false" :class="{ off: readOnly }"
               @update:model-value="setDraftModel" @incomplete="incomplete = $event" />
           </label>
+          <NotOfferedNotice :api="api" :agent="draft.agent" :model="draft.model" :profiles="models.profiles.value" :disabled="readOnly" @switch="switchDraft" />
           <label>How many
             <select :value="balanceOf(draft)" aria-label="How many" :data-test="`${testId}-balance`" :disabled="readOnly"
               @change="draftSetBalance(($event.target as HTMLSelectElement).value as HireBalance)">

@@ -3,7 +3,7 @@
 // the list only. The page Save is still the one write for default agents, the hire list and member names.
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import { reactive } from 'vue';
+import { reactive, ref } from 'vue';
 import HireListEditor from '../../src/renderer/src/components/HireListEditor.vue';
 import TeamsSettings from '../../src/renderer/src/components/TeamsSettings.vue';
 import type { HireRow, RoleRow, TeamDefaults } from '../../src/shared/coreTypes';
@@ -247,6 +247,7 @@ describe('Add and Edit a hire-list row', () => {
   it('without the dialog the row stays inline and Add inserts it at once', async () => {
     const rows = reactive<HireRow[]>([{ role: 'Developer', agent: 'claude', model: 'opus' }]);
     const editorModels = {
+      profiles: ref([]),
       defaultLabel: () => 'default',
       modelsOf: () => [{ model: 'opus', from: '', hint: '' }],
       offeredOf: () => () => true,
@@ -257,7 +258,7 @@ describe('Add and Edit a hire-list row', () => {
     };
     const w = mount(HireListEditor, {
       props: {
-        rows, roles: ROLES, testId: 'hire',
+        rows, roles: ROLES, testId: 'hire', api: fakeApi({}).api,
         agents: [{ id: 'claude', label: 'Claude Code' }, { id: 'codex', label: 'Codex (OpenAI)' }],
         models: editorModels as never,
       },

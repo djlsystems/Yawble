@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
 import { errorText, resolveApi } from '../api';
 import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
-import { readyKindWords } from '../readiness';
+import { loadNotOffered } from '../notOffered';
+import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords } from '../readiness';
 import { readOnly } from '../remoteAccess';
-import type { ImportLink, ReadyItem, TeamUid } from '../../../shared/coreTypes';
+import type { ImportLink, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
 /**
@@ -18,6 +19,17 @@ import type { YawbleApi } from '../../../shared/ipc';
  */
 const props = defineProps<{ items: ReadyItem[]; teamId?: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ linked: [] }>();
+
+// The agents that are not offered, read only once an item is about an agent CLI: that item is then not "missing".
+const notOffered = ref<NotOfferedAgent[]>([]);
+watch(() => props.items.some(isCliItem), async (any) => {
+  if (any) notOffered.value = await loadNotOffered(resolveApi(props.api));
+}, { immediate: true });
+/** The item's `fails` is who uses the agent and the notice, which says what to do: it stands alone, with no "Fix" repeating it. */
+function saysItAll(it: ReadyItem): boolean {
+  const agent = notOfferedItem(it, notOffered.value);
+  return !!agent && it.fails.includes(agent.notice);
+}
 
 const choices = useLinkChoices(() => props.items.flatMap((i) => (i.link ? [i.link] : [])));
 /** The key of the entry being linked: one at a time. */
@@ -53,9 +65,9 @@ async function doLink(link: ImportLink) {
     <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; what is listed here fails until you fix it.</p>
     <ul>
       <li v-for="(it, i) in items" :key="`${it.kind}:${it.name}:${i}`" data-test="ready-item" :data-kind="it.kind">
-        <span class="muted">{{ readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ it.name }}</b>
-        <div class="small" data-test="ready-fails"><span class="warn">Fails until done:</span> {{ it.fails }}</div>
-        <div class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
+        <span class="muted">{{ notOfferedItem(it, notOffered) ? NOT_OFFERED_WORDS : readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ notOfferedItem(it, notOffered)?.name ?? it.name }}</b>
+        <div class="small" data-test="ready-fails"><template v-if="saysItAll(it)">{{ it.fails }}</template><template v-else><span class="warn">Fails until done:</span> {{ it.fails }}</template></div>
+        <div v-if="!saysItAll(it)" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
         <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)">
           <div v-if="hasChoice(it.link)">
             <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>

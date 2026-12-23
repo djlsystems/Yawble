@@ -14,6 +14,41 @@ public static class AgentClis
     /// <summary>Every preset, in the order the UI lists them.</summary>
     public static IReadOnlyList<string> Ids { get; } = [Claude, Grok, GrokUnified, Codex, Copilot, Antigravity, YawbleAgent];
 
+    /// <summary>
+    /// The one switch: the agents Yawble does not offer. They are known everywhere (<see cref="Ids"/>, <see cref="Parse"/>,
+    /// what is stored and what runs) but left out of what a person is offered to choose. Empty it and they are offered again.
+    /// </summary>
+    public static IReadOnlyList<string> NotOffered { get; } = [GrokUnified];
+
+    /// <summary>The same words on every system, wherever a not-offered agent is named to a person.</summary>
+    public const string NotOfferedNotice = "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.";
+
+    /// <summary>The agent a person is sent to from a not-offered one.</summary>
+    public const string SwitchTo = Grok;
+
+    public static bool IsOffered(string id) => !NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
+
+    public static bool IsOffered(this AgentCli cli) => IsOffered(cli.Id());
+
+    /// <summary>
+    /// Who uses an agent that is not offered, then the notice: "Ada uses Grok (unified). Yawble does not offer ...", or for a
+    /// custom agent based on it (<paramref name="custom"/>, its name) "Ada uses My Grok, which is based on Grok (unified). ...".
+    /// With no names, "Members of this team". Shown by an import's dependency check and the Ready checklist, on every system.
+    /// </summary>
+    public static string NotOfferedUse(string id, IReadOnlyCollection<string> members, string? custom = null)
+    {
+        var name = Parse(id).DisplayName();
+        var who = members.Count == 0 ? "Members of this team" : string.Join(", ", members);
+        var what = custom is null ? name : $"{custom}, which is based on {name}";
+        return $"{who} {(members.Count == 1 ? "uses" : "use")} {what}. {NotOfferedNotice}";
+    }
+
+    /// <summary>What a person does about a not-offered agent in use, in the Ready checklist's "fix" words.</summary>
+    public static string NotOfferedFix => $"switch to {Parse(SwitchTo).DisplayName()}";
+
+    /// <summary>Every preset that is offered, in the order of <see cref="Ids"/>.</summary>
+    public static IReadOnlyList<string> OfferedIds => [.. Ids.Where(IsOffered)];
+
     public static string Id(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => Claude,
@@ -36,14 +71,14 @@ public static class AgentClis
         Copilot => AgentCli.Copilot,
         Antigravity => AgentCli.Antigravity,
         YawbleAgent => AgentCli.YawbleAgent,
-        _ => throw new ArgumentException($"'{id}' is not an agent CLI preset ({string.Join(", ", Ids)})"),
+        _ => throw new ArgumentException($"'{id}' is not an agent CLI preset ({string.Join(", ", OfferedIds)})"),
     };
 
     /// <summary>The name people know it by.</summary>
     public static string DisplayName(this AgentCli cli) => cli switch
     {
         AgentCli.Claude => "Claude Code",
-        AgentCli.Grok => "Grok",
+        AgentCli.Grok => "Grok Build (xAI)",
         AgentCli.GrokUnified => "Grok (unified)",
         AgentCli.Codex => "Codex",
         AgentCli.Copilot => "GitHub Copilot",
