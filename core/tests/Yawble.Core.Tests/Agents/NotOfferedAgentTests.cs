@@ -127,9 +127,12 @@ public class NotOfferedAgentTests
         var off = (await d.DispatchAsync("agents.notOffered", new() { ["detect"] = false }, Ct))!.AsArray();
         Assert.False(off[0]!.AsObject().ContainsKey("detected"));
 
-        var with = (await d.DispatchAsync("agents.notOffered", new() { ["detect"] = true }, Ct))!.AsArray()[0]!.AsObject();
+        // Antigravity does not run, so its row has no detected, whatever a detection says.
+        var asked = (await Dispatcher(Found("grok-unified"), Found("antigravity")).DispatchAsync("agents.notOffered", new() { ["detect"] = true }, Ct))!.AsArray();
+        var with = asked[0]!.AsObject();
         Assert.Equal("grok-unified", (string?)with["detected"]!["cliId"]);
         Assert.True((bool)with["detected"]!["found"]!);
+        Assert.Equal(plain[1]!.ToJsonString(), asked[1]!.ToJsonString());
 
         // Not installed at all: the row is there, with no detected.
         var none = (await Dispatcher(Found("claude")).DispatchAsync("agents.notOffered", new() { ["detect"] = true }, Ct))!.AsArray();

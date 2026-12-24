@@ -37,7 +37,7 @@ public static class AgentResolvers
     /// itself still finds them. With no resolver, the offered built-in ids.
     /// </summary>
     public static IReadOnlyList<string> OfferedNames(this IAgentResolver? resolver) =>
-        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase))];
+        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase) && resolver.RunRefusal(n) is null)];
 
     /// <summary>Whether a name (a built-in's id or a custom agent's name) runs a CLI that is offered; a name that does not resolve counts as offered.</summary>
     public static bool RunsOfferedCli(this IAgentResolver? resolver, string? name)

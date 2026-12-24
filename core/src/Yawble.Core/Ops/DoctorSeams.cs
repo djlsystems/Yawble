@@ -45,7 +45,11 @@ public interface ICredentialIndex
 public sealed record DoctorTeam(
     string Name, bool Paused, bool Archived, DateTimeOffset LastActivityAt,
     int UnattendedDeliverables, IReadOnlyList<StuckMember> Stuck,
-    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "", long Id = 0, string Uid = "");
+    int BehindBase = 0, TimeSpan? BehindAge = null, string TeamBranch = "", string BaseBranch = "", long Id = 0, string Uid = "")
+{
+    /// <summary>One sentence per agent of the team that does not run (AgentClis.RunRefusal): who uses it, its notice and what to do.</summary>
+    public IReadOnlyList<string> AgentsThatDoNotRun { get; init; } = [];
+}
 
 /// <summary>A member whose run has been going longer than the watchdog allows.</summary>
 public sealed record StuckMember(string Name, TimeSpan Running);

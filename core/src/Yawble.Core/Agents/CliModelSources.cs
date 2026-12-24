@@ -69,7 +69,7 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
     public static CliModelSettings ForThisComputer() =>
         new(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), Environment.GetEnvironmentVariable);
 
-    public string? DefaultModel(AgentCli cli) => cli switch
+    public string? DefaultModel(AgentCli cli) => cli.RunRefusal() is not null ? null : cli switch // the settings of one that does not run are not read
     {
         AgentCli.Codex => TomlModel(Path.Combine(Dir("CODEX_HOME", ".codex"), "config.toml"), "model"),
         AgentCli.Grok => TomlModel(Path.Combine(Dir("GROK_HOME", ".grok"), "config.toml"), "model", "default_model")
@@ -192,6 +192,7 @@ public sealed partial class CliModelListing(
 
     public async Task<IReadOnlyList<string>?> ListAsync(AgentCli cli, CancellationToken ct)
     {
+        if (cli.RunRefusal() is not null) return null; // one that does not run is not asked
         IReadOnlyList<string>? list = cli switch
         {
             // Grok 1.0.x picks its model from the list the gateway answers its runs: that list, once one was seen, is

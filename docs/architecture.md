@@ -329,6 +329,12 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
       sentence.
     - Install commands are xAI's standard installer with no version: `irm https://x.ai/cli/install.ps1 | iex` on Windows,
       `curl -fsSL https://x.ai/cli/install.sh | bash` elsewhere.
+  - **Antigravity is not offered either, and it does not run where it is set** (its row's `StillRuns` is false): every run,
+    terminal, Concierge turn, agent test and hire on it, or on a custom agent based on it, is refused with its notice
+    (`AgentClis.RunRefusal`) before anything is written or started. A run ends as `start_failed` and is not tried again; the
+    member's other work waits until the person chooses another agent. Nothing looks for its CLI: `agents.commandLine`,
+    `agents.models`, `agents.versionStatus`, `agents.install`, `agents.checkForUpdates`, `agents.update` and `agents.signIn`
+    answer `not_offered`, and its `agents.notOffered` row has no `detected`. Health's Teams check names who uses it.
   - **How a kept Grok (unified) setting runs** (mode `GrokUnifiedGatewaySignIn`): xAI's grok 2.x the same way as Grok Build
     (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
     `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose

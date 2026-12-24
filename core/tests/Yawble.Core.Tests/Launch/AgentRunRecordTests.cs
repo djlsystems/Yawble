@@ -137,7 +137,7 @@ public class AgentRunRecordTests
         {
             using (Actor.Use(actor))
             {
-                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "antigravity", "yawble-agent" })
+                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "yawble-agent" })
                 {
                     // What Settings > Agents and Member settings call when they open and after a save.
                     var models = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = cli }, Ct);
@@ -225,7 +225,7 @@ public class AgentRunRecordTests
             Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", grok[^1]);
             Assert.EndsWith("Next: here, run ''grok login'' and sign in with your Grok (xAI) account.'", grok[^1]);
             Assert.Contains("already installed", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "claude" }, Ct))).Message);
-            Assert.Contains("maker's site", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "antigravity" }, Ct))).Message);
+            Assert.Equal("Yawble does not support Antigravity.", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "antigravity" }, Ct))).Message);
         }
         Assert.Single(terminal.Opened);
         Assert.Equal(["npm", "install", "-g", "@openai/codex"], InstallCommands.For(AgentCli.Codex));
