@@ -146,7 +146,9 @@ public static class TeamLinkSetup
         {
             var id = TeamLinks.IdOf(link.Key);
             if (entries.Count >= MaxEntries) { Skip(skipped, link.Name, "more than " + MaxEntries + " entries"); continue; }
-            var entry = Build(c, teamId, link.Type, id, link.Key, dropped) ?? Stub(link.Key, link.Type, link.Name, "it is no longer here");
+            var entry = Build(c, teamId, link.Type, id, link.Key, dropped);
+            if (entry is null) entry = Stub(link.Key, link.Type, link.Name, "it is no longer here");
+            else UnderAlias(c, teamId, link.Type, id, entry, skipped);
             var size = Encoding.UTF8.GetByteCount(entry.ToJsonString());
             if (size > MaxEntryBytes) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "it is larger than 1 MiB");
             else if (total + size > MaxFileBytes - 64 * 1024) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "the file would be larger than 8 MiB");
@@ -160,6 +162,29 @@ public static class TeamLinkSetup
             ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["why"] = s.Why }).ToArray()),
         };
         return new SetupFile(Encoding.UTF8.GetBytes(root.ToJsonString()), entries.Count, dropped);
+    }
+
+    /// <summary>
+    /// An API, website or mailbox that a move renamed on this computer is written under the name this team's scripts call it by (its alias), so
+    /// the computer that receives it creates it under that name and, when the name is taken there, aliases it again by its own rule. With two
+    /// aliases for one entry the first is written and the other is named as not carried.
+    /// </summary>
+    private static void UnderAlias(SqliteConnection c, long teamId, string type, long id, JsonObject entry, List<SetupSkipped> skipped)
+    {
+        var kind = type switch { TeamLinks.Api or TeamLinks.Website => "api", TeamLinks.Email => "email", _ => null };
+        if (kind is null || !Has(c, "integration_aliases")) return;
+        var aliases = c.Query("SELECT alias FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i AND removed = 0 ORDER BY id;",
+            r => r.GetString(0), ("$t", teamId), ("$k", kind), ("$i", id));
+        if (aliases.Count == 0) return;
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
+        if (HasHiddenCharacters(aliases[0]) || ShowsNothing(aliases[0])) entry["notCreated"] ??= HiddenCharactersWhy;
+        entry["name"] = CleanName(aliases[0], hidden);
+        if (hidden.Count > 0)
+        {
+            var all = (entry["hidden"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Concat(hidden).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+            entry["hidden"] = new JsonArray(all.Select(h => (JsonNode?)h).ToArray());
+        }
+        foreach (var other in aliases.Skip(1)) Skip(skipped, other, "a second name for \"" + entry["name"] + "\" is not carried");
     }
 
     private static void Skip(List<SetupSkipped> list, string name, string why)

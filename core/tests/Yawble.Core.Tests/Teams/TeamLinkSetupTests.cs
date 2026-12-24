@@ -451,6 +451,65 @@ public class TeamLinkSetupTests : IAsyncDisposable
         Assert.Equal(3, entry.RulesLeftOut);
         Assert.True(entry.StrictRulesLeftOut);
     }
+    // ---- export under the alias
+
+    private void Alias(string alias, string kind, long target, bool removed = false) =>
+        Sql("INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, $r, '2026-01-01')",
+            ("$t", _alpha), ("$a", alias), ("$k", kind), ("$i", target), ("$r", removed ? 1 : 0));
+
+    [Fact]
+    public async Task AnApiOrMailboxThatTheTeamReadsUnderAnAlias_IsWrittenUnderIt()
+    {
+        await Start();
+        var api = Api("Twilio (2)", "https://api.twilio.com");
+        var mail = Email("Gmail (2)");
+        Alias("Twilio", "api", api);
+        Alias("Gmail", "email", mail);
+        var (_, data) = Roundtrip();
+        Assert.Equal("api", Named(data, "Twilio").Type);
+        Assert.Equal("email", Named(data, "Gmail").Type);
+        Assert.DoesNotContain(data.Entries, e => e.Name.Contains("(2)"));
+        Assert.Empty(data.Skipped);
+    }
+
+    [Fact]
+    public async Task WithTwoAliases_TheFirstIsWritten_AndTheOtherIsNamedAsNotCarried()
+    {
+        await Start();
+        var api = Api("Twilio (2)", "https://api.twilio.com");
+        Alias("Twilio", "api", api);
+        Alias("Twilio SMS", "api", api);
+        var (_, data) = Roundtrip();
+        Assert.Equal("api", Named(data, "Twilio").Type);
+        var skipped = Assert.Single(data.Skipped);
+        Assert.Equal("Twilio SMS", skipped.Name);
+        Assert.Contains("not carried", skipped.Why);
+    }
+
+    [Fact]
+    public async Task ARemovedAlias_AnotherTeamsAlias_AndAnAliasOfAnotherKind_AreNotUsed()
+    {
+        await Start();
+        var api = Api("Twilio (2)", "https://api.twilio.com");
+        Alias("Gone", "api", api, removed: true);
+        Alias("Mail", "email", api);   // the same number, but a mailbox
+        var other = await _engine.CreateTeamAsync("Beta", ct: Ct);
+        Sql("INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, 'Theirs', 'api', $i, 0, '2026-01-01')", ("$t", other), ("$i", api));
+        var (_, data) = Roundtrip();
+        Assert.Equal("api", Named(data, "Twilio (2)").Type);
+    }
+
+    [Fact]
+    public async Task AnAliasWithHiddenCharacters_IsNotCreated()
+    {
+        await Start();
+        var api = Api("Twilio (2)", "https://api.twilio.com");
+        Alias("Twi\u202Elio", "api", api);
+        var (_, data) = Roundtrip();
+        var entry = Assert.Single(data.Entries);
+        Assert.Equal(TeamLinkSetup.HiddenCharactersWhy, entry.NotCreated);
+    }
+
     // ---- limits
 
     [Fact]

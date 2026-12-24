@@ -185,6 +185,83 @@ public sealed class ConnectionService
         return Get(cid)!;
     }
 
+    /// <summary>
+    /// Inserts a Connection row for a team move inside the caller's transaction: its secret fields are listed in <paramref name="fields"/> and have
+    /// no stored value, the status is "untested" ("needs_reconnect" for kind "oauth": the sign-in is done again on this computer), and it gets a new
+    /// store key and uid. It does not take the service's lock: <see cref="Save"/> takes that lock first and the database's write lock second, so
+    /// taking them the other way round would block both. The secret is written afterwards by <see cref="Save"/> on the row's id, once the
+    /// caller's transaction has committed; the caller raises <see cref="Changed"/> after its commit.
+    /// </summary>
+    /// <returns>The new row's id and uid, or null when a Connection of that name is already here (the unique name refused the insert).</returns>
+    public (long Id, byte[] Uid)? CreateForMove(SqliteTransaction tx, string name, string kind, IReadOnlyList<ConnectionField> fields)
+    {
+        if (kind is not ("secret" or "oauth" or "website" or "email")) throw new ArgumentException($"unknown connection kind '{kind}'");
+        name = name.Trim();
+        if (name.Length == 0) throw new ArgumentException("a connection needs a name");
+        if (fields.Select(f => f.Key).Distinct(StringComparer.Ordinal).Count() != fields.Count) throw new ArgumentException("field keys must be unique");
+        var c = tx.Connection ?? throw new ArgumentException("the transaction has no connection");
+        var stored = new JsonArray();
+        foreach (var f in fields)
+        {
+            var o = new JsonObject { ["key"] = f.Key, ["label"] = f.Label, ["secret"] = f.Secret };
+            if (!f.Secret) o["value"] = f.Value ?? "";
+            stored.Add(o);
+        }
+        var now = _clock.GetUtcNow();
+        var uid = ConnectionUids.Bytes(ConnectionUids.New(now));
+        try
+        {
+            c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, status_reason, created_at, updated_at, uid) VALUES ($n, $k, $kind, $f, $s, $r, $t, $t, $u);",
+                ("$n", name), ("$kind", kind), ("$k", Guid.NewGuid().ToString("N")), ("$f", stored.ToJsonString()),
+                ("$s", kind == "oauth" ? "needs_reconnect" : "untested"), ("$r", kind == "oauth" ? "sign in again on this computer" : null),
+                ("$t", now.ToString("O")), ("$u", uid));
+        }
+        catch (SqliteException e) when (e.SqliteErrorCode == 19 && c.Scalar(tx, "SELECT id FROM connections WHERE name = $n;", ("$n", name)) is not null)
+        {
+            return null;
+        }
+        return (c.ScalarLong(tx, "SELECT last_insert_rowid();"), uid);
+    }
+
+    /// <summary>
+    /// Deletes a Connection only when <paramref name="check"/> says yes, and does the check and the delete in one transaction. The first statement
+    /// writes to the row itself, so the database's write lock is held before anything is checked (a transaction that reads first and writes later
+    /// can fail when another write comes between). <paramref name="check"/> runs in that transaction: the use guard, and whatever else the caller
+    /// must change with the row (the record of what a move made). The stored secrets, the ledger entries and the scrubber entry are removed only
+    /// after the commit, as <see cref="Remove"/> does.
+    /// </summary>
+    /// <returns>True when the row was deleted; false when it is not here (nothing is checked) or the check said no (nothing is changed).</returns>
+    public bool RemoveIf(long id, Func<SqliteTransaction, bool> check)
+    {
+        lock (_gate)
+        {
+            string storeKey, fieldsJson;
+            using (var c = Open())
+            using (var tx = c.BeginTransaction())
+            {
+                if (c.Exec(tx, "UPDATE connections SET id = id WHERE id = $i;", ("$i", id)) == 0) return false;
+                if (!check(tx)) return false;
+                var row = c.Query(tx, "SELECT store_key, fields FROM connections WHERE id = $i;", r => (r.GetString(0), r.GetString(1)), ("$i", id));
+                if (row.Count == 0) return false;
+                (storeKey, fieldsJson) = row[0];
+                c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
+                tx.Commit();
+            }
+            List<ConnectionField> fields;
+            try { fields = Fields(fieldsJson); }
+            catch (Exception e) when (IsLoadFailure(e)) { fields = []; }
+            foreach (var f in fields.Where(f => f.Secret))
+            {
+                _store.Delete(Key(storeKey, f.Key));
+                _ledger?.Forget(Key(storeKey, f.Key));
+            }
+            SecretScrubber.Forget(this, id);
+            _broken.Remove(id);
+        }
+        Changed?.Invoke();
+        return true;
+    }
+
     public IReadOnlyList<ConnectionView> List() => Rows().Select(View).ToList();
 
     public ConnectionView? Get(long id) => Rows(id).Select(View).FirstOrDefault();
