@@ -15,7 +15,7 @@ namespace Yawble.Core.Credentials;
 /// <para>
 /// Copilot's plain-text config.json is used only when the keyring holds no entry of it (or there is no keyring),
 /// "storeTokenPlaintext" is true in its settings.json, and the token is in the one form known here
-/// (<see cref="FileAccounts"/>). It is only ever read.
+/// (<see cref="FileAccount"/>). It is only ever read.
 /// </para>
 /// <para>
 /// GitHub documents the service name and the files, but neither the account names nor the key inside config.json: those
@@ -182,8 +182,8 @@ public sealed class LinuxCopilotSignInReader(
             noKeyring = Text(e.Fault);
         }
 
-        if (all.FirstOrDefault(i => GitHubAccount(i) is { } a && (where is null || a == where)) is { } item)
-            return item.Locked ? new Place(null, null, LockedText) : new Place(GitHubAccount(item), item, null);
+        if (CopilotAccounts.Choose([.. all.Select(NameOf)], where) is >= 0 and var at)
+            return all[at].Locked ? new Place(null, null, LockedText) : new Place(NameOf(all[at]), all[at], null);
         // A locked keyring may keep the names to itself: the entry may well be Copilot's github.com one.
         if (all.Any(i => i.Locked && NameOf(i)?.Contains("://", StringComparison.Ordinal) != true)) return new Place(null, null, LockedText);
 
@@ -203,9 +203,6 @@ public sealed class LinuxCopilotSignInReader(
 
     private static string? NameOf(SecretServiceItem item) => item.Username ?? item.Account;
 
-    /// <summary>The entry's account when it is Copilot CLI's for github.com; null for every other host and form.</summary>
-    private static string? GitHubAccount(SecretServiceItem item) => NameOf(item) is { } name && CopilotAccounts.IsGitHub(name) ? name : null;
-
     // ------------------------------------------------------------------ the plain-text file
 
     private static readonly JsonDocumentOptions s_withComments = new() { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true };
@@ -214,16 +211,20 @@ public sealed class LinuxCopilotSignInReader(
         FromJson(SettingsFile, root => root.TryGetProperty("storeTokenPlaintext", out var v) && v.ValueKind == JsonValueKind.True);
 
     /// <summary>Whether <see cref="FileToken"/> would give a token, told without making a string of it.</summary>
-    private bool HasFileToken() => FromJson(ConfigFile, root => FileAccounts(root).Any());
+    private bool HasFileToken() => FromJson(ConfigFile, root => FileAccount(root) is not null);
 
-    private string? FileToken() => PlainTextAllowed() ? FromJson(ConfigFile, root => FileAccounts(root).Select(v => v.GetString()).FirstOrDefault()) : null;
+    private string? FileToken() => PlainTextAllowed() ? FromJson(ConfigFile, root => FileAccount(root)?.GetString()) : null;
 
-    /// <summary>The github.com tokens of config.json: { "authTokens": { "https://github.com:&lt;login&gt;": "&lt;token&gt;" } }.</summary>
-    private static IEnumerable<JsonElement> FileAccounts(JsonElement root) =>
-        root.TryGetProperty("authTokens", out var tokens) && tokens.ValueKind == JsonValueKind.Object
-            ? tokens.EnumerateObject().Where(p => CopilotAccounts.IsGitHub(p.Name) && p.Value.ValueKind == JsonValueKind.String && !p.Value.ValueEquals(""))
-                .Select(p => p.Value)
-            : [];
+    /// <summary>
+    /// The github.com token of config.json, { "copilotTokens": { "https://github.com:&lt;login&gt;": "&lt;token&gt;" } }, chosen
+    /// as in the keyring. The key's object form alone is known; a plain string there is not used.
+    /// </summary>
+    private static JsonElement? FileAccount(JsonElement root)
+    {
+        if (!root.TryGetProperty("copilotTokens", out var tokens) || tokens.ValueKind != JsonValueKind.Object) return null;
+        var all = tokens.EnumerateObject().Where(p => p.Value.ValueKind == JsonValueKind.String && !p.Value.ValueEquals("")).ToList();
+        return CopilotAccounts.Choose([.. all.Select(p => p.Name)]) is >= 0 and var at ? all[at].Value : null;
+    }
 
     private T? FromJson<T>(string file, Func<JsonElement, T> read)
     {

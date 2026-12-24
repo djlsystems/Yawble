@@ -46,8 +46,9 @@ public sealed class CopilotTokenRead
 
 /// <summary>
 /// The one place GitHub Copilot CLI's own sign-in is found and read, with one implementation per system. Only Copilot
-/// CLI's entries for github.com count, and the first one listed is used; the GitHub CLI's (gh) token never is. Read only:
-/// nothing here writes, deletes or unlocks anything.
+/// CLI's entries for github.com count, and the first login listed is used (off Windows by its newer entry when it has two:
+/// <see cref="CopilotAccounts.Choose"/>); the GitHub CLI's (gh) token never is. Read only: nothing here writes, deletes or
+/// unlocks anything.
 /// </summary>
 public interface ICopilotSignInReader
 {
@@ -70,11 +71,31 @@ public interface ICopilotSignInReader
 /// <summary>The account names Copilot CLI gives its entries on Linux and macOS.</summary>
 internal static partial class CopilotAccounts
 {
-    /// <summary>Whether <paramref name="name"/> is an account of Copilot CLI for github.com; no other host or form is.</summary>
-    public static bool IsGitHub(string name) => AccountName().IsMatch(name);
+    /// <summary>
+    /// The index of the entry to use, or -1: the one rule for finding, reading and asking. Only Copilot CLI's names for
+    /// github.com count, no other host or form. The login is the first one listed; where it has both a plain name and one
+    /// with ":github", the latter is used, whatever their order.
+    /// </summary>
+    /// <param name="names">The entries' names, in the store's order; null for an entry without one.</param>
+    /// <param name="where">That entry alone; null: the rule above.</param>
+    public static int Choose(IReadOnlyList<string?> names, string? where = null)
+    {
+        var first = -1;
+        string? login = null;
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (names[i] is not { } name || (where is not null && name != where)) continue;
+            if (AccountName().Match(name) is not { Success: true } m) continue;
+            if (where is not null) return i;
+            if (login is not null && !string.Equals(login, m.Groups["login"].Value, StringComparison.OrdinalIgnoreCase)) continue;
+            if (m.Groups["newer"].Success) return i;
+            if (login is null) (first, login) = (i, m.Groups["login"].Value);
+        }
+        return first;
+    }
 
     // https://github.com:<login>, with or without the ":github" that newer versions are reported to add.
-    [GeneratedRegex(@"\Ahttps://github\.com:[A-Za-z0-9][A-Za-z0-9_-]*(?::github)?\z")]
+    [GeneratedRegex(@"\Ahttps://github\.com:(?<login>[A-Za-z0-9][A-Za-z0-9_-]*)(?<newer>:github)?\z")]
     private static partial Regex AccountName();
 }
 

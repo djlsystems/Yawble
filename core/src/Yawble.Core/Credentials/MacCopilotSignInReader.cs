@@ -250,9 +250,9 @@ public sealed class MacCopilotSignInReader(IMacKeychainItems items, TimeSpan? li
 
     private static CopilotSignInEntry Entry(MacKeychainItem item) => new(true, item.Account, What);
 
-    /// <summary>The first item listed that is Copilot CLI's for github.com, or the one of that name.</summary>
+    /// <summary>The item of Copilot CLI's to use (<see cref="CopilotAccounts.Choose"/>), or the one of that name.</summary>
     private static MacKeychainItem? First(IReadOnlyList<MacKeychainItem> all, string? where) =>
-        all.FirstOrDefault(i => CopilotAccounts.IsGitHub(i.Account) && (where is null || i.Account == where));
+        CopilotAccounts.Choose([.. all.Select(i => i.Account)], where) is >= 0 and var at ? all[at] : null;
 
     /// <summary>
     /// Runs silent Keychain calls on their own background thread, and stops waiting past the limit. Until a call that did

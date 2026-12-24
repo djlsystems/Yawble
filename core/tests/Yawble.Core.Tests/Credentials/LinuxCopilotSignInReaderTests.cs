@@ -116,7 +116,7 @@ public class LinuxCopilotSignInReaderTests
         return _files.GetValueOrDefault(f);
     }, limit ?? TimeSpan.FromSeconds(20), _clock);
 
-    private static string Plain(string account, string token) => $$"""{ "authTokens": { "{{account}}": "{{token}}" } }""";
+    private static string Plain(string account, string token) => $$"""{ "copilotTokens": { "{{account}}": "{{token}}" } }""";
 
     // ------------------------------------------------------------------ which entry
 
@@ -153,7 +153,52 @@ public class LinuxCopilotSignInReaderTests
     }
 
     [Theory]
+    [InlineData("https://github.com:alice", "https://github.com:alice:github")]
+    [InlineData("https://github.com:alice:github", "https://github.com:alice")]
+    public void OfOneLoginsTwoEntries_TheNewerNameIsFoundAndRead_WhateverTheOrder(string first, string second)
+    {
+        const string newer = Alice + ":github";
+        string Secret(string account) => account == newer ? Token : Other;
+        _keyring.Add("/1", first, Secret(first)).Add("/2", second, Secret(second));
+        var reader = Reader();
+        Assert.Equal(newer, reader.Find().Where);
+        Assert.Equal(Token, reader.Read().Token);
+        reader.Find();
+        Assert.Equal(Token, reader.Read(newer).Token);
+        Assert.Equal(1, _keyring.Reads); // finding again chose the same entry: kept
+        Assert.Equal(Other, reader.Read(Alice).Token); // the other one only by its own name
+    }
+
+    [Theory]
+    [InlineData("https://github.com:alice", "https://github.com:alice:github")]
+    [InlineData("https://github.com:alice:github", "https://github.com:alice")]
+    public void TheFileChoosesAsTheKeyringDoes(string first, string second)
+    {
+        const string newer = Alice + ":github";
+        string Secret(string account) => account == newer ? Token : Other;
+        _files[Settings] = AllowPlain;
+        _files[Config] = $$"""{ "copilotTokens": { "{{first}}": "{{Secret(first)}}", "{{second}}": "{{Secret(second)}}" } }""";
+        Assert.True(Reader().Find().Found);
+        Assert.Equal(Token, Reader().Read().Token);
+        // The first login listed wins here too.
+        _files[Config] = $$"""{ "copilotTokens": { "https://github.com:zoe": "{{Token}}", "{{newer}}": "{{Other}}" } }""";
+        Assert.Equal(Token, Reader().Read().Token);
+    }
+
+    [Theory]
+    [InlineData("https://github.com:zoe")]
+    [InlineData("https://github.com:github")] // a login that is itself called github
+    public void TheFirstLoginListedWins_AlsoWhenOnlyTheSecondHasTheNewerName(string first)
+    {
+        _keyring.Add("/1", first, Token).Add("/2", Alice + ":github", Other);
+        var reader = Reader();
+        Assert.Equal(first, reader.Find().Where);
+        Assert.Equal(Token, reader.Read().Token);
+    }
+
+    [Theory]
     [InlineData("https://acme.ghe.com:alice")]
+    [InlineData("https://github.com:alice:entra")]
     [InlineData("https://github.com.evil.example:alice")]
     [InlineData("https://xgithub.com:alice")]
     [InlineData("http://github.com:alice")]
@@ -331,7 +376,7 @@ public class LinuxCopilotSignInReaderTests
     {
         _keyring.Fault = fault;
         _files[Settings] = "// mine\n{ \"theme\": \"dark\", /* yes */ \"storeTokenPlaintext\": true, }";
-        _files[Config] = $"// managed by copilot\n{{ \"authTokens\": {{ \"https://acme.ghe.com:alice\": \"{Other}\", \"{Alice}\": \"{Token}\", }}, }}";
+        _files[Config] = $"// managed by copilot\n{{ \"copilotTokens\": {{ \"https://acme.ghe.com:alice\": \"{Other}\", \"{Alice}\": \"{Token}\", }}, }}";
         var reader = Reader();
         var entry = reader.Find();
         Assert.Equal((true, Config), (entry.Found, entry.Where));
@@ -358,10 +403,12 @@ public class LinuxCopilotSignInReaderTests
 
     public static TheoryData<string?> UnusableFiles() =>
     [
-        null!, "", "{ broken " + Token, "[]", "{}", """{ "authTokens": null }""",
-        Plain(Alice, ""), Plain("https://acme.ghe.com:alice", Token), Plain("alice", Token),
-        $$"""{ "authTokens": { "{{Alice}}": { "token": "{{Token}}" } } }""",
-        $$"""{ "authTokens": "{{Token}}" }""", $$"""{ "token": "{{Token}}" }""",
+        null!, "", "{ broken " + Token, "[]", "{}", """{ "copilotTokens": null }""",
+        Plain(Alice, ""), Plain("https://acme.ghe.com:alice", Token), Plain("alice", Token), Plain(Alice + ":entra", Token),
+        $$"""{ "copilotTokens": { "{{Alice}}": { "token": "{{Token}}" } } }""",
+        $$"""{ "copilotTokens": "{{Token}}" }""", $$"""{ "copilotTokens": ["{{Token}}"] }""", $$"""{ "token": "{{Token}}" }""",
+        // Other keys, in the form that would count under the right one.
+        $$"""{ "authTokens": { "{{Alice}}": "{{Token}}" } }""", $$"""{ "copilot_tokens": { "{{Alice}}": "{{Token}}" } }""",
     ];
 
     [Theory]
@@ -373,6 +420,8 @@ public class LinuxCopilotSignInReaderTests
         var reader = Reader();
         Assert.Equal((false, LinuxCopilotSignInReader.FileNotUsableText), (reader.Find().Found, reader.Find().Problem));
         Assert.Equal((null, LinuxCopilotSignInReader.FileNotUsableText), (reader.Read().Token, reader.Read().Problem));
+        foreach (var text in new[] { reader.Find().ToString(), reader.Read().ToString(), SignInCatalog.Copilot(reader.Find()).Detail })
+            Assert.DoesNotContain("FAKElinux", text);
     }
 
     [Fact]
