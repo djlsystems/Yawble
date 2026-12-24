@@ -222,17 +222,20 @@ public sealed class ModelListSourcesTests : IDisposable
         Assert.Contains("gpt-6.1-terra", broken.Models);
     }
 
-    [Fact]
-    public async Task Copilot_lists_the_model_choices_of_its_help_run_with_a_timeout()
+    [Theory]
+    [InlineData(@"C:\fake\copilot.exe", @"C:\npm\copilot\index.js")]
+    [InlineData("/opt/homebrew/Caskroom/copilot-cli/1.0.73/copilot", "/usr/local/lib/node_modules/@github/copilot/npm-loader.js")] // macOS
+    [InlineData("/home/u/.local/bin/copilot", "/usr/local/lib/node_modules/@github/copilot/npm-loader.js")] // Linux
+    public async Task Copilot_lists_the_model_choices_of_its_help_run_with_a_timeout(string exe, string nodeEntry)
     {
         var runner = new FakeRunner(_ => new CliProbeResult(0, CopilotHelp, "", false));
-        var listing = new CliModelListing(_home, _ => null, runner, cli => cli == AgentCli.Copilot ? @"C:\fake\copilot.exe" : null);
+        var listing = new CliModelListing(_home, _ => null, runner, cli => cli == AgentCli.Copilot ? exe : null);
         Assert.Equal(["mai-code-2-flash", "claude-sonnet-5-5", "gpt-6.1-terra"], await listing.ListAsync(AgentCli.Copilot, Ct));
         var command = Assert.Single(runner.Commands);
-        Assert.Equal((@"C:\fake\copilot.exe", "--help"), (command.FileName, Assert.Single(command.Arguments)));
+        Assert.Equal((exe, "--help"), (command.FileName, Assert.Single(command.Arguments)));
         Assert.Equal(CliModelListing.DefaultTimeout, command.Timeout);
         // A Node.js entry point, or no Copilot at all: nothing is run.
-        Assert.Null(await new CliModelListing(_home, _ => null, runner, _ => @"C:\npm\copilot\index.js").ListAsync(AgentCli.Copilot, Ct));
+        Assert.Null(await new CliModelListing(_home, _ => null, runner, _ => nodeEntry).ListAsync(AgentCli.Copilot, Ct));
         Assert.Null(await new CliModelListing(_home, _ => null, runner, _ => null).ListAsync(AgentCli.Copilot, Ct));
         Assert.Single(runner.Commands);
     }

@@ -8,7 +8,7 @@ import NotOfferedNotice from './NotOfferedNotice.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { confirmDialog } from '../confirm';
-import { cliLabel } from '../agentClis';
+import { allowAccessText, cliLabel } from '../agentClis';
 import { freeCopyName, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -341,6 +341,38 @@ async function signIn(cliId: string) {
   }
 }
 
+// The CLI whose Allow access is waiting for the person's answer to macOS (the call lasts up to two minutes), and the
+// sentence for each CLI's last answer.
+const allowing = ref<string | null>(null);
+const allowAnswers = ref<Record<string, string>>({});
+
+/**
+ * Allow access (GitHub Copilot on a Mac): asks the core to have macOS ask the person, once, from this press only. After an
+ * answer that changes the sign-in, detect once; a late answer after noAnswer shows on the next detection (back in the window).
+ */
+async function allowAccess(cliId: string) {
+  if (cliId !== 'copilot' || allowing.value) return;
+  notice.value = null;
+  error.value = null;
+  allowAnswers.value = { ...allowAnswers.value, [cliId]: '' };
+  allowing.value = cliId;
+  try {
+    const result: string = (await api.call('agents.allowSignInRead', { cli: 'copilot' })).result;
+    if (closed) return;
+    if (result === 'allowed' || result === 'notNeeded') {
+      notice.value = allowAccessText[result];
+      void detect(true);
+    } else {
+      const said = result === 'denied' || result === 'noAnswer' || result === 'notFound' || result === 'busy' ? allowAccessText[result] : allowAccessText.unknown;
+      allowAnswers.value = { ...allowAnswers.value, [cliId]: said };
+    }
+  } catch (e) {
+    if (!closed) error.value = errorText(e);
+  } finally {
+    allowing.value = null;
+  }
+}
+
 // ------------------------------------------------------------------ Yawble Agent's access over the Cloud Link
 // Read once its tile is shown (credentials.status yawbleAgent: the access's state and the core's sentence on why). There
 // is no sign-in here: the access comes with the Cloud Link. A failed read or an older core shows no status.
@@ -539,6 +571,7 @@ onBeforeUnmount(() => { closed = true; offChanged?.(); offChanged = null; watchi
         @open="openSession(runningFor(t)!)" @stop="stopSession(runningFor(t)!)"
         @terminal="session(t, false)" @test="session(t, true)" @command-line="dialog = { kind: 'cmd', tile: t }" @model="dialog = { kind: 'model', tile: t }"
         :signing-in="signingIn === t.cliId" @sign-in="signIn(t.cliId)"
+        :allowing="allowing === t.cliId" :allow-answer="allowAnswers[t.cliId] ?? null" @allow-access="allowAccess(t.cliId)"
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink"

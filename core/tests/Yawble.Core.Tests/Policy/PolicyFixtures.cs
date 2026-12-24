@@ -197,7 +197,8 @@ internal static class PolicyFixtures
                 break;
             case "copilot":
                 exe = "/usr/local/lib/node_modules/@github/copilot/npm-loader.js";
-                ro = ["/usr/local/lib/node_modules/@github/copilot", "/usr/local/bin"];
+                // The node program alone, as the detector grants it: /usr/local/bin holds other programs too.
+                ro = ["/usr/local/lib/node_modules/@github/copilot", "/usr/local/bin/node"];
                 extra = ["/usr/local/bin/node"];
                 kind = "npm";
                 break;

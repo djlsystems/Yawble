@@ -254,6 +254,8 @@ public static class RemoteAccess
             "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.install",
             "guardrail.start", "guardrail.stop",
             "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update", "agents.signIn",
+            // macOS asks on the computer's own screen: refused to every viewer (AllowSignInRead).
+            "agents.allowSignInRead",
             "runs.stop",
             "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
             "concierge.notesRestore",
@@ -372,6 +374,8 @@ public static class RemoteAccess
             return LinkLocalOnly;
         if (PackageWindowOnly.Contains(method))
             return PackageWindowOnlyRefusal;
+        if (method == AllowSignInRead)
+            return AllowSignInReadRefusal;
         if (!OnAllowList(method))
             return $"'{method}' is not available through the Cloud Link";
         return null;
@@ -386,6 +390,12 @@ public static class RemoteAccess
 
     /// <summary>What a cloud viewer reads for a background export or import call: the files are on the computer itself.</summary>
     public const string PackageWindowOnlyRefusal = "Exporting and importing a team works with files on the computer itself: do it in the Yawble window there";
+
+    /// <summary>The permission to read GitHub Copilot's sign-in: refused over the Cloud Link at any access.</summary>
+    public const string AllowSignInRead = "agents.allowSignInRead";
+
+    /// <summary>What a cloud viewer reads for it: macOS shows its question on the computer itself.</summary>
+    public const string AllowSignInReadRefusal = "The permission question opens on the computer itself: press Allow access in the Yawble window there";
 
     /// <summary>What a cloud viewer reads for a companion call other than the Concierge's approvals: those stay on the computer.</summary>
     public const string CompanionLocalOnly = "yawble-companion is paired, approved and revoked on the computer itself";

@@ -152,7 +152,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             case CliMissing when Policy.AgentClis.NotOfferedAgents.Any(a => item.Fails.Contains(a.Notice, StringComparison.Ordinal)):
                 return null;
             case SignIn:
-                return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
+                return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : SignInNow(OfBaseCli(item));
             case CliMissing:
                 return Probe.CliInstalled(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
             case PathToMap:
@@ -170,6 +170,22 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     /// <summary>The item for an agent that is not offered: who uses it and the notice, as a missing CLI (no new kind).</summary>
     private static ReadyItem? NotOfferedItem(IAgentResolver? agents, string name, IReadOnlyCollection<string> members) =>
         agents.NotOfferedUse(name, members) is { } hidden ? new(CliMissing, hidden.Name, hidden.Text, Policy.AgentClis.NotOfferedWords(agents.CliIdOf(name)).Fix) : null;
+
+    private static string NotSignedIn(string cli) => $"the {cli} CLI is not signed in";
+
+    private static string NotUsable(string cli) => $"the {cli} CLI's sign-in cannot be used here";
+
+    private static string SignInTo(string cli) => $"sign in to the {cli} CLI";
+
+    /// <summary>A sign-in item with the words that are true now: to sign in, or why that would not help (it may have changed since it was written).</summary>
+    private ReadyItem SignInNow(ReadyItem item)
+    {
+        var (signIn, unusable) = (NotSignedIn(item.Name), NotUsable(item.Name));
+        if (Probe.CliSignInUnusable(item.Name) is { } why) return item with { Fails = item.Fails.Replace(signIn, unusable, StringComparison.Ordinal), Fix = why };
+        return item.Fails.Contains(unusable, StringComparison.Ordinal)
+            ? item with { Fails = item.Fails.Replace(unusable, signIn, StringComparison.Ordinal), Fix = SignInTo(item.Name) }
+            : item;
+    }
 
     /// <summary>An item stored with a custom agent's name, told of the CLI that agent runs: there is no CLI of the agent's own name to install.</summary>
     private ReadyItem OfBaseCli(ReadyItem item)
@@ -466,7 +482,9 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             if (!probe.CliInstalled(cli.Key))
                 items.Add(new ReadyItem(CliMissing, cli.Key, $"{members} cannot run: the {cli.Key} CLI is not installed", $"install the {cli.Key} CLI"));
             else if (!probe.CliSignedIn(cli.Key))
-                items.Add(new ReadyItem(SignIn, cli.Key, $"{members} cannot run: the {cli.Key} CLI is not signed in", $"sign in to the {cli.Key} CLI"));
+                items.Add(probe.CliSignInUnusable(cli.Key) is { } why
+                    ? new ReadyItem(SignIn, cli.Key, $"{members} cannot run: {NotUsable(cli.Key)}", why)
+                    : new ReadyItem(SignIn, cli.Key, $"{members} cannot run: {NotSignedIn(cli.Key)}", SignInTo(cli.Key)));
         }
         foreach (var f in needs.Folders.Where(f => !string.IsNullOrWhiteSpace(f.Binding)))
             if (!probe.FolderMappable(teamId, f.Binding))

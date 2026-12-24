@@ -29,15 +29,22 @@ All of these must be true. The cloud checks them again before every step it send
 
 ## Move a team
 
-1. In the cloud web, open **Settings > Teams**. Each team you may move has a **Move team** button.
+1. In the cloud web, open the organization's or the workgroup's page. On the **Overview** tab, the list of workgroups,
+   computers and teams has a **Move** button on the row of each team you may move (on a phone, in the row's **...** menu).
+   A workgroup's **Settings > Teams** has the same button.
+   - When the move cannot start from the team's computer, the button is off and its tooltip says why: the plan, the
+     organization's setting, the computer is offline, Team moves is off on it, or its Yawble is too old.
+   - When no other computer can take the team, the button looks greyed but still opens the dialog, which says why.
 2. The dialog shows how much data the team has. Under **What to bring**, choose what comes along:
    - **Essentials** always come: the team, its members, skills, lessons, settings, backlog, open deliverables (pieces of
      work), documents, scripts and repositories.
    - You can add closed and expired deliverables, run transcripts, script-run history, host-run records and logs, each
      for all time or for the last days you give, and large files in the members' home folders.
-3. Choose the computer under **Move to**. The list holds only your other computers that are online, have Team moves on
-   and are not waiting for approval. When there is just one, it is already chosen. When there is none, the dialog says
-   why.
+3. Choose the computer under **Move to**. The list holds only your other computers that are online, have Team moves on,
+   are not waiting for approval and are not over the plan. When there is just one, it is already chosen. When there is
+   none, the dialog names each other computer you can see with its reason: it waits for approval, it is not yours, it is
+   over the plan, it is offline, its Yawble is older than 2026.12.18.1 (the first version with Team moves), or Team moves
+   is off in its Cloud Link window. **Continue** stays off.
 4. An Org Admin can also tick **Include secrets** (see [Secrets](#secrets)). It is off unless you tick it.
 5. Click **Continue**. The cloud asks the chosen computer whether it already has the team. Then the move starts.
 6. The dialog shows each step, with a progress bar and a count where the step has one:
@@ -53,7 +60,9 @@ All of these must be true. The cloud checks them again before every step it send
    - **Checking the copy**: the team must be there and paused.
    - **Moved: the copy is the team now**, **Switching the new team on**, **Archiving the old team**,
      **Cleaning up**, **Done**.
-7. You may close the dialog with **Hide**. The move goes on without it.
+7. You may close the dialog with **Hide**. The move goes on without it. Until it ends, the team's row shows **moving**, or
+   **move waits for you** when the new computer is missing something. Choose the row's **Move** button to open the move
+   again, also after you reload the page.
 
 When the move is done:
 
