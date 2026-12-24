@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -29,6 +30,9 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Running> _running = [];
 
+    // The moves a cancel is putting back: their recorded state is still an open one, and no export starts from it.
+    private readonly List<string> _cancelling = [];
+
     private sealed class Running(CancellationTokenSource cts)
     {
         public CancellationTokenSource Cts { get; } = cts;
@@ -40,6 +44,9 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     {
         /// <summary>The package's code (<see cref="TeamMoveCheck.PackageCode"/>) once the package is made; null before, and in a record of an older version.</summary>
         public string? CheckCode { get; init; }
+
+        /// <summary>When the team was recorded as moved away; null before, and in a record of an older version.</summary>
+        public DateTimeOffset? MovedAt { get; init; }
     }
 
     /// <summary>How often progress goes to the cloud: at most once a second; tests set it to zero.</summary>
@@ -65,7 +72,12 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             try { options = TeamExportProfile.Parse(o["profile"], o["parts"]); }
             catch (PackageRefusal) { options = ExportOptions.Essentials; }
             return new Record(moveId, o["teamId"]!.GetValue<long>(), o["team"]!.GetValue<string>(), o["uid"]!.GetValue<string>(),
-                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options) { CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]) };
+                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options)
+            {
+                CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
+                MovedAt = o["movedAt"] is JsonValue m && m.TryGetValue<string>(out var text)
+                    && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
+            };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
     }
@@ -92,6 +104,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
             ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(), ["checkCode"] = r.CheckCode,
+            ["movedAt"] = r.MovedAt?.ToString("O", CultureInfo.InvariantCulture),
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -121,9 +134,14 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     {
         var moved = new Dictionary<string, MovedTo>(StringComparer.OrdinalIgnoreCase);
         if (!Directory.Exists(stateDir)) return moved;
-        foreach (var f in Directory.GetFiles(stateDir, "*.json").OrderBy(File.GetLastWriteTimeUtc))
+        var records = new List<(Record Rec, DateTimeOffset Written)>();
+        foreach (var f in Directory.GetFiles(stateDir, "*.json"))
             if (Path.GetFileNameWithoutExtension(f) is { } id && MoveIdShape().IsMatch(id) && Load(id) is { State: Moved } rec)
-                moved[rec.Uid] = new MovedTo(rec.Target, rec.CheckCode);
+                records.Add((rec, File.GetLastWriteTimeUtc(f)));
+        // The time the record keeps decides; a file's own time changes when the folder is copied or restored. A record of an older version has only
+        // that, and is older than any record that keeps its time.
+        foreach (var (rec, _) in records.OrderBy(r => r.Rec.MovedAt is not null).ThenBy(r => r.Rec.MovedAt ?? r.Written).ThenBy(r => r.Written))
+            moved[rec.Uid] = new MovedTo(rec.Target, rec.CheckCode);
         return moved;
     }
 
@@ -216,9 +234,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
             secrets = new ExportSecrets(null, secretsKey, moveId);
         }
-        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
         lock (_lock)
         {
+            // Read under the lock that starts the export: a state read before it may be from before a cancel or a finished upload.
+            var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+            if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
             try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
@@ -358,17 +378,25 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     {
         CheckId(moveId);
         Running? run;
-        lock (_lock) _running.TryGetValue(moveId, out run);
-        if (run is not null)
+        lock (_lock)
         {
-            await run.Cts.CancelAsync().ConfigureAwait(false);
-            try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            _cancelling.Add(moveId);
+            _running.TryGetValue(moveId, out run);
         }
-        if (Load(moveId) is { } rec && Open(rec.State))
+        try
         {
-            await RestoreAsync(rec).ConfigureAwait(false);
-            SetState(rec, Restored);
+            if (run is not null)
+            {
+                await run.Cts.CancelAsync().ConfigureAwait(false);
+                try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            }
+            if (Load(moveId) is { } rec && Open(rec.State))
+            {
+                await RestoreAsync(rec).ConfigureAwait(false);
+                SetState(rec, Restored);
+            }
         }
+        finally { lock (_lock) _cancelling.Remove(moveId); }
         DropKeyCheck(moveId);
         DeletePackage(moveId);
         return Restored;
@@ -386,7 +414,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (rec.State != Uploaded) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not uploaded");
         try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
-        SetState(rec, Moved);
+        SetState(rec with { MovedAt = Clock.GetUtcNow() }, Moved);
         DropKeyCheck(moveId);
         MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
         DeletePackage(moveId);
