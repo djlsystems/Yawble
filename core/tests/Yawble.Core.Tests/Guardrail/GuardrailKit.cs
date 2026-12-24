@@ -154,7 +154,7 @@ internal sealed class GuardrailKit : IAsyncDisposable
         if (OperatingSystem.IsWindows() && Directory.Exists(Gateway.Binaries.RunnerBuild()))
             foreach (var file in Directory.EnumerateFiles(Gateway.Binaries.RunnerBuild()))
                 File.Copy(file, Path.Combine(Install, "bin", Path.GetFileName(file)), overwrite: true);
-        // yawble-bridge (Windows): the bus MCP server and, for Antigravity, its --shell tool server; yawble-grok-auth: Grok's
+        // yawble-bridge (Windows): the bus MCP server; yawble-grok-auth: Grok's
         // placeholder auth provider (the gateway holds Grok's sign-in).
         foreach (var build in new[] { Gateway.Binaries.BridgeBuild(), Gateway.Binaries.GrokAuthBuild() })
             if (OperatingSystem.IsWindows() && Directory.Exists(build))
