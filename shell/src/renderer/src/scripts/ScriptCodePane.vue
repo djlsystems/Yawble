@@ -210,7 +210,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
     <div class="pickers" data-test="script-code-pickers">
       <select v-change class="agent" :value="agent" :disabled="running" data-test="script-code-agent" aria-label="The agent that works on this script" title="The agent that works on this script" @change="pickAgent">
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
-        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ' (not signed in)' }}</option>
+        <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ` (${a.unavailableReason || 'Unavailable'})` }}</option>
       </select>
       <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
         <option value="">{{ defaultModelText }}</option>

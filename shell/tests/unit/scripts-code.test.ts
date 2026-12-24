@@ -7,13 +7,14 @@ import { changeRows, scriptRequest, type CodeMessage, type CodeTurn } from '../.
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmState } from '../../src/renderer/src/confirm';
 import type { CoreEvent, YawbleApi } from '../../src/shared/ipc';
-import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { DetectedCli, TeamSummary } from '../../src/shared/coreTypes';
+import { agentAvailability } from '../../src/renderer/src/agentClis';
 
 // The code concierge: the chat beside the script's editor (its messages, the agent picker, a turn as it streams, the
 // files a turn changed, Undo on the latest turn, Stop), what a Visitor may do, and the designer around it (the editor
 // read-only while a turn runs and read again after, the pane hidden and shown, one more pane on a phone, and a new
 // script made from its description). A fake core only.
-const agents = [{ id: 'claude', label: 'Claude Code', ready: true }, { id: 'codex', label: 'Codex', ready: true }, { id: 'grok', label: 'Grok Build (xAI)', ready: false }];
+const agents = [{ id: 'claude', label: 'Claude Code', ready: true }, { id: 'codex', label: 'Codex', ready: true }, { id: 'grok', label: 'Grok Build (xAI)', ready: false, unavailableReason: 'Not signed in' }];
 const teams = [{ id: 'tm-3', name: 'Photos' }] as TeamSummary[];
 
 const said = (id: number, text: string): CodeMessage =>
@@ -111,8 +112,25 @@ describe('the code concierge pane', () => {
     expect(w.get('[data-test=script-code-empty]').text()).toContain('nothing it writes runs on a trigger until you press Save');
     const picker = w.get('[data-test=script-code-agent]');
     expect((picker.element as HTMLSelectElement).value).toBe('claude');
-    expect(picker.findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined])).toEqual([['Claude Code', false], ['Codex', false], ['Grok Build (xAI) (not signed in)', true]]);
+    expect(picker.findAll('option').map((o) => [o.text(), o.attributes('disabled') !== undefined])).toEqual([['Claude Code', false], ['Codex', false], ['Grok Build (xAI) (Not signed in)', true]]);
     expect(w.get('[data-test=script-code-send]').attributes('disabled')).toBeDefined();
+  });
+
+  it.each<[string, Partial<DetectedCli>]>([
+    ['Cannot be used on this system yet', { signIn: { status: 'pending', detail: 'agents cannot use it on this OS' } }],
+    ['Needs your permission', { signIn: { status: 'not-signed-in', detail: 'press Allow access', needsPermission: true } }],
+    ['Sign-in expired', { signIn: { status: 'not-signed-in', detail: 'it has expired', reason: 'expired' } }],
+    ['Not signed in', { signIn: { status: 'not-signed-in', detail: 'run copilot', needsPermission: false, reason: null } }],
+    ['Not signed in', { signIn: null }],
+    ['Not installed', { found: false, signIn: { status: 'not-signed-in', detail: null } }],
+  ])('an agent that cannot be picked says why: %s', async (reason, over) => {
+    const detected: DetectedCli = {
+      cliId: 'copilot', found: true, launcherPath: null, executablePath: null, version: '1.0.73', installKind: 'other',
+      readOnlyFolders: [], configFolders: [], problems: [], installHelp: '', ...over,
+    };
+    const { w } = await pane(fake(), { agents: [agents[0], { id: 'copilot', label: 'GitHub Copilot', ...agentAvailability(detected) }] });
+    const option = w.findAll('[data-test=script-code-agent] option').at(-1)!;
+    expect([option.text(), option.attributes('disabled') !== undefined]).toEqual([`GitHub Copilot (${reason})`, true]);
   });
 
   it('the agent and model pickers sit on their own row below the title, not in the title row with the hide button', async () => {

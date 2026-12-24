@@ -13,7 +13,7 @@ public sealed record DetectedCli(
     string? ExecutablePath,                 // real program after resolving shims/symlinks/.cmd wrappers
     string? Version,                        // what the CLI itself reports (--version), null if it failed
     string InstallKind,                     // "native" | "npm" | "homebrew" | "winget" | "other"
-    IReadOnlyList<string> ReadOnlyFolders,  // EXACT folders the program needs to run. Nothing else from home.
+    IReadOnlyList<string> ReadOnlyFolders,  // EXACT folders (or single program files) the program needs to run. Nothing else from home.
     IReadOnlyList<string> ConfigFolders,    // the CLI's config/credential folders - reported so the launcher keeps them BLOCKED
     IReadOnlyList<string> Problems,         // plain-language things wrong
     string InstallHelp)                     // plain-language install instructions + official URL, shown when not found
