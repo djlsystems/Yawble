@@ -522,6 +522,15 @@ public class TeamLinkSetupTests : IAsyncDisposable
         Assert.Equal(TeamLinkSetup.MaxEntries, data.Entries.Count);
         Assert.Equal(5, data.Skipped.Count);
         Assert.All(data.Skipped, s => Assert.Contains("more than 200", s.Why));
+        Assert.All(data.Skipped, s => Assert.Equal(TeamLinks.Cli, s.Type));   // the skipped entry's own kind travels
+    }
+
+    [Fact]
+    public void ASkippedEntryWithNoTypeOrAnUnknownOne_ReadsAsAConnection()
+    {
+        var json = """{"version":1,"entries":[],"skipped":[{"name":"A","why":"w"},{"name":"B","why":"w","type":"spaceship"},{"name":"C","why":"w","type":"mcp"},{"name":"D","why":"w","type":7}]}""";
+        var data = TeamLinkSetup.Read(System.Text.Encoding.UTF8.GetBytes(json));
+        Assert.Equal([TeamLinks.Connection, TeamLinks.Connection, TeamLinks.Mcp, TeamLinks.Connection], data.Skipped.Select(s => s.Type));
     }
 
     [Fact]

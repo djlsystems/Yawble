@@ -339,7 +339,76 @@ public sealed partial class BusEngine
             : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
     }
 
-    private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy) =>
+    /// <summary>What a move that creates keeps between the import and the creation: the secrets the import left for it.</summary>
+    internal sealed class CreatingImport
+    {
+        public IReadOnlyList<SecretItem> Deferred { get; set; } = [];
+    }
+
+    /// <summary>Makes the entries of a package's <c>setup.json</c>; null until <see cref="UseSecretStores"/> gives the engine its Connections, then built on first use.</summary>
+    public TeamLinkCreate? LinkCreator { get; set; }
+
+    /// <summary>
+    /// The target's one call for a move that creates the team's Connections and integrations (part B calls it, then owns the Test, <c>move.ready</c> and
+    /// the undoing). In this order: (1) the hashes of the sealed secrets are compared with the package's <c>setup.json</c> and <c>manifest.json</c> before
+    /// the first row is written (refusal <c>settings_changed</c>); (2) the import, with <see cref="ImportContext.Creating"/> (no carried approval or pin;
+    /// bindings keep the package's key), which restores only the team's variables; (3) <see cref="TeamLinkCreate.Apply"/>, which gets the other secrets
+    /// and writes them only into the entries it made; (4) <see cref="TeamProgramBindings.BindThroughIds"/> with the ids the creation answers. A package
+    /// without a <c>setup.json</c> (an older source, or one that did not create) is imported as today and <see cref="CreatingImportResult.Links"/> is null.
+    /// With secrets, a package whose sealed list is the bare one (no hashes) and that holds a <c>setup.json</c> is refused (<c>package_incomplete</c>).
+    /// Without secrets no hash is compared.
+    /// </summary>
+    /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts. When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
+    public async Task<CreatingImportResult> ImportCreatingAsync(string file, string newName, string moveId, ImportSecrets? secrets, Action<long, Guid?>? teamMade = null,
+        CancellationToken ct = default, string? newKey = null, bool asCopy = false)
+    {
+        SetupData? setup;
+        IReadOnlyList<LinkEntryData> links;
+        try
+        {
+            setup = TeamPackageImport.SetupOfFile(file);
+            links = TeamPackageImport.LinksOfFile(file).Entries;
+            // Before any row is written: the secrets are sealed to the settings the package holds now.
+            // Also when the package names no setup: a file whose setup was taken out must not get its secrets restored by name.
+            if (secrets is { WithoutSecrets: false } && TeamPackageImport.HasSealedSecrets(file))
+            {
+                switch (TeamPackageImport.CheckBinding(file, secrets))
+                {
+                    case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
+                    case HashCheck.HashMissing when setup is not null: throw new BusRefusal("package_incomplete", "The package is incomplete: its secrets are not tied to its settings. Nothing was changed.");
+                }
+            }
+        }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+        var creating = setup is null ? null : new CreatingImport();
+
+        var needs = await Task.Run(() => CheckArrival(file, true, ImportLinking.None), ct);
+        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating);
+        // Told before the notes and the checklist, so a failure in them also finds the team to take back.
+        teamMade?.Invoke(imported.TeamId, TeamUidOf(imported.TeamId));
+        await ForgetOlderMoveNotesAsync(imported);
+        var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None), CancellationToken.None);
+        if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
+        if (setup is null || creating is null) return new CreatingImportResult(imported, null, null);
+
+        var creator = LinkCreator ?? new TeamLinkCreate(_store.ConnectionString, _linkConnections ?? throw new BusRefusal("secrets_unavailable", "This computer has no Connections to create."), _store.Clock, Integrations);
+        var made = await Task.Run(() => creator.Apply(new LinkCreateRequest(moveId, imported.TeamId, setup, links, creating.Deferred.Count > 0 ? creating.Deferred : null)), CancellationToken.None);
+        var bound = await Task.Run(() =>
+        {
+            using var c = Db.Open(_store.ConnectionString);
+            return c.InTransaction(tx => TeamProgramBindings.BindThroughIds(c, tx, imported.TeamId, made.Ids));
+        }, CancellationToken.None);
+        return new CreatingImportResult(imported, made, bound);
+    }
+
+    private Guid? TeamUidOf(long teamId)
+    {
+        using var c = Db.Open(_store.ConnectionString);
+        var bytes = c.Query("SELECT uid FROM teams WHERE id = $t;", r => r.IsDBNull(0) ? null : (byte[])r[0], ("$t", teamId)).FirstOrDefault();
+        return bytes is { Length: 16 } ? TeamKeys.UidOf(bytes) : null;
+    }
+
+    private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy, CreatingImport? creating = null) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -368,7 +437,20 @@ public sealed partial class BusEngine
                 Bytes = op is null ? null : delta => BackgroundOps.AddBytes(op, delta),
                 Cancel = ct,
                 Secrets = secrets,
-                RestoreSecrets = secrets is null || SecretsService is not { } service ? null
+                Creating = creating is not null,
+                RestoreSecrets = creating is not null && secrets is not null
+                    // A move that creates restores only the team's variables here; a Connection's secret and an MCP variable are written by the creation,
+                    // into the entries it made, and never by name into a Connection that was here before.
+                    ? (teamId, items) =>
+                    {
+                        var now = items.Where(i => i.Kind == SecretItem.TeamEnvKind).ToList();
+                        creating.Deferred = [.. items.Where(i => i.Kind != SecretItem.TeamEnvKind)];
+                        var done = now.Count > 0 && SecretsService is { } vars
+                            ? vars.Restore(teamId, now, "the move", secrets.From ?? "an exported file", secrets.Via, keepExisting: asCopy)
+                            : new SecretRestore([], [.. now.Select(i => i.Label)]) { SetAgainItems = [.. now.Select(i => new SecretToSet(i.Kind, i.Name, i.Ref))], HandledItems = [.. now.Select(i => new SecretToSet(i.Kind, i.Name, i.Ref))] };
+                        return done with { HandledItems = [.. done.HandledItems, .. creating.Deferred.Select(i => new SecretToSet(i.Kind, i.Name, i.Ref))] };
+                    }
+                : secrets is null || SecretsService is not { } service ? null
                     : (teamId, items) => service.Restore(teamId, items, secrets.Via == TeamSecrets.ViaMove ? "the move" : Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser,
                         secrets.From ?? "an exported file", secrets.Via, keepExisting: asCopy),
             };

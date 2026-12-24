@@ -40,7 +40,7 @@ internal sealed class MoveRig : IAsyncDisposable
         r.TargetConnections = new ConnectionService(r.TargetStore, r.TargetDb.ConnectionString);
         r.TargetIntegrations = new IntegrationService(r.TargetDb.ConnectionString, r.TargetEngine, connections: r.TargetConnections);
         r.Create = new TeamLinkCreate(r.TargetDb.ConnectionString, r.TargetConnections, integrations: r.TargetIntegrations);
-        r.Created = new TeamMoveCreated(r.TargetDb.ConnectionString, r.TargetConnections);
+        r.Created = new TeamMoveCreated(r.TargetDb.ConnectionString, r.TargetConnections, cleanup: r.TargetIntegrations);
         return r;
     }
 

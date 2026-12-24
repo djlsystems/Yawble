@@ -42,7 +42,8 @@ public static class TeamProgramBindings
             var changed = 0;
             foreach (var b in bindings)
             {
-                var same = kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
+                // In a move that creates there is no such exception: every binding opens with its key, and only the id map of the move binds it.
+                var same = !keepKeys && kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
                 if (same || Text(b, "connectionId").Length == 0) continue;
                 // A move that creates keeps the package's key of the Connection (as the setup names it), so it can be bound through the id map and never by name.
                 if (keepKeys) b[KeyProperty] = "connection:" + Text(b, "connectionId");

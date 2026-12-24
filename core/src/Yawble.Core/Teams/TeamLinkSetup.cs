@@ -61,8 +61,8 @@ public sealed record SetupEntry(string Key, string Type, string Name, string? No
     public IReadOnlyList<string> OpenFields => [.. Fields.Where(f => f.Open).Select(f => f.Key), .. Env.Where(f => f.Open).Select(f => f.Key)];
 }
 
-/// <summary>An entry that did not fit (beyond the entry limit, or the file's size), by name and reason.</summary>
-public sealed record SetupSkipped(string Name, string Why);
+/// <summary>An entry that did not fit (beyond the entry limit, or the file's size), by name, reason and kind (<c>connection</c> when the file names none or an unknown one).</summary>
+public sealed record SetupSkipped(string Name, string Why, string Type = TeamLinks.Connection);
 
 /// <summary>What <c>setup.json</c> holds, read back.</summary>
 public sealed record SetupData(IReadOnlyList<SetupEntry> Entries, IReadOnlyList<SetupSkipped> Skipped)
@@ -149,7 +149,7 @@ public static class TeamLinkSetup
         foreach (var link in TeamLinks.Collect(c, teamId))
         {
             var id = TeamLinks.IdOf(link.Key);
-            if (entries.Count >= MaxEntries) { Skip(skipped, link.Name, "more than " + MaxEntries + " entries"); continue; }
+            if (entries.Count >= MaxEntries) { Skip(skipped, link.Name, "more than " + MaxEntries + " entries", link.Type); continue; }
             var entry = Build(c, teamId, link.Type, id, link.Key, dropped);
             if (entry is null) entry = Stub(link.Key, link.Type, link.Name, "it is no longer here");
             else UnderAlias(c, teamId, link.Type, id, entry, skipped);
@@ -163,7 +163,7 @@ public static class TeamLinkSetup
         {
             ["version"] = Version,
             ["entries"] = new JsonArray(entries.Select(e => (JsonNode?)e).ToArray()),
-            ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["why"] = s.Why }).ToArray()),
+            ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["why"] = s.Why, ["type"] = s.Type }).ToArray()),
         };
         return new SetupFile(Encoding.UTF8.GetBytes(root.ToJsonString()), entries.Count, dropped);
     }
@@ -208,12 +208,12 @@ public static class TeamLinkSetup
             var all = (entry["hidden"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Concat(hidden).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
             entry["hidden"] = new JsonArray(all.Select(h => (JsonNode?)h).ToArray());
         }
-        foreach (var other in aliases.Skip(1)) Skip(skipped, other, "a second name for \"" + entry["name"] + "\" is not carried");
+        foreach (var other in aliases.Skip(1)) Skip(skipped, other, "a second name for \"" + entry["name"] + "\" is not carried", type);
     }
 
-    private static void Skip(List<SetupSkipped> list, string name, string why)
+    private static void Skip(List<SetupSkipped> list, string name, string why, string type = TeamLinks.Connection)
     {
-        if (list.Count < MaxSkipped) list.Add(new SetupSkipped(TeamLinkClean.Cut(TeamLinkClean.Text(name, new HashSet<string>(), "label"), MaxName), why));
+        if (list.Count < MaxSkipped) list.Add(new SetupSkipped(TeamLinkClean.Cut(TeamLinkClean.Text(name, new HashSet<string>(), "label"), MaxName), why, Types.Contains(type) ? type : TeamLinks.Connection));
     }
 
     private static JsonObject Stub(string key, string type, string name, string why) =>
@@ -340,7 +340,9 @@ public static class TeamLinkSetup
         {
             var name = Str(e, "name");
             if (name.Length == 0 || HasHiddenCharacters(name)) continue;
-            var secret = (e["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b) || TeamLinkClean.SecretName(name);
+            // Only a variable the row flags as secret is one (its value is a field of the server's Connection); a plain one whose name looks secret
+            // goes through KeepValue: open, non-secret, its value carried as mcpEnv.
+            var secret = e["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
             if (secret) { env.Add(new SetupField(name, name, true, null, false)); continue; }
             var (value, open) = KeepValue(name, Str(e, "value"));
             if (open) dropped.Add(new SetupDropped(SecretItem.McpEnvKind, row.Name, name));
@@ -543,7 +545,7 @@ public static class TeamLinkSetup
         {
             var name = node is JsonObject n0 ? Str(n0, "name") : "";
             if (node is not JsonObject o) { Skip(skipped, "(not an entry)", "it is not an entry"); continue; }
-            if (entries.Count >= MaxEntries) { Skip(skipped, name, "more than " + MaxEntries + " entries"); continue; }
+            if (entries.Count >= MaxEntries) { Skip(skipped, name, "more than " + MaxEntries + " entries", Str(o, "type")); continue; }
             var key = Str(o, "key");
             var type = Str(o, "type");
             if (!keys.Add(key) || key.Length == 0) { Skip(skipped, name, "its key is missing or used twice"); continue; }
@@ -551,7 +553,7 @@ public static class TeamLinkSetup
             entries.Add(ReadEntry(o, key, type, name, keys));
         }
         if (root["skipped"] is JsonArray more)
-            foreach (var s in more.OfType<JsonObject>().Take(MaxSkipped)) Skip(skipped, Str(s, "name"), Str(s, "why"));
+            foreach (var s in more.OfType<JsonObject>().Take(MaxSkipped)) Skip(skipped, Str(s, "name"), Str(s, "why"), Str(s, "type"));
         // A Connection a later entry points at must be in the file.
         var present = entries.Where(e => e.Type == TeamLinks.Connection).Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
         entries = [.. entries.Select(e => e.Connection is not null && !present.Contains(e.Connection) ? e with { Connection = null } : e)];

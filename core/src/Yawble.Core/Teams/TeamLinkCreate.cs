@@ -41,7 +41,7 @@ public sealed record LinkCreateResult(
 /// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. The connection Test that follows the secrets in
 /// the design is not run here: it belongs to the move wiring.
 /// </summary>
-public sealed class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null, IntegrationService? integrations = null)
+public sealed partial class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null, IntegrationService? integrations = null)
 {
     private const int MaxNameTries = 200;
 
@@ -79,7 +79,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
             if (HiddenWhy(e) is { } hidden) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, hidden)); continue; }
 
             // A match counts only for an entry of its own type: a key is the same text for a Connection of the manifest and an API of the setup.
-            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e) is { } same)
+            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e.Name) is { } same)
             {
                 if (e.Type != TeamLinks.Connection)
                 {
@@ -203,14 +203,20 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         catch (ArgumentException ex) { throw new CreateFailure(ex.Message); }
     }
 
+    /// <summary>The checks of a save by hand for an API or website that need no row: an absolute http or https address with a host, and nothing more. Answers the sign-in text.</summary>
+    private static string? CheckApi(SetupEntry e)
+    {
+        var website = e.Type == TeamLinks.Website;
+        if (!IntegrationService.IsWebAddress(e.BaseUrl)) throw new CreateFailure(website ? "the site's address must be a full web address starting with http:// or https://" : "the service URL must be a full web address starting with http:// or https://");
+        if (e.DocsUrl is { Length: > 0 } && !IntegrationService.IsWebAddress(e.DocsUrl)) throw new CreateFailure("the documentation link must be a full web address starting with http:// or https://");
+        return AuthText(e.Auth);
+    }
+
     private (long Id, string Name, bool Reused) CreateApi(LinkCreateRequest req, SetupEntry e, Dictionary<string, ConnectionMade> madeConnections, Dictionary<string, long> ids, List<LinkUnbound> unbound)
     {
         var website = e.Type == TeamLinks.Website;
-        // The check of a save by hand: an absolute http or https address with a host, and nothing more.
-        if (!IntegrationService.IsWebAddress(e.BaseUrl)) throw new CreateFailure(website ? "the site's address must be a full web address starting with http:// or https://" : "the service URL must be a full web address starting with http:// or https://");
-        if (e.DocsUrl is { Length: > 0 } && !IntegrationService.IsWebAddress(e.DocsUrl)) throw new CreateFailure("the documentation link must be a full web address starting with http:// or https://");
-        var auth = AuthText(e.Auth);
-        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => website ? k == "website" : k is not ("website" or EmailConnection.Kind));
+        var auth = CheckApi(e);
+        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => ConnectionFits(e.Type, k));
         var kindText = website ? "website" : "http";
         var (id, name, _) = MakeEntry(req, e, SuffixForApi, [], (c, tx, n) =>
         {
@@ -232,7 +238,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
 
     private (long Id, string Name, bool Reused) CreateMailbox(LinkCreateRequest req, SetupEntry e, Dictionary<string, ConnectionMade> madeConnections, Dictionary<string, long> ids, List<LinkUnbound> unbound)
     {
-        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => k == EmailConnection.Kind);
+        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => ConnectionFits(e.Type, k));
         var (id, name, _) = MakeEntry(req, e, Suffix, [], (c, tx, n) =>
         {
             if (n.Length > 80) throw new CreateFailure("the name is at most 80 characters, without control characters");
@@ -245,6 +251,25 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
     }
 
     private (long Id, string Name, bool Reused) CreateMcp(LinkCreateRequest req, SetupEntry e, Dictionary<string, ConnectionMade> madeConnections, Dictionary<string, long> ids, List<LinkUnbound> unbound)
+    {
+        var remote = e.Transport == "http";
+        var (command, args, env, url, authText) = McpParts(e);
+        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => ConnectionFits(e.Type, k));
+        var open = e.Env.Where(v => v.Open && !v.Secret).Select(v => v.Key).ToList();
+        // The name rule of a save by hand has no room for " (2)": a taken name gets "-2".
+        var (id, name, _) = MakeEntry(req, e, McpSuffix, open, (c, tx, n) =>
+        {
+            c.Exec(tx, "INSERT INTO mcp_servers (name, command, args, transport, url, auth, env, connection_id, created_at, updated_at) VALUES ($n, $c, $a, $t, $u, $au, $e, $cid, $now, $now);",
+                ("$n", n), ("$c", command), ("$a", args), ("$t", remote ? "http" : "stdio"), ("$u", url), ("$au", authText), ("$e", env), ("$cid", connectionId), ("$now", Now()));
+            return (c.ScalarLong(tx, "SELECT last_insert_rowid();"), null);
+        });
+        return (id, name, false);
+    }
+
+    private static string McpSuffix(string n, int i) => n + "-" + i.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>The checks of a save by hand for an MCP server that need no row, and the parts of its row.</summary>
+    private static (string Command, string Args, string Env, string? Url, string? AuthText) McpParts(SetupEntry e)
     {
         var remote = e.Transport == "http";
         string command = "", args = "[]", env = "[]";
@@ -274,23 +299,12 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
             }
         }
         catch (ArgumentException ex) { throw new CreateFailure(ex.Message); }
-        var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => k is not ("website" or EmailConnection.Kind));
-        var open = e.Env.Where(v => v.Open && !v.Secret).Select(v => v.Key).ToList();
-        // The name rule of a save by hand has no room for " (2)": a taken name gets "-2".
-        var (id, name, _) = MakeEntry(req, e, (n, i) => n + "-" + i.ToString(CultureInfo.InvariantCulture), open, (c, tx, n) =>
-        {
-            c.Exec(tx, "INSERT INTO mcp_servers (name, command, args, transport, url, auth, env, connection_id, created_at, updated_at) VALUES ($n, $c, $a, $t, $u, $au, $e, $cid, $now, $now);",
-                ("$n", n), ("$c", command), ("$a", args), ("$t", remote ? "http" : "stdio"), ("$u", url), ("$au", authText), ("$e", env), ("$cid", connectionId), ("$now", Now()));
-            return (c.ScalarLong(tx, "SELECT last_insert_rowid();"), null);
-        });
-        return (id, name, false);
+        return (command, args, env, url, authText);
     }
 
     private (long Id, string Name, bool Reused) CreateCli(LinkCreateRequest req, SetupEntry e)
     {
-        string name;
-        try { name = IntegrationService.CheckCliName(e.Name); }
-        catch (ArgumentException ex) { throw new CreateFailure(ex.Message); }
+        var name = CheckCliName(e);
         // A CLI is found by its command name: a row of that name is the same program, never a second one under another name.
         using (var c = Db.Open(connectionString))
             if (c.Query("SELECT id, name FROM integrations WHERE name = $n;", r => (Id: r.GetInt64(0), Name: r.GetString(1)), ("$n", name)).FirstOrDefault() is { Name: not null } have)
@@ -331,15 +345,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
             using var tx = c.BeginTransaction();
             // The write lock first: the name is checked and used under it, so nobody can take it in between.
             c.Exec(tx, "UPDATE move_created SET id = id WHERE id = -1;");
-            if (!NameFree(c, tx, e.Type, name)) continue;
-            if (e.Type is TeamLinks.Api or TeamLinks.Website)
-            {
-                if (name.Length > 60) throw new CreateFailure("the name is too long (60 characters at most)");
-                var prefix = e.Type == TeamLinks.Website ? IntegrationService.WebsiteToolPrefix : IntegrationService.ApiToolPrefix;
-                if ((prefix + IntegrationService.ToolName(name)).Contains("__", StringComparison.Ordinal))
-                    throw new CreateFailure($"'{name}' would give agents a tool name with two underscores in a row, which are kept for MCP servers' tools");
-                if (ToolClash(c, tx, e.Type, name)) continue;
-            }
+            if (NameTaken(c, tx, e.Type, name, null)) continue;
             (long Id, byte[]? Uid)? row;
             try { row = insert(c, tx, name); }
             catch (SqliteException ex) when (ex.SqliteErrorCode == 19 && !NameFree(c, tx, e.Type, name)) { continue; }
@@ -357,7 +363,30 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         throw new CreateFailure("no free name was found for it");
     }
 
-    private static bool NameFree(SqliteConnection c, SqliteTransaction tx, string type, string name)
+    /// <summary>
+    /// Whether <paramref name="name"/> is taken for an entry of this type (the next one is tried), and the refusals that no other name would cure
+    /// (<see cref="CreateFailure"/>). The one rule of <see cref="Apply"/> and of <see cref="TeamLinkPreview"/>. <paramref name="reserved"/>: names that
+    /// entries of the same package would take, which are not rows yet (null: none).
+    /// </summary>
+    internal static bool NameTaken(SqliteConnection c, SqliteTransaction? tx, string type, string name, IReadOnlyCollection<(string Type, string Name)>? reserved)
+    {
+        if (!NameFree(c, tx, type, name)) return true;
+        if (reserved is not null && reserved.Any(r => (r.Type == TeamLinks.Connection) == (type == TeamLinks.Connection) && string.Equals(r.Name, name, StringComparison.OrdinalIgnoreCase))) return true;
+        if (type is TeamLinks.Api or TeamLinks.Website)
+        {
+            if (name.Length > 60) throw new CreateFailure("the name is too long (60 characters at most)");
+            var prefix = type == TeamLinks.Website ? IntegrationService.WebsiteToolPrefix : IntegrationService.ApiToolPrefix;
+            if ((prefix + IntegrationService.ToolName(name)).Contains("__", StringComparison.Ordinal))
+                throw new CreateFailure($"'{name}' would give agents a tool name with two underscores in a row, which are kept for MCP servers' tools");
+            if (ToolClash(c, tx, type, name)) return true;
+            var tool = IntegrationService.ToolName(name);
+            if (reserved is not null && reserved.Any(r => (r.Type == type && IntegrationService.ToolName(r.Name) == tool) || (r.Type == TeamLinks.Cli && IntegrationService.ToolName(r.Name) == prefix + tool))) return true;
+        }
+        if (type == TeamLinks.Email && name.Length > 80) throw new CreateFailure("the name is at most 80 characters, without control characters");
+        return false;
+    }
+
+    private static bool NameFree(SqliteConnection c, SqliteTransaction? tx, string type, string name)
     {
         if (type == TeamLinks.Connection) return c.ScalarLong(tx, "SELECT count(*) FROM connections WHERE name = $n;", ("$n", name)) == 0;
         return c.ScalarLong(tx, """
@@ -367,7 +396,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
     }
 
     /// <summary>Another API (or website) or a CLI that agents would already see under the same tool name.</summary>
-    private static bool ToolClash(SqliteConnection c, SqliteTransaction tx, string type, string name)
+    private static bool ToolClash(SqliteConnection c, SqliteTransaction? tx, string type, string name)
     {
         var website = type == TeamLinks.Website;
         var prefix = website ? IntegrationService.WebsiteToolPrefix : IntegrationService.ApiToolPrefix;
@@ -380,6 +409,37 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
     }
 
     // ------------------------------------------------------------------ the Connection an integration gets, the sign-in it carries
+
+    /// <summary>Whether a Connection of this kind is one an integration of this type accepts.</summary>
+    internal static bool ConnectionFits(string type, string connectionKind) => type switch
+    {
+        TeamLinks.Website => connectionKind == "website",
+        TeamLinks.Api => connectionKind is not ("website" or EmailConnection.Kind),
+        TeamLinks.Email => connectionKind == EmailConnection.Kind,
+        _ => connectionKind is not ("website" or EmailConnection.Kind),
+    };
+
+    /// <summary>The checks of a save by hand that need no row and no name, for any kind (the ones <see cref="Create"/> makes first).</summary>
+    internal static void CheckEntry(SetupEntry e)
+    {
+        switch (e.Type)
+        {
+            case TeamLinks.Connection:
+                if ((e.ConnectionKind ?? "secret") == EmailConnection.Kind && !e.Fields.Any(f => f.Open && !f.Secret)) CheckMailboxFields(e);
+                break;
+            case TeamLinks.Api or TeamLinks.Website: CheckApi(e); break;
+            case TeamLinks.Email: break;
+            case TeamLinks.Mcp: McpParts(e); break;
+            case TeamLinks.Cli: CheckCliName(e); break;
+            default: throw new CreateFailure("its kind is not known here");
+        }
+    }
+
+    private static string CheckCliName(SetupEntry e)
+    {
+        try { return IntegrationService.CheckCliName(e.Name); }
+        catch (ArgumentException ex) { throw new CreateFailure(ex.Message); }
+    }
 
     /// <summary>
     /// The Connection an integration is given: only one this move made (never one that was here before), and of a kind the integration accepts. Else
@@ -405,10 +465,10 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
     }
 
     /// <summary>The candidate that is <c>same</c>; with several, the one called what the package calls it comes first (the candidates are already in a fixed order).</summary>
-    private static LinkCandidateMatch? SameOf(LinkMatchResult match, SetupEntry e)
+    private static LinkCandidateMatch? SameOf(LinkMatchResult match, string name)
     {
         var sames = match.Candidates.Where(c => c.Match == TeamLinkMatch.Same).ToList();
-        return sames.FirstOrDefault(c => string.Equals(c.Name, e.Name, StringComparison.OrdinalIgnoreCase)) ?? sames.FirstOrDefault();
+        return sames.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ?? sames.FirstOrDefault();
     }
 
     /// <summary>
@@ -502,7 +562,10 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
                 }
                 catch (SqliteException) { values.Clear(); }
             }
-            var stillSecret = e.Env.Where(v => v.Secret).Select(v => v.Key).ToList();
+            // A secret variable's value is a field of the server's Connection (McpEnvFor reads it there): it is missing at the server only when
+            // the move made no Connection for the server, or that Connection has no field of that name. A field the Connection has without a value is listed there.
+            var connection = e.Connection is { } ck && madeConnections.TryGetValue(ck, out var own) ? own.Entry : null;
+            var stillSecret = e.Env.Where(v => v.Secret && connection?.Fields.Any(f => string.Equals(f.Key, v.Key, StringComparison.Ordinal)) != true).Select(v => v.Key).ToList();
             var stillOpen = e.Env.Where(v => v.Open && !v.Secret && !values.ContainsKey(v.Key)).Select(v => v.Key).ToList();
             if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(e.Key, made.Name, stillSecret, stillOpen));
         }
