@@ -41,20 +41,22 @@ public class CopilotOnEachSystemTests
 
     public static TheoryData<TargetOs> Systems => new() { TargetOs.Windows, TargetOs.MacOS, TargetOs.Linux };
 
-    /// <summary>The systems that are switched off now; none once all are on.</summary>
-    public static TheoryData<TargetOs> SystemsOff =>
-        new(new[] { TargetOs.Windows, TargetOs.MacOS, TargetOs.Linux }.Where(os => !CopilotSignInSystems.IsOn(os)));
+    /// <summary>
+    /// The systems that are switched off now. The tests of "off" go through them in a loop, not as a theory: once every
+    /// system is on there is none left, and a theory without data fails.
+    /// </summary>
+    private static IEnumerable<TargetOs> SystemsOff =>
+        new[] { TargetOs.Windows, TargetOs.MacOS, TargetOs.Linux }.Where(os => !CopilotSignInSystems.IsOn(os));
 
-    public static TheoryData<TargetOs, RunKind> Runs => Cross(Systems);
-
-    public static TheoryData<TargetOs, RunKind> RunsOff => Cross(SystemsOff);
-
-    private static TheoryData<TargetOs, RunKind> Cross(TheoryData<TargetOs> systems)
+    public static TheoryData<TargetOs, RunKind> Runs
     {
-        var data = new TheoryData<TargetOs, RunKind>();
-        foreach (var row in systems)
-            foreach (var kind in new[] { RunKind.Headless, RunKind.Interactive }) data.Add(row.Data, kind);
-        return data;
+        get
+        {
+            var data = new TheoryData<TargetOs, RunKind>();
+            foreach (var os in new[] { TargetOs.Windows, TargetOs.MacOS, TargetOs.Linux })
+                foreach (var kind in new[] { RunKind.Headless, RunKind.Interactive }) data.Add(os, kind);
+            return data;
+        }
     }
 
     // ------------------------------------------------------------------ the computer
@@ -324,9 +326,13 @@ public class CopilotOnEachSystemTests
 
     // ------------------------------------------------------------------ switched off
 
-    [Theory(SkipTestWithoutData = true)]
-    [MemberData(nameof(SystemsOff))]
-    public async Task SwitchedOff_NoPlaceOffersCopilot_AndNoneSaysToSignIn(TargetOs os)
+    [Fact]
+    public async Task SwitchedOff_NoPlaceOffersCopilot_AndNoneSaysToSignIn()
+    {
+        foreach (var os in SystemsOff) await NoPlaceOffersCopilotAsync(os);
+    }
+
+    private static async Task NoPlaceOffersCopilotAsync(TargetOs os)
     {
         var computer = AsItIs(os);
         Assert.Equal(new AgentChoice("copilot", false, OffText), await ReadinessAsync(computer));
@@ -343,14 +349,18 @@ public class CopilotOnEachSystemTests
         Assert.Empty(kit.Backend.Requests);
     }
 
-    [Theory(SkipTestWithoutData = true)]
-    [MemberData(nameof(RunsOff))]
-    public async Task SwitchedOff_ARunOrTerminalSession_IsRefusedBeforeTheSandbox(TargetOs os, RunKind kind)
+    [Theory]
+    [InlineData(RunKind.Headless)]
+    [InlineData(RunKind.Interactive)]
+    public async Task SwitchedOff_ARunOrTerminalSession_IsRefusedBeforeTheSandbox(RunKind kind)
     {
-        await using var kit = await KitAsync(AsItIs(os));
-        var outcome = await RunAsync(kit, kind);
-        Assert.Equal((RunEnd.StartFailed, "copilot cannot run here yet: " + OffText), (outcome.End, outcome.Reason));
-        Assert.Empty(kit.Backend.Requests);
+        foreach (var os in SystemsOff)
+        {
+            await using var kit = await KitAsync(AsItIs(os));
+            var outcome = await RunAsync(kit, kind);
+            Assert.Equal((RunEnd.StartFailed, "copilot cannot run here yet: " + OffText), (outcome.End, outcome.Reason));
+            Assert.Empty(kit.Backend.Requests);
+        }
     }
 
     // ------------------------------------------------------------------ the Ready list, read again later
