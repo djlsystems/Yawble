@@ -287,7 +287,7 @@ export interface TeamDefaults {
 export interface RoleRow { name: string; job: string; agent: string; model: string | null }
 
 /** A row of a hire list (who the Manager may hire): a role, its agent and model (null: the agent's default), and
- *  optionally how many: count (1-20) of the role, or one per ratioEvery (1-10) busy members of ratioOf (another role on
+ *  optionally how many: count (1-40) of the role, or one per ratioEvery (1-10) busy members of ratioOf (another role on
  *  the same list). Count and ratio are exclusive; absent: no setting (and an older core sends none). */
 export interface HireRow {
   role: string; agent: string; model: string | null;
