@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { linkParts } from '../links';
-import { appInstallHelp, cliVariantLabel, installable, installedByApp, signInDetailText, signInModeLabel, signInOffer, wrongBuildLabel } from '../agentClis';
+import { appInstallHelp, cliVariantLabel, installable, installedByApp, needsSignInPermission, signInDetailText, signInModeLabel, signInOffer, wrongBuildLabel } from '../agentClis';
 import { computed } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import CliSignInAction from './CliSignInAction.vue';
+import CopilotAllowAccess from './CopilotAllowAccess.vue';
 import InfoTip from './InfoTip.vue';
 import { agentsTips } from '../settingsTips';
 import type { AgentTestSession, AgentVersionStatus, DetectedCli, NotOfferedAgent, YawbleAgentCredentials } from '../../../shared/coreTypes';
@@ -39,6 +40,10 @@ const props = withDefaults(defineProps<{
   updating?: boolean;
   /** Sign in was clicked and the core is opening its terminal: that button shows a spinner. */
   signingIn?: boolean;
+  /** Allow access was pressed and macOS is being asked (up to two minutes): its button is disabled and says so. */
+  allowing?: boolean;
+  /** The sentence for the last answer of Allow access (denied, no answer, not found, still asking); none: nothing to say. */
+  allowAnswer?: string | null;
   /** agents.commandLine's signInMode for this agent ("held" or "copied"); none (an older core, or not loaded): no line. */
   signInMode?: string | null;
   /** The computer's operating system (win32, linux, darwin) for a CLI's own install steps; none (a cloud viewer): all of them. */
@@ -58,6 +63,8 @@ const emit = defineEmits<{
   terminal: []; test: []; commandLine: []; model: []; update: []; install: []; duplicate: []; edit: []; remove: []; open: []; stop: [];
   /** Sign in: a terminal on this computer with the CLI's own sign-in. */
   signIn: [];
+  /** Allow access: macOS asks whether Yawble may read GitHub Copilot's sign-in (only from this press). */
+  allowAccess: [];
   /** Settings → Cloud Link: to link this computer, or to turn its yawble-agent allowance back on. */
   openLink: [];
   /** The model picked for the next Terminal / Test ("" = the default). */
@@ -167,6 +174,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
       <div v-else-if="detected && !found && byApp && !custom" data-test="cli-install-help">{{ appInstallHelp }}</div>
       <div v-else-if="detected && !found && !notOffered" data-test="cli-install-help">{{ custom ? `${baseTitle} is not installed: ` : '' }}<template v-for="(part, i) in linkParts(detected.installHelp)" :key="i"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener">{{ part.text }}</a><template v-else>{{ part.text }}</template></template></div>
       <CliSignInAction v-if="offer" :offer="offer" :remote="remote" :busy="signingIn" @sign-in="emit('signIn')" />
+      <CopilotAllowAccess v-else-if="!custom && needsSignInPermission(detected)" :remote="remote" :busy="allowing" :answer="allowAnswer" @allow="emit('allowAccess')" />
       <!-- Yawble Agent's model calls go to Yawble Cloud only, with the access the Cloud Link gives: one line saying where
            that stands and why, and for not linked / turned off here the way to Settings → Cloud Link. -->
       <div v-if="byApp && !custom" class="key-row" data-test="yawble-model" :data-state="cloud?.state ?? (modelSourceLoading && !source ? 'loading' : 'unknown')">

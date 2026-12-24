@@ -55,7 +55,7 @@ import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
 import type { AlertRef, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileChangeBaseParams, AgentProfileDeleted, AgentProfileUpdateParams, NotOfferedAgent } from './coreTypes';
-import type { AgentCommandLineParams, AgentInstalled, AgentSignInOpened, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
+import type { AgentCommandLineParams, AllowSignInReadAnswer, AgentInstalled, AgentSignInOpened, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
 import type { BacklogAddParams, BacklogDeleted, BacklogDispatchNewParams, BacklogEditParams, BacklogType } from './coreTypes';
 import type { CardStatus, LaneId } from './coreTypes';
@@ -274,6 +274,7 @@ export const CORE_METHODS = {
   // A terminal on the computer running the CLI's own sign-in; the window only (a cloud viewer is refused). Refused while
   // that sign-in cannot help: agents.detect's signInCommand is null then.
   'agents.signIn': m<{ cli: 'grok-unified' }, AgentSignInOpened>(),
+  'agents.allowSignInRead': m<{ cli: 'copilot' }, AllowSignInReadAnswer>(),
   'agents.stopTest': m<{ cli: string; runId?: string }, AgentTestStopped>(),
   'agents.test': m<{ cli: string; agent?: string | null; model?: string; diagnostic?: boolean }, AgentTestStarted>(),
   'agents.testSessions': m<None, AgentTestSession[]>(),
