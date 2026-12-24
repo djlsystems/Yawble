@@ -15,6 +15,15 @@ public sealed record LinkRuleNote(string Pattern, string Decision, string Why);
 public sealed record LinkRules(string Key, string Type, string Name, IReadOnlyList<LinkRuleNote> NotCarried, IReadOnlyList<RuleStricter> Stricter, int Copied, int Written,
     bool EveryActionAsks, int SourceLeftOut, string? PolicyNotWritten);
 
+/// <summary>A deny or ask that passed its check could not be written: the move must stop before any allow of the entry is written. Names and patterns only.</summary>
+public sealed class LinkRuleWriteFailed(string entry, string pattern, string decision, string why)
+    : Exception($"the {decision} rule '{pattern}' of {entry} could not be written: {why}")
+{
+    public string Entry { get; } = entry;
+    public string Pattern { get; } = pattern;
+    public string Decision { get; } = decision;
+}
+
 /// <summary>
 /// Writes the rules and the mailbox send policy of the entries a move made or reused, for the moved team only, through the writers a person's own save
 /// uses. Every check of an entry runs before its first row is written; then denies, asks, allows. Rows of other teams and of all teams are never touched.
@@ -100,7 +109,9 @@ internal static class TeamLinkRules
                 {
                     notCarried.Add(new LinkRuleNote(r.Pattern, r.Decision, why));
                     refused.Add(r);
-                    if (r.Decision != Decisions.Allow) strict = true;
+                    // For an API or website the only rows not checked before are the all-teams rows of this computer (the check does not read the decision):
+                    // one whose action is gone or locked here still stands in its own layer and does not make every action ask.
+                    if (r.Decision != Decisions.Allow && !exact) strict = true;
                 }
             final = [.. final.Where(r => !refused.Contains(r))];
 
@@ -122,6 +133,8 @@ internal static class TeamLinkRules
                 try { svc.RuleFromImport(e.Type, id, teamId, r.Pattern, decision); written++; }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or SqliteException)
                 {
+                    // A deny or ask that is not written must not leave the allows after it standing: the call that must ask or be refused could run.
+                    if (decision != Decisions.Allow) throw new LinkRuleWriteFailed(nameHere, r.Pattern, decision, ex.Message);
                     notCarried.Add(new LinkRuleNote(r.Pattern, decision, ex.Message));
                 }
             }

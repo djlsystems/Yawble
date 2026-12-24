@@ -366,6 +366,81 @@ public class TeamLinkRulesTests
         Assert.Equal(0, r.TargetCount("SELECT count(*) FROM email_send_policies WHERE email_id = $i", ("$i", mail.Id)));
     }
 
+    // ---- a write that fails after its check passed
+
+    private static SetupEntry PetsApi() => new("api:1", TeamLinks.Api, "Pets", null)
+    {
+        BaseUrl = "https://pets.example.com",
+        Actions =
+        [
+            new SetupAction("GET /pets", "s", "GET", "/pets", null, new System.Text.Json.Nodes.JsonObject(), "readonly", ""),
+            new SetupAction("POST /pets", "s", "POST", "/pets", null, new System.Text.Json.Nodes.JsonObject(), "change", ""),
+            new SetupAction("DELETE /pets", "s", "DELETE", "/pets", null, new System.Text.Json.Nodes.JsonObject(), "readonly", ""),
+        ],
+        Rules = [new SetupRule("GET /pets", "allow"), new SetupRule("POST /pets", "deny"), new SetupRule("DELETE /pets", "ask")],
+    };
+
+    private static SetupEntry GhCli() => new("cli:1", TeamLinks.Cli, "gh", null)
+    {
+        Rules = [new SetupRule("pr list*", "allow"), new SetupRule("repo delete*", "deny"), new SetupRule("pr merge*", "ask")],
+    };
+
+    private static void Refuse(MoveRig r, string table, string decision) =>
+        MoveRig.Sql(r.TargetDb, $"CREATE TRIGGER refuse_{table}_{decision} BEFORE INSERT ON {table} WHEN NEW.decision = '{decision}' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+
+    private static void NothingLeft(MoveRig r)
+    {
+        foreach (var table in new[] { "api_rules", "api_choices", "integration_rules", "mcp_rules", "email_send_policies" })
+            Assert.Equal(0, r.TargetCount($"SELECT count(*) FROM {table} WHERE team_id = $t", ("$t", r.TargetTeam)));
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM apis"));
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM integrations"));
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM move_created"));
+    }
+
+    [Theory]
+    [InlineData("cli", "deny")]
+    [InlineData("cli", "ask")]
+    [InlineData("api", "deny")]
+    [InlineData("api", "ask")]
+    public async Task ADenyOrAskThatCannotBeWritten_MakesApplyThrow_NoAllowOfTheEntryIsWritten_AndTheRollbackLeavesNothing(string kind, string decision)
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var cli = kind == "cli";
+        foreach (var t in cli ? new[] { "integration_rules" } : new[] { "api_choices", "api_rules" }) Refuse(r, t, decision);
+        // An API stores an ask only where something else applies to the action (an ask is what applies to an action with no row): an all-teams allow stands here.
+        if (!cli && decision == "ask")
+            MoveRig.Sql(r.TargetDb, $"CREATE TRIGGER seed_allow AFTER INSERT ON apis BEGIN INSERT INTO api_rules (api_id, team_id, pattern, decision, created_at) VALUES (NEW.id, NULL, 'DELETE /pets', 'allow', {Stamp}); END");
+        var ex = Assert.Throws<LinkRuleWriteFailed>(() => r.Create.Apply(r.Hand(cli ? GhCli() : PetsApi())));
+        Assert.Equal(decision, ex.Decision);
+        Assert.Equal(0, r.TargetCount(cli
+            ? "SELECT count(*) FROM integration_rules WHERE decision = 'allow' AND team_id = $t"
+            : "SELECT (SELECT count(*) FROM api_choices WHERE decision = 'allow' AND team_id = $t) + (SELECT count(*) FROM api_rules WHERE decision = 'allow' AND team_id = $t)", ("$t", r.TargetTeam)));
+
+        var rollback = r.Created.Rollback(MoveRig.MoveId, r.TargetTeam);
+        Assert.Equal([cli ? "gh" : "Pets"], rollback.Removed);
+        NothingLeft(r);
+    }
+
+    [Fact]
+    public async Task AnAllTeamsRuleHereForAnActionTheApiNoLongerHas_IsNotCopied_IsNamed_AndDoesNotMakeEveryActionAsk()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var src = r.SrcApi("Twilio", "https://api.twilio.com");
+        r.SrcAction(src, "GET /Messages", route: "/Messages");
+        Rule(r, true, "api_rules", "api_id", src, r.SourceTeam, "GET /Messages", "allow");
+        var here = MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Twilio', 'https://api.twilio.com', 'http', {MoveRig.At})");
+        TargetAction(r, here, "GET /Messages", route: "/Messages");
+        Rule(r, false, "api_rules", "api_id", here, null, "GET /Gone", "deny");
+
+        var result = r.Apply();
+        var rules = Assert.Single(result.Rules);
+        Assert.False(rules.EveryActionAsks);
+        Assert.Contains(rules.NotCarried, x => x.Pattern == "GET /Gone" && x.Decision == "deny");
+        // the carried allow is kept; the deny of the other layer stands where it was
+        Assert.Contains(("GET /Messages", "allow"), Of(r, "api_rules", "api_id", here, r.TargetTeam).Concat(QueryPairs(r, "SELECT path, decision FROM api_choices WHERE api_id = $i AND team_id = $t", ("$i", here), ("$t", r.TargetTeam))));
+        Assert.Single(Of(r, "api_rules", "api_id", here, null));
+    }
+
     [Fact]
     public async Task NoRuleOrSecretValue_IsInTheRulesReport_ButPatternsAndNames()
     {
