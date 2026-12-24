@@ -466,6 +466,48 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Equal(MoveId + ".keycheck", Path.GetFileName(Assert.Single(rig.KeyFiles())));
     }
 
+    [Fact]
+    public async Task AClockSetBack_EndsAnUnansweredCheck_AndAConfirmedKeyWhoseMoveIsNotOpen()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        var code = await rig.CodeShown();
+        await rig.Check(K1, "confirmed0123456");
+        await rig.Same("confirmed0123456");
+
+        // Set back by 5 minutes: nothing changes.
+        rig.Clock.Now -= TimeSpan.FromMinutes(5);
+        Assert.Equal(code, await rig.CodeShown());
+        Assert.Equal("key_changed", await rig.Check(K2));
+        Assert.Equal("key_changed", await rig.Check(K2, "confirmed0123456"));
+        Assert.Equal(2, rig.KeyFiles().Length);
+
+        // By more: both have run out, and the person compares again.
+        rig.Clock.Now -= TimeSpan.FromSeconds(1);
+        Assert.Empty(await rig.Source.PendingKeyChecksAsync(Ct));
+        Assert.Empty(rig.KeyFiles());
+        Assert.Equal("not_found", Refused(() => rig.Source.AnswerKeyCheck(MoveId, true, code)).Code);
+        Assert.Equal("key_not_confirmed", await rig.Begin(secrets: true));
+        Assert.Equal("ok", await rig.Check(K2));
+        Assert.Equal("ok", await rig.Check(K2, "confirmed0123456"));
+        Assert.Equal(2, (await rig.Source.PendingKeyChecksAsync(Ct)).Count);
+    }
+
+    [Fact]
+    public async Task AClockSetBack_KeepsTheConfirmedKeyOfAnOpenMove_AlsoAfterARestart()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        rig.Clock.Now -= TimeSpan.FromDays(400);
+        Assert.Equal("ok", await rig.Begin(secrets: true));
+        rig.Restart();
+        Assert.Equal("ok", await rig.Export(K1));
+        await rig.Source.WaitAsync(MoveId);
+        Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
+    }
+
     [Theory]
     [InlineData("finished")]
     [InlineData("failed")]
