@@ -75,6 +75,9 @@ public sealed record ImportPreview(
 
     /// <summary>The file has no <c>links</c>: it is from before they were written.</summary>
     public bool LinksOld { get; init; }
+
+    /// <summary>What the file's <c>setup.json</c> holds, read and checked; null for a package without one (an older file, or one not made for a move that creates). Nothing is created from it by the preview.</summary>
+    public SetupData? Setup { get; init; }
 }
 
 /// <summary>One secret the manifest lists, by name only.</summary>
@@ -368,9 +371,12 @@ public static class TeamPackageImport
             var links = TeamLinkMatch.Parse(m["links"], out var linksOld);
             var needsOf = NeedsOf(m);
             if (linksOld) links = TeamLinkMatch.FromNeeds(needsOf);
+            SetupData? setup = null;
+            try { setup = ReadSetup(package); }
+            catch (PackageRefusal e) { issues.Add(new PackageIssue(e.Code, e.Message, true)); }
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld, Setup = setup };
         }
     }
 
@@ -432,6 +438,50 @@ public static class TeamPackageImport
             return (old ? TeamLinkMatch.FromNeeds(NeedsOf(package.Manifest)) : links, old);
         }
         catch (PackageRefusal) { return ([], true); }
+    }
+
+    /// <summary>
+    /// The settings of the package's <c>setup.json</c>, read and checked (limits, hidden characters, the entry count and size the manifest lists).
+    /// Null for a package without one. Refuses a listed entry that is missing, that is larger than 8 MiB or that cannot be read
+    /// (<see cref="PackageRefusal"/> <c>bad_file</c>). Creates nothing.
+    /// </summary>
+    public static SetupData? SetupOfFile(string file)
+    {
+        using var package = PackageFile.Open(file);
+        return ReadSetup(package);
+    }
+
+    private static SetupData? ReadSetup(PackageFile package)
+    {
+        if (package.Manifest["setup"] is not JsonObject listed) return null;
+        var bytes = package.EntryBytes(TeamLinkSetup.EntryName, TeamLinkSetup.MaxFileBytes)
+            ?? throw new PackageRefusal("bad_file", $"The file is damaged: it lacks {TeamLinkSetup.EntryName}.");
+        SetupData data;
+        try { data = TeamLinkSetup.Read(bytes); }
+        catch (SetupRefusal e) { throw new PackageRefusal("bad_file", $"The file is damaged: {TeamLinkSetup.EntryName}: {e.Message}"); }
+        var entries = listed["entries"] is JsonValue ev && ev.TryGetValue<int>(out var n) ? n : -1;
+        var size = listed["bytes"] is JsonValue bv && bv.TryGetValue<long>(out var b) ? b : -1;
+        if (entries != data.Entries.Count || size != bytes.Length)
+            throw new PackageRefusal("bad_file", $"The file is damaged: {TeamLinkSetup.EntryName} does not match what the manifest says about it.");
+        return data;
+    }
+
+    /// <summary>
+    /// Whether the settings the sealed secrets were bound to are the ones in the file: opens the secrets with <paramref name="secrets"/> and compares the
+    /// hashes in them with the exact bytes of the file's <c>setup.json</c> and <c>manifest.json</c>. <see cref="HashCheck.HashMissing"/> for a
+    /// package whose payload is the bare list (or that has no sealed secrets): nothing was bound. A wrong key or a changed entry is the same
+    /// refusal as for any open (<c>secrets_wrong_key</c>).
+    /// </summary>
+    public static HashCheck CheckBinding(string file, ImportSecrets secrets)
+    {
+        using var package = PackageFile.Open(file);
+        if (package.Zip.GetEntry(TeamPackage.SecretsEntry) is null) return HashCheck.HashMissing;
+        var entry = package.Zip.GetEntry(TeamPackage.SecretsEntry)!;
+        string text;
+        using (var reader = new StreamReader(entry.Open(), System.Text.Encoding.UTF8)) text = reader.ReadToEnd();
+        var payload = secrets.OpenPayload(text);
+        return SecretSeal.CompareHashes(payload, package.EntryBytes(TeamLinkSetup.EntryName, TeamLinkSetup.MaxFileBytes),
+            package.EntryBytes(TeamPackage.ManifestEntry, 256L * 1024 * 1024));
     }
 
     /// <summary>The approvals the package carries (its manifest's <c>approvals</c>); null for an older file or one that is not a package.</summary>
@@ -1319,6 +1369,23 @@ public static class TeamPackageImport
                 throw new PackageRefusal("bad_file", "The file's manifest cannot be read.");
             }
             catch { zip.Dispose(); throw; }
+        }
+
+        /// <summary>The exact (uncompressed) bytes of an entry, or null when there is none. An entry over <paramref name="max"/> bytes is refused as damaged.</summary>
+        public byte[]? EntryBytes(string name, long max)
+        {
+            var entry = Zip.GetEntry(name);
+            if (entry is null) return null;
+            using var s = entry.Open();
+            using var ms = new MemoryStream();
+            var buffer = new byte[81920];
+            int read;
+            while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                ms.Write(buffer, 0, read);
+                if (ms.Length > max) throw new PackageRefusal("bad_file", $"The file is damaged: {name} is larger than it may be.");
+            }
+            return ms.ToArray();
         }
 
         /// <summary>Checks every entry the manifest lists against its hash.</summary>

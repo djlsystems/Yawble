@@ -138,6 +138,9 @@ public static class TeamPackage
 
     internal const string ManifestEntry = "manifest.json";
 
+    /// <summary>The bytes of the random <c>nonce</c> each manifest carries.</summary>
+    internal const int NonceBytes = 16;
+
     /// <summary>The zip entry that holds the sealed secrets (<see cref="SecretSeal"/>, passphrase form); the manifest lists them by name.</summary>
     public const string SecretsEntry = "secrets.sealed";
 
@@ -343,7 +346,17 @@ public static class TeamPackage
                     secrets.Add(new JsonObject { ["name"] = name, ["kind"] = SecretItem.TeamEnvKind, ["carried"] = sealedNames.Contains((SecretItem.TeamEnvKind, name, "")) });
                 foreach (var (kind, name, field) in sealedNames.Where(n => n.Kind != SecretItem.TeamEnvKind).OrderBy(n => n.Name, StringComparer.Ordinal).ThenBy(n => n.Ref, StringComparer.Ordinal))
                     secrets.Add(new JsonObject { ["name"] = name, ["kind"] = kind, ["ref"] = field, ["carried"] = true });
-                if (packagedSecrets is not null)
+                // The settings a move that creates needs: written when the caller asks, listed in the manifest, hashed into the sealed payload.
+                SetupFile? setup = options.WithSetup ? TeamLinkSetup.Collect(c, teamId) : null;
+                if (packagedSecrets?.SealWith is not null && setup is null)
+                    throw new InvalidOperationException("A payload that binds the package's hashes needs the setup entry (ExportOptions.WithSetup).");
+                if (setup is not null)
+                {
+                    var setupEntry = zip.CreateEntry(TeamLinkSetup.EntryName, CompressionLevel.Optimal);
+                    using var ws = setupEntry.Open();
+                    ws.Write(setup.Bytes);
+                }
+                if (packagedSecrets is not null && packagedSecrets.SealWith is null)
                 {
                     var sealedEntry = zip.CreateEntry(SecretsEntry, CompressionLevel.Optimal);
                     using var ss = sealedEntry.Open();
@@ -365,6 +378,8 @@ public static class TeamPackage
                     ["format"] = Format,
                     ["formatVersion"] = FormatVersion,
                     ["exportedAt"] = now.ToString("O", CultureInfo.InvariantCulture),
+                    // Random at each export, so that the code a person compares after a move cannot be worked out before the package exists.
+                    ["nonce"] = Convert.ToBase64String(RandomNumberGenerator.GetBytes(NonceBytes)),
                     ["app"] = new JsonObject { ["version"] = typeof(TeamPackage).Assembly.GetName().Version?.ToString() },
                     ["source"] = new JsonObject { ["os"] = OperatingSystem.IsWindows() ? "windows" : OperatingSystem.IsMacOS() ? "macos" : "linux" },
                     ["team"] = new JsonObject
@@ -389,9 +404,17 @@ public static class TeamPackage
                     ["leftOut"] = leftOut,
                     ["notCarried"] = skippedList,
                 };
+                if (setup is not null) manifest["setup"] = new JsonObject { ["entries"] = setup.Entries, ["bytes"] = setup.Bytes.Length };
+                var manifestBytes = Encoding.UTF8.GetBytes(manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
                 var entry = zip.CreateEntry(ManifestEntry, CompressionLevel.Optimal);
-                using var es = entry.Open();
-                es.Write(Encoding.UTF8.GetBytes(manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true })));
+                using (var es = entry.Open()) es.Write(manifestBytes);
+                // Sealed last: the manifest holds no hash of the sealed entry, so the hashes of the two entries before it can go inside.
+                if (packagedSecrets?.SealWith is { } sealWith)
+                {
+                    var sealedEntry = zip.CreateEntry(SecretsEntry, CompressionLevel.Optimal);
+                    using var ss = sealedEntry.Open();
+                    ss.Write(Encoding.UTF8.GetBytes(sealWith(SealHashes.Of(setup!.Bytes, manifestBytes))));
+                }
             }
 
             ct.ThrowIfCancellationRequested();

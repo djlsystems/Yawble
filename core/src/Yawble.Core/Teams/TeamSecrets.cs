@@ -6,7 +6,11 @@ using Yawble.Core.Integrations;
 namespace Yawble.Core.Teams;
 
 /// <summary>What <see cref="TeamSecrets.Collect"/> found: the secrets to carry, and the names whose value this computer could not read.</summary>
-public sealed record SecretCollection(IReadOnlyList<SecretItem> Items, IReadOnlyList<string> NotReadable);
+public sealed record SecretCollection(IReadOnlyList<SecretItem> Items, IReadOnlyList<string> NotReadable)
+{
+    /// <summary>The OAuth sign-ins left out on purpose (<c>leaveOutSignIns</c>), by Connection name.</summary>
+    public IReadOnlyList<string> SignInsLeftOut { get; init; } = [];
+}
 
 /// <summary>What <see cref="TeamSecrets.Restore"/> did, by name only: written into this computer's own stores, and to be set again by the person.</summary>
 public sealed record SecretRestore(IReadOnlyList<string> Restored, IReadOnlyList<string> SetAgain)
@@ -44,15 +48,22 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
     /// The team's secrets with their values, for sealing by <see cref="SecretSeal"/>. A variable whose value this computer
     /// cannot read, and a Connection that could not be loaded, are named in <see cref="SecretCollection.NotReadable"/>.
     /// </summary>
-    public SecretCollection Collect(long teamId)
+    /// <param name="teamId">The team.</param>
+    /// <param name="leaveOutSignIns">
+    /// True for a move that creates: the sign-in tokens of OAuth Connections are not read and not carried (the new computer asks for a new
+    /// sign-in), so no token is copied beside the original. False (a file, and a move as today) carries them.
+    /// </param>
+    public SecretCollection Collect(long teamId, bool leaveOutSignIns = false)
     {
         var items = new List<SecretItem>();
         var notReadable = new List<string>();
+        var leftOut = new List<string>();
         var env = TeamEnvVault.Read(vault, store.TeamEnvJson(teamId));
         foreach (var (name, value) in env.Values) items.Add(new SecretItem(SecretItem.TeamEnvKind, name, "", value));
         notReadable.AddRange(env.Unreadable);
         foreach (var (conn, id) in TeamConnections(teamId))
         {
+            if (leaveOutSignIns && conn.Kind == "oauth") { leftOut.Add(conn.Name); continue; }
             IReadOnlyDictionary<string, string> secrets;
             try { secrets = connections.Secrets(id); }
             catch (CredentialStoreException) { notReadable.Add(conn.Name); continue; }
@@ -64,7 +75,7 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
                 else notReadable.Add(conn.Name + "/" + f.Key);
             }
         }
-        return new SecretCollection(items, notReadable);
+        return new SecretCollection(items, notReadable) { SignInsLeftOut = leftOut };
     }
 
     /// <summary>

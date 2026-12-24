@@ -33,6 +33,9 @@ public sealed record ExportSecrets(string? Passphrase, string? RecipientKey = nu
     /// </summary>
     public bool BindsHashes { get; init; }
 
+    /// <summary>True for a move that creates: the OAuth sign-ins are not carried (<see cref="TeamSecrets.Collect"/>). False: they are, as in a file.</summary>
+    public bool LeaveOutSignIns { get; init; }
+
     internal string Seal(IReadOnlyList<SecretItem> items, SealHashes? hashes = null) => RecipientKey is not null
         ? SecretSeal.SealToRecipient(items, RecipientKey, MoveId!, hashes)
         : SecretSeal.SealWithPassphrase(items, Passphrase, hashes);
