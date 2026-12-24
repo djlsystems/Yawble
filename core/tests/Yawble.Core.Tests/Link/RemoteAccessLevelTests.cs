@@ -207,6 +207,29 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task TheKeyCodesOfATeamMove_AreTheComputersWindowsOnly_AtAnyAccess_AndNeverReachTheCoreOverTheLink()
+    {
+        string[] methods = ["teams.moveKeyAnswer", "teams.moveKeyPending"];
+        Assert.Equal(methods, RemoteAccess.MoveWindowOnly.Order(StringComparer.Ordinal));
+        await using var fx = new Fixture();
+        var p = new JsonObject { ["moveId"] = "move0123456789", ["same"] = true, ["code"] = "AAAAAAAAAAAAAAAAAAAA" };
+        foreach (var method in methods)
+        {
+            Assert.False(RemoteAccess.OnAllowList(method));
+            Assert.Equal(RemoteAccess.MoveWindowOnlyRefusal, RemoteAccess.Refusal(method, p, RemoteAccess.Full));
+            Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
+            foreach (var (access, text) in new[] { ("full", RemoteAccess.MoveWindowOnlyRefusal), ("read", Visitor) })
+            {
+                var sent = await fx.CallAsync("v3", 1, method, p.DeepClone().AsObject(), access);
+                Assert.Equal(text, sent["error"]!["message"]!.GetValue<string>());
+            }
+        }
+        Assert.Empty(fx.Calls);
+        // A neighbour is not refused with them.
+        Assert.Null(RemoteAccess.Refusal("teams.moveNotesDismiss", p, RemoteAccess.Full));
+    }
+
+    [Fact]
     public void ThePermissionToReadCopilotsSignIn_IsTheComputersWindowsOnly_AtAnyAccess()
     {
         const string method = "agents.allowSignInRead";

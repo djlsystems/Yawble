@@ -624,6 +624,7 @@ public class TeamSecretsPackageTests : IDisposable
         public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => Task.FromResult<IReadOnlyList<int>>([]);
         public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, note));
         public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
+        public void KeyAnswered(string moveId, bool same) { }
     }
 
     private sealed class TargetCloud(SourceCloud source) : ITeamMoveTargetCloud
@@ -663,6 +664,13 @@ public class TeamSecretsPackageTests : IDisposable
         Assert.Equal("frozen", state);
     }
 
+    /// <summary>The person compares the key's code at the source's window and answers Same.</summary>
+    private static async Task ConfirmKey(Move m, string secretsKey)
+    {
+        await m.SourceMove.KeyCheckAsync(MoveId, secretsKey, m.Uid, "Other PC", Ct);
+        m.SourceMove.AnswerKeyCheck(MoveId, true, Assert.Single(await m.SourceMove.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
+    }
+
     private static byte[] Reassemble(SourceCloud cloud)
     {
         using var all = new MemoryStream();
@@ -694,6 +702,12 @@ public class TeamSecretsPackageTests : IDisposable
         var again = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId);
         Assert.False(again.ContainsKey("secretsKey"));
         Assert.True(m.TargetMove.HoldsSecretsKey(MoveId));
+
+        // Both windows show the same code, each worked out from what that computer has.
+        await m.SourceMove.KeyCheckAsync(MoveId, secretsKey, m.Uid, "Other PC", Ct);
+        Assert.Equal(Assert.Single(m.TargetMove.PendingKeyCodes())["code"]!.GetValue<string>(),
+            Assert.Single(await m.SourceMove.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
+        await ConfirmKey(m, secretsKey);
 
         await Freeze(m);
         Assert.True(await m.SourceMove.ExportAsync(MoveId, Ct, secretsKey));
@@ -989,6 +1003,7 @@ public class TeamSecretsPackageTests : IDisposable
         var m = await NewMove();
         UseRealProbe(m.Target);
         var preview = await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        await ConfirmKey(m, preview["secretsKey"]!.GetValue<string>());
         await Freeze(m);
         Assert.True(await m.SourceMove.ExportAsync(MoveId, Ct, preview["secretsKey"]!.GetValue<string>()));
         await m.SourceMove.WaitAsync(MoveId);
@@ -1061,9 +1076,11 @@ public class TeamSecretsPackageTests : IDisposable
     {
         var m = await NewMove();
         await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        // The source seals to a key the target never made: the person said Same without comparing.
+        var another = SecretSeal.NewRecipient().PublicKey;
+        await ConfirmKey(m, another);
         await Freeze(m);
-        // The source seals to a key the target never made.
-        await m.SourceMove.ExportAsync(MoveId, Ct, SecretSeal.NewRecipient().PublicKey);
+        await m.SourceMove.ExportAsync(MoveId, Ct, another);
         await m.SourceMove.WaitAsync(MoveId);
 
         await StartImport(m);
@@ -1089,6 +1106,7 @@ public class TeamSecretsPackageTests : IDisposable
         // A download that fails ends the move on this computer: the key goes with it.
         await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
         var secretsKey = (await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+        await ConfirmKey(m, secretsKey);
         await Freeze(m);
         await m.SourceMove.ExportAsync(MoveId, Ct, secretsKey);
         await m.SourceMove.WaitAsync(MoveId);
@@ -1108,6 +1126,83 @@ public class TeamSecretsPackageTests : IDisposable
     }
 
     [Fact]
+    public async Task TheTarget_MakesOneKeyPerMove_ForAWellFormedIdOnly_AndHoldsEight_DroppingTheOldest()
+    {
+        var m = await NewMove();
+        async Task<string?> Key(string? id, bool secrets = true) =>
+            (await m.TargetMove.PreviewAsync(m.Uid, null, Ct, id, secrets))["secretsKey"]?.GetValue<string>();
+
+        Assert.Null(await Key(null));
+        Assert.Null(await Key(""));
+        Assert.Null(await Key("short"));
+        Assert.Null(await Key("../../evil000"));
+        Assert.Null(await Key("check001", secrets: false));
+        Assert.Empty(m.TargetMove.PendingKeyCodes());
+
+        var first = await Key("check001");
+        Assert.Equal(first, await Key("check001"));
+        for (var i = 2; i <= 8; i++) await Key($"check00{i}");
+        Assert.Equal(first, await Key("check001"));
+        Assert.Equal(8, m.TargetMove.PendingKeyCodes().Count);
+
+        await Key("check009");
+        Assert.False(m.TargetMove.HoldsSecretsKey("check001"));
+        Assert.Equal(Enumerable.Range(2, 8).Select(i => $"check00{i}"), m.TargetMove.PendingKeyCodes().Select(r => r["moveId"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task TheTargetsWindow_ShowsTheNamesTheCloudSent_BesideTheCode_UntilTheImportBegins()
+    {
+        var m = await NewMove();
+        var link = new TeamMoveLink(m.SourceMove, () => true, null, m.TargetMove);
+        Task<JsonObject> Preview(string id, string? source, string? team) => link.HandleAsync(new JsonObject
+        {
+            ["type"] = "teams.movePreview", ["id"] = "p1", ["moveId"] = id, ["role"] = "target", ["teamUid"] = m.Uid, ["includeSecrets"] = true,
+            ["sourceName"] = source, ["teamName"] = team,
+        }, Ct);
+        var key = (await Preview(MoveId, "Maple", "Support"))["secretsKey"]!.GetValue<string>();
+        Assert.Equal($$"""{"moveId":"{{MoveId}}","source":"Maple","team":"Support","code":"{{TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key))}}"}""",
+            Assert.Single(m.TargetMove.PendingKeyCodes()).ToJsonString());
+        // Other names later do not replace the first ones, and a move without names says so.
+        await Preview(MoveId, "Oak", "Sales");
+        await Preview("nameless01234567", null, null);
+        Assert.Equal([("Maple", "Support"), ("another computer", "a team")],
+            m.TargetMove.PendingKeyCodes().Select(r => (r["source"]!.GetValue<string>(), r["team"]!.GetValue<string>())));
+        await m.TargetMove.CancelAsync("nameless01234567", "x", Ct);
+
+        await ConfirmKey(m, key);
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct, key);
+        await m.SourceMove.WaitAsync(MoveId);
+        await StartImport(m);
+        Assert.Empty(m.TargetMove.PendingKeyCodes());
+        await m.TargetMove.WaitAsync(MoveId);
+        Assert.True(Assert.Single(m.TargetCloud.Readies).Ok);
+    }
+
+    [Fact]
+    public async Task AnImportForAMoveThatHoldsNoKey_TakesNoSecret()
+    {
+        var m = await NewMove();
+        var key = (await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+        await ConfirmKey(m, key);
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct, key);
+        await m.SourceMove.WaitAsync(MoveId);
+        for (var i = 1; i <= 8; i++) await m.TargetMove.PreviewAsync(m.Uid, null, Ct, $"check00{i}", includeSecrets: true);
+        Assert.False(m.TargetMove.HoldsSecretsKey(MoveId));
+
+        await StartImport(m);
+        await m.TargetMove.WaitAsync(MoveId);
+
+        var ready = Assert.Single(m.TargetCloud.Readies);
+        Assert.Null(ready.SecretsCarried);
+        foreach (var team in await m.Target.Engine.TeamsAsync(Ct)) Assert.Empty(m.Target.Env(team.Id));
+        Assert.Equal("old-value-on-destination", m.Target.Conns.Secrets(m.Target.Conns.List().Single(c => c.Name == "Stripe").Id)["token"]);
+        AssertNoValueInTree(m.Target.Root);
+    }
+
+    [Fact]
     public async Task TheLink_AnswersAPreviewWithSecretsKey_AndPassesTheKeyToTheExport()
     {
         var m = await NewMove();
@@ -1121,6 +1216,7 @@ public class TeamSecretsPackageTests : IDisposable
         var secretsKey = preview["secretsKey"]!.GetValue<string>();
         Assert.True(SecretSeal.IsRecipientKey(secretsKey));
 
+        await ConfirmKey(m, secretsKey);
         await Freeze(m);
         var export = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveExport", ["id"] = "e1", ["moveId"] = MoveId, ["secretsKey"] = secretsKey }, Ct);
         Assert.True(export["ok"]!.GetValue<bool>());

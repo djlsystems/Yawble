@@ -700,5 +700,6 @@ public class TeamMoveTargetTests : IDisposable
         public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => throw new NotSupportedException();
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Uploaded(MoveUploaded uploaded) { }
+        public void KeyAnswered(string moveId, bool same) { }
     }
 }
