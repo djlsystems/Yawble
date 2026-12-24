@@ -164,7 +164,8 @@ public sealed partial class MacKeychainItems : IMacKeychainItems
         0 => MacKeychainOutcome.Ok,
         -25300 => MacKeychainOutcome.NotFound, // errSecItemNotFound
         -128 or -25293 => asked ? MacKeychainOutcome.Denied : MacKeychainOutcome.NotAllowed, // errSecUserCanceled, errSecAuthFailed
-        -25308 or -25320 => MacKeychainOutcome.NotAllowed, // errSecInteractionNotAllowed, errSecInDarkWake
+        // errSecInteractionNotAllowed, errSecInteractionRequired (the one Apple documents for dialogs turned off), errSecInDarkWake
+        -25308 or -25315 or -25320 => MacKeychainOutcome.NotAllowed,
         _ => MacKeychainOutcome.Failed,
     };
 
