@@ -53,7 +53,7 @@ public class HiringAndSkillsTests
             Skills = skills,
             AvailableAgents = _ => Task.FromResult<IReadOnlyList<AgentChoice>>(
                 [new AgentChoice("claude", true, "installed and signed in"), new AgentChoice("codex", true, "installed and signed in"),
-                 new AgentChoice("antigravity", false, "pending")]),
+                 new AgentChoice("copilot", false, "pending")]),
         });
         await engine.CreateTeamAsync("Alpha", ct: Ct);
         await engine.StartAsync(Ct);

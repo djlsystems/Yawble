@@ -48,9 +48,9 @@ public class NotOfferedWordsTests
     public async Task OnlyGrok1xInstalled_TheNotOfferedAgentGivesTheNotice_OnWindowsAndWithTheVersionNamedElsewhere(TargetOs os)
     {
         var unified = await new GrokUnifiedDetector().DetectAsync(GrokNotOnWindowsTests.Computer(os, GrokUnifiedTests.LegacyVersion).Host(), Ct);
-        Assert.Equal(os == TargetOs.Windows ? AgentClis.NotOfferedNotice : "grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. " + AgentClis.NotOfferedNotice,
+        Assert.Equal(os == TargetOs.Windows ? AgentClis.GrokUnifiedNotice : "grok 1.0.100 is installed, and Grok (unified) needs Grok 2.x. " + AgentClis.GrokUnifiedNotice,
             unified.WrongAgent);
-        Assert.EndsWith(AgentClis.NotOfferedNotice, unified.WrongAgent);
+        Assert.EndsWith(AgentClis.GrokUnifiedNotice, unified.WrongAgent);
         Assert.DoesNotContain("'Grok'", unified.WrongAgent);
     }
 

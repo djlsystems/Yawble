@@ -97,7 +97,7 @@ public sealed class AgentProfileStore(string connectionString, AgentChangeLog lo
     /// <summary>Duplicates a built-in into a named custom agent that inherits the CLI's detection, sign-in, credential mode, grants and hosts (all by base_cli).</summary>
     public AgentProfile Duplicate(AgentCli baseCli, string name, string? defaultModel = null)
     {
-        if (!baseCli.IsOffered()) throw new AgentProfileException(AgentClis.NotOfferedNotice);
+        if (!baseCli.IsOffered()) throw new AgentProfileException(AgentClis.NotOfferedWords(baseCli.Id()).Notice);
         name = CheckName(name, null);
         var model = defaultModel ?? BuiltInRow(baseCli).DefaultModel;
         var now = Now();

@@ -336,8 +336,9 @@ public sealed class RpcDispatcher(
             .Where(d => AgentClis.IsOffered(d.CliId)).ToList());
 
     /// <summary>
-    /// agents.notOffered {detect?} -> [{cli, name, notice, switchTo: {cli, name}, detected?}]: the built-ins Yawble does not offer, with the
-    /// words to show and the agent to switch to. detected (the detection of that CLI here) only with detect: true.
+    /// agents.notOffered {detect?} -> [{cli, name, notice, switchTo: {cli, name}, chooseAgent, detected?}]: the built-ins Yawble does not
+    /// offer, each with the words to show and the agent to switch to. chooseAgent true: the person chooses any other agent, and
+    /// switchTo is not to be shown. detected (the detection of that CLI here) only with detect: true.
     /// </summary>
     private async Task<JsonNode?> NotOfferedAgentsAsync(JsonObject? p, CancellationToken ct)
     {
@@ -349,16 +350,17 @@ public sealed class RpcDispatcher(
         };
         var found = detect ? await (agents ?? throw new RpcException("unavailable", "CLI detection is not wired in this core")).DetectAllAsync(ct) : [];
         var rows = new JsonArray();
-        foreach (var id in AgentClis.NotOffered)
+        foreach (var agent in AgentClis.NotOfferedAgents)
         {
             var row = new JsonObject
             {
-                ["cli"] = id,
-                ["name"] = AgentClis.Parse(id).DisplayName(),
-                ["notice"] = AgentClis.NotOfferedNotice,
-                ["switchTo"] = new JsonObject { ["cli"] = AgentClis.SwitchTo, ["name"] = AgentClis.Parse(AgentClis.SwitchTo).DisplayName() },
+                ["cli"] = agent.Cli,
+                ["name"] = AgentClis.Parse(agent.Cli).DisplayName(),
+                ["notice"] = agent.Notice,
+                ["switchTo"] = new JsonObject { ["cli"] = agent.SwitchTo, ["name"] = AgentClis.Parse(agent.SwitchTo).DisplayName() },
+                ["chooseAgent"] = agent.ChooseAgent,
             };
-            if (detect && found.FirstOrDefault(d => string.Equals(d.CliId, id, StringComparison.OrdinalIgnoreCase)) is { } d) row["detected"] = Serialize(d);
+            if (detect && found.FirstOrDefault(d => string.Equals(d.CliId, agent.Cli, StringComparison.OrdinalIgnoreCase)) is { } d) row["detected"] = Serialize(d);
             rows.Add(row);
         }
         return rows;

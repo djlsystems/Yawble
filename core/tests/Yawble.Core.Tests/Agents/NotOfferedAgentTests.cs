@@ -27,30 +27,33 @@ public class NotOfferedAgentTests
     }
 
     /// <summary>A custom agent based on the not-offered built-in, as one saved before the switch: written straight to the table, since Duplicate refuses it now.</summary>
-    internal static AgentProfile OnTheHidden(TempDb db, AgentProfileStore store, string name)
+    internal static AgentProfile OnTheHidden(TempDb db, AgentProfileStore store, string name, string baseCli = "grok-unified")
     {
         using var c = new Microsoft.Data.Sqlite.SqliteConnection(db.ConnectionString);
         c.Open();
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "INSERT INTO agent_profiles (name, base_cli, custom, default_model, created_at, updated_at) VALUES ($n, 'grok-unified', 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');";
+        cmd.CommandText = "INSERT INTO agent_profiles (name, base_cli, custom, default_model, created_at, updated_at) VALUES ($n, $b, 1, '', '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');";
         cmd.Parameters.AddWithValue("$n", name);
+        cmd.Parameters.AddWithValue("$b", baseCli);
         cmd.ExecuteNonQuery();
         return store.Get(name)!;
     }
 
-    [Fact]
-    public async Task Duplicate_OfTheNotOfferedBuiltIn_IsRefusedWithTheNotice_AndAnOfferedOneStillWorks()
+    [Theory]
+    [InlineData("grok-unified", "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.")]
+    [InlineData("antigravity", "Yawble does not support Antigravity.")]
+    public async Task Duplicate_OfANotOfferedBuiltIn_IsRefusedWithItsOwnNotice_AndAnOfferedOneStillWorks(string cli, string notice)
     {
         var (db, store, rpc) = Make();
         using var _ = db;
         var ex = await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agentProfiles.duplicate",
-            new JsonObject { ["baseCli"] = "grok-unified", ["name"] = "Copy" }, Ct));
+            new JsonObject { ["baseCli"] = cli, ["name"] = "Copy" }, Ct));
         Assert.Equal("invalid_params", ex.Code);
-        Assert.Equal(AgentClis.NotOfferedNotice, ex.Message);
+        Assert.Equal(notice, ex.Message);
         Assert.Null(store.Get("Copy"));
         Assert.NotNull(await rpc.DispatchAsync("agentProfiles.duplicate", new JsonObject { ["baseCli"] = "grok", ["name"] = "Copy" }, Ct));
         // The default model of the built-in is still set as before.
-        var set = await rpc.DispatchAsync("agentProfiles.setDefaultModel", new JsonObject { ["baseCli"] = "grok-unified", ["model"] = "m" }, Ct);
+        var set = await rpc.DispatchAsync("agentProfiles.setDefaultModel", new JsonObject { ["baseCli"] = cli, ["model"] = "m" }, Ct);
         Assert.Equal("m", (string?)set!["defaultModel"]);
     }
 
@@ -58,15 +61,22 @@ public class NotOfferedAgentTests
         new(new SandboxPlatformInfo(), () => [], agents: new FakeCliDetector(clis));
 
     [Fact]
-    public void TheSwitchHidesGrokUnified_AndEveryIdStillParses()
+    public void TheSwitchHidesGrokUnifiedAndAntigravity_AndEveryIdStillParses()
     {
-        Assert.Equal([AgentClis.GrokUnified], AgentClis.NotOffered);
+        Assert.Equal([AgentClis.GrokUnified, AgentClis.Antigravity], AgentClis.NotOffered);
+        Assert.False(AgentClis.IsOffered(" Antigravity "));
+        Assert.False(AgentCli.Antigravity.IsOffered());
+        Assert.DoesNotContain("antigravity", AgentClis.OfferedIds);
+        Assert.Equal(AgentCli.Antigravity, AgentClis.Parse("antigravity"));
+        Assert.All(AgentClis.NotOfferedAgents, a => Assert.True(AgentClis.IsOffered(a.SwitchTo)));
+        Assert.Equal("antigravity", AgentClis.NotOfferedWords(" Antigravity ").Cli);
+        Assert.Throws<ArgumentException>(() => AgentClis.NotOfferedWords("claude"));
         Assert.False(AgentClis.IsOffered("grok-unified"));
         Assert.False(AgentClis.IsOffered(" Grok-Unified "));
         Assert.False(AgentCli.GrokUnified.IsOffered());
         Assert.True(AgentClis.IsOffered("grok"));
         Assert.DoesNotContain("grok-unified", AgentClis.OfferedIds);
-        Assert.Equal(AgentClis.Ids.Count - 1, AgentClis.OfferedIds.Count);
+        Assert.Equal(AgentClis.Ids.Count - 2, AgentClis.OfferedIds.Count);
         Assert.Contains("grok-unified", AgentClis.Ids);
         Assert.Equal(AgentCli.GrokUnified, AgentClis.Parse("grok-unified"));
     }
@@ -76,7 +86,9 @@ public class NotOfferedAgentTests
     {
         Assert.Equal("Grok Build (xAI)", AgentCli.Grok.DisplayName());
         Assert.Equal("Grok (unified)", AgentCli.GrokUnified.DisplayName());
-        Assert.Equal("Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.", AgentClis.NotOfferedNotice);
+        Assert.Equal("Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.", AgentClis.NotOfferedWords("grok-unified").Notice);
+        Assert.Equal("Yawble does not support Antigravity.", AgentClis.NotOfferedWords("antigravity").Notice);
+        Assert.Equal(["switch to Grok Build (xAI)", "choose another agent"], AgentClis.NotOfferedAgents.Select(a => a.Fix));
         Assert.Contains("\"name\": \"Grok Build (xAI)\"", Snapshot());
         Assert.Contains("\"name\": \"Grok (unified)\"", Snapshot());
     }
@@ -90,7 +102,7 @@ public class NotOfferedAgentTests
     [Fact]
     public async Task AgentsDetect_LeavesOutTheNotOfferedAgent_ButDetectionStillFindsIt()
     {
-        var detector = new FakeCliDetector(Found("grok-unified"), Found("claude"));
+        var detector = new FakeCliDetector(Found("grok-unified"), Found("antigravity"), Found("claude"));
         var answer = (await new RpcDispatcher(new SandboxPlatformInfo(), () => [], agents: detector).DispatchAsync("agents.detect", null, Ct))!.AsArray();
         Assert.Equal(["claude"], answer.Select(r => (string)r!["cliId"]!));
         Assert.Contains(await detector.DetectAllAsync(Ct), d => d.CliId == "grok-unified");
@@ -101,12 +113,16 @@ public class NotOfferedAgentTests
     {
         var d = Dispatcher(Found("grok-unified"), Found("claude"));
         var plain = (await d.DispatchAsync("agents.notOffered", null, Ct))!.AsArray();
-        var row = Assert.Single(plain)!.AsObject();
-        Assert.Equal(["cli", "name", "notice", "switchTo"], row.Select(kv => kv.Key));
+        Assert.Equal(2, plain.Count);
+        var row = plain[0]!.AsObject();
+        Assert.Equal(["cli", "name", "notice", "switchTo", "chooseAgent"], row.Select(kv => kv.Key));
         Assert.Equal("grok-unified", (string?)row["cli"]);
         Assert.Equal("Grok (unified)", (string?)row["name"]);
-        Assert.Equal(AgentClis.NotOfferedNotice, (string?)row["notice"]);
+        Assert.Equal(AgentClis.GrokUnifiedNotice, (string?)row["notice"]);
         Assert.Equal("""{"cli":"grok","name":"Grok Build (xAI)"}""", row["switchTo"]!.ToJsonString());
+        Assert.False((bool)row["chooseAgent"]!);
+        Assert.Equal("""{"cli":"antigravity","name":"Antigravity","notice":"Yawble does not support Antigravity.","switchTo":{"cli":"claude","name":"Claude Code"},"chooseAgent":true}""",
+            plain[1]!.ToJsonString());
 
         var off = (await d.DispatchAsync("agents.notOffered", new() { ["detect"] = false }, Ct))!.AsArray();
         Assert.False(off[0]!.AsObject().ContainsKey("detected"));
@@ -147,6 +163,18 @@ public class NotOfferedAgentTests
         Assert.Contains(store.Choices(), a => a is { Custom: false, BaseCli: AgentCli.GrokUnified });
         Assert.Contains("grok-unified", store.Names());
         Assert.Equal(AgentCli.GrokUnified, store.Find("grok-unified")!.Cli);
+    }
+
+    [Fact]
+    public async Task ACustomAgentOnAntigravity_IsStillListed_AndChangeBaseMovesItOff()
+    {
+        var (db, store, rpc) = Make();
+        using var _ = db;
+        var mine = OnTheHidden(db, store, "Mine", "antigravity");
+        var rows = (await rpc.DispatchAsync("agentProfiles.list", null, Ct))!.AsArray().Select(r => r!.AsObject()).ToList();
+        Assert.Equal("Mine", (string?)Assert.Single(rows, r => (string?)r["baseCli"] == "antigravity")["name"]);
+        await rpc.DispatchAsync("agentProfiles.changeBase", Change(mine.Id, "claude"), Ct);
+        Assert.Equal(AgentCli.Claude, store.CliOf("Mine"));
     }
 
     private static JsonObject Change(long id, string baseCli, string? model = null)
