@@ -835,7 +835,7 @@ public sealed class SandboxLauncher(
         string Root(string p) => host.Canonicalize is { } c ? c(p) : p;
         RunLayout LayoutFor(CredentialMode mode) => RunLayout.Standard(host.Os, Root(host.Home), Root(host.AppDataRoot), Root(host.InstallDir),
             new Policy.MemberRef("team", "member"), cli, mode is CredentialMode.ClaudeHostSignIn or CredentialMode.GrokHostSignIn or CredentialMode.CodexHostSignIn
-                or CredentialMode.CopilotHostSignIn or CredentialMode.AntigravityHostSignIn ? install : install with { SignIn = null }, []);
+                or CredentialMode.CopilotHostSignIn ? install : install with { SignIn = null }, []);
         var configured = credentials.ModeFor(cli);
         var headlessMode = ModeFor(cli, RunKind.Headless, configured);
         var interactiveMode = ModeFor(cli, RunKind.Interactive, configured);
@@ -1019,15 +1019,6 @@ public sealed class SandboxLauncher(
             ? cliInstall.SignIn?.Files.FirstOrDefault(f => f.Present)?.Path
             : null;
         if (!AgentPresets.IsHostSignIn(mode)) cliInstall = cliInstall with { SignIn = null };
-
-        // Antigravity: its sign-in is in the host's credential store; read now, written into the member's home below.
-        string? antigravitySignIn = null;
-        if (mode == CredentialMode.AntigravityHostSignIn && credentialReady && probe is null)
-        {
-            antigravitySignIn = SignInCatalog.Store.Read(SignInCatalog.AntigravityTarget);
-            if (antigravitySignIn is not { Length: > 0 } || !antigravitySignIn.TrimStart().StartsWith('{'))
-                return Fail($"{cliName}: its sign-in in the credential store could not be read. Run 'agy' in your own terminal and sign in.");
-        }
 
         // Copilot: its token is in the host's credential store, which the sandbox cannot read; read it now, for this run
         // (host sign-in), or only to check GitHub still accepts it (the gateway holds it and reads it per request).
@@ -1227,13 +1218,9 @@ public sealed class SandboxLauncher(
                     // Codex: a copy of the person's sign-in in the member's own Codex home (copied back if refreshed).
                     if (probe is null && layout.CliInstall.SignInCopies.Count > 0)
                         signInCopy = await SignInCopy.PrepareAsync(layout, _clock, log is null ? null : line => log($"{runKey}: {line}"), ct);
-                    // Antigravity: the person's sign-in where agy reads it when the OS store is denied (the member's own home).
-                    // It is removed when the run ends (the finally below).
-                    if (antigravitySignIn is not null)
-                        Ops.HostWrites.WriteAllText(layout.Workspace, AgentPresets.AntigravityTokenFile(layout), antigravitySignIn);
-                    // Any other CLI: a copy an earlier Antigravity run of this member left (a crash, the app closed mid-run)
-                    // goes before this run starts; a run that would find it is not started.
-                    if (mode != CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
+                    // Every run: a leftover copy of the person's Google sign-in for Antigravity in the member's home goes before
+                    // the run starts (the core's start may not have been able to remove it); a run that would find it is not started.
+                    if (AntigravitySignInFile.Remove(layout) is { } left)
                         throw new InvalidOperationException(left + ", so this run is not started");
                     // Yawble Agent: a Yawble Cloud sign-in in its home would move its loop to the cloud and turn the bus off.
                     // None is ever seeded; one an earlier run left (the agent itself signed in) goes before this run starts.
@@ -1386,11 +1373,6 @@ public sealed class SandboxLauncher(
         finally
         {
             if (runTemp is not null) RunTempFolder.Remove(runTemp);
-            // Antigravity: the copy of the person's Google sign-in goes however the run ends (done, failed, stopped,
-            // cancelled, or a start that failed after the write); one that cannot be removed is logged, and the next run
-            // of this member on another CLI is not started while it is there.
-            if (mode == CredentialMode.AntigravityHostSignIn && AntigravitySignInFile.Remove(layout) is { } left)
-                log?.Invoke($"{runKey}: {left}");
         }
     }
 

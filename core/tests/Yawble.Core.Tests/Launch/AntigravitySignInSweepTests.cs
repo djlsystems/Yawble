@@ -183,7 +183,7 @@ public sealed class AntigravitySignInSweepTests : IDisposable
     public void ThePersonsOwnGemini_AndTheCredentialStore_AreNeverOpened()
     {
         var before = SignInCatalog.Store;
-        var store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, PersonsOwn);
+        var store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, PersonsOwn);
         SignInCatalog.Store = store;
         try
         {

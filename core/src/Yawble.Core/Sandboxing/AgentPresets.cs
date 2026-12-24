@@ -74,8 +74,7 @@ public enum CredentialMode
     /// </summary>
     CopilotGatewaySignIn,
 
-    /// <summary>Antigravity with the person's own sign-in: read from Windows Credential Manager by the host at launch and
-    /// written to the token file in the member's home (AntigravityTokenFile). Off Windows runs refuse with the reason.</summary>
+    /// <summary>No run uses it and it carries no sign-in, argument, seed or host: a member still set to Antigravity needs a mode for its policy to be checked and shown.</summary>
     AntigravityHostSignIn,
 
     /// <summary>
@@ -240,7 +239,7 @@ public static class AgentPresets
 
     /// <summary>Host sign-in: the CLI uses the host's own sign-in, and the gateway passes it through.</summary>
     public static bool IsHostSignIn(CredentialMode mode) => mode is CredentialMode.ClaudeHostSignIn or CredentialMode.GrokHostSignIn
-        or CredentialMode.CodexHostSignIn or CredentialMode.CopilotHostSignIn or CredentialMode.AntigravityHostSignIn;
+        or CredentialMode.CodexHostSignIn or CredentialMode.CopilotHostSignIn;
 
     /// <summary>
     /// The modes that need the person signed in to the CLI on this computer: the host sign-in ones (the sandbox reads the sign-in)
@@ -269,7 +268,10 @@ public static class AgentPresets
     /// </summary>
     public static string SignInMode(CredentialMode mode) => IsHostSignIn(mode) ? SignInCopied : SignInHeld;
 
-    /// <summary>The host sign-in mode for a CLI (what every run uses; most are held by the gateway).</summary>
+    /// <summary>
+    /// The mode for a CLI that every run uses (held by the gateway). Every CLI has one, also one nothing runs on: a stored
+    /// member's policy is compiled for a sample run with it.
+    /// </summary>
     public static CredentialMode HostSignInMode(AgentCli cli) => cli switch
     {
         AgentCli.Claude => CredentialMode.ClaudeGatewaySignIn,
@@ -318,15 +320,15 @@ public static class AgentPresets
         AgentCli.Codex => ["chatgpt.com", "ab.chatgpt.com", "auth.openai.com", "api.openai.com", "*.oaiusercontent.com"],
         // GitHub Copilot CLI: the token check (api.github.com) and the Copilot API (*.githubcopilot.com).
         AgentCli.Copilot => ["api.github.com", "api.githubcopilot.com", "*.githubcopilot.com"],
-        // Antigravity CLI: Code Assist (cloudcode-pa), the Vertex AI model endpoints
-        // (aiplatform.<region>.rep.googleapis.com), the account (www.googleapis.com) and the token refresh (oauth2).
-        AgentCli.Antigravity => ["cloudcode-pa.googleapis.com", "*.rep.googleapis.com", "aiplatform.googleapis.com", "www.googleapis.com", "oauth2.googleapis.com"],
         _ => [],
     };
 
     public static string CodexHome(RunLayout l) => Join(l, l.Workspace, ".codex");
 
-    /// <summary>Where Antigravity reads its sign-in when the OS store is unavailable (written by the launcher, never seeded).</summary>
+    /// <summary>
+    /// Where a leftover copy of the person's Google sign-in for Antigravity can be in a member's home. Nothing writes it; it
+    /// is only removed (<see cref="Yawble.Core.Launch.AntigravitySignInFile"/>).
+    /// </summary>
     public static string AntigravityTokenFile(RunLayout l) => Join(l, l.Workspace, AntigravityTokenParts);
 
     /// <summary><see cref="AntigravityTokenFile"/> below a home, name by name.</summary>
@@ -486,18 +488,6 @@ public static class AgentPresets
             if (kind == RunKind.Headless) { g.Add(new(["--silent"], true)); g.Add(new(["-p", Need()], true, Tail: true)); }
             else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
         }
-        else if (cli == AgentCli.Antigravity)
-        {
-            g.Add(new(["--dangerously-skip-permissions"], true));
-            // Its command tool cannot run in an app container (exebox calls CreateDesktop); commands go to the shell MCP server.
-            g.Add(new(["--settings", "{\"permissions\":{\"deny\":[\"command(*)\"]}}"], true));
-            if (!string.IsNullOrEmpty(model)) g.Add(new(["--model", model], true));
-            // Headless: one JSON event per step as it happens (text as it is written, each tool and its result), not the
-            // answer alone at the end; the app reads the steps and the final "result" event.
-            if (kind == RunKind.Headless) g.Add(new(["--output-format", "stream-json"], true));
-            if (kind == RunKind.Headless) g.Add(new(["-p", Need()], true, Tail: true));
-            else if (Optional()) g.Add(new(["-i", prompt!], true, Tail: true));
-        }
         else if (cli == AgentCli.YawbleAgent)
         {
             // Every tool without asking in both kinds (the app's sandbox is the guardrail); headless without it refuses
@@ -528,7 +518,7 @@ public static class AgentPresets
             // Interactive: the optional initial prompt is the last, positional argument.
             if (kind == RunKind.Interactive && Optional()) g.Add(new([prompt!], true, Tail: true));
         }
-        else
+        else if (cli.IsGrok())
         {
             // Grok (1.0.x and 2.x take the same arguments). 2.x always gets a model: its own default would be whatever
             // the model list puts first.
@@ -686,15 +676,6 @@ public static class AgentPresets
             new(ParseWhy, "-s", "--silent"),
             new(PromptWhy, "-p", "--prompt", "-i", "--interactive"),
             new(ModelWhy, "-m", "--model"),
-        ],
-        AgentCli.Antigravity =>
-        [
-            new(SandboxWhy, "--dangerously-skip-permissions"),
-            new("denies its own command tool, which cannot run in the sandbox", "--settings"),
-            new(ParseWhy, "--output-format"),
-            new(PromptWhy, "-p", "--prompt", "-i", "--interactive"),
-            new(ModelWhy, "-m", "--model"),
-            new("each run starts its own session", "-r", "--resume", "-c", "--continue", "--session-id"),
         ],
         AgentCli.YawbleAgent =>
         [
@@ -927,9 +908,6 @@ public static class AgentPresets
                 env["COPILOT_API_URL"] = "http://" + CopilotHost;
                 env["COPILOT_AUTO_UPDATE"] = "false";
                 break;
-            case CredentialMode.AntigravityHostSignIn:
-                env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1";
-                break;
             case CredentialMode.YawbleAgentGatewayModel:
                 // Its whole data folder in the app's folder of the workspace, and its update check off everywhere.
                 env[Agents.YawbleAgentDetector.HomeVariable] = YawbleAgentHome(l);
@@ -1099,31 +1077,7 @@ public static class AgentPresets
                 new SeedFile(Join(l, l.Workspace, ".copilot", "config.json"), config.ToJsonString(SandboxJson.Indented)),
             ];
         }
-        if (cli == AgentCli.Antigravity)
-        {
-            var mcp = new JsonObject
-            {
-                ["mcpServers"] = new JsonObject
-                {
-                    ["bus"] = new JsonObject { ["command"] = bridge, ["args"] = new JsonArray() },
-                    // Its own command tool cannot run in an app container (exebox calls CreateDesktop); this one runs
-                    // the shell as a plain child process inside the same sandbox. Built-in commands are denied (Arguments).
-                    ["shell"] = new JsonObject { ["command"] = bridge, ["args"] = new JsonArray("--shell") },
-                },
-            };
-            // A global rule (~/.gemini/config/, discovered on every run): with its own command tool denied, Antigravity
-            // reports the denial instead of using run_shell, so it is told where commands go.
-            // The trigger is required: without it agy logs "Invalid rule trigger: CORTEX_MEMORY_TRIGGER_UNSPECIFIED".
-            const string shellRule = "---\ntrigger: always_on\n---\n\n# Running commands\n\n"
-                + "Your built-in command tool (run_command) is disabled in this environment and every call to it is denied.\n"
-                + "Run every command (build, test, git, listing files) with the `run_shell` tool of the `shell` MCP server\n"
-                + "instead. It runs Windows PowerShell in your working directory and returns the output and the exit code.\n";
-            return
-            [
-                new SeedFile(Join(l, l.Workspace, ".gemini", "config", "mcp_config.json"), mcp.ToJsonString(SandboxJson.Indented)),
-                new SeedFile(Join(l, l.Workspace, ".gemini", "config", "rules", "yawble-commands.md"), shellRule),
-            ];
-        }
+        if (!cli.IsGrok()) return []; // one nothing runs on
         var grokConfig = $"[mcp_servers.bus]\ncommand = '{bridge}'\nargs = []\n";
         // Grok 2.x: each Grok model's own entry points at the gateway too, so no model turn can go to a host the base-URL
         // variables do not move; the key it sends is the run token, which the gateway checks and replaces with the session.
@@ -1180,7 +1134,7 @@ public static class AgentPresets
             new GatewayVhost(YawbleAgentModelHost, "model", YawbleAgentUpstreamDescription, "yawble-agent-model-source",
                 [.. Gateway.Vhosts.PathAllowlists[Gateway.Vhosts.YawbleAgent].Select(p => $"{p.Method} {p.Path}")]),
         ]
-        : CliOf(mode) is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity
+        : CliOf(mode) != AgentCli.Claude && !CliOf(mode).IsGrok() // the bus only: no model host of the gateway's
         ? [new GatewayVhost(BusHost, "bus", null, null, ["/mcp"])]
         :
     [

@@ -57,9 +57,6 @@ internal static class PolicyFixtures
         if (cli == AgentCli.Copilot)
             return new CliSignIn(SignInStatus.SignedIn, "signed in", [new CliSignInFile("https://github.com:alice.copilot-cli", SignInAccess.HostStore, true, "Copilot")],
                 new Dictionary<string, string>());
-        if (cli == AgentCli.Antigravity)
-            return new CliSignIn(SignInStatus.SignedIn, "signed in", [new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
-                new Dictionary<string, string>());
         return cli == AgentCli.Claude
             ? new CliSignIn(SignInStatus.SignedIn, "signed in", [new CliSignInFile(H(".claude", ".credentials.json"), SignInCatalog.ClaudeCredentialsAccess, true, "Claude")],
                 new Dictionary<string, string> { [SignInCatalog.ClaudeStoreVariable] = H(".claude") })

@@ -1,16 +1,10 @@
-using System.Text;
-using Yawble.Core.Concierge;
-using Yawble.Core.Launch;
 using Yawble.Core.Monitor;
-using Yawble.Core.Policy;
-using Yawble.Core.Sandboxing;
 using Xunit;
 
 namespace Yawble.Core.Tests.Launch;
 
 /// <summary>
-/// Antigravity headless runs with --output-format stream-json: one JSON event per step as it happens. The app reads its
-/// final answer (to end the run), the Concierge's reply and tools, and the Monitor's steps from it.
+/// The transcript an earlier Antigravity run stored (stream-json: one JSON event per step) still opens as steps in the Monitor.
 /// The events are in the form agy 1.x prints them (a run that read one file and answered).
 /// </summary>
 public class AntigravityStreamTests
@@ -29,63 +23,6 @@ public class AntigravityStreamTests
         """{"event":"step_update","step_update":{"step_index":3,"state":"DONE","step_type":"agent_response","text_delta":" ✓\".\n"}}""",
         """{"event":"result","result":{"status":"SUCCESS","response":"The file says \"hello ✓\".\n","duration_seconds":5.7,"num_turns":2}}""",
     ];
-
-    private static void Feed(Action<ReadOnlyMemory<byte>> write, IEnumerable<string> lines, int chunk = 11)
-    {
-        var bytes = Encoding.UTF8.GetBytes(string.Join("\n", lines) + "\n");
-        for (var i = 0; i < bytes.Length; i += chunk) write(bytes.AsMemory(i, Math.Min(chunk, bytes.Length - i)));
-    }
-
-    [Fact]
-    public void AHeadlessRun_AsksForStreamJson_AndTheFlagIsLocked()
-    {
-        var layout = Yawble.Core.Tests.Policy.PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Antigravity, new MemberRef("alpha", "dev"));
-        var argv = AgentPresets.Arguments(layout, CredentialMode.AntigravityHostSignIn, RunKind.Headless, "the prompt", "s-1", null).ToList();
-        var at = argv.IndexOf("--output-format");
-        Assert.True(at > 0);
-        Assert.Equal("stream-json", argv[at + 1]);
-        Assert.True(at < argv.IndexOf("-p"));
-        Assert.Equal("the prompt", argv[^1]);
-        var interactive = AgentPresets.Arguments(layout, CredentialMode.AntigravityHostSignIn, RunKind.Interactive, null, "s-1", null);
-        Assert.DoesNotContain("--output-format", interactive);
-    }
-
-    [Fact]
-    public void TheResultEvent_IsTheFinalAnswer()
-    {
-        Assert.True(FinalAnswer.Detects(AgentCli.Antigravity));
-        var f = new FinalAnswer(AgentCli.Antigravity);
-        Feed(f.Write, Events[..^1]);
-        Assert.Null(f.At);
-        Feed(f.Write, [Events[^1]]);
-        Assert.NotNull(f.At);
-    }
-
-    [Fact]
-    public void TheConcierge_ReadsTheReplyAsItIsWritten_ItsTools_AndTheFinalResponse()
-    {
-        var o = new ConciergeOutput(AgentCli.Antigravity);
-        Feed(o.Write, Events[..6]);
-        Assert.Equal("The file", o.Text);
-        Assert.False(o.HasFinal);
-        var tool = Assert.Single(o.Tools);
-        Assert.Equal("read_file", tool.Name);
-        Assert.Contains("note.txt", tool.Detail);
-
-        Feed(o.Write, Events[6..]);
-        o.Complete();
-        Assert.True(o.HasFinal);
-        Assert.Null(o.Error);
-        Assert.Equal("The file says \"hello ✓\".", o.Text);
-    }
-
-    [Fact]
-    public void AFailedResult_IsTheConciergesError()
-    {
-        var o = new ConciergeOutput(AgentCli.Antigravity);
-        Feed(o.Write, ["""{"event":"result","result":{"status":"ERROR","response":"","error":"quota exhausted"}}"""]);
-        Assert.Equal("quota exhausted", o.Error);
-    }
 
     [Fact]
     public void TheMonitor_SeesEachToolOnceItIsDone_RelativeToTheClone_AndEachResponse()

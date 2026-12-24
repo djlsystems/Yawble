@@ -29,7 +29,6 @@ public class SignInModeTests
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.CodexGatewaySignIn));
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.ClaudeSubscription));
         Assert.Equal("copied", AgentPresets.SignInMode(CredentialMode.CodexHostSignIn));
-        Assert.Equal("copied", AgentPresets.SignInMode(CredentialMode.AntigravityHostSignIn));
     }
 
     [Theory]

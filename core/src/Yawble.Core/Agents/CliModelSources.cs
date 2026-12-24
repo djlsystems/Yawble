@@ -56,7 +56,6 @@ public interface IModelsUsed
 /// <item>Grok: <c>$GROK_HOME/config.toml</c> (else <c>~/.grok/config.toml</c>), the top-level <c>model</c> or <c>default_model</c>;
 /// then <c>~/.grok/user-settings.json</c>, <c>defaultModel</c> or <c>model</c>.</item>
 /// <item>GitHub Copilot: <c>$COPILOT_HOME</c> (else <c>~/.copilot</c>) <c>settings.json</c>, then <c>config.json</c>, <c>model</c>.</item>
-/// <item>Antigravity: <c>~/.gemini/antigravity-cli/settings.json</c>, <c>model</c> (a name, or an object with <c>name</c>).</item>
 /// <item>Claude Code: <c>$CLAUDE_CONFIG_DIR/settings.json</c> (else <c>~/.claude/settings.json</c>), <c>model</c>.</item>
 /// <item>Yawble Agent: <c>$YAWBLE_AGENT_HOME/config.json</c> (else <c>~/.yawble-agent/config.json</c>), <c>model</c>.</item>
 /// </list>
@@ -78,7 +77,6 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
         AgentCli.GrokUnified => DefaultModel(AgentCli.Grok) is { } m && IsGrokModel(m) ? m : null,
         AgentCli.Copilot => JsonModel(Path.Combine(Dir("COPILOT_HOME", ".copilot"), "settings.json"), "model")
             ?? JsonModel(Path.Combine(Dir("COPILOT_HOME", ".copilot"), "config.json"), "model"),
-        AgentCli.Antigravity => JsonModel(Path.Combine(home, ".gemini", "antigravity-cli", "settings.json"), "model"),
         AgentCli.Claude => JsonModel(Path.Combine(Dir("CLAUDE_CONFIG_DIR", ".claude"), "settings.json"), "model"),
         AgentCli.YawbleAgent => JsonModel(Path.Combine(Dir(YawbleAgentDetector.HomeVariable, ".yawble-agent"), "config.json"), "model"),
         _ => null,
@@ -169,11 +167,8 @@ public sealed partial class CliModelSettings(string home, Func<string, string?> 
 /// CLI 1.0.100 and later name their models only in the interactive picker), then <c>copilot --help</c>, the choices of
 /// <c>--model</c> where an older Copilot prints them, run with a throwaway home and stdin closed
 /// (<see cref="RealCliProcessRunner"/>) and a timeout, so it can neither prompt nor write the person's Copilot folder.</item>
-/// <item>Antigravity: <c>agy models</c> (one <c>id&lt;TAB&gt;label</c> line per model; it asks Google with the person's sign-in,
-/// which agy reads from the OS credential store), run like Copilot's help: a throwaway home, stdin closed, a timeout, and
-/// its updater off.</item>
 /// <item>Yawble Agent: <c>yawble-agent models --json</c> (an array of its usable deployments, each <c>{"id", "model", ...}</c>: the
-/// id is the deployment name --model takes, the model the model behind it), run like Antigravity's with its update check off.</item>
+/// id is the deployment name --model takes, the model the model behind it), run like Copilot's help with its update check off.</item>
 /// <item>Claude Code: none (no listing command and no models cache).</item>
 /// </list>
 /// Files are only read. A listing that fails, times out or prints nothing usable is null, and the other sources stand.
@@ -201,7 +196,6 @@ public sealed partial class CliModelListing(
             AgentCli.GrokUnified => Grok()?.Where(CliModelSettings.IsGrokModel).ToList(),
             AgentCli.Codex => CodexCache(Path.Combine(Dir("CODEX_HOME", ".codex"), "models_cache.json")),
             AgentCli.Copilot => [.. (seen?.Invoke(cli) ?? []).Concat(await CopilotHelpAsync(ct) ?? []).Distinct(StringComparer.Ordinal)],
-            AgentCli.Antigravity => await AgyModelsAsync(ct),
             AgentCli.YawbleAgent => await YawbleAgentModelsAsync(ct),
             _ => null,
         };
@@ -260,23 +254,6 @@ public sealed partial class CliModelListing(
         }
         if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
         return HelpChoices(r.Stdout, "--model");
-    }
-
-    private async Task<IReadOnlyList<string>?> AgyModelsAsync(CancellationToken ct)
-    {
-        if (executable(AgentCli.Antigravity) is not { Length: > 0 } exe) return null;
-        CliProbeResult r;
-        try
-        {
-            var env = new Dictionary<string, string> { ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1" };
-            r = await runner.RunAsync(new CliProbeCommand(exe, ["models"], env, timeout ?? DefaultTimeout), ct);
-        }
-        catch (Exception e) when (e is not OperationCanceledException)
-        {
-            return null;
-        }
-        if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
-        return ParseListing(r.Stdout);
     }
 
     private async Task<IReadOnlyList<string>?> YawbleAgentModelsAsync(CancellationToken ct)

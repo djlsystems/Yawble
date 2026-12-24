@@ -113,13 +113,6 @@ public class NoSignInInRunVerifyTests
         return file;
     }
 
-    private static void InstallAntigravity(GuardrailKit kit) =>
-        kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "antigravity") with
-        {
-            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
-                new Dictionary<string, string>()),
-        });
-
     private sealed record Ran(LaunchOutcome Outcome, string? RequestJson, Dictionary<string, string>? Env, string? Workspace, RunSpec? Spec);
 
     /// <summary>
@@ -333,11 +326,10 @@ public class NoSignInInRunVerifyTests
     public async Task Antigravity_AMemberNowOnAnotherCli_DoesNotFindTheEarlierRunsGoogleSignInInItsHome()
     {
         var before = SignInCatalog.Store;
-        SignInCatalog.Store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, AgyEntry(DateTimeOffset.UtcNow.AddHours(1)));
+        SignInCatalog.Store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, AgyEntry(DateTimeOffset.UtcNow.AddHours(1)));
         try
         {
             await using var kit = GuardrailKit.Create();
-            InstallAntigravity(kit);
             SignInCodex(kit);
             AddMember(kit, "eve", "antigravity");
             // What an earlier version wrote: a run on Antigravity itself is refused and writes none.
@@ -363,7 +355,7 @@ public class NoSignInInRunVerifyTests
 
     /// <summary>
     /// The app's wiring never picks a copied Codex mode: <see cref="HostSignInModes"/> (the only ICredentialModes
-    /// LaunchWiring makes) and the command line the UI is shown say "held" for both kinds; only Antigravity is "copied".
+    /// LaunchWiring makes) and the command line the UI is shown say "held" for both kinds, for every CLI.
     /// </summary>
     [Fact]
     public async Task TheAppsWiring_NeverSelectsCodexHostSignIn_ForEitherKind()
@@ -377,7 +369,7 @@ public class NoSignInInRunVerifyTests
             var lines = launcher.Describe(cli, null, null, null);
             Assert.NotEqual(CredentialMode.CodexHostSignIn, lines.HeadlessMode);
             Assert.NotEqual(CredentialMode.CodexHostSignIn, lines.InteractiveMode);
-            Assert.Equal(cli == AgentCli.Antigravity ? "copied" : "held", lines.SignInMode);
+            Assert.Equal("held", lines.SignInMode);
             Assert.Equal(AgentPresets.SignInMode(lines.HeadlessMode), AgentPresets.SignInMode(lines.InteractiveMode));
         }
     }

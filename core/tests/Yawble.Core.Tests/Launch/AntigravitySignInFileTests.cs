@@ -16,7 +16,7 @@ namespace Yawble.Core.Tests.Launch;
 /// <summary>
 /// The copy of the person's Google sign-in an Antigravity run once left in a member's home
 /// (.gemini\antigravity-cli\antigravity-oauth-token): a run on Antigravity is refused and writes none, and one that is
-/// there is removed before any other CLI's run of the member starts. Never through a link: a link at the file is removed itself,
+/// there is removed before every run of the member that starts, whatever its CLI. Never through a link: a link at the file is removed itself,
 /// and nothing is deleted when .gemini or .gemini\antigravity-cli leads elsewhere. The app's own wiring
 /// (<see cref="HostSignInModes"/>), a fake credential store, fake CLIs and a scripted sandbox; nothing real is run.
 /// </summary>
@@ -68,7 +68,7 @@ public class AntigravitySignInFileTests
         var kit = GuardrailKit.Create();
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "antigravity") with
         {
-            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
+            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(FakeKeychain.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
                 new Dictionary<string, string>()),
         });
         var codexAuth = Path.Combine(kit.Home, ".codex", "auth.json");
@@ -78,6 +78,14 @@ public class AntigravitySignInFileTests
         {
             ConfigFolders = [Path.GetDirectoryName(codexAuth)!],
             SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(codexAuth, SignInAccess.CopyIn, true, "Codex's sign-in (auth.json)")],
+                new Dictionary<string, string>()),
+        });
+        var claudeAuth = Path.Combine(kit.Home, ".claude", ".credentials.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(claudeAuth)!);
+        File.WriteAllText(claudeAuth, "{\"claudeAiOauth\":{\"accessToken\":\"FAKE-agy-file-claude-access\",\"refreshToken\":\"FAKE-agy-file-claude-refresh\",\"expiresAt\":4102444800000}}");
+        kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "claude") with
+        {
+            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(claudeAuth, SignInAccess.ReadOnly, true, "Claude Code's sign-in (.credentials.json)")],
                 new Dictionary<string, string>()),
         });
         using (var c = new SqliteConnection(kit.ConnectionString))
@@ -97,7 +105,7 @@ public class AntigravitySignInFileTests
     private static async Task WithStore(Func<Task> run)
     {
         var before = SignInCatalog.Store;
-        SignInCatalog.Store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, Entry);
+        SignInCatalog.Store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, Entry);
         try { await run(); }
         finally { SignInCatalog.Store = before; }
     }
@@ -143,7 +151,7 @@ public class AntigravitySignInFileTests
     [InlineData(RunKind.Interactive)]
     public async Task AnAntigravityRun_IsRefused_BeforeTheSignInIsRead_OrAnythingIsWrittenOrStarted(RunKind kind)
     {
-        var store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, Entry);
+        var store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, Entry);
         var before = SignInCatalog.Store;
         SignInCatalog.Store = store;
         try
@@ -176,11 +184,13 @@ public class AntigravitySignInFileTests
     }
 
     [Theory]
-    [InlineData(RunKind.Headless)]
-    [InlineData(RunKind.Interactive)]
-    public Task AnotherClisRun_RemovesALeftoverCopyBeforeItStarts_AndKeepsGeminisOtherFiles(RunKind kind) => WithStore(async () =>
+    [InlineData("codex", RunKind.Headless)]
+    [InlineData("codex", RunKind.Interactive)]
+    [InlineData("claude", RunKind.Headless)]
+    [InlineData("claude", RunKind.Interactive)]
+    public Task AnotherClisRun_RemovesALeftoverCopyBeforeItStarts_AndKeepsGeminisOtherFiles(string cli, RunKind kind) => WithStore(async () =>
     {
-        await using var kit = Kit("codex");
+        await using var kit = Kit(cli);
         GeminiSettings(kit);
         Leftover(kit);
         bool? seen = null;

@@ -72,8 +72,8 @@ public sealed record UsageReset(DateTimeOffset? At, bool Known, string Kind)
 
 /// <summary>
 /// Reads a provider's limit from what the gateway sees (a 429's headers and body) and what a run printed (its transcript), for
-/// the seven agent CLIs: claude, codex, copilot, grok, grok-unified, antigravity and yawble-agent. Only words, fields and headers
-/// those CLIs and their providers are known to send are read; anything else is no reading. Nothing here calls anything.
+/// the agent CLIs: claude, codex, copilot, grok, grok-unified and yawble-agent. Only words, fields and headers those CLIs and the
+/// model providers (Google's quota errors included) are known to send are read; anything else is no reading. Nothing here calls anything.
 /// <list type="bullet">
 /// <item>Headers: Retry-After (seconds or a date), anthropic-ratelimit-unified-reset (unix) with -status rejected (then the
 /// -5h-reset, -7d-reset or -overage-reset the -representative-claim names), an API key's anthropic-ratelimit-requests, -tokens,

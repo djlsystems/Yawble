@@ -5,10 +5,10 @@ using Yawble.Core.Sandboxing;
 namespace Yawble.Core.Launch;
 
 /// <summary>
-/// The copy of the person's Google sign-in the launcher writes for an Antigravity run
-/// (<see cref="AgentPresets.AntigravityTokenFile"/>, in the member's own home). It never outlives the run: the launcher
-/// removes it when every Antigravity run ends, and before any other CLI's run of a member starts. A copy a crash or an app
-/// closed mid-run left is removed from every member folder on disk when the core starts (<see cref="RemoveAll"/>).
+/// Removes a leftover copy of the person's Google sign-in for Antigravity from a member's home
+/// (<see cref="AgentPresets.AntigravityTokenFile"/>). Nothing writes one. It is removed from every member folder on disk when
+/// the core starts (<see cref="RemoveAll"/>), before any run can start, and again from a member's home before each run of that
+/// member, whatever its CLI; a run that would find it is not started.
 /// <para>The member's home is agent-writable, so the removal goes through <see cref="Ops.HostWrites"/>: a link at the
 /// token file is removed itself (what it points at stays), and nothing is deleted when .gemini or
 /// .gemini\antigravity-cli is a link or junction. Nothing else in .gemini is touched.</para>
@@ -107,8 +107,8 @@ public static partial class AntigravitySignInFile
     }
 
     /// <summary>
-    /// The files <see cref="Ops.HostWrites.WriteAllBytes"/> had not yet renamed to <paramref name="file"/> when the app was
-    /// killed: they hold the sign-in too.
+    /// Unfinished copies beside <paramref name="file"/>: the temporary files of <see cref="Ops.HostWrites.WriteAllBytes"/>
+    /// (the file's name, ".yawble-" and 12 hex digits) that were never renamed to it. They hold the sign-in too.
     /// </summary>
     private static List<string> Unfinished(string root, string file)
     {

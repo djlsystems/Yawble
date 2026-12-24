@@ -10,9 +10,12 @@ using Yawble.Core.Link;
 using Yawble.Core.Ops;
 using Yawble.Core.Policy;
 using Yawble.Core.Provenance;
+using Yawble.Core.Sandboxing;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Launch;
+using Yawble.Core.Tests.Policy;
+using Yawble.Core.Ui;
 using Xunit;
 
 namespace Yawble.Core.Tests.Agents;
@@ -137,8 +140,10 @@ public sealed class AgentNotLookedForTests : IDisposable
         Assert.Equal(("antigravity", "gemini-3-pro", "1.5.2"), ((string?)old["cli"], (string?)old["model"], (string?)old["cliVersion"]));
     }
 
-    [Fact]
-    public void AnOldRunsUsage_StaysReadable()
+    [Theory]
+    [InlineData("antigravity")]
+    [InlineData("My Agy")]
+    public void AnOldRunsUsage_StaysReadable(string cli)
     {
         var records = new RunRecordStore(_db.ConnectionString);
         records.Started("r-old", null, "alpha", "ada", "antigravity", "headless", "fake");
@@ -154,7 +159,7 @@ public sealed class AgentNotLookedForTests : IDisposable
             cmd.ExecuteNonQuery();
         }
         Assert.Equal(["gemini-3-pro"], new SqliteModelsUsed(_db.ConnectionString).Used(AgentCli.Antigravity, ModelCatalog.RunsWithin));
-        var pane = new MemberModels(_db.ConnectionString, _profiles, new AgentDefaultsStore(_db.ConnectionString)).For(new MemberRow(1, 1, "alpha", "ada", "member", "antigravity", "", "", "default"));
+        var pane = new MemberModels(_db.ConnectionString, _profiles, new AgentDefaultsStore(_db.ConnectionString)).For(new MemberRow(1, 1, "alpha", "ada", "member", cli, "", "", "default"));
         Assert.Equal(("gemini-3-pro", MemberModelSources.Observed), (pane.Model, pane.Source));
     }
 
@@ -234,24 +239,93 @@ public sealed class AgentNotLookedForTests : IDisposable
         Assert.Equal(("Mine", "gemini-3-pro", AgentCli.Antigravity), (saved.Name, saved.DefaultModel, saved.BaseCli));
     }
 
-    [Fact]
-    public async Task AnImportedTeamsMember_KeepsIt()
+    [Theory]
+    [InlineData("antigravity")]
+    [InlineData("My Agy")]
+    public async Task AnImportedTeamsMember_KeepsIt(string cli)
     {
         var file = Path.Combine(_dir, "alpha.zip");
         await using (var source = Engine(Path.Combine(_dir, "source")))
         {
             await source.StartAsync(Ct);
             var id = await source.CreateTeamAsync("Alpha", ct: Ct);
-            await source.AddMemberAsync("Alpha", "Ada", "antigravity", Ct);
+            await source.AddMemberAsync("Alpha", "Ada", cli, Ct);
             await source.ExportTeamAsync(id, file, Ct);
         }
         using var db = new TempDb();
         await using var target = Engine(Path.Combine(_dir, "target"), db);
+        var profiles = new AgentProfileStore(db.ConnectionString, new AgentChangeLog(db.ConnectionString));
+        NotOfferedAgentTests.OnTheHidden(db, profiles, "My Agy", "antigravity");
+        target.AgentResolver = profiles;
         await target.StartAsync(Ct);
         await target.ImportTeamAsync(file, null, Ct, goAheadAnyway: true);
         var ada = (await target.AllMemberRowsAsync(Ct)).Single(m => m.Name == "Ada");
-        Assert.Equal("antigravity", ada.Cli);
+        Assert.Equal(cli, ada.Cli);
         Assert.Equal("claude", (await target.UpdateMemberAsync(ada.Id, "claude", "", "", "default", Ct)).Cli);
+    }
+
+    /// <summary>
+    /// The screens of a stored member, through the window's own calls, with the policy store as the app wires it (each save
+    /// compiles a sample run of the member): none throws, and its policy still saves.
+    /// </summary>
+    [Theory]
+    [InlineData("antigravity")]
+    [InlineData("My Agy")]
+    public async Task AStoredMembersScreens_ItsPolicyAndItsHistory_StillOpen(string cli)
+    {
+        await using var bus = Engine();
+        var log = new AgentChangeLog(_db.ConnectionString);
+        bus.AgentChanges = log;
+        await bus.StartAsync(Ct);
+        await bus.CreateTeamAsync("Alpha", ct: Ct);
+        var ada = await bus.AddMemberAsync("Alpha", "Ada", cli, Ct);
+        var terminals = new TerminalHub(new AppEvents());
+        var (home, dataDir, install) = OperatingSystem.IsWindows()
+            ? (@"C:\Users\pat", @"C:\Users\pat\AppData\Local\Yawble\data", @"C:\Program Files\Yawble")
+            : ("/home/pat", "/home/pat/.local/share/yawble/data", "/opt/yawble");
+        var layouts = new MemberLayouts(dataDir, install, home, agents: _profiles);
+        var ui = new UiRpc(bus, new PolicyStore(_db.ConnectionString, PolicyStore.ThroughSandbox), layouts, new FakeModelCredentials(),
+            new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, bus), terminals, 16_384);
+        var rpc = new RpcDispatcher(new Yawble.Core.Sandboxing.SandboxPlatformInfo(), () => [], ui: ui);
+        using var _ = Actor.Use(Actor.Window);
+        async Task<JsonNode> Call(string method, JsonObject? p = null) => (await rpc.DispatchAsync(method, p, Ct))!;
+
+        var everyone = await bus.AllMemberRowsAsync(Ct);
+        Assert.Equal(AgentCli.Antigravity, layouts.For(everyone.Single(m => m.Name == "Ada"), everyone).Cli);
+        Assert.Equal(cli, (string?)(await Call("members.get", new JsonObject { ["memberId"] = ada.Id }))["cli"]);
+        Assert.Equal("Alpha", (string?)(await Call("app.overview"))["teams"]!.AsArray().Single()!["name"]);
+        var team = (await bus.TeamsAsync(Ct)).Single().Id;
+        var card = (await Call("teams.agents", new JsonObject { ["teamId"] = team })).AsArray().Single(c => (string?)c!["member"]!["name"] == "Ada")!;
+        Assert.Equal("model + bus", (string?)card["net"]);
+        Assert.Empty(card["policyProblems"]!.AsArray());
+
+        var before = await Call("policy.getMember", new JsonObject { ["memberId"] = ada.Id });
+        Assert.Empty(before["violations"]!.AsArray());
+        var saved = await Call("policy.saveOverride", new JsonObject { ["memberId"] = ada.Id, ["override"] = new JsonObject { ["compute"] = new JsonObject { ["wallTimeoutSec"] = 900 } } });
+        Assert.Equal(900, (int?)saved["override"]!["compute"]!["wallTimeoutSec"]);
+
+        await bus.UpdateMemberAsync(ada.Id, "claude", "", "", "default", Ct);
+        Assert.Contains(log.HistoryOfMember("Alpha", "Ada"), c => c.ToString().Contains(cli, StringComparison.Ordinal));
+        Assert.NotEmpty(log.HistoryOfAgent(cli));
+    }
+
+    /// <summary>The mode its policy is checked with carries nothing: no argument of its own, file, variable, sign-in or model host.</summary>
+    [Fact]
+    public void ItsMode_CarriesNothingOfItsOwn()
+    {
+        const CredentialMode mode = CredentialMode.AntigravityHostSignIn;
+        Assert.Equal(mode, AgentPresets.HostSignInMode(AgentCli.Antigravity));
+        Assert.Equal(AgentCli.Antigravity, AgentPresets.CliOf(mode));
+        Assert.False(AgentPresets.IsHostSignIn(mode));
+        foreach (var os in Enum.GetValues<TargetOs>())
+        {
+            var run = PolicyFixtures.Run(os, mode);
+            Assert.Equal(run.Layout.CliCommand, AgentPresets.Arguments(run.Layout, mode, RunKind.Interactive, null, "s-1", null));
+            Assert.Empty(AgentPresets.Seeds(run.Layout, mode));
+            var compiled = SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, run);
+            Assert.Empty(SandboxRequestInvariants.Check(compiled, run));
+            Assert.DoesNotContain(compiled.Gateway.AllowHosts, h => h.Contains("google", StringComparison.OrdinalIgnoreCase));
+        }
     }
 
     [Fact]

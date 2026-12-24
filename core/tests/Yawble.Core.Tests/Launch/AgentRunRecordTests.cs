@@ -117,7 +117,7 @@ public class AgentRunRecordTests
         {
             var listing = await catalog.ListAsync(cli, false, Ct);
             Assert.Equal("builtin", listing.Source);
-            Assert.NotEmpty(listing.Models);
+            Assert.Equal(cli == AgentCli.Antigravity, listing.Models.Count == 0); // it does not run: no models, and still an answer
             Assert.All(listing.Models, m => Assert.True(AgentModels.IsValidModel(m), m));
             Assert.All(listing.Items, i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
         }

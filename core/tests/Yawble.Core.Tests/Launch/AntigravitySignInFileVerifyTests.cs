@@ -85,7 +85,7 @@ public class AntigravitySignInFileVerifyTests
         var kit = GuardrailKit.Create();
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "antigravity") with
         {
-            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
+            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(FakeKeychain.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
                 new Dictionary<string, string>()),
         });
         var codexAuth = Path.Combine(kit.Home, ".codex", "auth.json");
@@ -115,7 +115,7 @@ public class AntigravitySignInFileVerifyTests
     private static async Task WithStore(Func<Task> run)
     {
         var before = SignInCatalog.Store;
-        SignInCatalog.Store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, Entry);
+        SignInCatalog.Store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, Entry);
         try { await run(); }
         finally { SignInCatalog.Store = before; }
     }
@@ -162,7 +162,6 @@ public class AntigravitySignInFileVerifyTests
         Assert.Equal(PersonsOwn, File.ReadAllText(outside));
     });
 
-    /// <summary>
     // ---- Case variants (Windows) ----
 
     [Theory]
