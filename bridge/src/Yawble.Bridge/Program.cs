@@ -13,19 +13,11 @@ if (args is ["--version"])
     return 0;
 }
 
-if (args is ["--shell"])
+// Anything else is refused at once: relaying instead would leave the caller waiting on a server it did not ask for.
+if (args.Length > 0)
 {
-    // A local MCP server with a run_shell tool (ShellServer); no gateway needed.
-    var shellIn = new StreamReader(Console.OpenStandardInput(), new UTF8Encoding(false));
-    var shellOut = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = false, NewLine = "\n" };
-    try
-    {
-        await new ShellServer(Environment.CurrentDirectory).RunAsync(shellIn, shellOut, Console.Error, CancellationToken.None);
-    }
-    catch (OperationCanceledException)
-    {
-    }
-    return 0;
+    Console.Error.WriteLine($"yawble-bridge {version}: unknown argument '{args[0]}'; it takes none, or --version");
+    return 2;
 }
 
 var gateway = GatewayAddress.FromEnvironment(Environment.GetEnvironmentVariable, out var error);

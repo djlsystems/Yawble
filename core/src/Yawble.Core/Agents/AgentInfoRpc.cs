@@ -9,7 +9,9 @@ namespace Yawble.Core.Agents;
 
 /// <summary>
 /// What the shell calls about agent CLIs, their models and their runs (core side). Every method takes a <c>cli</c> (claude, grok, codex,
-/// copilot, antigravity, yawble-agent) unless noted; nothing returns a secret, and the environment is only ever NAMES.
+/// copilot, yawble-agent) unless noted; nothing returns a secret, and the environment is only ever NAMES. For an agent that does not
+/// run (AgentClis.RunRefusal), or a custom agent based on it, commandLine, models, versionStatus, checkForUpdates, install, update and
+/// signIn are refused: "not_offered" with its notice.
 /// <list type="bullet">
 /// <item><c>agents.commandLine</c> {cli, model?} or {team, member} -> {cli, model: {value, source}, headless: {argv[], env[]}, interactive: {argv[], env[]}}.
 /// The argv is the launched one with &lt;prompt&gt;, &lt;session id&gt;, &lt;workspace&gt;/.yawble/mcp.json placeholders. Each kind also has
@@ -91,6 +93,7 @@ public sealed class AgentInfoRpc(
         if (Actor.Current is not { Via: Actor.App, ReadOnly: false })
             throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? SignInWindowOnly : "signing in is started by the person, in the app's window on this computer");
         var asked = p?["cli"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (Profiles.AgentResolvers.RunRefusal(agents, asked) is { } doesNotRun) throw new RpcException("not_offered", doesNotRun);
         if (asked != AgentClis.GrokUnified) throw new RpcException("bad_params", "cli must be \"grok-unified\": only Grok (unified) is signed in from here");
         var found = (await clis.DetectAllAsync(ct)).FirstOrDefault(d => d.CliId == AgentClis.GrokUnified);
         RefuseNotOnThisSystem(found);
@@ -144,7 +147,7 @@ public sealed class AgentInfoRpc(
                 else
                 {
                     var (c, member, memberModel) = Subject(p);
-                    cli = c;
+                    cli = Runs(c);
                     resolved = Resolve(cli, member, memberModel);
                     custom = member?.Custom;
                     agent = member?.Agent ?? cli.Id();
@@ -347,9 +350,12 @@ public sealed class AgentInfoRpc(
     /// <summary>The CLI asked about: a built-in's id, or a custom agent's name (its base CLI).</summary>
     private AgentCli Cli(JsonObject? p)
     {
-        try { return Profiles.AgentResolvers.Resolve(agents, p?["cli"]?.GetValue<string>() ?? "").Cli; }
+        try { return Runs(Profiles.AgentResolvers.Resolve(agents, p?["cli"]?.GetValue<string>() ?? "").Cli); }
         catch (ArgumentException e) { throw new RpcException("bad_params", e.Message); }
     }
+
+    /// <summary>The CLI, unless nothing runs on it: then "not_offered" with its notice, before anything is looked for on this computer.</summary>
+    private static AgentCli Runs(AgentCli cli) => cli.RunRefusal() is { } notice ? throw new RpcException("not_offered", notice) : cli;
 
     /// <summary>A built-in's id only: an agent's default model is set per built-in (a custom agent's is saved with the agent).</summary>
     private static AgentCli BuiltInCli(JsonObject? p)

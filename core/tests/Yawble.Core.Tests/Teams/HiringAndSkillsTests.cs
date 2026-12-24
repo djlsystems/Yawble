@@ -53,7 +53,7 @@ public class HiringAndSkillsTests
             Skills = skills,
             AvailableAgents = _ => Task.FromResult<IReadOnlyList<AgentChoice>>(
                 [new AgentChoice("claude", true, "installed and signed in"), new AgentChoice("codex", true, "installed and signed in"),
-                 new AgentChoice("antigravity", false, "pending")]),
+                 new AgentChoice("copilot", false, "pending")]),
         });
         await engine.CreateTeamAsync("Alpha", ct: Ct);
         await engine.StartAsync(Ct);
@@ -244,23 +244,6 @@ public class HiringAndSkillsTests
 
         var otherTeam = run with { Layout = run.Layout with { SharedRepo = @"C:\Users\alice\AppData\Local\Yawble\teams\beta\shared.git" } };
         Assert.Throws<InvalidOperationException>(() => SandboxRequestCompiler.Compile(PolicyFixtures.Global, null, null, otherTeam));
-    }
-
-    [Fact]
-    public void AntigravityRunsDenyItsOwnCommandTool_AndGetTheShellServer_AndARuleThatSaysSo()
-    {
-        var layout = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Antigravity);
-        var argv = AgentPresets.Arguments(layout, CredentialMode.AntigravityHostSignIn, RunKind.Headless, "hi", "s-1", null);
-        var settings = argv[argv.ToList().IndexOf("--settings") + 1];
-        Assert.Equal("command(*)", JsonNode.Parse(settings)!["permissions"]!["deny"]!.AsArray().Single()!.GetValue<string>());
-
-        var seeds = AgentPresets.Seeds(layout, CredentialMode.AntigravityHostSignIn);
-        var mcp = JsonNode.Parse(seeds.Single(s => s.Path.EndsWith("mcp_config.json")).Content)!["mcpServers"]!;
-        Assert.Equal("--shell", mcp["shell"]!["args"]!.AsArray().Single()!.GetValue<string>());
-        Assert.Equal(mcp["bus"]!["command"]!.GetValue<string>(), mcp["shell"]!["command"]!.GetValue<string>());
-        var rule = seeds.Single(s => s.Path.EndsWith("yawble-commands.md")).Content;
-        Assert.StartsWith("---\ntrigger: always_on\n---", rule);
-        Assert.Contains("run_shell", rule);
     }
 
     [Fact]

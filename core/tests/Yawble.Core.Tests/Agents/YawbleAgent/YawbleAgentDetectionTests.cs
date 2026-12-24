@@ -24,7 +24,8 @@ public class YawbleAgentDetectionTests
     public void TheRegistry_ListsIt_Last()
     {
         Assert.Equal(AgentClis.YawbleAgent, CliDetectorRegistry.Default[^1].CliId);
-        Assert.Equal(AgentClis.Ids, CliDetectorRegistry.Default.Select(d => d.CliId));
+        // Every agent that runs, in the ids' order: one that does not run has no detector.
+        Assert.Equal(AgentClis.Ids.Where(id => AgentClis.RunRefusal(id) is null), CliDetectorRegistry.Default.Select(d => d.CliId));
     }
 
     [Fact]

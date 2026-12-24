@@ -29,7 +29,6 @@ public class SignInModeTests
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.CodexGatewaySignIn));
         Assert.Equal("held", AgentPresets.SignInMode(CredentialMode.ClaudeSubscription));
         Assert.Equal("copied", AgentPresets.SignInMode(CredentialMode.CodexHostSignIn));
-        Assert.Equal("copied", AgentPresets.SignInMode(CredentialMode.AntigravityHostSignIn));
     }
 
     [Theory]
@@ -37,7 +36,6 @@ public class SignInModeTests
     [InlineData("grok", "held")]
     [InlineData("codex", "held")]
     [InlineData("copilot", "held")]
-    [InlineData("antigravity", "copied")]
     public async Task TheCommandLineRpc_SaysWhereTheAgentsSignInIs_ForTheAgentAndEachRunKind(string cli, string expected)
     {
         await using var kit = GuardrailKit.Create();
@@ -48,7 +46,7 @@ public class SignInModeTests
         var shown = (await rpc.DispatchAsync("agents.commandLine", new JsonObject { ["cli"] = cli }, Ct))!;
 
         Assert.Equal(expected, shown["signInMode"]!.GetValue<string>());
-        // A Codex terminal session is held like its headless runs; Antigravity has its sign-in inside both.
+        // A Codex terminal session is held like its headless runs.
         Assert.Equal(expected, shown["headless"]!["signInMode"]!.GetValue<string>());
         Assert.Equal(expected, shown["interactive"]!["signInMode"]!.GetValue<string>());
     }

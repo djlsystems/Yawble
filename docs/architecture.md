@@ -300,14 +300,17 @@ microsoft/mxc v1.1.0 `docs/development/architecture/telemetry.md` and the v1.1.0
 
 ## Gateway, credentials and bridge
 
-A run uses the person's own sign-in to its CLI on this computer. For most runs the gateway holds it and the sandbox
-gets only the run token; one case places the sign-in itself inside the sandbox.
+A run uses the person's own sign-in to its CLI on this computer. For every offered agent that has one, the gateway
+holds it and the sandbox gets only the run token or a placeholder: your sign-in stays outside the sandbox, in headless
+runs and terminal sessions alike. Yawble Agent has no sign-in of its own; its model calls carry the run token and the
+gateway sends them on to its model source.
 
 - **Where a sign-in is.** The launcher picks one credential mode per run (`SandboxLauncher.ModeFor`):
   - **Held by the gateway, nothing inside:** Claude Code, Grok, GitHub Copilot, and Codex (headless runs and terminal
-    sessions alike). The sandbox gets the run token in the CLI's credential variable or a placeholder file (Codex: an
-    `auth.json` whose tokens are the run token, or in a terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's
-    sign-in on the host at each model request and puts it on the request. No sign-in file is granted.
+    sessions alike), and Yawble Agent (its run token and the gateway's address). The sandbox gets the run token in the
+    CLI's credential variable or a placeholder file (Codex: an `auth.json` whose tokens are the run token, or in a
+    terminal session whose API key is; Grok: a command that prints it). The gateway reads the person's sign-in on the
+    host at each model request and puts it on the request. No sign-in file is granted or copied.
   - **One Grok agent is offered: Grok Build (xAI)** (`grok`), on Grok CLI 1.0.x. Grok 2.x is not supported yet. Its agent,
     **Grok (unified)** (`grok-unified`), is hidden, not removed: `AgentClis.NotOffered` is the one switch, and emptying it
     offers the agent again everywhere. `Ids` and `Parse` still know it, so a stored setting stays as it is and is never
@@ -323,12 +326,21 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
       `agentProfiles.delete`; `removeConflictingGrants: true` removes those grants and goes on.
     - An import's check and the Ready on this computer checklist list it as an agent CLI item (`cli`, `cliMissing`) whose
       words are who uses it and the notice, whether or not grok is installed; the screens head it "Agent not offered".
-    - The `hire` tool refuses it by name (`not_offered`); a team whose hire list already names it still hires from that row.
-    - Existing uses keep running where they ran. Where the sandbox cannot run grok 2.x (`notOnThisSystem`), its runs, its
-      Terminal or Test session, `agents.signIn`, `agents.install` and `agents.checkForUpdates` are refused with the same
-      sentence.
+    - For Grok (unified) the `hire` tool refuses it by name (`not_offered`); a team whose hire list already names it still
+      hires from that row.
+    - Existing uses of Grok (unified) keep running where they ran. Where the sandbox cannot run grok 2.x
+      (`notOnThisSystem`), its runs, its Terminal or Test session, `agents.signIn`, `agents.install` and
+      `agents.checkForUpdates` are refused with the same sentence.
     - Install commands are xAI's standard installer with no version: `irm https://x.ai/cli/install.ps1 | iex` on Windows,
       `curl -fsSL https://x.ai/cli/install.sh | bash` elsewhere.
+  - **A setting may name an agent Yawble does not offer.** Where that agent does not run (its `agents.notOffered` row
+    has `chooseAgent` and its `StillRuns` is false), every run, terminal, Concierge turn, agent test and hire on it, or on
+    a custom agent based on it, is refused with its notice (`AgentClis.RunRefusal`, error code `not_offered`) before
+    anything is written or started. A run ends as `start_failed` and is not tried again, and the person chooses another
+    agent. Nothing looks for its CLI: `agents.commandLine`, `agents.models`, `agents.versionStatus`, `agents.install`,
+    `agents.checkForUpdates`, `agents.update` and `agents.signIn` answer `not_offered`, and its row has no `detected`.
+    Health's Teams check names who uses such an agent. A sign-in copy left in a member's home by an earlier version is
+    removed when the core starts, before any run, and again before each run; a run that would find one is not started.
   - **How a kept Grok (unified) setting runs** (mode `GrokUnifiedGatewaySignIn`): xAI's grok 2.x the same way as Grok Build
     (1.0.x): `GROK_AUTH_PROVIDER_COMMAND=yawble-grok-auth`, the three `*_BASE_URL` variables and, in the member's own
     `GROK_HOME/config.toml`, a `[model."<id>"]` entry per Grok model (`grok-4.7`, `grok-4.6`, `grok-4.5`) whose
@@ -362,18 +374,8 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
     the TUI shows them as unavailable. A copy left in a member's `home/.codex/auth.json` by an earlier session is
     overwritten by the placeholder at the next launch, and the post-run check accepts either placeholder shape with
     this run's token only.
-  - **Antigravity (Windows):** its sign-in is in Windows Credential Manager, which a sandbox cannot read. The launcher
-    reads the entry at each launch and writes it to the member's `home/.gemini/antigravity-cli/antigravity-oauth-token`,
-    where the CLI reads it. It holds the real tokens and the agent can read it. `AntigravitySignInFile` removes it when
-    the run ends, and before any run of that member on another CLI. The
-    only check is on the entry read: a run whose entry is empty or not JSON text (not starting with `{`) is refused
-    (`SandboxLauncher`). Nothing is copied back: `agy` refreshes the access token in that file itself and Google's
-    refresh tokens do not rotate, so the credential store is never written from a run. On
-    Linux and macOS Antigravity and GitHub Copilot keep the sign-in in the system keychain and their runs are refused.
-    The gateway cannot hold it: with the person's Google sign-in, `agy` talks to Google's Code Assist and Vertex hosts
-    over TLS by `CONNECT` (the gateway sees host names only), and its documented endpoint override
-    (`GOOGLE_GEMINI_BASE_URL`) applies only to the Gemini API-key provider (`modelProvider: "gemini"` with
-    `GEMINI_API_KEY`), not to the signed-in account. Its sign-in is read only from the OS keyring or that file.
+  - **GitHub Copilot off Windows:** it keeps its sign-in in the system keychain, which a sandbox cannot use, so its
+    runs are refused.
   - The compiler also knows host sign-in modes for Claude Code and Grok (the host's `.credentials.json` or `auth.json`
     granted read-only as that one file, never its folder: a folder grant would also show files the host writes during
     the run), for GitHub Copilot (the token in `COPILOT_GITHUB_TOKEN`) and for Codex (a copy of `auth.json` in the
@@ -382,7 +384,7 @@ gets only the run token; one case places the sign-in itself inside the sandbox.
   - `agents.commandLine` says which applies to an agent: `signInMode` is `held` (the gateway holds the sign-in) or
     `copied` (the sign-in is inside the run), for the agent and for each run kind (`headless.signInMode`,
     `interactive.signInMode`). Settings > Agents shows the agent's on its card (`sign-in held by Yawble` or `sign-in
-    copied into the run`, for Antigravity with why) and each run kind's in its Command line dialog; a core that sends no
+    copied into the run`) and each run kind's in its Command line dialog; a core that sends no
     `signInMode` shows neither.
 
 - **Per-run gateway.** Each run gets its own gateway on `127.0.0.1:<ephemeral>`, handed to the sandbox as its only
@@ -449,11 +451,11 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
 - After a run, a CLI credential file that is not the expected placeholder for that run is deleted and recorded as a
   guardrail event.
 - The core runs as the person, outside the sandbox, and an agent writes its member's `home/`. Everything the core
-  writes, reads back or deletes there for a run (seeded config, the Codex placeholder and sign-in copy, the
-  Antigravity sign-in, a script run's folder, the post-run check) goes through `Ops/HostWrites`: a folder on the path
-  that is a symbolic link or junction refuses the call, a file is written to a new temp file beside it and renamed
-  over it, and a link at the file's own name is replaced or removed, never followed. A run whose home holds such a
-  folder link does not start, and its card names the path.
+  writes, reads back or deletes there for a run (seeded config, the Codex placeholder, the removal of a sign-in copy
+  left in a home, a script run's folder, the post-run check) goes through `Ops/HostWrites`: a folder on the path that is
+  a symbolic link or junction refuses the call, a file is written to a new temp file beside it and renamed over it,
+  and a link at the file's own name is replaced or removed, never followed. A run whose home holds such a folder link
+  does not start, and its card names the path.
 - Credential failures come from the gateway log, not the exit code, so the card shows the real reason.
 
 ## Scripts

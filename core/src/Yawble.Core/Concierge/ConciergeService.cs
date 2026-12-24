@@ -196,7 +196,18 @@ public sealed class ConciergeService
     public Func<CancellationToken, Task<IReadOnlyList<AgentChoice>>>? AvailableAgents { get; set; }
     public Func<Policy.AgentCli, string, CancellationToken, Task<bool>>? ModelOffered { get; set; }
 
-    private sealed record Selection(string? SavedAgent, string? SavedModel, Agents.Profiles.ResolvedAgent? Agent, string? Model, string? Reason);
+    private sealed record Selection(string? SavedAgent, string? SavedModel, Agents.Profiles.ResolvedAgent? Agent, string? Model, string? Reason)
+    {
+        /// <summary>The saved agent does not run: a final answer, not one to try again.</summary>
+        public bool Refused { get; init; }
+
+        /// <summary>The agent a turn runs on, or the refusal.</summary>
+        public Agents.Profiles.ResolvedAgent Required() =>
+            Agent ?? throw new RpcException(Refused ? AgentDoesNotRun : "unavailable", Reason ?? "no eligible agent is available");
+    }
+
+    /// <summary>The refusal code of a turn whose agent does not run.</summary>
+    private const string AgentDoesNotRun = "not_offered";
 
     private async Task<Selection> SelectionAsync(CancellationToken ct)
     {
@@ -211,6 +222,8 @@ public sealed class ConciergeService
         }
         Agents.Profiles.ResolvedAgent? Find(string name) => AgentResolver.Canonical(name) is { } canonical ? AgentResolver.Resolve(canonical) : null;
         var chosen = saved is null ? null : Find(saved);
+        // A saved agent that does not run stays saved, and no other agent answers in its place.
+        if (chosen is not null && Policy.AgentClis.RunRefusal(chosen.Cli) is { } doesNotRun) return new Selection(saved, model, null, null, doesNotRun) { Refused = true };
         string? reason = saved is null ? null : chosen is null ? "saved agent is unavailable" : Reason(chosen);
         if (chosen is null || reason is not null)
         {
@@ -315,6 +328,7 @@ public sealed class ConciergeService
     {
         var country = Teams.MemberNameList.Country(countryCode) ?? throw new RpcException("bad_country", $"'{countryCode}' is not a country of the list");
         var cli = await DefaultAgentAsync(ct);
+        if (AgentResolver.RunRefusal(cli) is { } doesNotRun) throw new RpcException(AgentDoesNotRun, doesNotRun);
         RefuseYawbleAgentNotReady(cli);
         var agent = AgentResolver.Resolve(cli);
         var name = "names-" + Guid.NewGuid().ToString("N")[..12];
@@ -423,9 +437,10 @@ public sealed class ConciergeService
         }
         var id = p.OptFilled("id");
         var existing = id is null ? null : _store.Get(id) ?? throw new RpcException("no_such_conversation", "that conversation is gone");
-        // Refused before anything is kept: a turn on Yawble Agent while it cannot run.
+        // Refused before anything is kept: a new chat asked on an agent that does not run, and a turn on one that cannot run now.
+        if (id is null && AgentResolver.RunRefusal(cli) is { } doesNotRun) throw new RpcException(AgentDoesNotRun, doesNotRun);
         var selection = await SelectionAsync(ct);
-        var selected = selection.Agent ?? throw new RpcException("unavailable", selection.Reason ?? "no eligible agent is available");
+        var selected = selection.Required();
         if (id is null) cli = selected.Name;
         ConversationRow conversation;
         if (id is null)
@@ -462,7 +477,7 @@ public sealed class ConciergeService
     {
         var id = conversation.Id;
         var selection = await SelectionAsync(ct);
-        var agent = selection.Agent ?? throw new RpcException("unavailable", selection.Reason ?? "no eligible agent is available");
+        var agent = selection.Required();
         var turn = new Turn(id, agent, selection.Model, new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(id, turn)) throw new RpcException("busy", "the Concierge is still answering in this chat");
         try
@@ -581,6 +596,11 @@ public sealed class ConciergeService
             try
             {
                 await BeginTurnAsync(conversation, null, ct);
+            }
+            catch (RpcException e) when (e.Code == AgentDoesNotRun)
+            {
+                // Not tried again at every tick: the updates stay in the chat for the next turn on another agent.
+                _followUps.TryRemove(id, out _);
             }
             catch (RpcException)
             {

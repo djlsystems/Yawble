@@ -2,7 +2,7 @@
 import { onMounted, ref } from 'vue';
 import type { AgentModelList, AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi } from '../api';
+import { errorText, notOfferedSentence, resolveApi } from '../api';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -22,6 +22,8 @@ const offered = (m: string) => isOffered(answer.value, m);
 const modelsReady = ref(false); // the picker waits for the list, so a listed model is not first shown as Custom…
 const model = ref(props.agent.defaultModel ?? '');
 const error = ref<string | null>(null);
+/** The core's sentence for an agent Yawble does not offer (error code not_offered): shown once, with no list, Refresh or Save. */
+const notOffered = ref<string | null>(null);
 const saving = ref(false);
 const incomplete = ref(false); // Custom… with no name
 const refreshing = ref(false);
@@ -32,7 +34,10 @@ async function load(refresh: boolean) {
     answer.value = await api.call('agents.models', refresh ? { cli: props.agent.baseCli, refresh: true } : { cli: props.agent.baseCli });
     models.value = modelOptions(answer.value);
   }
-  catch (e) { error.value = errorText(e); }
+  catch (e) {
+    const sentence = notOfferedSentence(e);
+    if (sentence) notOffered.value = sentence; else error.value = errorText(e);
+  }
 }
 
 onMounted(async () => {
@@ -74,19 +79,21 @@ async function save() {
     <div data-test="model-dialog">
       <p class="muted small">Members on this agent use it unless they pick their own model.</p>
       <LoadingNote v-if="!modelsReady" text="Loading the models…" />
+      <p v-else-if="notOffered" class="not-offered-note" role="note" data-test="model-dialog-not-offered">{{ notOffered }}</p>
       <AgentModelPicker v-else v-model="model" :models="models" :offered="offered" test-id="model-dialog-pick" @incomplete="incomplete = $event" />
       <p v-if="error" class="error" data-test="model-dialog-error">{{ error }}</p>
       <div class="row actions">
-        <button data-test="model-dialog-refresh" :disabled="!modelsReady || refreshing || saving" :aria-busy="refreshing" title="Read the agent's model list again" @click="refreshList"><BusyLabel :busy="refreshing" text="Refreshing…">Refresh list</BusyLabel></button>
+        <button v-if="!notOffered" data-test="model-dialog-refresh" :disabled="!modelsReady || refreshing || saving" :aria-busy="refreshing" title="Read the agent's model list again" @click="refreshList"><BusyLabel :busy="refreshing" text="Refreshing…">Refresh list</BusyLabel></button>
         <span class="grow"></span>
         <button data-test="model-dialog-cancel" :disabled="saving" @click="emit('close')">Cancel</button>
-        <button class="primary" data-test="model-dialog-save" :disabled="saving || !modelsReady || incomplete" :aria-busy="saving" @click="save"><BusyLabel :busy="saving" text="Saving…">Save</BusyLabel></button>
+        <button class="primary" data-test="model-dialog-save" :disabled="saving || !modelsReady || incomplete || !!notOffered" :aria-busy="saving" @click="save"><BusyLabel :busy="saving" text="Saving…">Save</BusyLabel></button>
       </div>
     </div>
   </Modal>
 </template>
 
 <style scoped>
+.not-offered-note { margin: 0; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; }
 .small { font-size: 12px; }
 .actions { margin-top: 12px; }
 </style>

@@ -7,7 +7,7 @@ import { loadNotOffered } from './notOffered';
 export interface AgentChoice { id: string; label: string }
 
 /** Known to the app but not offered while the core has not said which agents are (it answers later, or cannot). */
-const notInFallback: readonly string[] = ['grok-unified'];
+const notInFallback: readonly string[] = ['grok-unified', 'antigravity'];
 
 /**
  * The agents a picker offers, from agentProfiles.list: the built-ins the core lists, in the UI's order, then the person's
@@ -17,7 +17,8 @@ const notInFallback: readonly string[] = ['grok-unified'];
  */
 export function agentChoicesOf(rows: readonly AgentProfileRow[] | null | undefined, notOffered: readonly NotOfferedAgent[] = []): AgentChoice[] {
   const list: readonly AgentProfileRow[] = Array.isArray(rows) ? rows : [];
-  const listed = list.filter((r) => !r.custom).map((r) => r.name);
+  // An agent the core says is not offered and has the person choose another is never a pick, even if a core lists it.
+  const listed = list.filter((r) => !r.custom && !notOffered.some((n) => n.chooseAgent && n.cli === r.name)).map((r) => r.name);
   const known: string[] = agentClis.map((c) => c.id);
   const builtIns = listed.length
     ? [...known.filter((id) => listed.includes(id)), ...listed.filter((id) => !known.includes(id))]

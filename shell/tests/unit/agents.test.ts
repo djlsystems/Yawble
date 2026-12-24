@@ -838,7 +838,7 @@ describe("agents screen: where each agent's sign-in is", () => {
     headless: { argv: [cli], env: [], ...(mode ? { signInMode: mode } : {}) }, interactive: { argv: [cli], env: [], ...(mode ? { signInMode: mode } : {}) },
   });
 
-  it('shows "sign-in held by Yawble" and "sign-in copied into the run" (with why, for Antigravity) from agents.commandLine', async () => {
+  it('shows "sign-in held by Yawble" and "sign-in copied into the run" (from an older core) from agents.commandLine', async () => {
     const { api, calls } = fakeApi({
       'agentProfiles.list': () => [builtIn('claude'), builtIn('antigravity'), { ...builtIn('my-agy'), id: 7, custom: true, baseCli: 'antigravity' }],
       'agents.detect': () => [claude, antigravity],
@@ -851,7 +851,7 @@ describe("agents screen: where each agent's sign-in is", () => {
     expect(held.text()).toBe('sign-in held by Yawble');
     expect(held.attributes('data-mode')).toBe('held');
     const copied = w.get('[data-test=agent-cli-antigravity] [data-test=tile-signin-mode]').text();
-    expect(copied).toBe('sign-in copied into the run (its Google account sign-in talks to Google over TLS, which the gateway cannot hold)');
+    expect(copied).toBe('sign-in copied into the run');
     // A custom agent shows its base CLI's mode; the built-ins are each described once, by CLI id.
     expect(w.get('[data-test=agent-custom-my-agy] [data-test=tile-signin-mode]').text()).toBe(copied);
     expect(calls.filter((c) => c.method === 'agents.commandLine').map((c) => c.params)).toEqual([{ cli: 'claude' }, { cli: 'antigravity' }]);
