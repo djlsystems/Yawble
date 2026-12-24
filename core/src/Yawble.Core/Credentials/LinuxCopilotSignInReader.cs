@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using Yawble.Core.Agents;
 
 namespace Yawble.Core.Credentials;
@@ -23,7 +22,7 @@ namespace Yawble.Core.Credentials;
 /// are as other public programs read them. Anything in another form is not used.
 /// </para>
 /// </summary>
-public sealed partial class LinuxCopilotSignInReader(
+public sealed class LinuxCopilotSignInReader(
     ISecretServiceItems items, string copilotHome, Func<string, string?> readFile, TimeSpan? limit = null, TimeProvider? clock = null) : ICopilotSignInReader
 {
     public const string Service = "copilot-cli";
@@ -205,11 +204,7 @@ public sealed partial class LinuxCopilotSignInReader(
     private static string? NameOf(SecretServiceItem item) => item.Username ?? item.Account;
 
     /// <summary>The entry's account when it is Copilot CLI's for github.com; null for every other host and form.</summary>
-    private static string? GitHubAccount(SecretServiceItem item) => NameOf(item) is { } name && AccountName().IsMatch(name) ? name : null;
-
-    // https://github.com:<login>, with or without the ":github" that newer versions are reported to add.
-    [GeneratedRegex(@"\Ahttps://github\.com:[A-Za-z0-9][A-Za-z0-9_-]*(?::github)?\z")]
-    private static partial Regex AccountName();
+    private static string? GitHubAccount(SecretServiceItem item) => NameOf(item) is { } name && CopilotAccounts.IsGitHub(name) ? name : null;
 
     // ------------------------------------------------------------------ the plain-text file
 
@@ -226,7 +221,7 @@ public sealed partial class LinuxCopilotSignInReader(
     /// <summary>The github.com tokens of config.json: { "authTokens": { "https://github.com:&lt;login&gt;": "&lt;token&gt;" } }.</summary>
     private static IEnumerable<JsonElement> FileAccounts(JsonElement root) =>
         root.TryGetProperty("authTokens", out var tokens) && tokens.ValueKind == JsonValueKind.Object
-            ? tokens.EnumerateObject().Where(p => AccountName().IsMatch(p.Name) && p.Value.ValueKind == JsonValueKind.String && !p.Value.ValueEquals(""))
+            ? tokens.EnumerateObject().Where(p => CopilotAccounts.IsGitHub(p.Name) && p.Value.ValueKind == JsonValueKind.String && !p.Value.ValueEquals(""))
                 .Select(p => p.Value)
             : [];
 

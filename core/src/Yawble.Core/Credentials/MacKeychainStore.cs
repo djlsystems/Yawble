@@ -10,6 +10,7 @@ namespace Yawble.Core.Credentials;
 /// up here: <see cref="MacHostCredentialReader"/> reads it through macOS's <c>security</c> tool, and this store refuses
 /// such a service name (<see cref="ForeignKeychainItems"/>), so nothing writes, modifies or deletes it. Uses the
 /// SecKeychain generic-password calls, which take plain buffers (no CFDictionary building) and are still shipped in macOS 15.
+/// Every call goes through <see cref="MacKeychainItems.Interaction"/>, so none runs while a silent read has dialogs off.
 /// NOT exercised on the Linux build host; owed to a macOS run.
 /// </summary>
 [SupportedOSPlatform("macos")]
@@ -26,7 +27,9 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
     /// <summary>The legacy SecKeychain calls here look entries up by exact account only; the doctor asks <see cref="Has"/> for each issued key.</summary>
     public IReadOnlyList<string> KeysWithPrefix(string prefix) => throw new NotSupportedException("the macOS keychain store cannot list its keys");
 
-    public bool Has(string key)
+    public bool Has(string key) => MacKeychainItems.Interaction.Ordinary(() => HasNow(key));
+
+    private bool HasNow(string key)
     {
         var s = Encoding.UTF8.GetBytes(service);
         var a = Encoding.UTF8.GetBytes(key);
@@ -44,7 +47,9 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
 
     public string Kind => "macos-keychain";
 
-    public string? Get(string key)
+    public string? Get(string key) => MacKeychainItems.Interaction.Ordinary(() => GetNow(key));
+
+    private string? GetNow(string key)
     {
         var s = Encoding.UTF8.GetBytes(service);
         var a = Encoding.UTF8.GetBytes(key);
@@ -68,6 +73,15 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
         ForeignKeychainItems.EnsureWritable(service, "a write");
+        MacKeychainItems.Interaction.Ordinary(() =>
+        {
+            SetNow(key, value);
+            return true;
+        });
+    }
+
+    private void SetNow(string key, string value)
+    {
         var s = Encoding.UTF8.GetBytes(service);
         var a = Encoding.UTF8.GetBytes(key);
         var v = Encoding.UTF8.GetBytes(value);
@@ -101,6 +115,11 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
     public bool Delete(string key)
     {
         ForeignKeychainItems.EnsureWritable(service, "a delete");
+        return MacKeychainItems.Interaction.Ordinary(() => DeleteNow(key));
+    }
+
+    private bool DeleteNow(string key)
+    {
         var s = Encoding.UTF8.GetBytes(service);
         var a = Encoding.UTF8.GetBytes(key);
         var status = SecKeychainFindGenericPassword(IntPtr.Zero, (uint)s.Length, s, (uint)a.Length, a, out _, out var data, out var item);

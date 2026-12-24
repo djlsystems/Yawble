@@ -207,6 +207,30 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public void ThePermissionToReadCopilotsSignIn_IsTheComputersWindowsOnly_AtAnyAccess()
+    {
+        const string method = "agents.allowSignInRead";
+        Assert.Equal(method, RemoteAccess.AllowSignInRead);
+        Assert.Equal(RemoteAccess.Kind.Changes, RemoteAccess.Kinds[method]);
+        var p = new JsonObject { ["cli"] = "copilot" };
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
+        Assert.Equal(RemoteAccess.AllowSignInReadRefusal, RemoteAccess.Refusal(method, p, RemoteAccess.Full));
+        Assert.Null(RemoteAccess.Refusal("agents.signIn", p, RemoteAccess.Full)); // its neighbour is not refused here
+    }
+
+    [Fact]
+    public async Task ThePermissionToReadCopilotsSignIn_SentOverTheLink_NeverReachesTheCore()
+    {
+        await using var fx = new Fixture();
+        foreach (var (access, text) in new[] { ("full", RemoteAccess.AllowSignInReadRefusal), ("read", Visitor) })
+        {
+            var sent = await fx.CallAsync("v2", 1, "agents.allowSignInRead", new JsonObject { ["cli"] = "copilot" }, access);
+            Assert.Equal(text, sent["error"]!["message"]!.GetValue<string>());
+        }
+        Assert.Empty(fx.Calls);
+    }
+
+    [Fact]
     public void TheKillSwitch_IsAChangeOnTheLink_NeverAVisitors_AndTheHelloSaysSo()
     {
         Assert.True(RemoteAccess.OnAllowList("computer.killSwitch"));

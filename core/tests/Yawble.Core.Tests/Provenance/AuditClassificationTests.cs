@@ -22,6 +22,8 @@ public class AuditClassificationTests
         "agentProfiles.duplicate",
         "agentProfiles.setDefaultModel",
         "agentProfiles.update",
+        // The person lets Yawble read GitHub Copilot's own sign-in (macOS asks them).
+        "agents.allowSignInRead",
         "agents.install",
         "agents.setDefaultModel",
         "agents.signIn",

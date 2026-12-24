@@ -1007,6 +1007,7 @@ public sealed class SandboxLauncher(
                 return Fail(signIn switch
                 {
                     { Status: SignInStatus.Pending } => $"{cliName} cannot run here yet: {signIn.Detail}",
+                    { NeedsPermission: true } => signIn.Detail,
                     { } s => $"{cliName} is not signed in on this computer. {s.Detail}",
                     null => $"{cliName} has no sign-in the app knows how to use on this computer",
                 });
@@ -1029,7 +1030,7 @@ public sealed class SandboxLauncher(
                 ? null
                 : cliInstall.SignIn!.Files.First(f => f.Access == SignInAccess.HostStore).Path);
             if (stored.Token is not { } token)
-                return Fail(stored.Problem is { } problem
+                return Fail(stored.NeedsPermission ? stored.Problem! : stored.Problem is { } problem
                     ? $"{cliName}: {problem}"
                     : $"{cliName}: its sign-in in the credential store could not be read. Run 'copilot' in your own terminal and sign in with /login.");
             if (await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
