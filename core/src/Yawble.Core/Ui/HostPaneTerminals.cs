@@ -6,7 +6,7 @@ using Yawble.Core.Credentials;
 namespace Yawble.Core.Ui;
 
 /// <summary>
-/// The two unsandboxed host panes of Settings → Model credentials: Anthropic's own
+/// The two unsandboxed host panes of the sign-ins in Settings → Agents: Anthropic's own
 /// `claude setup-token` and xAI's own `grok login` against the app-private host Grok home. Each runs the person's own CLI
 /// by the absolute path detection found, never through PATH. The app drives no OAuth flow and never reads the pane's
 /// output for a secret: the person copies the setup-token out of the pane and pastes it in; grok writes its own

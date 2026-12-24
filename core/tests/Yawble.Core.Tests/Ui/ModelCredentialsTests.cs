@@ -14,7 +14,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Ui;
 
 /// <summary>
-/// Settings → Model credentials wired to the real credential service: the 0600 file fallback, the host
+/// The sign-ins in Settings → Agents wired to the real credential service: the 0600 file fallback, the host
 /// Grok home and a stub grok/claude in the host panes. Fake secrets only; no real CLI or credential is touched.
 /// </summary>
 [System.Runtime.Versioning.UnsupportedOSPlatform("windows")]

@@ -7,7 +7,7 @@ public sealed record RoleRow(string Name, string Job, string Agent, string? Mode
 
 /// <summary>
 /// One row of a team's hire list (0059 team_hire_list): a role its Manager may hire, with the agent and model (null: the
-/// agent's default) the hire runs with. Optionally (0083) how many to hire: <paramref name="Count"/> (1-20) of the role,
+/// agent's default) the hire runs with. Optionally (0083) how many to hire: <paramref name="Count"/> (1-40) of the role,
 /// or one for every <paramref name="RatioEvery"/> (1-10) busy members of <paramref name="RatioOf"/> (another role on the
 /// same list). Count and ratio are exclusive; none set: no setting, as before.
 /// </summary>

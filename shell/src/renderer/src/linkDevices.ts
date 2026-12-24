@@ -46,7 +46,8 @@ export function devicesOf(d: unknown): LinkDevices {
     offeredKeys: Array.isArray(o.offeredKeys) ? o.offeredKeys : [],
     revokedKeys: Array.isArray(o.revokedKeys) ? o.revokedKeys : [],
     storesFull: o.storesFull === true,
-    cloudApprovals: o.cloudApprovals !== false,
+    // Null (not a boolean) is a core that keeps no admin keys: "Approvals from Yawble Cloud" is then not shown.
+    cloudApprovals: typeof o.cloudApprovals === 'boolean' ? o.cloudApprovals : null,
     keysAt: typeof o.keysAt === 'string' ? o.keysAt : null,
     attachOffer: o.attachOffer && typeof o.attachOffer === 'object' ? o.attachOffer : null,
     notices: Array.isArray(o.notices) ? o.notices : [],

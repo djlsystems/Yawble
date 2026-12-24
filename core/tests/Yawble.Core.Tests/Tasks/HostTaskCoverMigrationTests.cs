@@ -6,7 +6,8 @@ using Xunit;
 namespace Yawble.Core.Tests.Tasks;
 
 /// <summary>
-/// Migration 0091: host_tasks.runs_at_once (1 by default, 1 to 8) and the cover columns of host_task_runs (null for a run
+/// Migration 0091: host_tasks.runs_at_once (1 by default; the column's own check is 1 to 8, which no later migration widens,
+/// while the app's limit, HostTaskRules.MaxRunsAtOnce, is 16) and the cover columns of host_task_runs (null for a run
 /// nothing covers; covered_relation only 'same' or 'ancestor').
 /// </summary>
 public class HostTaskCoverMigrationTests

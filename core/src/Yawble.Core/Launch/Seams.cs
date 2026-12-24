@@ -93,7 +93,7 @@ public sealed record GatewayVerdict(bool CredentialRejected, int DeniedConnects,
     public const string CredentialReason = "credential expired or revoked";
 }
 
-/// <summary>Which credential each CLI uses on this machine (the person's choice in Settings → Model credentials).</summary>
+/// <summary>Which credential each CLI uses on this machine (the person's choice in Settings → Agents).</summary>
 public interface ICredentialModes
 {
     /// <summary>Null when the person has not set one up: the run fails at once with a reason the card shows.</summary>

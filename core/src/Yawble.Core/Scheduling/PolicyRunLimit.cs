@@ -4,7 +4,7 @@ namespace Yawble.Core.Scheduling;
 
 /// <summary>
 /// The bus's run limit read from the global policy's app.maxConcurrentAgents: one number for every team,
-/// default 4. It is read at every admission, so a saved policy takes effect at the next admission (call
+/// default 8. It is read at every admission, so a saved policy takes effect at the next admission (call
 /// <see cref="Bus.BusEngine.Reschedule"/> after saving to admit at once). A raised limit admits more queued entries;
 /// a lowered one never stops a running sandbox. A value the policy check would refuse, or an unreadable policy,
 /// falls back to the default rather than stopping all admissions.

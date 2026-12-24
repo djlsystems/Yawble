@@ -41,7 +41,7 @@ public sealed class HostChecks(Func<string, string?> readFile, Func<string, bool
 
     private HostCheck Tool(string name, string what, string package) => onPath(name)
         ? new(name, true, $"{name} is installed.", null)
-        : new(name, false, $"{what} is not installed or not on PATH.", $"Install it, e.g. sudo apt install {package}");
+        : new(name, false, $"{what} is not installed or not on PATH.", $"Install the package {package} with your system's package manager, e.g. sudo apt install {package} on Debian or Ubuntu");
 
     private static string? ReadFileOrNull(string path)
     {

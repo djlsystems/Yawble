@@ -186,7 +186,8 @@ Each member works in its own clone of the team's repository, on its own branch `
 `team/<team>`, so two teams on one repository never share a member branch). When a member's
 run ends, the app brings that branch into the team's repository, where the person sees it, and into the team's
 shared view, where the other members can fetch it (see `team-git`). If the team's repository has an origin (GitHub,
-say), the app then pushes every branch origin does not have yet, never the main branch and never forced; the
+say), the app then pushes every branch origin does not have yet, never forced and never main or the base branch,
+except in a main repository set to Pull requests: never, whose base it pushes too, only as a fast-forward; the
 run-ended message says what was pushed or why the push failed. After the run that declares a deliverable complete, the
 app also tries to open a pull request from `team/<team>` into each writable repository's base (one already open is
 reused; it never merges); the Concierge's Update for the deliverable gives its address, or why none was opened. A

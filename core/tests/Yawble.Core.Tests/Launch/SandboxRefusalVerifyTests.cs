@@ -52,7 +52,7 @@ public class SandboxRefusalVerifyTests
 
     private const string Explained25H2 =
         "The sandbox cannot run on this Windows (policy_validation), although this PC has build 26200.9974 and the sandbox lists Windows 11 " +
-        "25H2 build 26200.9278 or later. Run Windows Update, then try again; Doctor (Settings) shows the sandbox's own check.";
+        "25H2 build 26200.9278 or later. Run Windows Update, then try again; the Health tab in Settings shows the sandbox's own check.";
 
     // ------------------------------------------------------------------ what maps: the baseline sentence at the start
 

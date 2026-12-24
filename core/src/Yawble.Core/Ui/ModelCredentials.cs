@@ -4,7 +4,7 @@ using Yawble.Core.Credentials;
 namespace Yawble.Core.Ui;
 
 /// <summary>
-/// Settings → Model credentials over the real credential service: the Claude setup-token
+/// The sign-ins in Settings → Agents over the real credential service: the Claude setup-token
 /// and Anthropic API key with their switch, the xAI key with Grok's switch, and the person's Grok session in the
 /// app-private host Grok home. Status never carries a value, a prefix or a hash: only presence and dates.
 /// </summary>

@@ -230,7 +230,7 @@ describe('Add and Edit a hire-list row', () => {
     await w.get('[data-test=default-hire-balance]').setValue('count');
     await w.get('[data-test=default-hire-number]').setValue('0');
     await w.get('[data-test=default-hire-save]').trigger('click');
-    expect(w.get('[data-test=default-hire-problem]').text()).toBe('A count is a whole number from 1 to 20.');
+    expect(w.get('[data-test=default-hire-problem]').text()).toBe('A count is a whole number from 1 to 40.');
     expect(dialog(w).exists()).toBe(true);
     await w.get('[data-test=default-hire-cancel]').trigger('click');
     expect(w.get('[data-test=default-hire-summary-0]').text()).toContain('Any number');
@@ -242,6 +242,28 @@ describe('Add and Edit a hire-list row', () => {
     expect(w.get('[data-test=default-hire-summary-1]').text()).toContain('Tester');
     expect(of('teams.setDefaults')).toHaveLength(0);
     expect(w.find('[data-test=teams-unsaved-agents]').exists()).toBe(true);
+  });
+
+  it('a count of 41 is refused in the dialog; 40 is taken and saved', async () => {
+    const { w, of } = await open();
+    await tab(w, 'hire').trigger('click');
+    await w.get('[data-test=default-hire-edit-0]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=default-hire-balance]').setValue('count');
+    expect(w.get('[data-test=default-hire-number]').attributes()).toMatchObject({ min: '1', max: '40' });
+    await w.get('[data-test=default-hire-number]').setValue('41');
+    await w.get('[data-test=default-hire-save]').trigger('click');
+    expect(w.get('[data-test=default-hire-problem]').text()).toBe('A count is a whole number from 1 to 40.');
+    expect(dialog(w).exists()).toBe(true);
+
+    await w.get('[data-test=default-hire-number]').setValue('40');
+    await w.get('[data-test=default-hire-save]').trigger('click');
+    expect(dialog(w).exists()).toBe(false);
+    expect(w.get('[data-test=default-hire-summary-0]').text()).toContain('Count 40');
+    await w.get('[data-test=team-defaults-save]').trigger('click');
+    await flushPromises();
+    expect(of('teams.setDefaults')).toHaveLength(1);
+    expect(of('teams.setDefaults')[0]!.params).toMatchObject({ hireList: [{ role: 'Developer', agent: 'claude', model: 'opus', count: 40 }] });
   });
 
   it('without the dialog the row stays inline and Add inserts it at once', async () => {
