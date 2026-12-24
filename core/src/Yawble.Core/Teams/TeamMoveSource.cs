@@ -202,7 +202,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// teams.moveExport: accepts at once and exports and uploads in the background; its end is the sealed package (state
     /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
     /// after it ended uploaded, is accepted again and starts nothing. A <paramref name="secretsKey"/> that is not the one the
-    /// person confirmed for this move is refused (<c>key_not_confirmed</c>) before the state changes and before anything is sealed.
+    /// person confirmed for this move is refused (<c>key_not_confirmed</c>) before the state changes and before anything is sealed;
+    /// in a repeat too, and the running or uploaded export goes on as it was.
     /// </summary>
     public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null)
     {
@@ -221,6 +222,13 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
             try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            catch (MoveRefusal e) when (again)
+            {
+                // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".
+                var refused = e.Code == KeyNotConfirmed ? new MoveRefusal(KeyNotConfirmed, AnotherKeyText(moveId)) : e;
+                MoveAudit.Record(engine, rec.TeamName, "teams.moveKeyRefused", "move to " + rec.Target + ": " + refused.Message);
+                throw refused;
+            }
             catch (MoveRefusal e)
             {
                 MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " refused: " + e.Message);

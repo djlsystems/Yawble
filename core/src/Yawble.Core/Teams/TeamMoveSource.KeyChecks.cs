@@ -201,6 +201,10 @@ public sealed partial class TeamMoveSource
         cloud.KeyAnswered(moveId, same);
     }
 
+    /// <summary>What a repeated export with a key that is not the confirmed one is refused with, once the export has started. Under the lock.</summary>
+    private string AnotherKeyText(string moveId) => "Another key for the secrets was refused. "
+        + (KeyChecks().TryGetValue(moveId, out var held) && held.Confirmed ? "The move goes on with the confirmed key." : "The move goes on as it was started.");
+
     /// <summary>
     /// Refuses a step of a move whose team is not the one of its key check (<c>key_changed</c>), and, when the step is about secrets,
     /// one without a confirmed key or with another <paramref name="key"/> (<c>key_not_confirmed</c>). Under no claim of the cloud is this left out.
