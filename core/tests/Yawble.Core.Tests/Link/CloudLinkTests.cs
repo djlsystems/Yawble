@@ -537,6 +537,30 @@ public class CloudLinkTests
     }
 
     [Fact]
+    public async Task SetAllows_IsTheWindowsAlone_AndARefusedCallSavesNothing()
+    {
+        using var dir = new TempDb();
+        File.WriteAllText(Path.Combine(dir.Dir, "cloud-link.json"),
+            "{\"url\":\"https://manage.example.com/\",\"instanceId\":\"i1\",\"secret\":\"s\",\"instanceName\":\"DESK\",\"allowTeamMoves\":true}");
+        await using var link = Link(dir, new FakeCloud());
+        var d = new RpcDispatcher(new Sandboxing.SandboxPlatformInfo(), () => [], link: link);
+        var file = ReadFile(dir).ToJsonString();
+        var allows = link.Status()["allows"]!.ToJsonString();
+        var changes = new JsonObject { ["yawbleAgent"] = false, ["teamMovesLinks"] = true };
+
+        foreach (var other in new[] { new Actor(Actor.Concierge, Actor.LocalUser), Actor.ExternalClient("claude-code"), Actor.CloudViewer("v@example.test") })
+            Assert.Equal("person_only", (await Assert.ThrowsAsync<RpcException>(() => d.DispatchAsAsync(other, "link.setAllows", changes.DeepClone().AsObject(), Ct))).Code);
+        Assert.Equal(allows, link.Status()["allows"]!.ToJsonString());
+        Assert.Equal(file, ReadFile(dir).ToJsonString());
+
+        var status = await d.DispatchAsAsync(Actor.Window, "link.setAllows", changes, Ct);
+
+        Assert.Equal(new JsonObject { ["yawbleAgent"] = false, ["teamMoves"] = true, ["teamMovesLinks"] = true }.ToJsonString(), status!["allows"]!.ToJsonString());
+        Assert.False(ReadFile(dir)["allowYawbleAgent"]!.GetValue<bool>());
+        Assert.Equal(1, ReadFile(dir)["teamMovesWords"]!.GetValue<int>());
+    }
+
+    [Fact]
     public async Task CancelThroughTheDispatcher_AnswersTheStatus()
     {
         using var dir = new TempDb();
