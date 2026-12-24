@@ -40,7 +40,7 @@ public class CopilotPermissionTests
     public CopilotPermissionTests()
     {
         _keychain.Add(Alice, FakeSecrets.CopilotToken);
-        _reader = new MacCopilotSignInReader(_keychain, TimeSpan.FromSeconds(20));
+        _reader = new MacCopilotSignInReader(_keychain, TimeSpan.FromSeconds(20), () => MacCopilotSignInReaderTests.OwnProgram);
         SignInCatalog.CopilotReader = _reader;
     }
 
@@ -85,6 +85,15 @@ public class CopilotPermissionTests
         _keychain.Clear();
         await using var kit = await LaunchKit.StartAsync();
         Assert.Equal("notFound", await AllowAsync(Rpc(kit)));
+        Assert.Equal(0, _keychain.Prompts);
+    }
+
+    [Fact]
+    public async Task StartedByDotnet_ItIsNoAnswer_AndNothingIsAsked()
+    {
+        SignInCatalog.CopilotReader = new MacCopilotSignInReader(_keychain, TimeSpan.FromSeconds(20), () => "/usr/local/share/dotnet/dotnet");
+        await using var kit = await LaunchKit.StartAsync();
+        Assert.Equal("noAnswer", await AllowAsync(Rpc(kit)));
         Assert.Equal(0, _keychain.Prompts);
     }
 
