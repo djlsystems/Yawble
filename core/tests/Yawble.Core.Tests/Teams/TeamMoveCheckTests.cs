@@ -17,8 +17,33 @@ public class TeamMoveCheckTests
     public void FixedBytes_GiveTheExpectedCodes()
     {
         Assert.Equal("NKMJBRDORKLNY4NQSMOR", TeamMoveCheck.KeyCode(MoveId, Key));
-        Assert.Equal("FYNCBR6HKHM3LIGTSWLU", TeamMoveCheck.Code(TeamMoveCheck.PackageLabel, MoveId, Key, PackageHash));
+        Assert.Equal("FYNCBR6HKHM3LIGTSWLU", TeamMoveCheck.PackageCode(MoveId, Key, PackageHash));
     }
+
+    [Fact]
+    public void AnotherPackageKeyOrMove_GivesAnotherPackageCode_AndAPackageCodeNeedsAHash()
+    {
+        byte[] otherPackage = [.. PackageHash], otherKey = [.. Key];
+        otherPackage[31] ^= 1;
+        otherKey[0] ^= 1;
+        var codes = new[]
+        {
+            TeamMoveCheck.PackageCode(MoveId, Key, PackageHash), TeamMoveCheck.PackageCode(MoveId, Key, otherPackage), TeamMoveCheck.PackageCode(MoveId, otherKey, PackageHash),
+            TeamMoveCheck.PackageCode(MoveId, [], PackageHash), TeamMoveCheck.PackageCode("other0123456789", Key, PackageHash),
+        };
+        Assert.Equal(codes.Length, codes.Distinct().Count());
+        Assert.Throws<ArgumentException>(() => TeamMoveCheck.PackageCode(MoveId, Key, []));
+    }
+
+    [Theory]
+    [InlineData("\"FYNCBR6HKHM3LIGTSWLU\"", "FYNCBR6HKHM3LIGTSWLU")]
+    [InlineData("null", null)]
+    [InlineData("7", null)]
+    [InlineData("\"\"", null)]
+    [InlineData("\"FYNCBR6HKHM3LIGTSWL\"", null)]
+    [InlineData("\"FYNCBR6HKHM3LIGTSWL1\"", null)]
+    public void ACodeInARecord_IsReadWhenItIsOne_AndIsNoneOtherwise(string stored, string? code) =>
+        Assert.Equal(code, TeamMoveCheck.CodeOf(System.Text.Json.Nodes.JsonNode.Parse(stored)));
 
     [Fact]
     public void TheForm_IsTheLabel_ThenEachFieldAfterItsLength_AndThePackageHashLast()

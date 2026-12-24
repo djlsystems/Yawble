@@ -1,0 +1,79 @@
+using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
+using Yawble.Core.Ipc;
+using Yawble.Core.Storage;
+
+namespace Yawble.Core.Integrations;
+
+/// <summary>
+/// What a name in a team's script stands for. <see cref="Name"/> is what to look up: the name as written when the team has no alias of it,
+/// else the entry's present name with its kind ("api:Twilio 2"), so it is that entry and no other. <see cref="Alias"/> is the name a team
+/// move had to change and <see cref="Shown"/> the entry's present one; both null without an alias. <see cref="Removed"/>: the entry was
+/// deleted, and nothing may stand in for it.
+/// </summary>
+public sealed record ScriptName(string Name, string? Alias = null, string? Shown = null, bool Removed = false)
+{
+    /// <summary>What a call by a removed entry's name is refused with.</summary>
+    public string RemovedText => $"'{Alias}' was removed";
+}
+
+/// <summary>
+/// The names of a team's scripts for APIs and mailboxes that a team move renamed here (integration_aliases): "Twilio" is "Twilio 2" for
+/// that team, so its scripts work unchanged.
+/// - The alias wins over an entry that has exactly that name, for that team only: another "Twilio" turned on for all teams is never used silently.
+/// - "api:" and "email:" look only at that kind; a name without one is a mailbox's alias first, then an API's, as a script's call reads it.
+/// - The row holds the entry's id, so a rename by hand changes nothing. A deleted entry's name is refused, never given to another.
+/// </summary>
+public sealed partial class IntegrationService
+{
+    private const string AliasRemoveMethod = "integrations.aliasRemove";
+
+    /// <summary>What <paramref name="name"/> stands for in the scripts of the team.</summary>
+    public ScriptName ScriptNameFor(long teamId, string name) => ScriptNameFor(connectionString, teamId, name);
+
+    /// <inheritdoc cref="ScriptNameFor(long, string)"/>
+    public static ScriptName ScriptNameFor(string connectionString, long teamId, string name)
+    {
+        var (kind, bare) = AliasName(name);
+        if (bare.Length == 0) return new ScriptName(name);
+        using var c = Db.Open(connectionString);
+        if (AliasRow(c, teamId, kind, bare) is not { } row) return new ScriptName(name);
+        var now = row.Removed || row.Target is null ? null
+            : c.Scalar(row.Kind == "email" ? "SELECT name FROM email_integrations WHERE id = $i;" : "SELECT name FROM apis WHERE id = $i;", ("$i", row.Target)) as string;
+        return now is null ? new ScriptName(name, row.Alias, Removed: true) : new ScriptName($"{row.Kind}:{now}", row.Alias, now);
+    }
+
+    /// <summary>The kind a script's name is written with ("api", "email", null for none) and the name without it.</summary>
+    private static (string? Kind, string Name) AliasName(string? name)
+    {
+        var n = (name ?? "").Trim();
+        foreach (var kind in new[] { "email", "api" })
+            if (n.StartsWith(kind + ":", StringComparison.OrdinalIgnoreCase)) return (kind, n[(kind.Length + 1)..].Trim());
+        return (null, n);
+    }
+
+    /// <summary>The team's alias a script's name reads: a mailbox's before an API's when the name has no kind.</summary>
+    private static (long Id, string Alias, string Kind, long? Target, bool Removed)? AliasRow(SqliteConnection c, long teamId, string? kind, string name)
+    {
+        var rows = c.Query("""
+            SELECT id, alias, kind, target_id, removed FROM integration_aliases
+            WHERE team_id = $t AND alias = $n AND ($k IS NULL OR kind = $k) ORDER BY kind = 'email' DESC LIMIT 1;
+            """, r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.LongOrNull(3), r.GetInt64(4) == 1), ("$t", teamId), ("$n", name), ("$k", kind));
+        return rows.Count == 0 ? null : rows[0];
+    }
+
+    /// <summary>
+    /// integrations.aliasRemove { name, teamId }: the team's scripts read the name as any other again. The person's at this computer's
+    /// window only. A name that is both a mailbox's and an API's alias: the one a script reads, the mailbox's; "api:name" names the API's.
+    /// No such alias: nothing to do.
+    /// </summary>
+    private JsonNode AliasRemove(string name, long teamId)
+    {
+        if (Provenance.Actor.Current?.Via != Provenance.Actor.App) throw new RpcException("forbidden", Link.RemoteAccess.MoveWindowOnlyRefusal);
+        var (kind, bare) = AliasName(name);
+        if (bare.Length == 0) throw new ArgumentException("which name?");
+        using var c = Open();
+        if (AliasRow(c, teamId, kind, bare) is { } row) c.Exec("DELETE FROM integration_aliases WHERE id = $i;", ("$i", row.Id));
+        return new JsonObject { ["ok"] = true };
+    }
+}

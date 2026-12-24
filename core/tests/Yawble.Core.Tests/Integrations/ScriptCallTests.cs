@@ -17,7 +17,7 @@ namespace Yawble.Core.Tests.Integrations;
 /// paths) and path parameters filled from the Connection.
 /// A messaging API shaped like Twilio's Messages endpoint, served by FakeHttp: no network, no OS credential store.
 /// </summary>
-public class ScriptCallTests
+public partial class ScriptCallTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private const string Sid = "AC_TEST_ACCOUNT";

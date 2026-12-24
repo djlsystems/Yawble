@@ -246,17 +246,21 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
         // kind secret, signIn, path, programWaiting, cliMissing or notLinked (an integration the original of a copy is offered to and the copy is not). Each item is checked again on every read; empty: nothing to show.
         // Beside items, moveNotes: null, or { from, lines } when a move from another computer brought this team here and its lines are not dismissed.
+        // At this computer's window also code, the 20 characters of the package's code (absent when there is none); lines may then be empty. Every other
+        // caller gets no code, and null when a code is all there is.
         routes.Read("teams.readyChecklist", async (p, ct) =>
         {
             var teamId = await TeamIdAsync(p, ct);
             var answer = Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(teamId, ct));
-            answer["moveNotes"] = (await bus.MoveNotesAsync(teamId, ct))?.ToJson();
+            var notes = await bus.MoveNotesAsync(teamId, ct);
+            answer["moveNotes"] = (IsTheWindow ? notes : notes?.WithoutCode())?.ToJson();
             return answer;
         });
-        // { teamId } -> { ok: true }: clears those lines for good. Safe to repeat.
+        // { teamId } -> { ok: true }: clears those lines for good, and at this computer's window the code too: a viewer who never sees the code
+        // does not take it from the person who is to compare it. Safe to repeat.
         routes.Change("teams.moveNotesDismiss", async (p, ct) =>
         {
-            await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct);
+            await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct, keepCode: !IsTheWindow);
             return new JsonObject { ["ok"] = true };
         });
         // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code }, on the new one
@@ -296,10 +300,13 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
     }
 
-    /// <summary>Refuses every caller but the person at this computer's window: a viewer, the Concierge and a companion client are not at the computer.</summary>
+    /// <summary>Whether the call in progress is the person's at this computer's window: a viewer, the Concierge and a companion client are not at the computer.</summary>
+    private static bool IsTheWindow => Provenance.Actor.Current?.Via == Provenance.Actor.App;
+
+    /// <summary>Refuses every caller but the person at this computer's window.</summary>
     private static void AtTheWindow()
     {
-        if (Provenance.Actor.Current?.Via != Provenance.Actor.App) throw new RpcException("forbidden", Link.RemoteAccess.MoveWindowOnlyRefusal);
+        if (!IsTheWindow) throw new RpcException("forbidden", Link.RemoteAccess.MoveWindowOnlyRefusal);
     }
 
     /// <summary>The call's <c>links</c> as the choices of an import; none sent is an import that links nothing and lists what is left for later.</summary>
@@ -487,7 +494,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             row["uid"] = found?.Uid;
             row["key"] = found?.Key;
             // Only an archived team carries the mark: a team that came back (imported again) is not "moved to".
-            if (t.Archived && found?.Uid is { } uid && moved is not null && moved.TryGetValue(uid, out var to)) row["movedTo"] = to;
+            if (t.Archived && found?.Uid is { } uid && moved is not null && moved.TryGetValue(uid, out var to))
+            {
+                row["movedTo"] = to.Computer;
+                // The package's code, for the person at this computer only: one seen through the cloud would prove nothing.
+                if (IsTheWindow && to.Code is { } code) row["movedCode"] = code;
+            }
             rows.Add(row);
         }
         return rows;

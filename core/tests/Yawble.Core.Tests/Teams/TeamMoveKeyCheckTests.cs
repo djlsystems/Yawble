@@ -336,6 +336,64 @@ public class TeamMoveKeyCheckTests : IDisposable
     }
 
     [Fact]
+    public async Task NotTheSame_AfterSame_StillCounts_WhileTheTeamIsFrozenAndTheExportHasNotStarted()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        var code = await rig.CodeShown();
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        rig.Source.AnswerKeyCheck(MoveId, false, code);
+        Assert.Equal((MoveId, false), rig.Cloud.Answers[^1]);
+        Assert.Empty(rig.KeyFiles());
+        Assert.Equal("key_not_confirmed", await rig.Export(K1));
+        rig.NothingSealed();
+    }
+
+    [Theory]
+    [InlineData(TeamMoveSource.Exporting)]
+    [InlineData(TeamMoveSource.Uploading)]
+    [InlineData(TeamMoveSource.Uploaded)]
+    public async Task OnceTheExportStarted_AnAnswerIsRefused_ChangesNothingAndSendsNothing(string state)
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        var code = await rig.CodeShown();
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        var file = Path.Combine(rig.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(await File.ReadAllTextAsync(file, Ct))!;
+        record["state"] = state;
+        await File.WriteAllTextAsync(file, record.ToJsonString(), Ct);
+        var key = await File.ReadAllTextAsync(Assert.Single(rig.KeyFiles()), Ct);
+
+        foreach (var same in new[] { false, true })
+        {
+            var refused = Refused(() => rig.Source.AnswerKeyCheck(MoveId, same, code));
+            Assert.Equal(("not_legal", "The secrets may already be on their way. Cancel the move."), (refused.Code, refused.Message));
+        }
+        Assert.Equal([(MoveId, true)], rig.Cloud.Answers);
+        Assert.Equal(key, await File.ReadAllTextAsync(Assert.Single(rig.KeyFiles()), Ct));
+        Assert.Equal(state, rig.Source.StateOf(MoveId));
+    }
+
+    [Fact]
+    public async Task NotTheSame_RightAfterTheExportWasAccepted_IsTooLate_AndTheExportGoesOn()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        var code = await rig.CodeShown();
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        Assert.Equal("ok", await rig.Export(K1));
+        Assert.Equal("not_legal", Refused(() => rig.Source.AnswerKeyCheck(MoveId, false, code)).Code);
+        await rig.Source.WaitAsync(MoveId);
+        Assert.Equal("not_legal", Refused(() => rig.Source.AnswerKeyCheck(MoveId, false, code)).Code);
+        Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
+        Assert.Equal([(MoveId, true)], rig.Cloud.Answers);
+    }
+
+    [Fact]
     public async Task ARestart_KeepsTheConfirmedKey_AndDropsTheUnansweredOne()
     {
         var rig = await NewRig();
@@ -499,7 +557,12 @@ public class TeamMoveKeyCheckTests : IDisposable
     }
 
     [Fact]
-    public void TheHello_DoesNotOfferTheCheckYet() => Assert.DoesNotContain("teamMovesCheck", CloudLink.Hello(teamMoves: true).ToJsonString());
+    public void TheHello_OffersTheCheck_WhileTeamMovesIsOn()
+    {
+        static List<string> Caps(JsonObject hello) => [.. hello["caps"]!.AsArray().Select(c => c!.GetValue<string>())];
+        Assert.Contains("teamMovesCheck", Caps(CloudLink.Hello(teamMoves: true)));
+        Assert.DoesNotContain("teamMovesCheck", Caps(CloudLink.Hello()));
+    }
 
     // ------------------------------------------------------------------ the window
 

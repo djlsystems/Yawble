@@ -174,13 +174,16 @@ public sealed partial class TeamMoveSource
 
     /// <summary>
     /// The person's answer at this computer's window. <paramref name="code"/> is the one the window showed: an answer to another
-    /// code is refused (<c>key_changed</c>) and changes nothing. "Not the same" ends the check, also after an earlier "Same".
+    /// code is refused (<c>key_changed</c>) and changes nothing. "Not the same" ends the check, also after an earlier "Same", until
+    /// the export starts (under the same lock): from then on every answer is refused (<c>not_legal</c>), because it could undo nothing.
     /// </summary>
     public void AnswerKeyCheck(string moveId, bool same, string code)
     {
         CheckId(moveId);
         lock (_lock)
         {
+            if (Load(moveId)?.State is Exporting or Uploading or Uploaded)
+                throw new MoveRefusal("not_legal", "The secrets may already be on their way. Cancel the move.");
             if (!KeyChecks().TryGetValue(moveId, out var held) || held.Code is null)
                 throw new MoveRefusal("not_found", "This key check has ended, so nothing was confirmed. Start the move again.");
             if (held.MoveId != moveId || held.Code != code)

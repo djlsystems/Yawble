@@ -201,7 +201,25 @@ public class TeamMoveSourceTests : IDisposable
         Assert.Empty(s.Source.MovedAway());
         await s.Source.FinishAsync(MoveId, Ct);
         await s.Source.FinishAsync(MoveId, Ct);
-        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid]);
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // A record of an older version has no code, and one that is no code reads as none.
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        Assert.True(record.Remove("checkCode"));
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+        record["checkCode"] = 5;
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+
+        // A team that moved away twice: the last move's computer and code, whatever the ids are.
+        record["target"] = "Older PC";
+        record["checkCode"] = "AAAAAAAAAAAAAAAAAAAA";
+        var older = Path.Combine(s.StateDir, "zzzz0123456789.json");
+        File.WriteAllText(older, record.ToJsonString());
+        File.SetLastWriteTimeUtc(older, DateTime.UtcNow.AddDays(-1));
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
         var lines = s.Engine.Audit!.Recent().Where(r => r.Method == "teams.movedOut").ToList();
         Assert.Single(lines);
         Assert.Equal("moved out to Other PC", lines[0].Outcome);
@@ -589,6 +607,32 @@ public class TeamMoveSourceTests : IDisposable
         Assert.True(on.Apply(new JsonObject { ["teamMoves"] = "yes" }).AllowTeamMoves);
         Assert.False(on.Apply(new JsonObject { ["teamMoves"] = false }).AllowTeamMoves);
     }
+
+    [Theory]
+    // before: Team moves, confirmed words; the change; after: Team moves, confirmed words
+    [InlineData(true, 0, """{"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true,"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true}""", true, 0)] // an older window: it did not show the words
+    [InlineData(false, 0, """{"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false,"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMovesLinks":false}""", true, 0)]
+    [InlineData(true, 1, """{"yawbleAgent":false}""", true, 1)]
+    [InlineData(true, 1, """{"teamMoves":true}""", true, 1)]
+    [InlineData(true, 0, """{"teamMovesLinks":"true"}""", true, 0)]
+    [InlineData(true, 0, """{"teamMovesLinks":1}""", true, 0)]
+    [InlineData(false, 1, """{"teamMoves":true}""", true, 0)] // a file someone edited: words without the switch count for nothing
+    public void TheWordsOfTheSwitch_AreConfirmedOnlyByAWindowThatNamesThem_AndForgottenWhenItIsTurnedOff(bool moves, int words, string change, bool movesAfter, int wordsAfter)
+    {
+        var after = new LinkSettings("https://site.test/", "i", "s", null, null, null, AllowTeamMoves: moves, TeamMovesWords: words)
+            .Apply(JsonNode.Parse(change)!.AsObject());
+        Assert.Equal((movesAfter, wordsAfter), (after.AllowTeamMoves, after.TeamMovesWords));
+        Assert.Equal(movesAfter && wordsAfter == 1, after.AllowsJson()["teamMovesLinks"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void TheHello_SaysNothingYetAboutTheConfirmedWords() =>
+        Assert.DoesNotContain("teamMovesLinks", CloudLink.Hello(teamMoves: true).ToJsonString());
 
     [Fact]
     public async Task Link_OnConnect_AsksTheCloud_AndLeavesAMoveItStillKnowsAlone()

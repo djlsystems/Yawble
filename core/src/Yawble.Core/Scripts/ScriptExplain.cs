@@ -127,7 +127,8 @@ public sealed partial class ScriptExplain
             .Where(f => f.Path.EndsWith(".js", StringComparison.OrdinalIgnoreCase) || f.Path.EndsWith(".mjs", StringComparison.OrdinalIgnoreCase))
             .SelectMany(f => HostTaskCall().Matches(f.Text).Select(m => m.Groups["name"].Value.Trim()))
             .Where(n => n.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase);
-        var hosts = integrations.Count == 0 ? [] : HostsOf?.Invoke(integrations) ?? [];
+        var read = ReadNames(script, integrations);
+        var hosts = read.Count == 0 ? [] : HostsOf?.Invoke(read) ?? [];
         return new JsonObject
         {
             ["integrations"] = Strings(integrations),
@@ -135,6 +136,15 @@ public sealed partial class ScriptExplain
             ["settings"] = Strings(manifest?.Settings.Select(s => s.Name) ?? []),
             ["hosts"] = Strings(hosts.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)),
         };
+    }
+
+    /// <summary>The integrations the script's names stand for on the teams that use it (a team move may have renamed one there); as written when no team does.</summary>
+    private IReadOnlyList<string> ReadNames(ScriptRow script, IReadOnlyList<string> integrations)
+    {
+        var uses = integrations.Count == 0 ? [] : _scripts.UsesOf(script.Id);
+        if (uses.Count == 0) return integrations;
+        return [.. uses.SelectMany(u => integrations.Select(i => Integrations.IntegrationService.ScriptNameFor(_connectionString, u.TeamId, i)))
+            .Where(n => !n.Removed).Select(n => n.Name).Distinct(StringComparer.OrdinalIgnoreCase)];
     }
 
     [GeneratedRegex("""\bhostTask\s*\(\s*(['"`])(?<name>[^'"`\r\n]{1,200})\1\s*\)""")]

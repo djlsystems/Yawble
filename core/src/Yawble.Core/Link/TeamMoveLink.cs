@@ -12,6 +12,10 @@ namespace Yawble.Core.Link;
 public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null)
 {
     public const string Cap = "teamMoves";
+
+    /// <summary>The capability: this computer shows both codes of a move, the key's before it and the package's after it.</summary>
+    public const string CheckCap = "teamMovesCheck";
+
     public const string BeginType = "teams.moveBegin";
     public const string ExportType = "teams.moveExport";
     public const string CancelType = "teams.moveCancel";

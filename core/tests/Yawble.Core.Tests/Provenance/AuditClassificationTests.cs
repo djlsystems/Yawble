@@ -102,6 +102,8 @@ public class AuditClassificationTests
         "guardrail.start",
         "guardrail.stop",
         "hostTerminal.start",
+        // A moved team's scripts stop reading a renamed integration under its old name.
+        "integrations.aliasRemove",
         "integrations.apiDeleteRule",
         "integrations.apiEnable",
         "integrations.apiRemove",

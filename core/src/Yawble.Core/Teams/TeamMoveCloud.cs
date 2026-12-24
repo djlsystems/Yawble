@@ -14,6 +14,12 @@ public sealed class MoveRefusal(string code, string message) : Exception(message
 /// <summary>What the source tells the cloud once the package is sealed: the content key goes only to the cloud's relay of moveImport, never to its storage.</summary>
 public sealed record MoveUploaded(string MoveId, string ContentKey, long Bytes, int Parts, string ManifestHash);
 
+/// <summary>Where a team of this computer moved to, and the package's code for the person to compare with the other computer's (null: none was kept).</summary>
+public sealed record MovedTo(string Computer, string? Code)
+{
+    public override string ToString() => $"MovedTo({Computer})";
+}
+
 /// <summary>The cloud as the source of a move sees it: the transfer endpoints and the progress it pushes. Tests give it a fake.</summary>
 public interface ITeamMoveCloud
 {

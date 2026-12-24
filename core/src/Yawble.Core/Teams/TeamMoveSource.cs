@@ -36,7 +36,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     }
 
     /// <param name="Options">What the export carries (the move's profile and parts); essentials for a move recorded without them.</param>
-    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State, ExportOptions Options);
+    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State, ExportOptions Options)
+    {
+        /// <summary>The package's code (<see cref="TeamMoveCheck.PackageCode"/>) once the package is made; null before, and in a record of an older version.</summary>
+        public string? CheckCode { get; init; }
+    }
 
     /// <summary>How often progress goes to the cloud: at most once a second; tests set it to zero.</summary>
     public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
@@ -61,7 +65,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             try { options = TeamExportProfile.Parse(o["profile"], o["parts"]); }
             catch (PackageRefusal) { options = ExportOptions.Essentials; }
             return new Record(moveId, o["teamId"]!.GetValue<long>(), o["team"]!.GetValue<string>(), o["uid"]!.GetValue<string>(),
-                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options);
+                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options) { CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]) };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
     }
@@ -87,7 +91,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         File.WriteAllText(tmp, new JsonObject
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
-            ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(),
+            ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(), ["checkCode"] = r.CheckCode,
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -109,14 +113,17 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             .Where(id => id is not null && MoveIdShape().IsMatch(id) && Load(id) is { } rec && Open(rec.State)).Select(id => id!).ToList();
     }
 
-    /// <summary>The teams this computer moved away: team uid to the computer it moved to (the "Moved to" mark of an archived team).</summary>
-    public IReadOnlyDictionary<string, string> MovedAway()
+    /// <summary>
+    /// The teams this computer moved away: team uid to the computer it moved to (the "Moved to" mark of an archived team) and the package's
+    /// code. Of a team that moved away more than once, the last move: its code is the one the other computer shows.
+    /// </summary>
+    public IReadOnlyDictionary<string, MovedTo> MovedAway()
     {
-        var moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var moved = new Dictionary<string, MovedTo>(StringComparer.OrdinalIgnoreCase);
         if (!Directory.Exists(stateDir)) return moved;
-        foreach (var f in Directory.EnumerateFiles(stateDir, "*.json"))
+        foreach (var f in Directory.GetFiles(stateDir, "*.json").OrderBy(File.GetLastWriteTimeUtc))
             if (Path.GetFileNameWithoutExtension(f) is { } id && MoveIdShape().IsMatch(id) && Load(id) is { State: Moved } rec)
-                moved[rec.Uid] = rec.Target;
+                moved[rec.Uid] = new MovedTo(rec.Target, rec.CheckCode);
         return moved;
     }
 
@@ -224,7 +231,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             _running[moveId] = run;
             rec = SetState(rec, Exporting);
             var r = rec;
-            run.Task = Task.Run(() => RunAsync(r, run, secrets), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(r, run, secrets, key), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -237,7 +244,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         return t;
     }
 
-    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets)
+    /// <param name="secretsKey">The bytes of the key this computer was given for the secrets, for the package's code; null: no secrets come along.</param>
+    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets, byte[]? secretsKey)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -255,7 +263,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var stored = TeamMoveParts.StoredBytes(plain);
             var hash = await HashAsync(package, ct).ConfigureAwait(false);
             var key = TeamMoveParts.NewKey();
-            SetState(rec, Uploading);
+            // Kept with the move, so it is still there once the team is archived and after a restart. No message to the cloud carries it.
+            rec = SetState(rec with { CheckCode = TeamMoveCheck.PackageCode(rec.MoveId, secretsKey, Convert.FromHexString(hash)) }, Uploading);
 
             var missing = await cloud.BeginTransferAsync(rec.MoveId, stored, parts, ct).ConfigureAwait(false);
             long sent = Enumerable.Range(1, parts).Except(missing).Sum(n => (long)TeamMoveParts.StoredSize(plain, n));

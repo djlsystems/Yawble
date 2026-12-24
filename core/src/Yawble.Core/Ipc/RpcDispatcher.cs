@@ -144,7 +144,7 @@ public sealed class RpcDispatcher(
             "link.forget" => ForgetAsync(ct),
             // Clears how the last request ended, once the person read it: the app's own window only.
             "link.dismissEnded" => Task.FromResult<JsonNode?>(WindowOnly(() => Then(() => Link().DismissEnded()))),
-            // Settings > Cloud Link: the yawble-agent allowance ({ yawbleAgent: true | false }; the window only).
+            // Settings > Cloud Link: the allowances ({ yawbleAgent, teamMoves, teamMovesLinks: true | false }); link. is refused remotely.
             "link.setAllows" => Task.FromResult<JsonNode?>(Then(() => Link().SetAllows(parameters))),
             // Signed calls (Link/DeviceKeys.cs): the enrolled devices, the requests waiting, and the mode. The window's
             // alone: link. is refused remotely, and the Concierge, a companion or an agent is refused here.

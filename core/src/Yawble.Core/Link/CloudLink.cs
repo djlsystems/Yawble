@@ -23,7 +23,10 @@ public sealed record LinkSettings(
     string? AttachedBy = null,
     string? AttachedAt = null,
     // "Team moves": the cloud may move a team off this computer. Off until the owner turns it on.
-    bool AllowTeamMoves = false)
+    bool AllowTeamMoves = false,
+    // Which words of the Team moves switch the owner confirmed: 0 the first ones (also when an older cloud-link.json has no
+    // teamMovesWords), 1 the ones that say a move may create, link and turn on what the team needs.
+    int TeamMovesWords = 0)
 {
     /// <summary>The allowance's key in link.status "allows" and link.setAllows.</summary>
     public const string YawbleAgentKey = "yawbleAgent";
@@ -31,15 +34,33 @@ public sealed record LinkSettings(
     /// <summary>The Team moves allowance's key (group "Team moves").</summary>
     public const string TeamMovesKey = "teamMoves";
 
-    /// <summary>link.status "allows": the yawble-agent and Team moves allowances.</summary>
-    public JsonObject AllowsJson() => new() { [YawbleAgentKey] = AllowYawbleAgent, [TeamMovesKey] = AllowTeamMoves };
+    /// <summary>The key of the confirmation that the owner read what Team moves covers now (<see cref="TeamMovesWords"/>).</summary>
+    public const string TeamMovesLinksKey = "teamMovesLinks";
 
-    /// <summary>These settings with the allowances set that <paramref name="changes"/> names (booleans); other keys are ignored.</summary>
-    public LinkSettings Apply(JsonObject? changes) => this with
+    /// <summary>The words of the Team moves switch a window shows today.</summary>
+    public const int CurrentTeamMovesWords = 1;
+
+    /// <summary>Team moves is on and the owner confirmed the words that cover creating, linking and turning on.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool TeamMovesLinks => AllowTeamMoves && TeamMovesWords >= CurrentTeamMovesWords;
+
+    /// <summary>link.status "allows": the yawble-agent and Team moves allowances, and whether the owner confirmed Team moves' present words.</summary>
+    public JsonObject AllowsJson() => new() { [YawbleAgentKey] = AllowYawbleAgent, [TeamMovesKey] = AllowTeamMoves, [TeamMovesLinksKey] = TeamMovesLinks };
+
+    /// <summary>
+    /// These settings with the allowances set that <paramref name="changes"/> names (booleans); other keys are ignored. Turning Team moves
+    /// off forgets the confirmed words, and turning it on confirms none by itself: a window that does not name the confirmation did not
+    /// show the words. A confirmation while Team moves is off confirms nothing.
+    /// </summary>
+    public LinkSettings Apply(JsonObject? changes)
     {
-        AllowYawbleAgent = changes?[YawbleAgentKey] is JsonValue v && v.TryGetValue<bool>(out var on) ? on : AllowYawbleAgent,
-        AllowTeamMoves = changes?[TeamMovesKey] is JsonValue m && m.TryGetValue<bool>(out var moves) ? moves : AllowTeamMoves,
-    };
+        var moves = Flag(changes, TeamMovesKey) ?? AllowTeamMoves;
+        var words = AllowTeamMoves ? TeamMovesWords : 0;
+        if (Flag(changes, TeamMovesLinksKey) is { } confirmed) words = confirmed ? CurrentTeamMovesWords : 0;
+        return this with { AllowYawbleAgent = Flag(changes, YawbleAgentKey) ?? AllowYawbleAgent, AllowTeamMoves = moves, TeamMovesWords = moves ? words : 0 };
+    }
+
+    private static bool? Flag(JsonObject? changes, string key) => changes?[key] is JsonValue v && v.TryGetValue<bool>(out var on) ? on : null;
 }
 
 /// <summary>
@@ -414,7 +435,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
                 ["attachedBy"] = _settings?.AttachedBy,
                 ["attachedAt"] = _settings?.AttachedAt,
                 // The yawble-agent allowance (on as a new link starts).
-                ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true, [LinkSettings.TeamMovesKey] = false },
+                ["allows"] = _settings?.AllowsJson() ?? new JsonObject { [LinkSettings.YawbleAgentKey] = true, [LinkSettings.TeamMovesKey] = false, [LinkSettings.TeamMovesLinksKey] = false },
                 // Signed calls: off | warn | required.
                 ["signing"] = signing,
                 ["viewers"] = new JsonArray(_viewers.Select(v => (JsonNode?)v).ToArray()),
@@ -618,7 +639,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         }
     }
 
-    /// <summary>link.setAllows { yawbleAgent }: the yawble-agent allowance; other keys are ignored.</summary>
+    /// <summary>link.setAllows { yawbleAgent, teamMoves, teamMovesLinks }: the allowances, and the confirmation of Team moves' present words; other keys are ignored.</summary>
     /// <remarks>Turned off, yawble-agent's access is dropped at once; either way the hello goes again so the site learns
     /// whether this computer takes the access.</remarks>
     public void SetAllows(JsonObject? changes)
@@ -1144,7 +1165,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
         if (policy2) caps.Add(PolicyLinkMessages.Cap);
-        if (teamMoves) caps.Add(TeamMoveLink.Cap);
+        if (teamMoves)
+        {
+            caps.Add(TeamMoveLink.Cap);
+            caps.Add(TeamMoveLink.CheckCap);
+        }
         return caps;
     }
 
