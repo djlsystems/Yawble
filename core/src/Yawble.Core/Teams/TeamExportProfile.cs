@@ -19,6 +19,12 @@ public sealed record ExportOptions(string Profile, IReadOnlyList<PackagePart> Pa
     /// </summary>
     public static ExportOptions Everything { get; } = new(TeamPackageImport.ProfileEverything, []);
 
+    /// <summary>
+    /// The export also writes <c>setup.json</c> (what a move that creates needs: <see cref="TeamLinkSetup"/>) and lists it in the manifest.
+    /// Off by default: a file export and today's move give the package they always gave.
+    /// </summary>
+    public bool WithSetup { get; init; }
+
     /// <summary>The export carries everything the walk finds.</summary>
     public bool IsEverything => Profile == TeamPackageImport.ProfileEverything;
 

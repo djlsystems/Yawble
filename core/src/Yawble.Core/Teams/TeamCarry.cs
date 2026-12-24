@@ -220,12 +220,16 @@ public static class TeamCarry
     /// <param name="folderFor">The folder here a binding maps to, or null when it is not mapped yet.</param>
     /// <param name="addedBy">Who the restored folder allows are recorded as added by.</param>
     public static CarryRestore Restore(SqliteConnection c, SqliteTransaction tx, long teamId, CarriedApprovals approvals, Func<string, string?> folderFor,
-        string addedBy, TimeProvider clock, IReadOnlyCollection<string>? asksFirst = null)
+        string addedBy, TimeProvider clock, IReadOnlyCollection<string>? asksFirst = null, bool applyPrograms = true)
     {
         var now = clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
         var notRestored = new List<string>();
 
-        foreach (var p in approvals.Programs.Where(p => p.Pin is not null))
+        // A move that creates: a program arrives with no approval and no pin (the person allows it again); the entry itself is the package's.
+        foreach (var p in applyPrograms ? [] : approvals.Programs.Where(p => p.Pin is not null))
+            notRestored.Add($"{p.Name} is off until you allow it: its Always allow does not come with a move that creates");
+
+        foreach (var p in approvals.Programs.Where(p => applyPrograms && p.Pin is not null))
         {
             // A program of a copy that kept a Connection runs what the file holds, which may not be what was approved: it asks first.
             if (asksFirst?.Contains(p.Name, StringComparer.OrdinalIgnoreCase) == true)

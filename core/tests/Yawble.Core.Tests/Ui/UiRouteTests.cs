@@ -176,6 +176,8 @@ public class UiRouteTests
         teams.localhost: read, change with on
         teams.makeMain: change
         teams.makeMainPreview: read
+        teams.moveKeyAnswer: change
+        teams.moveKeyPending: read
         teams.moveNotesDismiss: change
         teams.packageProgress: read
         teams.pause: change
@@ -234,18 +236,20 @@ public class UiRouteTests
 
     /// <summary>
     /// Routes whose kind is not how the Cloud Link sees their method, with how it does. Attaching to a terminal changes
-    /// nothing, and a Visitor is refused it: a read-only terminal view is not offered.
+    /// nothing, and a Visitor is refused it: a read-only terminal view is not offered. The key codes of team moves are read
+    /// at the computer's own window only.
     /// </summary>
     private static readonly Dictionary<string, string> CloudLinkSeesOtherwise = new(StringComparer.Ordinal)
     {
         ["terminal.attach"] = "change",
+        ["teams.moveKeyPending"] = "change",
     };
 
     /// <summary>
-    /// Routes the Cloud Link's table does not list. A method it does not list is a change to it; this one is not on
-    /// its allow list either (bus.deliverableExtend is the name a viewer calls).
+    /// Routes the Cloud Link's table does not list. A method it does not list is a change to it; these are not on
+    /// its allow list either (bus.deliverableExtend is the name a viewer calls; the key codes are RemoteAccess.MoveWindowOnly).
     /// </summary>
-    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend"];
+    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending"];
 
     [Fact]
     public void TheScreensMethods_AndHowTheAuditSeesEach_AreTheseExactly()

@@ -51,7 +51,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     public const string CliSort = "cli", McpSort = "mcp", ApiSort = "api", WebsiteSort = "website", EmailSort = "email";
 
     /// <summary>A secret's subject: a team variable, a Connection, or the sign-in of an oauth Connection (integrationToken).</summary>
-    public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken";
+    public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken", McpEnvSubject = "mcpEnv";
 
     // The Connection's named fields ride in the subject column after this mark ("connection|key,key"), so no schema changes.
     private const char FieldsMark = '|';
@@ -457,7 +457,11 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             if (field.Length > 0 && !c.Fields.Contains(field)) c.Fields.Add(field);
             connections[name] = c;
         }
-        foreach (var s in secrets.Where(s => s.Kind != SecretItem.TeamEnvKind))
+        // A variable of an MCP server is told by the server, never as a Connection: a Connection of that name may not exist.
+        foreach (var server in secrets.Where(s => s.Kind == SecretItem.McpEnvKind).GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+            items.Add(new ReadyItem(Secret, server.Key, $"the MCP server {server.Key} starts without a value for {string.Join(", ", server.Select(s => s.Ref))}",
+                $"set the variables of the MCP server {server.Key} on the Integrations page", McpEnvSubject, [.. server.Select(s => s.Ref)]));
+        foreach (var s in secrets.Where(s => s.Kind is not (SecretItem.TeamEnvKind or SecretItem.McpEnvKind)))
             Connection(s.Name, s.Kind == SecretItem.IntegrationTokenKind, s.Ref);
         foreach (var c in needs.Connections.Where(c => !c.CarriedSealed))
         {

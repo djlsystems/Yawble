@@ -1236,6 +1236,7 @@ public sealed class CoreServices : IAsyncDisposable
         var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
         var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"));
         Bus.MovedAway = moveSource.MovedAway;
+        Bus.MovesOut = moveSource;
         Bus.MovesIn = moveTarget;
         Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };

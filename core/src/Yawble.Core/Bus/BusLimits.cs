@@ -251,6 +251,9 @@ public sealed partial class BusEngine
 
     /// <summary>The teams this computer moved to another one: team uid to that computer's name (set by the host; null: none).</summary>
     public Func<IReadOnlyDictionary<string, string>>? MovedAway { get; set; }
+
+    /// <summary>The moves of this computer's teams to another one, for the key codes the window shows (set by the host; null: none).</summary>
+    public Teams.TeamMoveSource? MovesOut { get; set; }
 }
 
 /// <summary>

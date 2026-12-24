@@ -305,7 +305,7 @@ public static class RemoteAccess
 
     /// <summary>Whether a method's name is on the allow list (before the per-call checks of <see cref="Refusal"/>).</summary>
     internal static bool OnAllowList(string method) =>
-        Allowed.Any(p => p.EndsWith('.') ? method.StartsWith(p, StringComparison.Ordinal) : method == p);
+        !MoveWindowOnly.Contains(method) && Allowed.Any(p => p.EndsWith('.') ? method.StartsWith(p, StringComparison.Ordinal) : method == p);
 
     /// <summary>Whether a call only reads, by the table: a method missing from it changes something.</summary>
     public static bool Reads(string method, JsonObject? parameters) =>
@@ -374,6 +374,8 @@ public static class RemoteAccess
             return LinkLocalOnly;
         if (PackageWindowOnly.Contains(method))
             return PackageWindowOnlyRefusal;
+        if (MoveWindowOnly.Contains(method))
+            return MoveWindowOnlyRefusal;
         if (method == AllowSignInRead)
             return AllowSignInReadRefusal;
         if (!OnAllowList(method))
@@ -390,6 +392,19 @@ public static class RemoteAccess
 
     /// <summary>What a cloud viewer reads for a background export or import call: the files are on the computer itself.</summary>
     public const string PackageWindowOnlyRefusal = "Exporting and importing a team works with files on the computer itself: do it in the Yawble window there";
+
+    /// <summary>
+    /// The calls of a team move that are the person's at the computer itself: refused over the Cloud Link at any access, a read among
+    /// them, and so not on the allow list. The cloud says who a viewer is, so a cloud that was taken over could otherwise
+    /// confirm its own key; and a code seen through the cloud proves nothing.
+    /// </summary>
+    public static readonly IReadOnlySet<string> MoveWindowOnly = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "teams.moveKeyPending", "teams.moveKeyAnswer",
+    };
+
+    /// <summary>What a cloud viewer reads for one of those calls.</summary>
+    public const string MoveWindowOnlyRefusal = "This part of a team move is done on the computer itself: use the Yawble window there";
 
     /// <summary>The permission to read GitHub Copilot's sign-in: refused over the Cloud Link at any access.</summary>
     public const string AllowSignInRead = "agents.allowSignInRead";
