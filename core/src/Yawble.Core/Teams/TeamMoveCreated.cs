@@ -34,12 +34,25 @@ public sealed class MoveRemoveRefused(string code, string message) : Exception(m
 }
 
 /// <summary>
+/// What the guarded Remove does besides the delete, as a person's removal of the same entry does it. <see cref="Deleting"/> runs in the deleting
+/// transaction (waiting asks recorded as cancelled and deleted); <see cref="Deleted"/> runs after the commit (script waiters answered, a running
+/// MCP client stopped, a website's session and pages forgotten). A kept entry gets neither.
+/// </summary>
+public interface IMoveRemovalCleanup
+{
+    /// <returns>What <see cref="Deleted"/> needs, or null.</returns>
+    object? Deleting(SqliteConnection c, SqliteTransaction tx, string type, long id);
+
+    void Deleted(object? state);
+}
+
+/// <summary>
 /// What a move made, and how to take it back. Each Connection, API, website, mailbox, MCP server and CLI entry a move creates has a
 /// <c>move_created</c> row, written in the same transaction as the entry. Rollback removes the entries in reverse, each only when no other team
 /// (and nothing of this computer's other settings) uses it; the check and the delete are one transaction. Nothing here starts, probes or calls
 /// anything, and no secret value is read or written outside <see cref="ConnectionService"/>. Names only in every result.
 /// </summary>
-public sealed class TeamMoveCreated(string connectionString, ConnectionService connections, TimeProvider? clock = null)
+public sealed class TeamMoveCreated(string connectionString, ConnectionService connections, TimeProvider? clock = null, IMoveRemovalCleanup? cleanup = null)
 {
     public const string UsedByOtherTeam = "used by another team: kept";
 
@@ -221,10 +234,12 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         {
             string? why = null;
             var done = false;
+            object? state = null;
             if (row.Type == TeamLinks.Connection)
                 done = connections.RemoveIf(row.RowId, tx =>
                 {
                     why = Verdict(tx.Connection!, tx, row, teamId);
+                    if (why is null) state = cleanup?.Deleting(tx.Connection!, tx, row.Type, row.RowId);
                     return why is null;
                 });
             else
@@ -236,10 +251,12 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                     if (c.Exec(tx, $"UPDATE {TableOf(row.Type)} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0) return false;
                     why = Verdict(c, tx, row, teamId);
                     if (why is not null) return false;
+                    state = cleanup?.Deleting(c, tx, row.Type, row.RowId);
                     c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
                     return true;
                 });
             }
+            if (done) cleanup?.Deleted(state);
             if (done) removed.Add(row.Name);
             else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
         }
@@ -282,20 +299,26 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             foreach (var row in rows.Reverse())
             {
                 string? keep;
+                // A renamed entry is called by its old name in scripts and watches: read the alias before the trial delete (its trigger clears target_id).
+                var names = new List<string> { row.Name };
+                if (AliasKind(row.Type) is { } aliasKind)
+                    names.AddRange(c.Query(tx, "SELECT alias FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i ORDER BY alias;", r => r.GetString(0),
+                        ("$t", teamId), ("$k", aliasKind), ("$i", row.RowId)));
                 if (c.Exec(tx, $"UPDATE {TableOf(row.Type)} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0) keep = KeptGone;
                 else
                 {
                     keep = Verdict(c, tx, row, teamId);
                     if (keep is null) c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
                 }
-                var watches = c.Query(tx, "SELECT name FROM watches WHERE team_id = $t AND integration = $n COLLATE NOCASE ORDER BY name;", r => r.GetString(0), ("$t", teamId), ("$n", row.Name));
+                var watches = names.SelectMany(n => c.Query(tx, "SELECT name FROM watches WHERE team_id = $t AND integration = $n COLLATE NOCASE ORDER BY name;", r => r.GetString(0), ("$t", teamId), ("$n", n)))
+                    .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase).ToList();
                 var programs = row.Type == TeamLinks.Connection
                     ? c.Query(tx, """
                         SELECT DISTINCT t.name FROM host_tasks t, json_each(t.env_from_connections) b
                         WHERE t.team_id = $t AND CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $i ORDER BY t.name;
                         """, r => r.GetString(0), ("$t", teamId), ("$i", row.RowId.ToString(CultureInfo.InvariantCulture)))
                     : [];
-                var named = scripts.Where(s => Names(s.Code, row.Name)).Select(s => s.Script).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                var named = scripts.Where(s => names.Any(n => Names(s.Code, n))).Select(s => s.Script).Order(StringComparer.OrdinalIgnoreCase).ToList();
                 items.Add(new MoveRemoveItem(row.Type, row.Name, false, named, watches, programs, keep));
             }
             // nothing was changed: the transaction is never committed
