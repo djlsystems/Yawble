@@ -179,6 +179,39 @@ public class TeamMoveReadyTests
     }
 
     [Fact]
+    public async Task TheCreation_WritesOneAuditLine_ByName_AndAPackageWithoutASetupJsonWritesNone()
+    {
+        await using var r = await Package(mcpHere: true);
+        r.TargetEngine.Audit = new Yawble.Core.Provenance.AuditLog(r.TargetDb.ConnectionString);
+        var (result, _) = await Move(r);
+        var line = Assert.Single(AuditRows(r, "teams.moveCreated"));
+        Assert.Equal("created: Twilio, gh, Twilio; reused: files", line.Outcome);
+        Assert.Contains("team=Arrived", line.Target);
+        Assert.DoesNotContain(FieldValue, line.Outcome + line.Target, StringComparison.Ordinal);
+        Assert.Equal("Arrived", result.Import.Name);
+
+        await using var plain = await Package();
+        plain.TargetEngine.Audit = new Yawble.Core.Provenance.AuditLog(plain.TargetDb.ConnectionString);
+        var file = Path.Combine(plain.Dir, "plain.yawble-team");
+        await plain.SourceEngine.ExportTeamAsync(plain.SourceTeam, file, Ct, ExportOptions.Essentials, null);
+        await plain.TargetEngine.ImportCreatingAsync(file, "Arrived", MoveRig.MoveId, null, null, Ct);
+        Assert.Empty(AuditRows(plain, "teams.moveCreated"));
+    }
+
+    private static List<(string Outcome, string Target)> AuditRows(MoveRig r, string method)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(r.TargetDb.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT outcome, coalesce(target, '') FROM audit_log WHERE method = $m;";
+        cmd.Parameters.AddWithValue("$m", method);
+        using var rd = cmd.ExecuteReader();
+        var rows = new List<(string, string)>();
+        while (rd.Read()) rows.Add((rd.GetString(0), rd.GetString(1)));
+        return rows;
+    }
+
+    [Fact]
     public async Task APackageWithoutASetupJson_GivesNoMoveItemsAndNoMoveLines()
     {
         await using var r = await Package();

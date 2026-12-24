@@ -411,6 +411,9 @@ public sealed partial class BusEngine
     {
         try { ReadyChecklist.WriteMoveItems(imported.TeamId, setup, made, line => Log($"team {imported.Name}: {line}")); }
         catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {imported.Name}: the Ready data of the move was not written ({e.GetType().Name})"); }
+        // One line on this computer, by name. The method is not an RPC, and a method that is no read verb is audited as a change.
+        try { Teams.MoveAudit.Record(this, imported.Name, "teams.moveCreated", TeamMoveNotes.AuditText(made)); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {imported.Name}: the audit line of the move was not written ({e.GetType().Name})"); }
         try
         {
             var lines = TeamMoveNotes.Lines(setup, made, bound);
