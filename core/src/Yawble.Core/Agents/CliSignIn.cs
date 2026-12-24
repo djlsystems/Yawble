@@ -42,7 +42,14 @@ public sealed record CliSignIn(
     string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
     string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
     string? SignInNote = null,                        // grok-unified only: what to know before signing in; null when nothing
-    bool NeedsPermission = false);                    // Copilot on macOS only: signed in, but the person must first let Yawble read it
+    bool NeedsPermission = false)                     // Copilot on macOS only: signed in, but the person must first let Yawble read it
+{
+    /// <summary>
+    /// Copilot only: its store could not be looked in or used (a locked, missing or silent keyring), so whether the person is
+    /// signed in is not known. Detail is the reader's sentence, which says what to do. Not in agents.detect's answer.
+    /// </summary>
+    internal bool StoreProblem { get; init; }
+}
 
 public static class SignInStatus
 {
@@ -266,7 +273,7 @@ public static class SignInCatalog
     {
         IReadOnlyList<CliSignInFile> files = [new CliSignInFile(entry.Where, SignInAccess.HostStore, entry.Found, entry.What)];
         return entry is { Found: false, Problem: { } problem }
-            ? new CliSignIn(SignInStatus.NotSignedIn, problem, files, new Dictionary<string, string>())
+            ? new CliSignIn(SignInStatus.NotSignedIn, problem, files, new Dictionary<string, string>()) { StoreProblem = true }
             : Make(files, new Dictionary<string, string>(), "copilot", "run 'copilot' in your own terminal and sign in with /login", renews: false);
     }
 
