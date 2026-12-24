@@ -92,6 +92,37 @@ public sealed partial class IntegrationService
         }
     }
 
+    // ---- the checks of a save by hand, for an entry a move creates (nothing is saved, started or called)
+
+    /// <summary>An API's or website's address as a save by hand takes it: an absolute http or https address with a host.</summary>
+    internal static bool IsWebAddress(string? text) => HttpUrl(text) is not null;
+
+    /// <summary>An MCP server's address as a save by hand takes it (https, or http to this computer; no user-info); throws ArgumentException with the reason.</summary>
+    internal static string CheckMcpAddress(string? text) => CleanMcpUrl(text);
+
+    /// <summary>An MCP server's name as a save by hand takes it (the same rule as a command name); throws ArgumentException with the reason.</summary>
+    internal static string CheckMcpName(string? name) => CheckName(name ?? "");
+
+    /// <summary>A CLI's name as adding it by hand takes it (<see cref="AddableEntry"/>'s check); throws ArgumentException with the reason.</summary>
+    internal static string CheckCliName(string? name) => DiscoverService.CheckAddable(name ?? "");
+
+    /// <summary>An MCP server's sign-in type as a save by hand takes it; throws ArgumentException with the reason.</summary>
+    internal static (string Type, string? Header) CheckMcpAuth(string? type, string? header)
+    {
+        var a = CleanMcpAuth(new JsonObject { ["type"] = type ?? "none", ["header"] = header });
+        return (a.Type, a.Header);
+    }
+
+    /// <summary>An MCP server's environment as its row keeps it: a secret has no value.</summary>
+    internal static string McpEnvText(IEnumerable<(string Name, string? Value, bool Secret)> env) =>
+        McpEnvJson(env.Select(e => new McpEnvVar(e.Name, e.Value, e.Secret))).ToJsonString();
+
+    /// <summary>An MCP server's sign-in as its row keeps it.</summary>
+    internal static string McpAuthText(string type, string? header) => McpAuthJson(new McpAuth(type, header)).ToJsonString();
+
+    /// <summary>Whether a name is an environment variable name, as a save by hand takes it.</summary>
+    internal static bool IsEnvName(string name) => System.Text.RegularExpressions.Regex.IsMatch(name, "^[A-Za-z_][A-Za-z0-9_]*$");
+
     private static (string Call, string Table, string Extra) LinkTarget(string type) => type switch
     {
         "cli" => ("integrations.enable", "integrations", ""),
