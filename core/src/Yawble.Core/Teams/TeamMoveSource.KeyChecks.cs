@@ -36,7 +36,7 @@ public sealed partial class TeamMoveSource
     private const string NotConfirmedText = "Secrets cannot be sent until the new computer's key code is compared in this computer's Yawble window. "
         + "Nothing was sent. Move without Include secrets, or update the cloud if it cannot ask for the comparison.";
 
-    /// <summary>The clock of the key checks; tests set it.</summary>
+    /// <summary>The clock of the key checks and of the time a team was moved away; tests set it.</summary>
     public TimeProvider Clock { get; set; } = TimeProvider.System;
 
     /// <param name="KeyHash">SHA-256 (hex) of the first key that came for the move id.</param>

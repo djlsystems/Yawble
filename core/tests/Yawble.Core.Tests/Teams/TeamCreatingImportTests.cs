@@ -100,7 +100,7 @@ public class TeamCreatingImportTests : IDisposable
         var tasks = TargetTasks;
         Assert.NotNull(tasks.Task(moved.TeamId, "build"));
         Assert.Null(tasks.Approval(tasks.Task(moved.TeamId, "build")!.Id));
-        Assert.Contains(moved.Needs, n => n.StartsWith("build is off until you allow it", StringComparison.Ordinal));
+        Assert.Contains(moved.Needs, n => n.StartsWith("build asks before each run until you allow it always", StringComparison.Ordinal));
 
         // today's behaviour, unchanged: a file import carries the approval as a pin, and says nothing about it being off
         using var other = new TempDb();
@@ -112,7 +112,7 @@ public class TeamCreatingImportTests : IDisposable
         });
         var fileTasks = new HostTaskStore(other.ConnectionString, TimeProvider.System);
         Assert.NotNull(fileTasks.Approval(fileTasks.Task(imported.TeamId, "build")!.Id));
-        Assert.DoesNotContain(imported.Needs, n => n.Contains("is off until you allow it", StringComparison.Ordinal));
+        Assert.DoesNotContain(imported.Needs, n => n.Contains("asks before each run until you allow it always", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -136,6 +136,34 @@ public class TeamCreatingImportTests : IDisposable
         using var c = Db.Open(other.ConnectionString);
         var raw = (JsonArray)JsonNode.Parse(c.Query("SELECT env_from_connections FROM host_tasks WHERE team_id = $t AND name = 'build';", r => r.GetString(0), ("$t", imported.TeamId)).Single())!;
         Assert.All(raw, b => Assert.Null(b!["connectionKey"]));
+    }
+
+    [Fact]
+    public void WhenTheOriginalTeamIsHereWithTheSameProgramAndBinding_ACopyKeepsItWorking_AMoveThatCreatesOpensEveryBindingWithItsKey()
+    {
+        var file = Export();
+        var original = TeamPackageImport.Apply(file, _target.ConnectionString, null, ContextFor("first", creating: false));
+        // the original here has the program with the very same binding, working
+        Exec(_target, "UPDATE host_tasks SET env_from_connections = $e WHERE team_id = $t AND name = 'build';",
+            ("$e", """[{"name":"TWILIO","connectionId":"7","field":"token","connectionName":"Twilio"},{"name":"OTHER","connectionId":"8","field":"token","connectionName":"Other"}]"""), ("$t", original.TeamId));
+
+        var copy = TeamPackageImport.Apply(file, _target.ConnectionString, "Copy", ContextFor("copy", creating: false), newKey: "CPY", asCopy: true);
+        Assert.Equal(["7", "8"], TargetTasks.Task(copy.TeamId, "build")!.Def.EnvFromConnections.Select(b => b.ConnectionId));   // today's exception, unchanged
+
+        var moved = TeamPackageImport.Apply(file, _target.ConnectionString, "Moved", ContextFor("moved", creating: true), newKey: "MVD", asCopy: true);
+        var bindings = RawBindings(moved.TeamId, "build");
+        Assert.Equal(["connection:7", "connection:8"], bindings.Select(b => (string)b!["connectionKey"]!));
+        Assert.All(bindings, b => Assert.Equal("", (string)b!["connectionId"]!));
+    }
+
+    private ImportContext ContextFor(string tag, bool creating)
+    {
+        var app = Directory.CreateDirectory(Path.Combine(_dir, "ctx-app-" + tag)).FullName;
+        return new ImportContext
+        {
+            AppRoot = app, DataDir = Path.Combine(app, "data"), BranchPartRefusal = _ => null, KeyTaken = _ => false, FolderTaken = _ => false,
+            Bundler = new NoGit(), TempDir = Directory.CreateDirectory(Path.Combine(_dir, "ctx-temp-" + tag)).FullName, CarriedBy = "person", Creating = creating,
+        };
     }
 
     [Fact]

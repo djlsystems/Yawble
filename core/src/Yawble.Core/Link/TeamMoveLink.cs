@@ -9,7 +9,8 @@ namespace Yawble.Core.Link;
 /// computer's recorded state does not allow answers ok:false, reason "not_legal". Nothing here answers unless the owner
 /// turned Team moves on (<see cref="Allowed"/>). Never logs a content key.
 /// </summary>
-public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null)
+/// <param name="linksAllowed">Whether the owner confirmed that a move may create Connections and integrations (<see cref="LinkSettings.TeamMovesLinks"/>); null: never.</param>
+public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null, Func<bool>? linksAllowed = null)
 {
     public const string Cap = "teamMoves";
 
@@ -53,7 +54,12 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         var asked = new TaskCompletionSource<HashSet<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         Interlocked.Exchange(ref _asked, asked);
         await send(new JsonObject { ["type"] = AskType, ["moveIds"] = new JsonArray(open.Select(i => (JsonNode?)i).ToArray()) }).ConfigureAwait(false);
-        if (open.Count == 0) return;
+        if (open.Count == 0)
+        {
+            // Nothing to ask the cloud about; what a move that ended left behind here is still tidied up.
+            if (target is not null) await target.RecoverAsync(_ => Task.FromResult(true), ct).ConfigureAwait(false);
+            return;
+        }
         HashSet<string>? known = null;
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var first = await Task.WhenAny(asked.Task, Task.Delay(AskWait, wait.Token)).ConfigureAwait(false);
@@ -91,6 +97,10 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         try
         {
             if (!allowed()) throw new MoveRefusal("not_allowed", "Team moves is off on this computer");
+            // links: this move creates Connections and integrations. Checked here, before anything is read or changed, whatever the cloud thinks was confirmed.
+            var links = type is PreviewType or ExportType or ImportType && Flag(message, "links");
+            if (links && linksAllowed?.Invoke() != true)
+                throw new MoveRefusal("not_allowed", "what Team moves covers now is not confirmed on this computer, so a move creates nothing here and reads no Connections");
             switch (type)
             {
                 case BeginType:
@@ -108,7 +118,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     break;
                 case ExportType:
                     // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it when the person confirmed it, without it none go.
-                    answer["accepted"] = await source.ExportAsync(moveId, ct, Text(message, "secretsKey"));
+                    answer["accepted"] = await source.ExportAsync(moveId, ct, Text(message, "secretsKey"), links);
                     break;
                 case CancelType:
                     var reason = message["reason"]?.GetValue<string>() ?? "";
@@ -125,7 +135,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                 case PreviewType:
                     if (message["role"]?.GetValue<string>() == "source")
                     {
-                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct))
+                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct, links))
                             answer[k] = v?.DeepClone();
                         break;
                     }
@@ -135,14 +145,14 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
-                                 Text(message, "sourceName"), Text(message, "teamName")))
+                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead);
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);

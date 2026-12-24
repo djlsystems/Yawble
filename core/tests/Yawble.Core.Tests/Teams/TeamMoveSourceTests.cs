@@ -226,6 +226,119 @@ public class TeamMoveSourceTests : IDisposable
     }
 
     [Fact]
+    public async Task MovedAway_TakesTheNewestMoveByTheTimeInTheRecord_NotByTheFileTime()
+    {
+        var s = await NewSource();
+        Directory.CreateDirectory(s.StateDir);
+        void Write(string id, string target, string? movedAt, int fileDaysAgo)
+        {
+            var file = Path.Combine(s.StateDir, id + ".json");
+            var record = new JsonObject { ["teamId"] = s.TeamId, ["team"] = "Alpha", ["uid"] = s.Uid, ["target"] = target, ["state"] = "moved" };
+            if (movedAt is not null) record["movedAt"] = movedAt;
+            File.WriteAllText(file, record.ToJsonString());
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-fileDaysAgo));
+        }
+
+        // The file times are the other way round than the moves were.
+        Write("first00123456789", "First PC", "2026-12-01T10:00:00.0000000+00:00", 1);
+        Write("second0123456789", "Second PC", "2026-12-02T10:00:00.0000000+00:00", 5);
+        Assert.Equal("Second PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // Records without a time, or with one that cannot be read, are older than those, however new their files are.
+        Write("before0123456789", "Before PC", null, 0);
+        Write("odd000123456789a", "Odd PC", "yesterday", 0);
+        Assert.Equal("Second PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // Among themselves the file time decides.
+        File.Delete(Path.Combine(s.StateDir, "first00123456789.json"));
+        File.Delete(Path.Combine(s.StateDir, "second0123456789.json"));
+        Write("before0123456789", "Before PC", null, 1);
+        Write("odd000123456789a", "Odd PC", "yesterday", 3);
+        Assert.Equal("Before PC", s.Source.MovedAway()[s.Uid].Computer);
+    }
+
+    [Fact]
+    public async Task Finish_KeepsTheTimeOfTheMove_AndARepeatDoesNotChangeIt()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        await s.Source.FinishAsync(MoveId, Ct);
+        string? MovedAt() => JsonNode.Parse(File.ReadAllText(Path.Combine(s.StateDir, MoveId + ".json")))!["movedAt"]?.GetValue<string>();
+        var at = MovedAt();
+        Assert.NotNull(at);
+        await s.Source.FinishAsync(MoveId, Ct);
+        Assert.Equal(at, MovedAt());
+    }
+
+    [Fact]
+    public async Task Export_AgainAfterTheUpload_AnswersOk_AndStartsNothing()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        var told = s.Cloud.Told;
+
+        Assert.True(await s.Source.ExportAsync(MoveId, Ct));
+        await s.Source.WaitAsync(MoveId);
+
+        Assert.Equal(["begin", "put1", "seal"], s.Cloud.Calls);
+        Assert.Same(told, s.Cloud.Told);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+    }
+
+    /// <summary>A clock whose next reading waits: the source reads it under its lock, so the lock is held as long.</summary>
+    private sealed class HoldingClock : TimeProvider
+    {
+        private int _armed;
+        public ManualResetEventSlim Reached { get; } = new();
+        public ManualResetEventSlim Go { get; } = new();
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1) { Reached.Set(); Go.Wait(TimeSpan.FromSeconds(30)); }
+            return base.GetUtcNow();
+        }
+    }
+
+    [Theory]
+    [InlineData("uploaded")]
+    [InlineData("restored")]
+    public async Task Export_ThatWaitsForTheLock_GoesByTheStateAtItsTurn(string meanwhile)
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        var clock = new HoldingClock();
+        s.Source.Clock = clock;
+        clock.Arm();
+        var holder = Task.Run(() => s.Source.PendingKeyChecksAsync(Ct), Ct);
+        Assert.True(clock.Reached.Wait(TimeSpan.FromSeconds(30), Ct));
+
+        // The second call is made while the record still says frozen; what the first one did is written before its turn comes.
+        Exception? refused = null;
+        var ok = false;
+        var second = new Thread(() => { try { ok = s.Source.ExportAsync(MoveId).GetAwaiter().GetResult(); } catch (Exception e) { refused = e; } });
+        second.Start();
+        Assert.True(SpinWait.SpinUntil(() => (second.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30)));
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!;
+        record["state"] = meanwhile;
+        File.WriteAllText(file, record.ToJsonString());
+        clock.Go.Set();
+        Assert.True(second.Join(TimeSpan.FromSeconds(30)));
+        await holder;
+        await s.Source.WaitAsync(MoveId);
+
+        if (meanwhile == "uploaded") Assert.True(ok);
+        else Assert.Equal("not_legal", Assert.IsType<MoveRefusal>(refused).Code);
+        Assert.Empty(s.Cloud.Calls);
+        Assert.Equal(meanwhile, s.Source.StateOf(MoveId));
+    }
+
+    [Fact]
     public async Task Export_BeforeFrozen_IsNotLegal_AndForAnUnknownMove()
     {
         var s = await NewSource();

@@ -114,6 +114,7 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
             ["type"] = "move.ready", ["moveId"] = r.MoveId, ["ok"] = r.Ok, ["checks"] = r.Checks,
             ["failed"] = new JsonArray(r.Failed.Select(f => (JsonNode?)f).ToArray()),
         };
+        if (r.Reason is { } reason) message["reason"] = reason;
         // Counts only, and only for a move that carried secrets.
         if (r.SecretsCarried is { } carried) message["secretsCarried"] = carried;
         if (r.SecretsSetAgain is { } again) message["secretsSetAgain"] = again;

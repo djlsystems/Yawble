@@ -227,7 +227,7 @@ public static class TeamCarry
 
         // A move that creates: a program arrives with no approval and no pin (the person allows it again); the entry itself is the package's.
         foreach (var p in applyPrograms ? [] : approvals.Programs.Where(p => p.Pin is not null))
-            notRestored.Add($"{p.Name} is off until you allow it: its Always allow does not come with a move that creates");
+            notRestored.Add($"{p.Name} asks before each run until you allow it always: its Always allow does not come with a move that creates");
 
         foreach (var p in approvals.Programs.Where(p => applyPrograms && p.Pin is not null))
         {
