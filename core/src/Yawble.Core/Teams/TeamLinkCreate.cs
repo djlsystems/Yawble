@@ -13,7 +13,11 @@ namespace Yawble.Core.Teams;
 public sealed record LinkCreateRequest(string MoveId, long TeamId, SetupData Setup, IReadOnlyList<LinkEntryData> Links, IReadOnlyList<SecretItem>? Secrets);
 
 /// <summary>An entry that exists here after the move (made or reused), by its key in the package, its name here and its id here.</summary>
-public sealed record LinkMade(string Key, string Type, string Name, long Id);
+public sealed record LinkMade(string Key, string Type, string Name, long Id)
+{
+    /// <summary>A reused MCP server or CLI that is on for all teams of this computer, and so for the moved team too: nothing waits for the person's Allow.</summary>
+    public bool OnForAll { get; init; }
+}
 
 /// <summary>An entry that was made under another name because its own was taken.</summary>
 public sealed record LinkRenamed(string Key, string Type, string Name, string As);
@@ -90,7 +94,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
                         continue;
                     }
                     ids[e.Key] = same.Id;
-                    reused.Add(new LinkMade(e.Key, e.Type, hereName, same.Id));
+                    reused.Add(new LinkMade(e.Key, e.Type, hereName, same.Id) { OnForAll = OnForAll(e.Type, same.Id) });
                     if (TeamMoveCreated.AliasKind(e.Type) is not null && !string.Equals(hereName, e.Name, StringComparison.OrdinalIgnoreCase))
                         renamed.Add(new LinkRenamed(e.Key, e.Type, e.Name, hereName));
                     continue;
@@ -104,7 +108,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             {
                 var (id, name, wasReused) = Create(req, e, madeConnections, ids, unbound);
                 ids[e.Key] = id;
-                if (wasReused) { reused.Add(new LinkMade(e.Key, e.Type, name, id)); continue; }
+                if (wasReused) { reused.Add(new LinkMade(e.Key, e.Type, name, id) { OnForAll = OnForAll(e.Type, id) }); continue; }
                 created.Add(new LinkMade(e.Key, e.Type, name, id));
                 if (e.Type == TeamLinks.Mcp) madeMcp.Add(new McpMade(id, name, e));
                 if (!string.Equals(name, e.Name, StringComparison.OrdinalIgnoreCase)) renamed.Add(new LinkRenamed(e.Key, e.Type, e.Name, name));
@@ -156,6 +160,16 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             r => (Pattern: r.GetString(0), Decision: r.GetString(1)), ("$i", made.Id)).FirstOrDefault();
         if (row.Pattern is not null) throw new LinkRuleWriteFailed(made.Name, row.Pattern, row.Decision, "the rules cannot be written here");
     }
+
+    private bool OnForAll(string type, long id)
+    {
+        using var c = Db.Open(connectionString);
+        return IsOnForAll(c, type, id);
+    }
+
+    /// <summary>Whether an MCP server or CLI here is on for all teams (the one switch of the two that a move leaves as it is); false for every other kind.</summary>
+    private static bool IsOnForAll(SqliteConnection c, string type, long id) => type is TeamLinks.Mcp or TeamLinks.Cli
+        && c.ScalarLong($"SELECT count(*) FROM {TeamMoveCreated.TableOf(type)} WHERE id = $i AND enabled_all = 1;", ("$i", id)) > 0;
 
     // ------------------------------------------------------------------ the checks before any row is made
 

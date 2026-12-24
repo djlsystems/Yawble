@@ -47,7 +47,8 @@ public static class TeamMoveNotes
         foreach (var r in made.Renamed)
             first.Add($"{Sort(r.Type)} {C(r.Name)} is called {C(r.As)} here, because its name was taken");
         foreach (var r in made.Reused.Where(r => r.Type is TeamLinks.Mcp or TeamLinks.Cli))
-            first.Add($"{Sort(r.Type)} {C(r.Name)} was here already and was reused; it is not linked to this team");
+            first.Add($"{Sort(r.Type)} {C(r.Name)} was here already and was reused; "
+                + (r.OnForAll ? "it is on for all teams on this computer, so for this team too" : "it is not linked to this team"));
         foreach (var p in (bindings?.Open ?? []).DistinctBy(p => (p.Program, p.Variable)))
             first.Add($"The program {C(p.Program)} reads {C(p.Variable)} from the Connection {C(p.Connection)}, which this move did not make or reuse: choose a Connection for it in Programs");
         foreach (var r in made.Rules)

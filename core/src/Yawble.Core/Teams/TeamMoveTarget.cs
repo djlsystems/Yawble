@@ -520,6 +520,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             moves = ActiveMovesOf(teamUid, teamId);
             foreach (var rec in moves.Where(HasNotes)) Save(rec with { Lines = [], CheckCode = keepCode ? rec.CheckCode : null });
             foreach (var rec in MovesOf(teamUid, teamId, r => r.TeamLeft)) Save(rec with { TeamId = null, TeamLeft = false });
+            // An open move that is not running now: its own team is gone, or this one could not have been imported. Without a uid its undo deletes no team.
+            foreach (var rec in MovesOf(teamUid, teamId, r => Open(r.State) && !_running.ContainsKey(r.MoveId)))
+            {
+                Save(rec with { TeamId = null, Uid = null });
+                log?.Invoke($"move {rec.MoveId}: {rec.Team ?? "the team"} was brought here again in another way: it is kept when this move is taken back");
+            }
         }
         if (!keepCode) DropCreated(moves.Select(r => r.MoveId));
     }

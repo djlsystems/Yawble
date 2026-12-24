@@ -28,6 +28,12 @@ public sealed partial class TeamMoveTarget
         {
             var held = rec.Uid is not null && Guid.TryParse(rec.Uid, out var uid) ? await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) : null;
             if (held is null || (again && !await StillOursAsync(rec, held.Value.Id).ConfigureAwait(false))) own = null;
+            else if (rec.TeamId is { } made && made != held.Value.Id)
+            {
+                // The person deleted the team this move made and brought the same team here in another way: that one is theirs.
+                log?.Invoke($"move {rec.MoveId}: {held.Value.Name} is not the team this move made here: it was kept");
+                own = null;
+            }
             else
             {
                 own = held.Value.Id;

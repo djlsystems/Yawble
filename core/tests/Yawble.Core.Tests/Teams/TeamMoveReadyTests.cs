@@ -164,6 +164,26 @@ public class TeamMoveReadyTests
         Assert.Contains(result.Import.Needs, l => l.Contains("files", StringComparison.Ordinal) && l.Contains("not linked to this team", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("mcp", false)]
+    [InlineData("mcp", true)]
+    [InlineData("cli", false)]
+    [InlineData("cli", true)]
+    public async Task AReusedServerOrCli_SaysWhetherItIsOnForAllTeams_OrNotLinked(string sort, bool forAll)
+    {
+        await using var r = await Package(mcpHere: sort == "mcp");
+        if (sort == "cli") r.Target($"INSERT INTO integrations (kind, name, enabled_all, created_at, updated_at) VALUES ('cli', 'gh', 0, {MoveRig.At})");
+        if (forAll) r.Target(sort == "mcp" ? "UPDATE mcp_servers SET enabled_all = 1" : "UPDATE integrations SET enabled_all = 1");
+        var (result, items) = await Move(r);
+
+        var name = sort == "mcp" ? "files" : "gh";
+        Assert.Equal(forAll, Assert.Single(result.Links!.Reused, m => m.Type == sort).OnForAll);
+        var line = Assert.Single(result.Import.Needs, l => l.Contains(name, StringComparison.Ordinal) && l.Contains("was reused", StringComparison.Ordinal));
+        Assert.Equal(forAll, line.Contains("it is on for all teams on this computer", StringComparison.Ordinal));
+        Assert.Equal(!forAll, line.Contains("it is not linked to this team", StringComparison.Ordinal));
+        Assert.Equal(forAll ? 0 : 1, items.Count(i => i.Kind == "notLinked" && i.Subject == sort));
+    }
+
     [Fact]
     public async Task AFailureInWritingTheItems_IsLoggedByName_AndNeverFailsTheMove_TheLinesAreStillThere()
     {
