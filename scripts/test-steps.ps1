@@ -96,7 +96,8 @@ function Get-TestSteps {
                 'scripts/tests/test-coverage-cli.test.mjs',
                 'scripts/tests/test-run-reporters.test.mjs',
                 'packaging/tests/nsis-include.test.mjs',
-                'packaging/tests/windows-signing.test.mjs') },
+                'packaging/tests/windows-signing.test.mjs',
+                'packaging/tests/dotnet-runtime.test.mjs') },
         @{ Name = 'code-browser'; Dir = $codeBrowser; Parse = 'vitest'; Command = $vitest; Needs = @($codeBrowser) },
         # Copies Electron from shell/node_modules and needs packaging's own packages (@electron/asar).
         @{ Name = 'fuses'; Dir = $packaging; Parse = 'none'; Command = @('node', '--test', 'tests/fuses.test.mjs'); Needs = @($shell, $packaging) },
