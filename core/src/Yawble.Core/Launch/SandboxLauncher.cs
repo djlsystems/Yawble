@@ -975,7 +975,7 @@ public sealed class SandboxLauncher(
         // person has not set one up yet, and says so; an agent run cannot start without one.
         var configuredMode = credentials.ModeFor(member.Cli);
         if (configuredMode is null && probe is null && request.Subject is null)
-            return Fail($"no model credential is set up for {cliName}: add one in Settings → Model credentials");
+            return Fail($"no model credential is set up for {cliName}: add one in Settings → Agents");
         // A model credential the app holds for this CLI that is missing or cannot be used: refused here, before anything starts.
         if (probe is null && credentials.NotReady(member.Cli) is { } notReady) return Fail(notReady);
         var mode = ModeFor(member.Cli, kind, configuredMode);

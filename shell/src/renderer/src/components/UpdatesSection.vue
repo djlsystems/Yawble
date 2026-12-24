@@ -104,7 +104,7 @@ usePoll(async () => {
       <input type="checkbox" :checked="status.auto" :disabled="!may" data-test="updates-auto" @change="setAuto(($event.target as HTMLInputElement).checked)" />
       <span>
         <b>Check for updates automatically <InfoTip :text="generalTips.updatesAuto" label="Check for updates automatically" test="tip-general-updates-auto" /></b>
-        <span class="muted">On start and every 6 hours, from GitHub Releases. A newer version is downloaded and checked
+        <span class="muted">About a minute after Yawble starts and every 6 hours, from GitHub Releases. A newer version is downloaded and checked
           ({{ status.checksPublisher === false ? 'its SHA-256 from the release, and what it holds' : "its SHA-256 and the publisher's signature" }});
           it is installed only when you choose Restart to update.</span>
       </span>

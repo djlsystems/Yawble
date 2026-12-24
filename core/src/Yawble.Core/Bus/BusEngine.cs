@@ -13,7 +13,7 @@ public sealed class BusOptions
     /// <summary>app.maxConcurrentAgents, read at every admission. The core passes Scheduling.PolicyRunLimit (the global policy).</summary>
     public Func<int> MaxConcurrentAgents { get; init; } = () => RunScheduler.DefaultMaxConcurrentAgents;
 
-    /// <summary>app.heavyWorkAtOnce: how many runs may hold the heavy-work lease at once (1-8), read at every lease call.</summary>
+    /// <summary>app.heavyWorkAtOnce: how many runs may hold the heavy-work lease at once (1-16), read at every lease call.</summary>
     public Func<int> HeavyWorkAtOnce { get; init; } = () => 1;
 
     /// <summary>

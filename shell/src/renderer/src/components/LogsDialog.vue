@@ -11,9 +11,9 @@ import { dateTime, localDayEnd, localMidnight } from '../time';
 import { readOnly } from '../remoteAccess';
 
 /**
- * Logs: every log the app keeps, one at a time, as a table that filters, sorts and loads pages as it scrolls. On this
- * computer, Prune deletes old entries after saying exactly what goes, and Retention sets how long each log is kept. A
- * cloud viewer reads only.
+ * Logs: every log the app keeps, one at a time, as a table that filters, sorts and loads pages as it scrolls. Prune
+ * deletes old entries after saying exactly what goes, and Retention sets how long each log is kept: both for the window
+ * and a full viewer. A Visitor reads only.
  */
 // page: drawn as the app's Logs place (inline, filling it) instead of a dialog; a member's logs stay a dialog.
 // retention: a link's number (a new one each time it is followed) that opens the Retention panel.
@@ -272,7 +272,7 @@ function when(iso: string): string {
 
 function memberLabel(key: string) { return key.slice(key.indexOf('/') + 1); }
 
-// ------------------------------------------------------------------ prune and retention (this computer only)
+// ------------------------------------------------------------------ prune and retention (the window and a full viewer)
 
 const ages = [7, 14, 30, 90, 180, 365];
 const pruneAge = ref<number | 'all'>(90);

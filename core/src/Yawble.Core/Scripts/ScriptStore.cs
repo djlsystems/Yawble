@@ -421,12 +421,12 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     public const string RunLimitKey = "scripts.runLimit";
     public const int DefaultRunLimit = 8, MinRunLimit = 1, MaxRunLimit = 32;
 
-    /// <summary>Settings > Scripts: how many script runs go at once (4 unless the person set another number from 1 to 16).</summary>
+    /// <summary>Settings > Scripts: how many script runs go at once (8 unless the person set another number from 1 to 32).</summary>
     public int RunLimit() =>
         int.TryParse(Scalar<string?>("SELECT value FROM app_defaults WHERE key = $k;", ("$k", RunLimitKey)), NumberStyles.None, CultureInfo.InvariantCulture, out var n)
             ? Math.Clamp(n, MinRunLimit, MaxRunLimit) : DefaultRunLimit;
 
-    /// <summary>Throws <see cref="ArgumentException"/> outside 1 to 16.</summary>
+    /// <summary>Throws <see cref="ArgumentException"/> outside 1 to 32.</summary>
     public void SetRunLimit(int limit)
     {
         if (limit is < MinRunLimit or > MaxRunLimit) throw new ArgumentException($"the number of script runs at once is between {MinRunLimit} and {MaxRunLimit}");

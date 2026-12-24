@@ -314,8 +314,8 @@ is in `selection.json`, field `e2e`, with `mode`, `specs` and `why`; the run pri
   those specs, whatever else changed. A listed spec not on disk is dropped (the log names it).
 - **skip**: everything else. With no changed file the specs depend on (docs, `shell/tests/unit`, `core`, `bridge`,
   `scripts`, ...), or only removed spec files, the reason is `no changed file the e2e specs depend on`. A change that
-  may reach the specs, but is not a spec, names the file and says `the e2e specs run at release (or -Only e2e)`. That
-  message is not accurate: a release does not run them, only `-Only e2e` or a full run does. The changes it covers:
+  may reach the specs, but is not a spec, names the file and says
+  `the e2e specs run only with -Only e2e or a full run`. The changes it covers:
   - `shell app code changed: shell/src/...`;
   - `shell configuration, build or other file changed: ...` (the shell's package, lock, vite, tsconfig and Playwright
     config, any other file under `shell/` outside `tests/unit`);

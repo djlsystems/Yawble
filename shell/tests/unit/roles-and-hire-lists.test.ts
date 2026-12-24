@@ -468,7 +468,7 @@ describe('Team settings > Hiring', () => {
     // Developer: count 2. Tester: 1 per 3 Developer (the role picker offers the other rows). Reviewer: count, then back to none.
     await w.get('[data-test=team-hire-balance-0]').setValue('count');
     expect(val(w, 'team-hire-number-0')).toBe('1');
-    expect(w.get('[data-test=team-hire-number-0]').attributes()).toMatchObject({ min: '1', max: '20' });
+    expect(w.get('[data-test=team-hire-number-0]').attributes()).toMatchObject({ min: '1', max: '40' });
     await w.get('[data-test=team-hire-number-0]').setValue('2');
     await w.get('[data-test=team-hire-balance-1]').setValue('ratio');
     expect(w.findAll('[data-test=team-hire-ratio-of-1] option').map((o) => o.text())).toEqual(['Developer', 'Reviewer']);

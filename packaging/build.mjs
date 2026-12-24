@@ -16,7 +16,7 @@
 // 1. Stage the .NET payload for the RID into packaging/stage/<rid>/:
 //      core/  yawble-core, self-contained (no .NET install needed), with the sandbox's native lib (and wxc-exec.exe on Windows)
 //      bin/   yawble-bridge, yawble-grok-auth and yawble-guardcheck (the guardrail check's probe), native AOT (the core's RunLayout.AppBinDir),
-//             and yawble, the companion client (Claude Code's MCP server and a CLI; README "Using Yawble from Claude Code")
+//             and yawble, the companion client (Claude Code's MCP server and a CLI; README.md, "yawble-companion")
 // 2. Build the shell (`npm run build` in shell/, so shell/out matches this checkout) and package it with Electron and that payload under resources/:
 //    The Electron fuses are set and the app's archive carries an integrity record (fuses.mjs), on every OS, signed or not.
 //      Windows  NSIS setup .exe, per-user, no admin, with an uninstaller in Settings > Apps

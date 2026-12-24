@@ -74,8 +74,10 @@ function switchRow(row: HireRow, to: AgentSwitch) {
 }
 function setModel(row: HireRow, m: string) { row.model = m || null; emit('changed'); }
 
-// How many of a role (saved with the row): none, a count (1-20) of it, or one per N (1-10) busy members of another role
+// How many of a role (saved with the row): none, a count (1-40) of it, or one per N (1-10) busy members of another role
 // on this list. The core checks the same limits and refuses anything else with the reason.
+/** The highest count of a row: the core's HireListRow.MaxCount. */
+const MAX_COUNT = 40;
 const otherRoles = (row: HireRow) => props.rows.filter((x) => x !== row).map((x) => x.role);
 function setBalance(row: HireRow, b: HireBalance) {
   if (b === 'count') { row.count = row.count ?? 1; delete row.ratioOf; delete row.ratioEvery; }
@@ -149,7 +151,7 @@ function wholeIn(n: number | null | undefined, max: number) { return n != null &
 function draftProblem(): string | null {
   if (!draft.role.trim()) return 'Pick a role.';
   const b = balanceOf(draft);
-  if (b === 'count' && !wholeIn(draft.count, 20)) return 'A count is a whole number from 1 to 20.';
+  if (b === 'count' && !wholeIn(draft.count, MAX_COUNT)) return `A count is a whole number from 1 to ${MAX_COUNT}.`;
   if (b === 'ratio') {
     if (!draft.ratioOf || !draftOtherRoles().includes(draft.ratioOf)) return 'A ratio needs another role on this list.';
     if (!wholeIn(draft.ratioEvery, 10)) return 'A ratio is a whole number from 1 to 10.';
@@ -193,7 +195,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
         </select>
         <template v-if="balanceOf(r) !== 'none'">
           <span v-if="balanceOf(r) === 'ratio'" class="muted small">1 per</span>
-          <input type="number" class="num" min="1" :max="balanceOf(r) === 'count' ? 20 : 10" step="1" :disabled="readOnly"
+          <input type="number" class="num" min="1" :max="balanceOf(r) === 'count' ? MAX_COUNT : 10" step="1" :disabled="readOnly"
             :value="(balanceOf(r) === 'count' ? r.count : r.ratioEvery) ?? ''" :aria-label="balanceOf(r) === 'count' ? `Row ${i + 1} count` : `Row ${i + 1} ratio`"
             :data-test="`${testId}-number-${i}`" @change="setNumber(r, ($event.target as HTMLInputElement).value)" />
           <select v-if="balanceOf(r) === 'ratio'" :value="r.ratioOf ?? ''" :aria-label="`Row ${i + 1} ratio of`" :data-test="`${testId}-ratio-of-${i}`"
@@ -244,7 +246,7 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           </label>
           <div v-if="balanceOf(draft) !== 'none'" class="row">
             <span v-if="balanceOf(draft) === 'ratio'" class="muted small">1 per</span>
-            <input type="number" class="num" min="1" :max="balanceOf(draft) === 'count' ? 20 : 10" step="1" :disabled="readOnly"
+            <input type="number" class="num" min="1" :max="balanceOf(draft) === 'count' ? MAX_COUNT : 10" step="1" :disabled="readOnly"
               :value="(balanceOf(draft) === 'count' ? draft.count : draft.ratioEvery) ?? ''" :aria-label="balanceOf(draft) === 'count' ? 'Count' : 'Ratio'"
               :data-test="`${testId}-number`" @change="draftSetNumber(($event.target as HTMLInputElement).value)" />
             <select v-if="balanceOf(draft) === 'ratio'" :value="draft.ratioOf ?? ''" aria-label="Ratio of" :data-test="`${testId}-ratio-of`"
