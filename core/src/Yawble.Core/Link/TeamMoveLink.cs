@@ -9,7 +9,8 @@ namespace Yawble.Core.Link;
 /// computer's recorded state does not allow answers ok:false, reason "not_legal". Nothing here answers unless the owner
 /// turned Team moves on (<see cref="Allowed"/>). Never logs a content key.
 /// </summary>
-public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null)
+/// <param name="linksAllowed">Whether the owner confirmed that a move may create Connections and integrations (<see cref="LinkSettings.TeamMovesLinks"/>); null: never.</param>
+public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Action<string>? audit = null, TeamMoveTarget? target = null, Func<bool>? linksAllowed = null)
 {
     public const string Cap = "teamMoves";
 
@@ -91,6 +92,10 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         try
         {
             if (!allowed()) throw new MoveRefusal("not_allowed", "Team moves is off on this computer");
+            // links: this move creates Connections and integrations. Checked here, before anything is read or changed, whatever the cloud thinks was confirmed.
+            var links = type is PreviewType or ExportType or ImportType && Flag(message, "links");
+            if (links && linksAllowed?.Invoke() != true)
+                throw new MoveRefusal("not_allowed", "what Team moves covers now is not confirmed on this computer, so a move creates nothing here and reads no Connections");
             switch (type)
             {
                 case BeginType:
@@ -125,7 +130,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                 case PreviewType:
                     if (message["role"]?.GetValue<string>() == "source")
                     {
-                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct))
+                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct, links))
                             answer[k] = v?.DeepClone();
                         break;
                     }
@@ -135,7 +140,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
-                                 Text(message, "sourceName"), Text(message, "teamName")))
+                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:

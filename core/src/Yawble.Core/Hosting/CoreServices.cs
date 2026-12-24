@@ -1240,7 +1240,8 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.MovedAway = moveSource.MovedAway;
         Bus.MovesOut = moveSource;
         Bus.MovesIn = moveTarget;
-        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget);
+        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget,
+            () => Link.AllowsTeamMovesLinks);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }

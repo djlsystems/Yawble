@@ -155,17 +155,24 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// <summary>
     /// teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables, and for the target's
     /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
-    /// nothing: nothing is paused before the target has checked.
+    /// nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
+    /// <c>linkEntries</c>, for the page, and <c>linkPlan</c>, for the target; a plan over its limits is left out.
     /// </summary>
-    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default)
+    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
-        return new JsonObject
+        var answer = new JsonObject
         {
             ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
+        if (links && await engine.MoveLinksAsync(uid, ct).ConfigureAwait(false) is { } half)
+        {
+            answer["linkEntries"] = half.EntriesJson();
+            if (half.Plan is not null) answer["linkPlan"] = half.Plan;
+        }
+        return answer;
     }
 
     /// <summary>

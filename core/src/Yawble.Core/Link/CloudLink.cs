@@ -182,6 +182,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         get { lock (_lock) return _settings?.AllowTeamMoves ?? false; }
     }
 
+    /// <summary>Whether the owner confirmed that a team move may also create Connections and integrations (<see cref="LinkSettings.TeamMovesLinks"/>).</summary>
+    public bool AllowsTeamMovesLinks
+    {
+        get { lock (_lock) return _settings?.TeamMovesLinks ?? false; }
+    }
+
     /// <summary>The source side of a team move (set by the host); null: the hello does not list teamMoves.</summary>
     public TeamMoveLink? TeamMoves { get; set; }
 

@@ -225,14 +225,17 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <paramref name="needs"/> (the source preview's needs, with the repositories it will carry, <paramref name="repoNames"/>),
     /// or null when the message brought no needs. It runs before the source pauses anything; "Check again" is this preview asked again.
     /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
+    /// With the source's <paramref name="linkPlan"/> (the move creates Connections) also <c>links</c>: what would be created, reused and left
+    /// out here, by name. It is advice, so it is left out when there is no plan or none that can be used, and the rest is answered.
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false,
-        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null)
+        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null)
     {
         var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName).ConfigureAwait(false);
         answer["dependencies"] = needs is null ? null
             : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
+        if (linkPlan is not null && await engine.ArrivalLinksAsync(linkPlan, ct).ConfigureAwait(false) is { } links) answer["links"] = links;
         return answer;
     }
 

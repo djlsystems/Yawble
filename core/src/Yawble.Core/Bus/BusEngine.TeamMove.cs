@@ -87,6 +87,69 @@ public sealed partial class BusEngine
             return new MovePreview(bytes, runs, repos, tables) { Needs = needs, RepoNames = repoNames };
         }, ct);
 
+    /// <summary>
+    /// The source's half of the preview of a move that creates, from the same <c>setup.json</c> and <c>links</c> an export would write now, read back
+    /// as the new computer reads them. No secret and no credential store is read, and nothing is changed. Null when no team here has the uid, or when
+    /// it could not be worked out (logged): the preview then says nothing about it, and the move itself decides.
+    /// </summary>
+    public async Task<LinkSourceHalf?> MoveLinksAsync(Guid uid, CancellationToken ct = default)
+    {
+        if (await FindTeamByUidAsync(uid, ct) is not { } team) return null;
+        try
+        {
+            return await Task.Run(() =>
+            {
+                using var c = Db.OpenReadOnly(_store.ConnectionString);
+                var setup = TeamLinkSetup.Read(TeamLinkSetup.Collect(c, team.Id).Bytes);
+                return TeamLinkCreate.SourceHalf(setup, TeamLinkMatch.Parse(TeamLinks.ToFileJson(TeamLinks.Collect(c, team.Id)), out _));
+            }, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Log($"team {team.Name}: what a move would create could not be listed ({e.GetType().Name})");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The new computer's half: what this computer would create, reuse and leave out for the source's <c>linkPlan</c>, on its own rows, as the wire's
+    /// <c>links</c>. The plan came through the cloud, so whatever is wrong with it is only logged by its kind and answered with null; an item whose text
+    /// is no valid Unicode is left out. Writes nothing and reads no secret.
+    /// </summary>
+    public async Task<System.Text.Json.Nodes.JsonObject?> ArrivalLinksAsync(System.Text.Json.Nodes.JsonNode? linkPlan, CancellationToken ct = default)
+    {
+        if (linkPlan is not System.Text.Json.Nodes.JsonArray plan || (LinkCreator ?? NewLinkCreator()) is not { } creator) return null;
+        try
+        {
+            return await Task.Run(() => creator.PreviewFromPlan(PlanText(plan)) is { } preview ? LinkPreviewWire.ToJson(preview) : null, ct);
+        }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        {
+            Log($"what the move would create here could not be worked out ({e.GetType().Name})");
+            return null;
+        }
+    }
+
+    private TeamLinkCreate? NewLinkCreator() =>
+        _linkConnections is { } connections ? new TeamLinkCreate(_store.ConnectionString, connections, _store.Clock, Integrations) : null;
+
+    /// <summary>The plan as text, item by item: one that cannot be written (a lone surrogate) or read again is left out, and the others stay.</summary>
+    private static string PlanText(System.Text.Json.Nodes.JsonArray plan)
+    {
+        var items = new List<string>();
+        foreach (var item in plan)
+        {
+            try
+            {
+                if (item is null) continue;
+                var text = item.ToJsonString();
+                using (System.Text.Json.JsonDocument.Parse(text)) items.Add(text);
+            }
+            catch (Exception e) when (e is InvalidOperationException or ArgumentException or System.Text.Json.JsonException) { }
+        }
+        return "[" + string.Join(',', items) + "]";
+    }
+
     private static long SizeOf(string? dir)
     {
         if (dir is null || !Directory.Exists(dir)) return 0;
