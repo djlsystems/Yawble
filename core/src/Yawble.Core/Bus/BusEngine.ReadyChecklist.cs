@@ -99,7 +99,7 @@ public sealed partial class BusEngine
     /// Writes the "Ready on this computer" checklist of a team that just arrived here: from the package's needs, and the
     /// secrets the import reports to set again (with their kind), and only while they are not working here. A failure is logged; the import stands.
     /// </summary>
-    private IReadOnlyList<string> WriteArrivalChecklist(ImportResult result, PackageNeeds? needs, bool asCopy = false, string? file = null, ImportLinking? linking = null)
+    private IReadOnlyList<string> WriteArrivalChecklist(ImportResult result, PackageNeeds? needs, bool asCopy = false, string? file = null, ImportLinking? linking = null, bool creating = false)
     {
         var probe = DependencyProbe;
         var checks = needs is not null && probe is not null;
@@ -130,7 +130,8 @@ public sealed partial class BusEngine
                 states = outcome.States;
             }
             // The import restored no allowed action: each one that no open item holds and no link took is said to be not restored.
-            if (file is not null) notes.AddRange(RulesNotRestored(TeamPackageImport.ApprovalsOfFile(file), fileLinks.Entries, states));
+            // A move that creates writes the rules of the entries it made or reused itself, and says what happened to them: nothing is "not restored" here.
+            if (file is not null && !creating) notes.AddRange(RulesNotRestored(TeamPackageImport.ApprovalsOfFile(file), fileLinks.Entries, states));
             if (checks || items.Count > 0) ReadyChecklist.Write(result.TeamId, items);
         }
         catch (Exception e) when (e is not OutOfMemoryException)

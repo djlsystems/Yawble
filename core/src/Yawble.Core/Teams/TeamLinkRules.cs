@@ -37,7 +37,8 @@ internal static class TeamLinkRules
         var notCarried = new List<LinkRuleNote>();
         var oldTeam = e.Rules.Where(r => !r.AllTeams).Select(r => new RuleRow(r.Pattern, r.Decision)).ToList();
         var oldAll = e.Rules.Where(r => r.AllTeams).Select(r => new RuleRow(r.Pattern, r.Decision)).ToList();
-        var hasRules = e.Type != TeamLinks.Email && (oldTeam.Count > 0 || oldAll.Count > 0 || e.StrictRulesLeftOut);
+        // Every API, website, MCP server and CLI is joined, also when the package has no rule for it: the all-teams rows already here must reach the team.
+        var hasRules = e.Type != TeamLinks.Email;
         if (svc is null)
         {
             foreach (var r in oldTeam.Concat(oldAll)) notCarried.Add(new LinkRuleNote(r.Pattern, r.Decision, "rules cannot be written here"));

@@ -1,0 +1,262 @@
+using System.Text.Json.Nodes;
+using Xunit;
+using Yawble.Core.Bus;
+using Yawble.Core.Integrations;
+using Yawble.Core.Teams;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// What a move that creates leaves for the person after <c>Apply</c>: the items to do (tied to the row's id, read again on each read, with the address
+/// or command read from the row), the lines to know (the move notes), the one audit line, and a failure in any of it that never fails the move.
+/// Two real engines and databases.
+/// </summary>
+public class TeamMoveReadyTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private const string FieldValue = "region-value-marker-61";
+
+    /// <summary>A source team with a Connection (an open field with a value, a secret field), an API that uses it, an MCP server, a CLI and a program.</summary>
+    private static async Task<MoveRig> Package(bool mcpHere = false)
+    {
+        var r = await MoveRig.Start(Ct);
+        var twilio = r.SrcConn("Twilio", "secret", MoveRig.FieldsJson(("region", false, FieldValue), ("token", true, null)));
+        r.SrcApi("Twilio", "https://api.twilio.com", twilio);
+        r.SrcMcp("files", "my-tool-xyz", "[\"-y\",\"pkg\"]");
+        r.SrcCli("gh");
+        r.Source("INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, created_at, updated_at) VALUES ($t, 'build', 'repo', 'dotnet', '[\"build\",\"-c\",\"Release\"]', '.', 60, '[]', '[]', 'files', 0, '2026-01-01', '2026-01-01')", ("$t", r.SourceTeam));
+        if (mcpHere) r.Target($"INSERT INTO mcp_servers (name, command, args, transport, created_at, updated_at) VALUES ('files', 'my-tool-xyz', '[\"-y\",\"pkg\"]', 'stdio', {MoveRig.At})");
+        r.TargetEngine.LinkCreator = r.Create;
+        return r;
+    }
+
+    private static async Task<(CreatingImportResult Result, IReadOnlyList<ReadyItem> Items)> Move(MoveRig r)
+    {
+        var file = Path.Combine(r.Dir, Guid.NewGuid().ToString("N")[..8] + ".yawble-team");
+        await r.SourceEngine.ExportTeamAsync(r.SourceTeam, file, Ct, ExportOptions.Essentials with { WithSetup = true }, null);
+        var result = await r.TargetEngine.ImportCreatingAsync(file, "Arrived", MoveRig.MoveId, null, null, Ct);
+        return (result, await r.TargetEngine.ReadyChecklistAsync(result.Import.TeamId, Ct));
+    }
+
+    private static JsonObject Json(ReadyItem i) => i.ToJson();
+
+    [Fact]
+    public async Task EachSortOfItem_IsWritten_WithTheRowsIdAndWhatItSaysNow_AndOneItemForOneThingToDo()
+    {
+        await using var r = await Package();
+        var (result, items) = await Move(r);
+        Assert.NotNull(result.Links);
+
+        var connection = Assert.Single(items, i => i.Kind == "secret" && i.Subject == TeamReadyChecklist.MadeConnection);
+        var c = Json(connection);
+        Assert.Equal("connection", c["what"]!.GetValue<string>());
+        Assert.Equal(result.Links!.Ids.Values.Intersect(result.Links.Created.Where(m => m.Type == "connection").Select(m => m.Id)).Single(), c["id"]!.GetValue<long>());
+        var field = Assert.Single(c["fields"]!.AsArray());
+        Assert.Equal(("token", true), (field!["key"]!.GetValue<string>(), field["secret"]!.GetValue<bool>()));
+        var used = Assert.Single(c["usedBy"]!.AsArray())!;
+        Assert.Equal(("api", "Twilio", "https://api.twilio.com"), (used["type"]!.GetValue<string>(), used["name"]!.GetValue<string>(), used["where"]!.GetValue<string>()));
+        // the Connection has one item, though the arrival checklist could name it as well
+        Assert.Single(items, i => i.Kind == "secret" && string.Equals(i.Name, "Twilio", StringComparison.OrdinalIgnoreCase));
+
+        var mcp = Json(Assert.Single(items, i => i is { Kind: "notLinked", Subject: "mcp" }));
+        Assert.Equal(("integration", "mcp", "my-tool-xyz -y pkg", false), (mcp["what"]!.GetValue<string>(), mcp["sort"]!.GetValue<string>(), mcp["commandLine"]!.GetValue<string>(), mcp["found"]!.GetValue<bool>()));
+        Assert.Equal(["-y", "pkg"], mcp["args"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Contains("It would start: my-tool-xyz -y pkg", mcp["fails"]!.GetValue<string>());
+
+        var cli = Json(Assert.Single(items, i => i is { Kind: "notLinked", Subject: "cli" }));
+        Assert.Equal(("integration", "cli", "gh"), (cli["what"]!.GetValue<string>(), cli["sort"]!.GetValue<string>(), cli["command"]!.GetValue<string>()));
+        Assert.False(cli["found"]!.GetValue<bool>());
+
+        var program = Json(Assert.Single(items, i => i.Kind == "programWaiting" && i.Subject == TeamReadyChecklist.AsksEachRun));
+        Assert.Equal(("program", "dotnet build -c Release"), (program["what"]!.GetValue<string>(), program["command"]!.GetValue<string>()));
+
+        // no value anywhere
+        var all = string.Join('\n', items.Select(i => i.ToJson().ToJsonString()));
+        Assert.DoesNotContain(FieldValue, all, StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS") is { Length: > 0 } d && Directory.Exists(Path.Combine(d, "card3076")) ? Path.Combine(d, "card3076") : r.Dir, "ready-items-example.json"),
+            new JsonArray([.. items.Select(i => (JsonNode?)i.ToJson())]).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    [Fact]
+    public async Task AnItem_EndsWhenTheTeamIsLinked_OrTheEntryIsOnForAllTeams_OrTheRowIsGone()
+    {
+        await using var r = await Package();
+        var (result, items) = await Move(r);
+        var team = result.Import.TeamId;
+        var mcpId = result.Links!.Created.Single(m => m.Type == "mcp").Id;
+        var cliId = result.Links.Created.Single(m => m.Type == "cli").Id;
+        Assert.Equal(2, items.Count(i => i.Kind == "notLinked"));
+
+        r.Target("INSERT INTO mcp_server_teams (server_id, team_id) VALUES ($i, $t)", ("$i", mcpId), ("$t", team));
+        r.Target("UPDATE integrations SET enabled_all = 1 WHERE id = $i", ("$i", cliId));
+        Assert.DoesNotContain(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Kind == "notLinked");
+
+        var program = items.Single(i => i.Kind == "programWaiting" && i.Subject == TeamReadyChecklist.AsksEachRun);
+        r.Target("DELETE FROM host_tasks WHERE team_id = $t", ("$t", team));
+        Assert.DoesNotContain(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Name == program.Name && i.Kind == "programWaiting");
+    }
+
+    [Fact]
+    public async Task TheConnectionItem_EndsWhenItsSecretIsStored_AndItsAddressIsReadFromTheRowWhole()
+    {
+        await using var r = await Package();
+        var (result, items) = await Move(r);
+        var team = result.Import.TeamId;
+        var conns = r.TargetConnections;
+        // this test store cannot list its keys, so the probe asks it for the stored values itself
+        r.TargetEngine.ReadyChecklist.Probe = new DependencyProbe(connectionState: (_, name, fields) =>
+            conns.List().FirstOrDefault(c => c.Name == name) is { } have && fields.All(f => conns.Secrets(have.Id).ContainsKey(f)) ? ConnectionState.Ready : ConnectionState.NotWorking);
+        Assert.Contains(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection);
+
+        // the address is read at each read, whole
+        var apiId = result.Links!.Created.Single(m => m.Type == "api").Id;
+        var longPath = "https://api.twilio.com/" + new string('a', 5000);
+        r.Target("UPDATE apis SET base_url = $u WHERE id = $i", ("$u", longPath), ("$i", apiId));
+        var again = Json(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection));
+        Assert.Equal(longPath, again["usedBy"]![0]!["where"]!.GetValue<string>());
+        var mcpId = result.Links.Created.Single(m => m.Type == "mcp").Id;
+        var longArg = new string('b', 5000);
+        r.Target("UPDATE mcp_servers SET args = $a WHERE id = $i", ("$a", $"[\"{longArg}\"]"), ("$i", mcpId));
+        var mcp = Json(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i is { Kind: "notLinked", Subject: "mcp" }));
+        Assert.Equal("my-tool-xyz " + longArg, mcp["commandLine"]!.GetValue<string>());
+
+        var id = result.Links.Created.Single(m => m.Type == "connection").Id;
+        conns.Save(id, "Twilio", [new("region", "region", false, FieldValue), new("token", "token", true, null)], new Dictionary<string, string> { ["token"] = "token-value-marker-62" });
+        Assert.DoesNotContain(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection);
+        Assert.NotEmpty(items);
+    }
+
+    [Fact]
+    public async Task ASignInToDoAgain_AndAnMcpServersOwnVariables_AreItemsOfTheirOwn_TiedToTheirRows()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var drive = r.SrcConn("Drive", "oauth", MoveRig.FieldsJson(("client_secret", true, null)));
+        r.SrcApi("Drive", "https://drive.example.com", drive);
+        r.SrcMcp("search", "npx", "[\"search-mcp\"]", env: "[{\"name\":\"API_KEY\",\"secret\":true},{\"name\":\"REGION\",\"value\":\"" + FieldValue + "\",\"secret\":false}]");
+        r.TargetEngine.LinkCreator = r.Create;
+        var (result, items) = await Move(r);
+
+        var signIn = Json(Assert.Single(items, i => i.Kind == "signIn"));
+        Assert.Equal(("signIn", "Drive"), (signIn["what"]!.GetValue<string>(), signIn["name"]!.GetValue<string>()));
+        Assert.Equal(result.Links!.Created.Single(m => m is { Type: "connection", Name: "Drive" }).Id, signIn["id"]!.GetValue<long>());
+        Assert.Equal("https://drive.example.com", signIn["usedBy"]![0]!["where"]!.GetValue<string>());
+        Assert.Contains("not signed in", signIn["fails"]!.GetValue<string>());
+        Assert.DoesNotContain(items, i => i.Kind == "secret" && i.Subject is "connection" or "integrationToken");
+
+        var env = Json(Assert.Single(items, i => i.Kind == "secret" && i.Subject == TeamReadyChecklist.MadeMcpEnv));
+        Assert.Equal("mcpEnv", env["what"]!.GetValue<string>());
+        Assert.Equal("npx search-mcp", env["where"]!.GetValue<string>());
+        Assert.Equal(["API_KEY"], env["fields"]!.AsArray().Select(f => f!["key"]!.GetValue<string>()));
+        Assert.DoesNotContain(FieldValue, env.ToJsonString(), StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS") is { Length: > 0 } d && Directory.Exists(Path.Combine(d, "card3076")) ? Path.Combine(d, "card3076") : r.Dir, "ready-items-example2.json"),
+            new JsonArray([.. items.Where(i => i.Kind == "signIn" || i.Subject == TeamReadyChecklist.MadeMcpEnv).Select(i => (JsonNode?)i.ToJson())]).ToJsonString(new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+    }
+
+    [Fact]
+    public async Task AReusedMcpServer_GetsAnItemWithItsRowsCommand_AndALineThatItIsNotLinked()
+    {
+        await using var r = await Package(mcpHere: true);
+        var (result, items) = await Move(r);
+        Assert.Contains(result.Links!.Reused, m => m.Type == "mcp");
+        var mcp = Json(Assert.Single(items, i => i is { Kind: "notLinked", Subject: "mcp" }));
+        Assert.Equal("my-tool-xyz -y pkg", mcp["commandLine"]!.GetValue<string>());
+        Assert.Contains(result.Import.Needs, l => l.Contains("files", StringComparison.Ordinal) && l.Contains("not linked to this team", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task AFailureInWritingTheItems_IsLoggedByName_AndNeverFailsTheMove_TheLinesAreStillThere()
+    {
+        await using var r = await Package(mcpHere: true);
+        r.Target("CREATE TRIGGER no_items BEFORE INSERT ON team_ready_items BEGIN SELECT RAISE(ABORT, 'no'); END");
+        var engine = r.TargetEngine;
+        var file = Path.Combine(r.Dir, "x.yawble-team");
+        await r.SourceEngine.ExportTeamAsync(r.SourceTeam, file, Ct, ExportOptions.Essentials with { WithSetup = true }, null);
+        var result = await engine.ImportCreatingAsync(file, "Arrived", MoveRig.MoveId, null, null, Ct);
+        Assert.NotNull(result.Links);
+        Assert.Contains(result.Import.Needs, l => l.Contains("not linked to this team", StringComparison.Ordinal));
+        Assert.Empty(await engine.ReadyChecklistAsync(result.Import.TeamId, Ct));
+    }
+
+    [Fact]
+    public async Task TheCreation_WritesOneAuditLine_ByName_AndAPackageWithoutASetupJsonWritesNone()
+    {
+        await using var r = await Package(mcpHere: true);
+        r.TargetEngine.Audit = new Yawble.Core.Provenance.AuditLog(r.TargetDb.ConnectionString);
+        var (result, _) = await Move(r);
+        var line = Assert.Single(AuditRows(r, "teams.moveCreated"));
+        Assert.Equal("created: Twilio, gh, Twilio; reused: files", line.Outcome);
+        Assert.Contains("team=Arrived", line.Target);
+        Assert.DoesNotContain(FieldValue, line.Outcome + line.Target, StringComparison.Ordinal);
+        Assert.Equal("Arrived", result.Import.Name);
+
+        await using var plain = await Package();
+        plain.TargetEngine.Audit = new Yawble.Core.Provenance.AuditLog(plain.TargetDb.ConnectionString);
+        var file = Path.Combine(plain.Dir, "plain.yawble-team");
+        await plain.SourceEngine.ExportTeamAsync(plain.SourceTeam, file, Ct, ExportOptions.Essentials, null);
+        await plain.TargetEngine.ImportCreatingAsync(file, "Arrived", MoveRig.MoveId, null, null, Ct);
+        Assert.Empty(AuditRows(plain, "teams.moveCreated"));
+    }
+
+    private static List<(string Outcome, string Target)> AuditRows(MoveRig r, string method)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(r.TargetDb.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "SELECT outcome, coalesce(target, '') FROM audit_log WHERE method = $m;";
+        cmd.Parameters.AddWithValue("$m", method);
+        using var rd = cmd.ExecuteReader();
+        var rows = new List<(string, string)>();
+        while (rd.Read()) rows.Add((rd.GetString(0), rd.GetString(1)));
+        return rows;
+    }
+
+    [Fact]
+    public async Task APackageWithoutASetupJson_GivesNoMoveItemsAndNoMoveLines()
+    {
+        await using var r = await Package();
+        var file = Path.Combine(r.Dir, "plain.yawble-team");
+        await r.SourceEngine.ExportTeamAsync(r.SourceTeam, file, Ct, ExportOptions.Essentials, null);
+        var result = await r.TargetEngine.ImportCreatingAsync(file, "Arrived", MoveRig.MoveId, null, null, Ct);
+        Assert.Null(result.Links);
+        Assert.DoesNotContain(await r.TargetEngine.ReadyChecklistAsync(result.Import.TeamId, Ct), i => i.Subject is TeamReadyChecklist.MadeConnection or TeamReadyChecklist.AsksEachRun);
+        Assert.DoesNotContain(result.Import.Needs, l => l.Contains("not linked to this team", StringComparison.Ordinal));
+    }
+
+    // ---- the lines and the audit line, as pure text
+
+    private static LinkCreateResult Made(IReadOnlyList<LinkRules>? rules = null, IReadOnlyList<LinkNotCreated>? notCreated = null) =>
+        new([new LinkMade("api:1", "api", "Twilio", 1)], [new LinkMade("cli:1", "cli", "gh", 2)], [new LinkRenamed("api:1", "api", "Pets", "Pets 2")],
+            notCreated ?? [new LinkNotCreated("api:2", "api", "Bad", "its address is not a web address")], [], [new LinkUnbound("api:1", "api", "Twilio", "connection:1")], [], [],
+            new Dictionary<string, long>(), rules ?? []);
+
+    [Fact]
+    public void TheLines_PutWhatLoosensOrStopsFirst_AndTheCountsLast_InTheWordsOfTheDesign()
+    {
+        var rules = new LinkRules("api:1", "api", "Twilio",
+            [new LinkRuleNote("GET /x", "allow", "it overlaps GET /y")], [new RuleStricter("GET /z", "ask", "deny", "GET /w")], 3, 4, true, 2, "the send policy cannot be written here");
+        var lines = TeamMoveNotes.Lines(new SetupData([new SetupEntry("connection:1", "connection", "Twilio account", null)], []), Made([rules]), null);
+
+        Assert.StartsWith("Some rules of Twilio could not be carried: every action asks until you check them", lines.First[0]);
+        Assert.Contains(lines.First, l => l.StartsWith("The API Bad was not created: its address is not a web address", StringComparison.Ordinal));
+        Assert.Contains(lines.First, l => l.Contains("The API Twilio was made without its Connection Twilio account", StringComparison.Ordinal));
+        Assert.Contains(lines.First, l => l.Contains("Pets", StringComparison.Ordinal) && l.Contains("Pets 2", StringComparison.Ordinal));
+        Assert.Contains(lines.First, l => l == "Not carried: GET /x (allow) of Twilio; it overlaps GET /y");
+        Assert.Contains(lines.First, l => l.StartsWith("Refused for now: GET /z of Twilio; it overlaps GET /w. Change it on the Integrations page.", StringComparison.Ordinal));
+        Assert.Contains(lines.First, l => l.StartsWith("The send policy of Twilio was not written", StringComparison.Ordinal));
+        Assert.Equal(["3 rules for all teams on this computer were copied for this team (Twilio)", "The package left out 2 rules of Twilio"], lines.Last);
+        // the stop-or-loosen lines come before the rule notes
+        Assert.True(lines.First.ToList().FindIndex(l => l.StartsWith("The send policy", StringComparison.Ordinal)) < lines.First.ToList().FindIndex(l => l.StartsWith("Not carried", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public void TheAuditLine_NamesWhatWasCreatedReusedAndNotCreated_AndIsCutShort()
+    {
+        Assert.Equal("created: Twilio; reused: gh; not created: Bad", TeamMoveNotes.AuditText(Made()));
+        var many = Made(notCreated: [.. Enumerable.Range(0, 100).Select(i => new LinkNotCreated("k" + i, "api", "Entry-number-" + i, "why"))]);
+        var cut = TeamMoveNotes.AuditText(many);
+        Assert.True(cut.Length <= 280);
+        Assert.EndsWith("\u2026", cut);
+        Assert.Equal("nothing was created or reused", TeamMoveNotes.AuditText(new LinkCreateResult([], [], [], [], [], [], [], [], new Dictionary<string, long>(), [])));
+    }
+}

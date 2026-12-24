@@ -251,4 +251,35 @@ public class TeamLinkPlanTests
         Assert.Equal(300, limited["notCreated"]![0]!["why"]!.GetValue<string>().Length);
         Assert.Equal("q", limited["renamed"]![0]!["as"]!.GetValue<string>());
     }
-}
+
+    // ---- a text the cloud sent that parses but cannot be read
+
+    private const string LoneSurrogate = "\\ud800";
+
+    [Theory]
+    [InlineData("[{\"key\":\"cli:1\",\"type\":\"cli\",\"name\":\"" + LoneSurrogate + "\"},{\"key\":\"cli:2\",\"type\":\"cli\",\"name\":\"fine\"}]")]
+    [InlineData("[{\"key\":\"cli:1\",\"type\":\"cli\",\"name\":\"ok\",\"" + LoneSurrogate + "\":1},{\"key\":\"cli:2\",\"type\":\"cli\",\"name\":\"fine\"}]")]
+    [InlineData("[{\"key\":\"cli:1\",\"type\":\"cli\",\"name\":\"ok\",\"match\":{\"service\":{\"command\":\"" + LoneSurrogate + "\"}}},{\"key\":\"cli:2\",\"type\":\"cli\",\"name\":\"fine\"}]")]
+    [InlineData("[{\"key\":\"cli:1\",\"type\":\"cli\",\"name\":\"ok\",\"match\":{\"" + LoneSurrogate + "\":{}}},{\"key\":\"cli:2\",\"type\":\"cli\",\"name\":\"fine\"}]")]
+    public async Task APlanText_WithALoneSurrogate_LeavesOutThatItem_AndKeepsTheOthers_AndNeverThrows(string text)
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var preview = r.Create.PreviewFromPlan(text);
+        Assert.NotNull(preview);
+        Assert.Equal(["fine"], preview.Entries.Select(e => e.Name));
+    }
+
+    [Fact]
+    public async Task TheSourceHalf_ListsTheEntriesTheFileLeftOut_Last_WithNoAuthAndNoAddress_WithinTheSame200()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var one = new SetupEntry("cli:1", TeamLinks.Cli, "gh", null);
+        var half = TeamLinkCreate.SourceHalf(new SetupData([one], [new SetupSkipped("Big", "too big"), new SetupSkipped("Odd", "odd")]), []);
+        Assert.Equal(["gh", "Big", "Odd"], half.Entries.Select(e => e.Name));
+        Assert.All(half.Entries.Skip(1), e => Assert.Equal(("none", ""), (e.Auth, e.Where)));
+
+        var many = Enumerable.Range(0, 199).Select(i => one with { Key = "cli:" + i, Name = "tool" + i }).ToList();
+        var full = TeamLinkCreate.SourceHalf(new SetupData(many, [new SetupSkipped("Big", "a"), new SetupSkipped("Odd", "b")]), []);
+        Assert.Equal(200, full.Entries.Count);
+        Assert.Equal("Big", full.Entries[^1].Name);
+    }}
