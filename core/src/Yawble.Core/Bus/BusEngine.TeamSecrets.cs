@@ -16,8 +16,13 @@ public sealed partial class BusEngine
     public TeamSecrets? SecretsService { get; set; }
 
     /// <summary>Gives the engine this computer's variable vault and Connections, so a team's secrets can be carried and restored.</summary>
-    public void UseSecretStores(TeamEnvVault vault, ConnectionService connections, Func<long, CancellationToken, Task>? tokenTest = null) =>
+    public void UseSecretStores(TeamEnvVault vault, ConnectionService connections, Func<long, CancellationToken, Task>? tokenTest = null)
+    {
         SecretsService = new TeamSecrets(_store, vault, connections, AuditSecretLine, tokenTest);
+        _linkConnections = connections;
+    }
+
+    private ConnectionService? _linkConnections;
 
     /// <summary>One line per secret restored or to set again: the name, never the value. To the audit log and the core log.</summary>
     private void AuditSecretLine(string line)

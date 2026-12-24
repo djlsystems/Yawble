@@ -491,6 +491,13 @@ public static class TeamPackageImport
             package.EntryBytes(TeamPackage.ManifestEntry, 256L * 1024 * 1024));
     }
 
+    /// <summary>Whether the file holds a sealed secrets entry (a package made without secrets, or with none to carry, has none).</summary>
+    public static bool HasSealedSecrets(string file)
+    {
+        using var package = PackageFile.Open(file);
+        return package.Zip.GetEntry(TeamPackage.SecretsEntry) is not null;
+    }
+
     /// <summary>The approvals the package carries (its manifest's <c>approvals</c>); null for an older file or one that is not a package.</summary>
     public static CarriedApprovals? ApprovalsOfFile(string file)
     {
