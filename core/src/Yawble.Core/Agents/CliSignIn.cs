@@ -41,14 +41,15 @@ public sealed record CliSignIn(
     DateTimeOffset? RefusedAt = null,                 // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
     string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
     string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
-    string? SignInNote = null);                       // grok-unified only: what to know before signing in; null when nothing
+    string? SignInNote = null,                        // grok-unified only: what to know before signing in; null when nothing
+    bool NeedsPermission = false);                    // Copilot on macOS only: signed in, but the person must first let Yawble read it
 
 public static class SignInStatus
 {
     public const string SignedIn = "signed-in";
     public const string NotSignedIn = "not-signed-in";
 
-    /// <summary>The sandbox has no way to use this sign-in (Copilot off Windows: the system keychain). Runs refuse with Detail.</summary>
+    /// <summary>The sandbox has no way to use this sign-in (Copilot on a system that is not in <see cref="Credentials.CopilotSignInSystems"/>). Runs refuse with Detail, and nobody is told to sign in.</summary>
     public const string Pending = "pending";
 }
 
@@ -239,30 +240,54 @@ public static class SignInCatalog
     public const string CopilotTargetSuffix = ".copilot-cli";
 
     /// <summary>
-    /// GitHub Copilot CLI: its token is in the OS credential store (Windows: Credential Manager, target
-    /// https://github.com:&lt;login&gt;.copilot-cli). The sandbox cannot read the store, so the launcher reads the token
-    /// at launch and gives it as COPILOT_GITHUB_TOKEN. Copilot's fallback to the GitHub CLI's (gh) token is NOT used:
-    /// that token reaches every repository of the person.
+    /// GitHub Copilot CLI: its token is in the OS credential store (<see cref="Credentials.ICopilotSignInReader"/> says where on
+    /// each system). The sandbox cannot read the store, so the launcher reads the token at launch and gives it as
+    /// COPILOT_GITHUB_TOKEN. Copilot's fallback to the GitHub CLI's (gh) token is NOT used: that token reaches every
+    /// repository of the person.
     /// </summary>
-    public static CliSignIn Copilot(DetectionHost h)
-    {
-        var how = "run 'copilot' in your own terminal and sign in with /login";
-        if (h.Os != TargetOs.Windows)
-            return new CliSignIn(SignInStatus.Pending,
+    public static CliSignIn Copilot(DetectionHost h) =>
+        Credentials.CopilotSignInSystems.IsOn(h.Os)
+            ? Copilot(CopilotReaderOn(h.Os))
+            : new CliSignIn(SignInStatus.Pending,
                 "GitHub Copilot keeps its sign-in in the system keychain, which agents cannot use on this OS.", [], new Dictionary<string, string>());
-        // CredEnumerate takes a wildcard only at the end: list github.com's entries, keep Copilot CLI's own.
-        var target = Store.Targets(CopilotTargetFilter).FirstOrDefault(t => t.EndsWith(CopilotTargetSuffix, StringComparison.OrdinalIgnoreCase));
-        return Make([new CliSignInFile(target ?? "https://github.com:<account>" + CopilotTargetSuffix, SignInAccess.HostStore, target is not null,
-                "GitHub Copilot's sign-in (Windows Credential Manager)")],
-            new Dictionary<string, string>(), "copilot", how, renews: false);
+
+    /// <summary>What <paramref name="reader"/> finds, and whether the person must permit it first. The person is never asked here.</summary>
+    internal static CliSignIn Copilot(Credentials.ICopilotSignInReader reader)
+    {
+        var entry = reader.Find();
+        var signIn = Copilot(entry);
+        return entry.Found && reader.NeedsPermission(entry.Where)
+            ? signIn with { Status = SignInStatus.NotSignedIn, Detail = Credentials.CopilotTokenRead.PermissionText, NeedsPermission = true }
+            : signIn;
     }
 
-    /// <summary>Copilot CLI's own token from the OS credential store, read now (the gateway, per request); null when none.</summary>
-    public static string? CopilotToken()
+    /// <summary>What the Agents dialog says of <paramref name="entry"/>.</summary>
+    internal static CliSignIn Copilot(Credentials.CopilotSignInEntry entry)
     {
-        var target = Store.Targets(CopilotTargetFilter).FirstOrDefault(t => t.EndsWith(CopilotTargetSuffix, StringComparison.OrdinalIgnoreCase));
-        return target is null ? null : Store.Read(target) is { Length: > 0 } token ? token : null;
+        IReadOnlyList<CliSignInFile> files = [new CliSignInFile(entry.Where, SignInAccess.HostStore, entry.Found, entry.What)];
+        return entry is { Found: false, Problem: { } problem }
+            ? new CliSignIn(SignInStatus.NotSignedIn, problem, files, new Dictionary<string, string>())
+            : Make(files, new Dictionary<string, string>(), "copilot", "run 'copilot' in your own terminal and sign in with /login", renews: false);
     }
+
+    /// <summary>The reader of Copilot CLI's sign-in on this computer, for the gateway, the launcher and the readiness check.</summary>
+    public static Credentials.ICopilotSignInReader CopilotReader
+    {
+        get => s_testCopilot.Value ?? CopilotReaderOn(s_testStore.Value is null ? TargetOsExtensions.Host : TargetOs.Windows);
+        internal set => s_testCopilot.Value = value;
+    }
+
+    // One for the process: a reader may keep the token in memory.
+    private static readonly Credentials.ICopilotSignInReader s_hostCopilot = Credentials.CopilotSignInReaders.ForThisHost();
+
+    private static readonly AsyncLocal<Credentials.ICopilotSignInReader?> s_testCopilot = new();
+
+    /// <summary>The reader for <paramref name="os"/>. Windows' goes through <see cref="Store"/>, so a test's store counts whatever it runs on.</summary>
+    private static Credentials.ICopilotSignInReader CopilotReaderOn(TargetOs os) =>
+        s_testCopilot.Value ?? (os == TargetOs.Windows ? new Credentials.WindowsCopilotSignInReader(Store) : s_hostCopilot);
+
+    /// <summary>Copilot CLI's own token, read now; null when none.</summary>
+    public static string? CopilotToken() => CopilotReader.Read().Token;
 
     /// <summary>
     /// Yawble Agent: no sign-in file of its own is used (a run's home never holds its Yawble Cloud sign-in). Its runs' model calls

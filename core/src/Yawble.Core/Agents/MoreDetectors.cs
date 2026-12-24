@@ -57,7 +57,17 @@ public sealed class CodexDetector : AgentCliDetector
 }
 
 /// <summary>
-/// GitHub Copilot CLI. Layouts: npm (@github/copilot, run by node: npm-loader.js), WinGet, Homebrew.
+/// GitHub Copilot CLI. Layouts:
+/// <list type="bullet">
+/// <item>npm (@github/copilot, run by node: npm-loader.js), WinGet, Homebrew (cask copilot-cli): the shared rules, except
+/// that off Windows node is granted as the single file, because /usr/local/bin may hold it.</item>
+/// <item>Install script, macOS/Linux (curl -fsSL https://gh.io/copilot-install | bash): one native program put straight
+/// into ~/.local/bin, or /usr/local/bin as root. Grant: that file, never the folder it shares with other programs. The
+/// same for a program anywhere else.</item>
+/// <item>The GitHub CLI's own copy, macOS/Linux (gh copilot downloads it when there is no copilot on PATH):
+/// $XDG_DATA_HOME/gh/copilot/copilot, else ~/.local/share/gh/copilot/copilot. Grant: its folder, which holds nothing else.
+/// It is run directly; gh is never started.</item>
+/// </list>
 /// Config: ~/.copilot, blocked. Sign-in: the OS credential store (<see cref="SignInCatalog.Copilot"/>).
 /// </summary>
 public sealed class CopilotDetector : AgentCliDetector
@@ -80,7 +90,22 @@ public sealed class CopilotDetector : AgentCliDetector
             yield break;
         }
         yield return h.Os == TargetOs.MacOS ? "/opt/homebrew/bin/copilot" : "/home/linuxbrew/.linuxbrew/bin/copilot";
+        yield return h.Combine(h.Home, ".local", "bin", "copilot");
         yield return "/usr/local/bin/copilot";
+        // Last, as gh itself does: its copy counts only where there is no other install.
+        yield return h.FromVar("XDG_DATA_HOME", "gh", "copilot", "copilot");
+        yield return h.Combine(h.Home, ".local", "share", "gh", "copilot", "copilot");
+    }
+
+    /// <summary>Whether a macOS or Linux path is the copy the GitHub CLI downloaded for itself.</summary>
+    internal static bool IsGhCopy(string path) => path.EndsWith("/gh/copilot/copilot", StringComparison.Ordinal);
+
+    protected override bool WarnsWhenOffPath(DetectionHost h, string launcher) => !IsGhCopy(launcher);
+
+    protected override IEnumerable<string> LayoutWarnings(DetectionHost h, ResolvedProgram p)
+    {
+        if (IsGhCopy(p.Launcher))
+            yield return "This is the copy of GitHub Copilot that the GitHub CLI downloaded. Your own terminal starts it with 'gh copilot': use that where a message says to run 'copilot'.";
     }
 
     public override CliSignIn? SignIn(DetectionHost h) => SignInCatalog.Copilot(h);
@@ -92,14 +117,54 @@ public sealed class CopilotDetector : AgentCliDetector
         return list;
     }
 
-    protected override InstallLayout? NativeLayout(DetectionHost h, ResolvedProgram p) => null;
+    protected override InstallLayout? NativeLayout(DetectionHost h, ResolvedProgram p)
+    {
+        if (h.Os == TargetOs.Windows || h.Parent(p.Executable) is not { } dir) return null;
+        if (IsGhCopy(p.Executable)) return new InstallLayout("native", [dir]);
+        var script = h.Paths.Same(dir, h.Canonical(h.Combine(h.Home, ".local", "bin"))) || h.Paths.Same(dir, h.Canonical("/usr/local/bin"));
+        return new InstallLayout(script ? "native" : "other", [p.Executable]);
+    }
+
+    protected override string? NodeGrant(DetectionHost h, string node) => h.Os == TargetOs.Windows ? base.NodeGrant(h, node) : node;
 
     protected override string? CheckVersionOutput(string stdout) =>
         stdout.Contains("Copilot", StringComparison.OrdinalIgnoreCase) ? null : "Its --version output does not look like GitHub Copilot CLI.";
 
-    public override string InstallHelp(TargetOs os) =>
-        "Install GitHub Copilot CLI yourself (with Node.js 22+: npm install -g @github/copilot; or winget install GitHub.Copilot), then "
-        + "sign in once in your own terminal: run 'copilot' and type /login. Then reopen this dialog. Official page: https://github.com/features/copilot/cli";
+    /// <summary>GitHub's install script for macOS and Linux: it needs neither Homebrew, Node.js nor root.</summary>
+    public const string PosixInstall = "curl -fsSL https://gh.io/copilot-install | bash";
+
+    public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
+        ? "Install GitHub Copilot CLI yourself (with Node.js 22+: npm install -g @github/copilot; or winget install GitHub.Copilot), then "
+          + "sign in once in your own terminal: run 'copilot' and type /login. Then reopen this dialog. Official page: https://github.com/features/copilot/cli"
+        : $"Install GitHub Copilot CLI yourself, then sign in once in your own terminal: {PosixInstall} "
+          + "(or: brew install --cask copilot-cli, or with Node.js 22+: npm install -g @github/copilot). "
+          + "Open a new terminal, run 'copilot' and type /login, then reopen this dialog. Official page: https://github.com/features/copilot/cli";
+
+    /// <summary>What Install answers on macOS and Linux, where the app opens no terminal for it.</summary>
+    public const string PosixInstallRefusal =
+        "The app opens a terminal for an install on Windows only. To install GitHub Copilot, run this in your own terminal: " + PosixInstall;
+
+    /// <summary>What Update answers on macOS and Linux, where the app opens no terminal for it: the way that fits the install.</summary>
+    public static string PosixUpdateRefusal(string executable, string installKind)
+    {
+        const string windowsOnly = "The app opens a terminal for an update on Windows only. ";
+        const string run = windowsOnly + "To update GitHub Copilot, run this in your own terminal: ";
+        if (IsGhCopy(executable))
+            return windowsOnly + "The GitHub CLI downloaded this copy of GitHub Copilot and never updates it. To get the newest one, run this in your own terminal: "
+                + "gh copilot --remove, then gh copilot";
+        return installKind switch
+        {
+            "npm" => run + "npm install -g @github/copilot",
+            "homebrew" => run + "brew upgrade --cask " + Cask(executable),
+            // As root, so 'copilot update' could not replace it.
+            "native" when executable.StartsWith("/usr/local/", StringComparison.Ordinal) => run + "curl -fsSL https://gh.io/copilot-install | sudo bash",
+            "native" => run + "copilot update",
+            _ => windowsOnly + "Update GitHub Copilot the way you installed it.",
+        };
+    }
+
+    /// <summary>The cask of .../Caskroom/&lt;cask&gt;/...: copilot-cli, or its prerelease.</summary>
+    private static string Cask(string executable) => executable.Contains("/Caskroom/copilot-cli@prerelease/", StringComparison.Ordinal) ? "copilot-cli@prerelease" : "copilot-cli";
 }
 
 /// <summary>

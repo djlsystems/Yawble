@@ -84,13 +84,14 @@ public sealed class ProcessSecurityTool : ISecurityTool
 }
 
 /// <summary>
-/// The Keychain items of other programs that Yawble only ever READS (Claude Code's own sign-in). No code path writes,
-/// modifies, deletes or changes the access of one: the app's own credential store refuses such a service name, and the
-/// reader runs only <c>security find-generic-password</c>.
+/// The Keychain items of other programs that Yawble only ever READS (Claude Code's and GitHub Copilot CLI's own sign-ins).
+/// No code path writes, modifies, deletes or changes the access of one: the app's own credential store refuses such a
+/// service name, Claude Code's reader runs only <c>security find-generic-password</c>, and Copilot's
+/// (<see cref="MacKeychainItems"/>) has no call that writes.
 /// </summary>
 public static class ForeignKeychainItems
 {
-    public static IReadOnlyList<string> Services { get; } = [ClaudeHostSession.KeychainService];
+    public static IReadOnlyList<string> Services { get; } = [ClaudeHostSession.KeychainService, MacCopilotSignInReader.Service];
 
     public static bool IsForeign(string service) => Services.Contains(service, StringComparer.Ordinal);
 

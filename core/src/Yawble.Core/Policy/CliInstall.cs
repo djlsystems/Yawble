@@ -38,7 +38,8 @@ public sealed class DiskFolders : IHostFolders
 /// <list type="bullet">
 /// <item><see cref="Command"/>: the real program (ExecutablePath), or <c>node &lt;script&gt;</c> when the CLI is a
 /// JavaScript entry point and one of its read-only folders holds node.</item>
-/// <item><see cref="ReadOnlyFolders"/>: EXACTLY the detected install folders, read-only. Nothing else from the home.</item>
+/// <item><see cref="ReadOnlyFolders"/>: EXACTLY the detected install folders, read-only. Nothing else from the home. An
+/// entry may be a single program file, where its folder holds other programs too.</item>
 /// <item><see cref="ConfigDenied"/>: the CLI's own config/credential folders, denied. When an install folder lies
 /// inside one (xAI's grok lives in ~/.grok/downloads), the config folder itself cannot be denied (a denial would
 /// cover the grant), so every entry of it that is not on the way to a grant is denied instead, at launch time.</item>
@@ -144,7 +145,9 @@ public sealed record CliInstall
         if (ScriptExtensions.Contains(ext))
         {
             var nodeName = os == TargetOs.Windows ? "node.exe" : "node";
+            // In a granted folder, or granted as the single file.
             var node = readOnly.Select(f => p.Combine(f, nodeName)).FirstOrDefault(folders.Exists)
+                ?? readOnly.FirstOrDefault(f => Parent(p, f) is { } dir && p.Same(p.Combine(dir, nodeName), f) && folders.Exists(f) && folders.Children(f).Count == 0)
                 ?? throw new ArgumentException($"{cli.CliId}: {exe} is a JavaScript entry point, but no read-only folder holds {nodeName}");
             command.Add(node);
         }

@@ -347,6 +347,8 @@ export interface DetectedCli {
     signInCommand?: string | null;
     /** What to know before starting, shown only beside a command: a Cursor sign-in that may be replaced, or a Grok setting that forces Cursor's page. */
     signInNote?: string | null;
+    /** GitHub Copilot on macOS only: reading its sign-in needs the person's allowance (agents.allowSignInRead); status is then not-signed-in and detail says so. Absent from an older core: false. */
+    needsPermission?: boolean;
   } | null;
   /** Which build is installed when one command has two (Grok: 'legacy' 1.0.x or 'unified' 2.x); null otherwise or from an older core. */
   variant?: 'legacy' | 'unified' | string | null;
@@ -2006,6 +2008,12 @@ export type AgentCommandLineParams = { team: string; member: string } | ({ cli: 
 export interface AgentTerminalOpened { opened: true; command: string[] }
 /** agents.signIn: a terminal was opened on the computer, outside the sandbox, running this command line. */
 export interface AgentSignInOpened { opened: true; command: string }
+/**
+ * agents.allowSignInRead: what came of macOS asking the person (the call waits up to 120 seconds). noAnswer: the time passed,
+ * macOS could not ask, or the sign-in changed meanwhile; a late answer still counts but is only seen by the next agents.detect.
+ */
+export type AllowSignInReadResult = 'allowed' | 'denied' | 'noAnswer' | 'notFound' | 'busy' | 'notNeeded';
+export interface AllowSignInReadAnswer { result: AllowSignInReadResult | (string & {}) }
 /** agents.install for yawble-agent: the core downloaded it, checked it and put it in place (no terminal). */
 export interface AgentInstalled { installed: true; version: string; path: string }
 /** agents.update for yawble-agent: updated false when the installed version is already the newest; version is the one in place. */
