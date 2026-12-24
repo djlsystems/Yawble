@@ -147,7 +147,39 @@ public class MacCopilotSignInReaderTests
     }
 
     [Theory]
+    [InlineData("https://github.com:alice", "https://github.com:alice:github")]
+    [InlineData("https://github.com:alice:github", "https://github.com:alice")]
+    public async Task OfOneLoginsTwoItems_TheNewerNameIsFoundReadAndAskedAbout_WhateverTheOrder(string first, string second)
+    {
+        const string newer = Alice + ":github";
+        string Secret(string account) => account == newer ? Token : Other;
+        _keychain.Add(first, Secret(first)).Add(second, Secret(second));
+        _keychain.Answer.SetResult(FakeMacKeychain.Person.AlwaysAllow);
+        var reader = Reader();
+        Assert.Equal(newer, reader.Find().Where);
+        Assert.Equal(CopilotPermission.Allowed, await reader.AskAsync(Long, Ct));
+        Assert.Equal(Token, reader.Read().Token);
+        reader.Find();
+        Assert.Equal(Token, reader.Read(newer).Token); // finding again chose the same item: kept
+        Assert.Equal(1, _keychain.Prompts);
+
+        // Always Allow was given for that item alone, and it is the one a new core reads silently.
+        Assert.Equal(Token, Reader().Read().Token);
+        Assert.True(Reader().Read(Alice).NeedsPermission);
+    }
+
+    [Fact]
+    public void TheFirstLoginListedWins_AlsoWhenOnlyTheSecondHasTheNewerName()
+    {
+        const string zoe = "https://github.com:zoe";
+        _keychain.Add(zoe, Token).Add(Alice + ":github", Other).Permit(zoe).Permit(Alice + ":github");
+        Assert.Equal(zoe, Reader().Find().Where);
+        Assert.Equal(Token, Reader().Read().Token);
+    }
+
+    [Theory]
     [InlineData("https://acme.ghe.com:alice")]
+    [InlineData("https://github.com:alice:entra")]
     [InlineData("https://github.com.evil.example:alice")]
     [InlineData("https://github.com:")]
     [InlineData("https://github.com:alice:copilot-mcp-oauth")]
