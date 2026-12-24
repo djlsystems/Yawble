@@ -54,7 +54,12 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         var asked = new TaskCompletionSource<HashSet<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
         Interlocked.Exchange(ref _asked, asked);
         await send(new JsonObject { ["type"] = AskType, ["moveIds"] = new JsonArray(open.Select(i => (JsonNode?)i).ToArray()) }).ConfigureAwait(false);
-        if (open.Count == 0) return;
+        if (open.Count == 0)
+        {
+            // Nothing to ask the cloud about; what a move that ended left behind here is still tidied up.
+            if (target is not null) await target.RecoverAsync(_ => Task.FromResult(true), ct).ConfigureAwait(false);
+            return;
+        }
         HashSet<string>? known = null;
         using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var first = await Task.WhenAny(asked.Task, Task.Delay(AskWait, wait.Token)).ConfigureAwait(false);
@@ -147,7 +152,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead);
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);

@@ -130,6 +130,18 @@ public sealed partial class BusEngine
         }
     }
 
+    /// <summary>
+    /// Test-calls the sign-ins an import restored, as <see cref="ImportTeamAsync"/> does: for a move that would create, whose package had no settings and
+    /// was therefore imported as today. The ones that do not work are named in the result.
+    /// </summary>
+    internal async Task<ImportResult> TestRestoredSignInsAsync(ImportResult result, CancellationToken ct)
+    {
+        if (result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
+        var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
+        return signIn.Count == 0 ? result
+            : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
+    }
+
     private TeamLinkCreate? NewLinkCreator() =>
         _linkConnections is { } connections ? new TeamLinkCreate(_store.ConnectionString, connections, _store.Clock, Integrations) : null;
 

@@ -50,6 +50,8 @@ public partial class TeamMoveCreatesTests : IDisposable
         public required BusEngine Engine { get; init; }
         public required System.Collections.Concurrent.ConcurrentQueue<string> Log { get; init; }
 
+        public TeamMoveCreated Created => field ??= new TeamMoveCreated(Db.ConnectionString, Connections, cleanup: Integrations, log: Log.Enqueue);
+
         /// <summary>The sign-ins that were test-called, by Connection name.</summary>
         public List<string> Tested { get; } = [];
 
@@ -168,9 +170,8 @@ public partial class TeamMoveCreatesTests : IDisposable
         }
     }
 
-    private string TargetState(Move m) => Path.Combine(m.Target.Root, "data", "moves-in");
-
-    private TeamMoveTarget NewTargetMove(Pc target, Cloud cloud) => new(target.Engine, cloud, Path.Combine(target.Root, "data", "moves-in")) { ProgressInterval = TimeSpan.Zero };
+    private static TeamMoveTarget NewTargetMove(Pc target, Cloud cloud) =>
+        new(target.Engine, cloud, Path.Combine(target.Root, "data", "moves-in"), target.Created, target.Log.Enqueue) { ProgressInterval = TimeSpan.Zero };
 
     private async Task<Move> NewMove(Action<Pc>? here = null)
     {
