@@ -31,7 +31,21 @@ the parts fit together, see [Architecture](architecture.md).
 
 Prerequisites:
 
-- .NET SDK 10.0.100 or later (`global.json` rolls forward to the latest feature band).
+- .NET SDK 10.0.100 or later (`global.json` rolls forward to the latest feature band). That is enough for a plain
+  build and the tests. An installer needs more: an SDK that carries runtime 10.0.16 or later (10.0.405 is one),
+  because a release carries its own copy of the runtime, taken from the SDK that builds it.
+  `dotnet msbuild core/src/Yawble.Core -nologo -getProperty:BundledNETCoreAppPackageVersion` prints the runtime the
+  SDK carries (`10.0.16` or later); `dotnet --version` prints the SDK.
+  The core is published self-contained, so its runtime is the SDK's, and the build reads it from the staged
+  `core/yawble-core.runtimeconfig.json` (`includedFrameworks`, every framework listed). The native programs
+  (`yawble-bridge`, `yawble-grok-auth`, `yawble-guardcheck`, `yawble-run`, `yawble-companion` and, on Windows and macOS,
+  the dotnet wrapper) are Native AOT, so the runtime is compiled in from the `Microsoft.NETCore.App.Runtime.NativeAOT`
+  pack the publish restored; the build copies that pack's version from each project's `obj/project.assets.json` into
+  `packaging/stage/<rid>/dotnet-runtime.json` (not packaged). Before signing and packaging, with or without
+  `--skip-stage`, `packaging/build.mjs` refuses a build whose core or any native program is below 10.0.16 (the
+  minimum, held once in `packaging/dotnet-runtime.mjs`), or whose version cannot be read: the message names the
+  program, the version found and the minimum, and says to update the .NET SDK on this computer and build again.
+  With `--skip-stage` a missing record or program is refused too.
 - Node.js 22.12 or later. `npm ci` downloads Electron.
 - For the native AOT helper programs: the platform C toolchain (Visual Studio C++ build tools on Windows, the Xcode
   command-line tools on macOS, clang or gcc on Linux).
