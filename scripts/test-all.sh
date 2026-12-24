@@ -38,6 +38,8 @@ node --test scripts/tests/test-run-reporters.test.mjs
 node --test packaging/tests/nsis-include.test.mjs
 # Where the Windows signing hook finds its tools (empty files in a temp folder stand in for them; nothing is signed).
 node --test packaging/tests/windows-signing.test.mjs
+# The .NET runtime floor: the core's runtimeconfig and the Native AOT programs' record, with fake version files.
+node --test packaging/tests/dotnet-runtime.test.mjs
 
 # The code browser's unit tests (vitest).
 (
