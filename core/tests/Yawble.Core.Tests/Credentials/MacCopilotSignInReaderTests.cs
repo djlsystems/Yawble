@@ -526,6 +526,7 @@ public class MacCopilotSignInReaderTests
     [InlineData(0, false, MacKeychainOutcome.Ok)]
     [InlineData(-25300, false, MacKeychainOutcome.NotFound)]
     [InlineData(-25308, false, MacKeychainOutcome.NotAllowed)]
+    [InlineData(-25315, false, MacKeychainOutcome.NotAllowed)]
     [InlineData(-25293, false, MacKeychainOutcome.NotAllowed)] // how securityd refuses when it may not ask
     [InlineData(-25293, true, MacKeychainOutcome.Denied)]
     [InlineData(-128, true, MacKeychainOutcome.Denied)]
