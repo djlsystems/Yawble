@@ -71,6 +71,12 @@ public sealed partial class TeamLinkCreate
             views.Add(new LinkEntryView(item.Name, e.Type, named is null ? null : CleanText(named.Name, MaxWireName), auth, where, cut, allowed));
             if (views.Count >= MaxWireEntries) break;
         }
+        // The entries the package left out come last, in the same 200: nothing is made of them, so no sign-in and no address.
+        foreach (var s in setup.Skipped)
+        {
+            if (views.Count >= MaxWireEntries) break;
+            views.Add(new LinkEntryView(CleanText(s.Name, MaxWireName), s.Type, null, "none", "", false, null));
+        }
         var plan = PlanJson(items);
         var bytes = plan.Count > MaxPlanItems ? long.MaxValue : Encoding.UTF8.GetByteCount(plan.ToJsonString());
         return new LinkSourceHalf(views, plan.Count > MaxPlanItems || bytes > MaxPlanBytes ? null : plan);
@@ -185,7 +191,10 @@ public sealed partial class TeamLinkCreate
             {
                 if (items.Count >= MaxPlanItems) break;
                 if (el.ValueKind != JsonValueKind.Object) continue;
-                var item = ReadItem(el);
+                PlanItem? item;
+                // A text with a lone surrogate escape parses, but reading it throws: the item is left out, the others stay.
+                try { item = ReadItem(el); }
+                catch (InvalidOperationException) { continue; }
                 if (item is null || (item.Key.Length > 0 && !keys.Add(item.Key))) continue;
                 items.Add(item);
             }
