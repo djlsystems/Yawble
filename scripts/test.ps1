@@ -33,7 +33,7 @@
 # the changed shell files (no changed shell files: no shell step). The shell step runs whole when the CLI says shellAll
 # (shell configuration, a removed or renamed file, a file type vitest does not import) or a listed file is not on disk.
 # The e2e step (selection.json "e2e", printed as "e2e <mode>  <why>"): only the changed *.spec.ts files under
-# shell/tests/e2e, else skipped; never every spec, which runs at release (or -Only e2e without -Changed); see README "Tests".
+# shell/tests/e2e, else skipped; never every spec, which run only with -Only e2e (without -Changed) or in a full run; see docs/development.md.
 # The selection is printed, written to the run folder
 # as selection.json, and the run is recorded with filter changed:<base8> (changed:<base8> (all) when everything runs),
 # so run-time medians ignore it. It is not combined with -Filter. When git fails the run is refused (exit 2).
@@ -198,10 +198,10 @@ if ($Changed) {
     foreach ($l in @($selection.unmappedLines | Where-Object { $_ })) { Write-Host "$l" }
     foreach ($l in @($selection.narrowedLines | Where-Object { $_ })) { Write-Host "$l" }
 
-    # The e2e step: skipped or narrowed to the changed specs, never every spec (those run at release, or with -Only e2e
-    # without -Changed). A selection without a known e2e mode skips it, and so does a list of specs none of which is on
+    # The e2e step: skipped or narrowed to the changed specs, never every spec (those run only with -Only e2e
+    # without -Changed, or in a full run). A selection without a known e2e mode skips it, and so does a list of specs none of which is on
     # disk; a listed spec not on disk is dropped.
-    $atRelease = 'the e2e specs run at release (or -Only e2e)'
+    $atRelease = 'the e2e specs run only with -Only e2e or a full run'
     $e2eProp = $selection.PSObject.Properties['e2e']
     $e2eValue = if ($e2eProp) { $e2eProp.Value } else { $null }
     $e2eMode = 'skip'

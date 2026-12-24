@@ -7,7 +7,7 @@ namespace Yawble.Core.Logs;
 /// <summary>
 /// The Logs dialog's calls. Reading (logs.sources, logs.query, logs.values, and the live logs.tail / logs.untail) is for the window and cloud viewers alike;
 /// what changes the logs (logs.prunePreview, logs.prune, logs.setRetention) is the person's, in the window on this
-/// computer only.
+/// computer, or a full viewer's over the Cloud Link (never a read-only viewer's).
 /// </summary>
 public sealed class LogRpc(LogService logs, LogTail? tail = null)
 {

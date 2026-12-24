@@ -43,7 +43,7 @@ public sealed record ComputePolicy(int IdleTimeoutSec, int WallTimeoutSec, int? 
 public sealed record UiPolicy(string Clipboard);
 
 /// <summary>
-/// app.*: the global run limit, the backend, how many runs may hold the heavy-work lease at once (1-8, default 1), and
+/// app.*: the global run limit, the backend, how many runs may hold the heavy-work lease at once (1-16, default 1), and
 /// the memory for agent runs (<see cref="RunMemoryMb"/>, MB; null is the default, <see cref="RunMemoryBudget.DefaultMb"/>),
 /// and the kernel paged pool thresholds as a percent of physical memory (<see cref="KernelPoolWarnPercent"/>, default 25;
 /// <see cref="KernelPoolHoldPercent"/>, default 40; null is the default; 5..95 with warn below hold).

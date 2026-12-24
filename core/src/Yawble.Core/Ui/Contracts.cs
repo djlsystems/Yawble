@@ -26,7 +26,7 @@ public sealed record ClaudeCredentials(string Mode, SecretStatus Subscription, S
 public sealed record GrokCredentials(string Mode, GrokLoginStatus Login, SecretStatus ApiKey);
 
 /// <summary>
-/// What Settings → Model credentials shows. <c>Implementation</c> is "os-store" for the real service and
+/// What the sign-ins in Settings → Agents show. <c>Implementation</c> is "os-store" for the real service and
 /// "fake" for the unit tests' stand-in, which the screen labels. <c>Storage</c>: "keychain" (Credential Manager, Keychain, Secret Service) or "file" (the
 /// owner-only 0600 fallback) with its one-time warning.
 /// </summary>
@@ -89,7 +89,7 @@ public interface IModelCredentials
 }
 
 /// <summary>
-/// The unsandboxed host panes of Settings → Model credentials: `claude setup-token` and `grok login` (against
+/// The unsandboxed host panes of the sign-ins in Settings → Agents: `claude setup-token` and `grok login` (against
 /// the app-private host Grok home), each on a host PTY whose output goes to the hub channel host:&lt;kind&gt;.
 /// </summary>
 public interface IHostTerminals

@@ -302,7 +302,7 @@ public sealed record ToolAskRow(long Id, string At, long TeamId, string Team, st
 /// <summary>
 /// Host tool asks: an agent's request_tool names a tool from <see cref="ToolCatalog"/>; the person is asked once
 /// per (team, package) in Needs you: catalog names that install the same winget package are one tool for the ask and Not now. Install runs exactly the catalog's winget command in the app's process (the person, in
-/// the window on this computer, only: never over the Cloud Link, from the companion, by an agent or the Concierge); the
+/// the window on this computer, or a full viewer over the Cloud Link: never a read-only viewer, the companion, an agent or the Concierge); the
 /// program is looked for again afterwards, and when it is found every open ask for the tool closes and each team's
 /// Manager is told to retry. A failed install leaves the ask open with winget's message (Try again). Not now: the team is
 /// not asked about that tool again for 24 hours. On Linux, with pkexec, a graphical session and a recognised distribution,

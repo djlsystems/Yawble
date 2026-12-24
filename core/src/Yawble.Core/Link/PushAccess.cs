@@ -75,7 +75,7 @@ public static class PushAccess
             ActionDeliveryClient.ChangedEvent,
             // Connections hold sign-ins: their calls are the computer's alone.
             Connections.ConnectionService.ChangedEvent,
-            // An installer's progress on this computer (tools.install is the window's alone).
+            // An installer's progress on this computer (tools.install is the window's and a full viewer's).
             Integrations.ToolAskService.ProgressEvent,
             // For the app's own window: the install was removed, a website action to run, companion clients (which never go
             // up: CloudLink.Forwards); an agent's Terminal / Test sessions starting and ending, for a full viewer.

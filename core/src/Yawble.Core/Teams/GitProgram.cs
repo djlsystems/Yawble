@@ -22,7 +22,7 @@ public static partial class GitProgram
 
     public static readonly string MissingMessage =
         $"git is not installed on this computer, or is not on PATH. Yawble needs git {Minimum} or later to run teams: " +
-        $"use Install Git at the top of the Yawble window, or get it from {DownloadUrl}";
+        $"install it from {DownloadUrl} (on Windows with winget, the Install Git button at the top of the Yawble window does it)";
 
     /// <summary>Starts git; a git that cannot be found throws <see cref="GitMissingException"/>.</summary>
     public static Process Start(ProcessStartInfo psi)

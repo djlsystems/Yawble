@@ -57,8 +57,8 @@ public class HostChecksTests
     public void MissingBwrapAndSlirp_AreEachNamedWithTheirPackage()
     {
         var checks = Run([]);
-        Assert.Equal("Install it, e.g. sudo apt install bubblewrap", checks.Single(c => c.Id == "bwrap" && !c.Ok).Fix);
-        Assert.Equal("Install it, e.g. sudo apt install slirp4netns", checks.Single(c => c.Id == "slirp4netns" && !c.Ok).Fix);
+        Assert.Equal("Install the package bubblewrap with your system's package manager, e.g. sudo apt install bubblewrap on Debian or Ubuntu", checks.Single(c => c.Id == "bwrap" && !c.Ok).Fix);
+        Assert.Equal("Install the package slirp4netns with your system's package manager, e.g. sudo apt install slirp4netns on Debian or Ubuntu", checks.Single(c => c.Id == "slirp4netns" && !c.Ok).Fix);
     }
 
     [Fact]

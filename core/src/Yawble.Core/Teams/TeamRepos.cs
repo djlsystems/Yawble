@@ -9,7 +9,7 @@ using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
-/// <summary>A team's own repository on the host. Never granted to a sandbox; never pushed by the app.</summary>
+/// <summary>A team's own repository on the host. Never granted to a sandbox; the app pushes its branches to origin unless the person turned that off for the team.</summary>
 public sealed record TeamRepo(long TeamId, string Path, bool Managed, string BaseBranch);
 
 /// <summary>
@@ -422,7 +422,8 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Uses a repository folder the person picked instead of the managed one. Its remotes stay as the
-    /// person set them; the app never pushes to them, and they never reach a member's clone.
+    /// person set them; the app pushes branches to origin as for a managed repository (unless the person turned
+    /// that off for the team), and the remotes never reach a member's clone.
     /// </summary>
     public async Task<TeamRepo> UseExistingRepoAsync(long teamId, string team, string path, CancellationToken ct = default)
     {
