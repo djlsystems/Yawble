@@ -534,7 +534,7 @@ public static class SandboxRequestInvariants
         if (cli != AgentCli.YawbleAgent)
             foreach (var k in new[] { AgentPresets.YawbleAgentPolicyVariable, AgentPresets.YawbleInstanceIdVariable })
                 if (Has(k)) problems.Add($"env {k} is set only on a Yawble Agent run");
-        if (cli is AgentCli.Codex or AgentCli.Copilot or AgentCli.Antigravity or AgentCli.YawbleAgent)
+        if (cli != AgentCli.Claude && !cli.IsGrok())
         {
             if (cli == AgentCli.YawbleAgent)
             {

@@ -717,6 +717,42 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnAgentThatDoesNotRun_IsRefusedBeforeAnythingIsKeptOrCopied_AndTheScriptKeepsIt()
+    {
+        const string notice = "Yawble does not support Antigravity.";
+        var id = await NewScript();
+        var script = _store.Get(id)!;
+        var code = new ScriptCodeStore(_db.ConnectionString);
+        async Task Refused(JsonObject? cli = null)
+        {
+            var p = new JsonObject { ["id"] = id, ["text"] = "change it" };
+            if (cli is not null) p["cli"] = cli["cli"]!.DeepClone();
+            var e = await Assert.ThrowsAsync<RpcException>(() => Call("scripts.codeSend", p));
+            Assert.Equal(("not_offered", notice), (e.Code, e.Message));
+        }
+
+        // Named in the message: the pick is not kept.
+        await Refused(new JsonObject { ["cli"] = "antigravity" });
+        Assert.Null(code.Agent(id));
+        // The Concierge's default, then the script's own saved agent.
+        _default = "antigravity";
+        await Refused();
+        _default = "claude";
+        code.SetAgent(id, "antigravity", keepModel: false);
+        await Refused();
+        var reply = await Assert.ThrowsAsync<RpcException>(() => _rpc.Code!.ReplyAsync(script, "explain it", Ct));
+        Assert.Equal(("not_offered", notice), (reply.Code, reply.Message));
+
+        Assert.Empty(_launched);
+        Assert.Empty(code.Messages(id));
+        Assert.False(Directory.Exists(Path.Combine(_db.Dir, "teams", ConciergeService.Team)));
+        Assert.Equal("antigravity", (await Chat(id))["agent"]!.GetValue<string>());
+        // Another agent picked: its next turn runs.
+        await Turn(id, "change it", "claude");
+        Assert.Single(_launched);
+    }
+
+    [Fact]
     public async Task DeletingAScript_DeletesItsChat_ItsKeptFiles_AndItsMembersFolder()
     {
         var id = await NewScript();

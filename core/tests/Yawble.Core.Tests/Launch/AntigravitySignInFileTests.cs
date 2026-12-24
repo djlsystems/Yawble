@@ -14,9 +14,9 @@ using Xunit;
 namespace Yawble.Core.Tests.Launch;
 
 /// <summary>
-/// The copy of the person's Google sign-in written for an Antigravity run (the member's
-/// .gemini\antigravity-cli\antigravity-oauth-token) never outlives the run: it is removed however an Antigravity run
-/// ends, and before any other CLI's run of the member starts. Never through a link: a link at the file is removed itself,
+/// The copy of the person's Google sign-in an Antigravity run once left in a member's home
+/// (.gemini\antigravity-cli\antigravity-oauth-token): a run on Antigravity is refused and writes none, and one that is
+/// there is removed before every run of the member that starts, whatever its CLI. Never through a link: a link at the file is removed itself,
 /// and nothing is deleted when .gemini or .gemini\antigravity-cli leads elsewhere. The app's own wiring
 /// (<see cref="HostSignInModes"/>), a fake credential store, fake CLIs and a scripted sandbox; nothing real is run.
 /// </summary>
@@ -68,7 +68,7 @@ public class AntigravitySignInFileTests
         var kit = GuardrailKit.Create();
         kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "antigravity") with
         {
-            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(SignInCatalog.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
+            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(FakeKeychain.AntigravityTarget, SignInAccess.HostStore, true, "Antigravity")],
                 new Dictionary<string, string>()),
         });
         var codexAuth = Path.Combine(kit.Home, ".codex", "auth.json");
@@ -78,6 +78,14 @@ public class AntigravitySignInFileTests
         {
             ConfigFolders = [Path.GetDirectoryName(codexAuth)!],
             SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(codexAuth, SignInAccess.CopyIn, true, "Codex's sign-in (auth.json)")],
+                new Dictionary<string, string>()),
+        });
+        var claudeAuth = Path.Combine(kit.Home, ".claude", ".credentials.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(claudeAuth)!);
+        File.WriteAllText(claudeAuth, "{\"claudeAiOauth\":{\"accessToken\":\"FAKE-agy-file-claude-access\",\"refreshToken\":\"FAKE-agy-file-claude-refresh\",\"expiresAt\":4102444800000}}");
+        kit.Clis.Replace(TestClis.StandIn(kit.Root, kit.Home, "claude") with
+        {
+            SignIn = new CliSignIn(SignInStatus.SignedIn, "", [new CliSignInFile(claudeAuth, SignInAccess.ReadOnly, true, "Claude Code's sign-in (.credentials.json)")],
                 new Dictionary<string, string>()),
         });
         using (var c = new SqliteConnection(kit.ConnectionString))
@@ -97,22 +105,21 @@ public class AntigravitySignInFileTests
     private static async Task WithStore(Func<Task> run)
     {
         var before = SignInCatalog.Store;
-        SignInCatalog.Store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, Entry);
+        SignInCatalog.Store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, Entry);
         try { await run(); }
         finally { SignInCatalog.Store = before; }
     }
 
     private sealed record Ran(LaunchOutcome Outcome, bool Spawned, List<string> Log);
 
-    /// <summary>One run of eve; <paramref name="inside"/> is what the sandbox does before it exits with <paramref name="exitCode"/>.</summary>
-    private static async Task<Ran> RunAsync(GuardrailKit kit, RunKind kind = RunKind.Headless, Action? inside = null, int exitCode = 0,
-        SandboxStartException? refuse = null)
+    /// <summary>One run of eve; <paramref name="inside"/> is what the sandbox does before it exits.</summary>
+    private static async Task<Ran> RunAsync(GuardrailKit kit, RunKind kind = RunKind.Headless, Action? inside = null)
     {
-        var backend = new ScriptedBackend { Refuse = refuse };
+        var backend = new ScriptedBackend();
         backend.Script = (_, p) =>
         {
             try { inside?.Invoke(); }
-            finally { p.Exit(exitCode); }
+            finally { p.Exit(0); }
             return Task.CompletedTask;
         };
         var log = new List<string>();
@@ -137,117 +144,32 @@ public class AntigravitySignInFileTests
 
     private static bool Present(string path) => File.Exists(path) || new FileInfo(path).LinkTarget is not null;
 
-    // ---- The end of an Antigravity run ----
+    // ---- A run on Antigravity ----
 
     [Theory]
-    [InlineData(RunKind.Headless, 0)]
-    [InlineData(RunKind.Headless, 1)]
-    [InlineData(RunKind.Interactive, 0)]
-    [InlineData(RunKind.Interactive, 1)]
-    public Task AnAntigravityRun_ThatEnds_LeavesNoSignInInTheMembersHome_AndKeepsGeminisOtherFiles(RunKind kind, int exitCode) => WithStore(async () =>
+    [InlineData(RunKind.Headless)]
+    [InlineData(RunKind.Interactive)]
+    public async Task AnAntigravityRun_IsRefused_BeforeTheSignInIsRead_OrAnythingIsWrittenOrStarted(RunKind kind)
     {
-        await using var kit = Kit("antigravity");
-        GeminiSettings(kit);
-        bool? during = null;
-
-        var ran = await RunAsync(kit, kind, () => during = File.Exists(TokenFile(kit)), exitCode);
-
-        Assert.True(ran.Spawned, ran.Outcome.Reason);
-        Assert.True(during, "the run had its sign-in while it ran");
-        Assert.False(Present(TokenFile(kit)));
-        Assert.Equal(Settings, File.ReadAllText(SettingsFile(kit)));
-        Assert.Empty(ran.Log);
-    });
-
-    [Fact]
-    public Task AnAntigravityRun_WhoseSandboxDoesNotStart_LeavesNoSignInInTheMembersHome() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-
-        var ran = await RunAsync(kit, refuse: new SandboxStartException(1, "FAKE: the sandbox did not start"));
-
-        Assert.Equal(RunEnd.StartFailed, ran.Outcome.End);
-        Assert.False(Present(TokenFile(kit)));
-    });
-
-    [Fact]
-    public Task AnAntigravityRun_ThatIsCancelled_LeavesNoSignInInTheMembersHome() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var backend = new ScriptedBackend();
-        bool? during = null;
-        backend.Script = (_, _) =>
-        {
-            during = File.Exists(TokenFile(kit));
-            cts.Cancel(); // the sandbox keeps running until it is killed
-            return Task.CompletedTask;
-        };
-        var launcher = kit.Launcher(backend, new HostSignInModes());
-
-        try { await launcher.RunAsync(new LaunchRequest("payments", "eve", RunKind.Headless, "hi", null), cts.Token); }
-        catch (OperationCanceledException) { }
-
-        Assert.True(during);
-        Assert.False(Present(TokenFile(kit)));
-    });
-
-    [Fact]
-    public Task AnAntigravityRun_WhoseCopyIsReadOnlyAtTheEnd_StillRemovesIt() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-
-        var ran = await RunAsync(kit, inside: () => File.SetAttributes(TokenFile(kit), FileAttributes.ReadOnly));
-
-        Assert.True(ran.Spawned, ran.Outcome.Reason);
-        Assert.False(Present(TokenFile(kit)));
-        Assert.Empty(ran.Log);
-    });
-
-    [Fact]
-    public Task AnAntigravityRun_WhoseCopyCannotBeRemoved_SaysSoInTheLog() => WithStore(async () =>
-    {
-        if (!OperatingSystem.IsWindows()) Assert.Skip("an open file blocks its delete only on Windows");
-        await using var kit = Kit("antigravity");
-        FileStream? held = null;
+        var store = new FakeKeychain().Set(FakeKeychain.AntigravityTarget, Entry);
+        var before = SignInCatalog.Store;
+        SignInCatalog.Store = store;
         try
         {
-            var ran = await RunAsync(kit, inside: () => held = new FileStream(TokenFile(kit), FileMode.Open, FileAccess.Read, FileShare.None));
+            await using var kit = Kit("antigravity");
+            var asked = kit.Clis.Calls;
 
-            Assert.True(ran.Spawned, ran.Outcome.Reason);
-            Assert.Contains(ran.Log, l => l.Contains("could not be removed", StringComparison.Ordinal) && l.Contains(TokenFile(kit), StringComparison.OrdinalIgnoreCase));
-            Assert.DoesNotContain(ran.Log, l => l.Contains("FAKE-agy-file", StringComparison.Ordinal));
+            var ran = await RunAsync(kit, kind);
+
+            Assert.Equal(RunEnd.StartFailed, ran.Outcome.End);
+            Assert.Equal("Yawble does not support Antigravity.", ran.Outcome.Reason);
+            Assert.False(ran.Spawned);
+            Assert.Empty(store.Reads);
+            Assert.Equal(asked, kit.Clis.Calls);
+            Assert.Empty(Directory.EnumerateFileSystemEntries(Home(kit)));
         }
-        finally
-        {
-            held?.Dispose();
-        }
-
-        // Still there, so eve's next run on another CLI removes it first.
-        Assert.True(File.Exists(TokenFile(kit)));
-        SetCli(kit, "codex");
-        bool? seen = null;
-        var next = await RunAsync(kit, inside: () => seen = Present(TokenFile(kit)));
-        Assert.True(next.Spawned, next.Outcome.Reason);
-        Assert.False(seen);
-    });
-
-    [Fact]
-    public Task AnAntigravityRun_WithGeminiLinkedToThePersonsOwn_TouchesNothingThere() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        var persons = Path.Combine(kit.Home, ".gemini");
-        Directory.CreateDirectory(Path.Combine(persons, "antigravity-cli"));
-        var personsToken = Path.Combine(persons, "antigravity-cli", "antigravity-oauth-token");
-        File.WriteAllText(personsToken, PersonsOwn);
-        if (!TestLinks.TryFolderLink(Gemini(kit), persons)) Assert.Skip(NoLinks);
-
-        var ran = await RunAsync(kit);
-
-        Assert.Equal(RunEnd.StartFailed, ran.Outcome.End);
-        Assert.False(ran.Spawned);
-        Assert.Equal(PersonsOwn, File.ReadAllText(personsToken));
-    });
+        finally { SignInCatalog.Store = before; }
+    }
 
     // ---- Before any other CLI's run ----
 
@@ -262,11 +184,13 @@ public class AntigravitySignInFileTests
     }
 
     [Theory]
-    [InlineData(RunKind.Headless)]
-    [InlineData(RunKind.Interactive)]
-    public Task AnotherClisRun_RemovesALeftoverCopyBeforeItStarts_AndKeepsGeminisOtherFiles(RunKind kind) => WithStore(async () =>
+    [InlineData("codex", RunKind.Headless)]
+    [InlineData("codex", RunKind.Interactive)]
+    [InlineData("claude", RunKind.Headless)]
+    [InlineData("claude", RunKind.Interactive)]
+    public Task AnotherClisRun_RemovesALeftoverCopyBeforeItStarts_AndKeepsGeminisOtherFiles(string cli, RunKind kind) => WithStore(async () =>
     {
-        await using var kit = Kit("codex");
+        await using var kit = Kit(cli);
         GeminiSettings(kit);
         Leftover(kit);
         bool? seen = null;
@@ -400,8 +324,7 @@ public class AntigravitySignInFileTests
     public Task AMemberMovedFromAntigravityToCodex_FindsNoSignInInItsHome_InItsFirstRun() => WithStore(async () =>
     {
         await using var kit = Kit("antigravity");
-        var first = await RunAsync(kit);
-        Assert.True(first.Spawned, first.Outcome.Reason);
+        Leftover(kit);
         SetCli(kit, "codex");
         bool? seen = null;
 

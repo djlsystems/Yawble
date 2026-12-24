@@ -62,6 +62,14 @@ export function errorCode(e: unknown): string | null {
   return /(?:^|: )CoreRpcError\[([\w.-]+)\]: /.exec(raw)?.[1] ?? null;
 }
 
+/**
+ * The core's sentence when it refused a call with the code not_offered (an agent Yawble does not offer, or a custom agent
+ * based on one: nothing runs on it); null for any other error. A pane shows it once, as it is, and offers no retry.
+ */
+export function notOfferedSentence(e: unknown): string | null {
+  return errorCode(e) === 'not_offered' ? errorText(e) : null;
+}
+
 /** Whether a remote view's call was refused by the Cloud Link itself (error code remote_refused), not failed in the core. */
 export function isRemoteRefusal(api: { remote?: boolean }, e: unknown): boolean {
   return !!api.remote && typeof e === 'object' && e !== null && (e as { code?: unknown }).code === 'remote_refused';

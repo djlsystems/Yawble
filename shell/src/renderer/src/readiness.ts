@@ -21,7 +21,7 @@ export function readyKindWords(kind: string): string {
 }
 
 /** The agent of an item that Yawble does not offer: its name, the core's notice, and whether it is a custom agent based on one. */
-export interface NotOfferedItem { name: string; notice: string; custom: boolean }
+export interface NotOfferedItem { name: string; notice: string; custom: boolean; chooseAgent: boolean }
 
 /**
  * The agent an item is about when Yawble does not offer it (agents.notOffered): a built-in by its id or its name, a custom
@@ -31,9 +31,9 @@ export interface NotOfferedItem { name: string; notice: string; custom: boolean 
 export function notOfferedItem(item: { kind: string; name: string; fix: string; fails?: string }, notOffered: readonly NotOfferedAgent[]): NotOfferedItem | null {
   if (!isCliItem(item)) return null;
   const builtIn = notOffered.find((a) => a.cli === item.name || a.name === item.name);
-  if (builtIn) return { name: builtIn.name, notice: builtIn.notice, custom: false };
+  if (builtIn) return { name: builtIn.name, notice: builtIn.notice, custom: false, chooseAgent: !!builtIn.chooseAgent };
   const base = notOffered.find((a) => !!a.notice && (item.fails ?? item.fix).includes(a.notice));
-  return base ? { name: item.name, notice: base.notice, custom: true } : null;
+  return base ? { name: item.name, notice: base.notice, custom: true, chooseAgent: !!base.chooseAgent } : null;
 }
 /** Whether an item is about an agent CLI: only then is agents.notOffered worth asking. */
 export function isCliItem(item: { kind: string }): boolean {

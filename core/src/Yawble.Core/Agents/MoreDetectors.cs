@@ -103,49 +103,6 @@ public sealed class CopilotDetector : AgentCliDetector
 }
 
 /// <summary>
-/// Google's Antigravity CLI (agy). Layout: %LOCALAPPDATA%\agy\bin\agy.exe, with its bundled tools
-/// in %LOCALAPPDATA%\antigravity\bin. Config: ~/.gemini, blocked. Sign-in: Windows Credential Manager.
-/// </summary>
-public sealed class AntigravityDetector : AgentCliDetector
-{
-    public override string CliId => AgentClis.Antigravity;
-
-    protected override string Command => "agy";
-
-    protected override IReadOnlyDictionary<string, string> VersionEnvironment { get; } = new Dictionary<string, string>
-    {
-        ["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1",
-    };
-
-    protected override IEnumerable<string?> KnownLaunchers(DetectionHost h)
-    {
-        if (h.Os == TargetOs.Windows)
-        {
-            yield return h.FromVar("LOCALAPPDATA", "agy", "bin", "agy.exe");
-            yield break;
-        }
-        yield return h.Combine(h.Home, ".local", "bin", "agy");
-        yield return "/usr/local/bin/agy";
-    }
-
-    public override CliSignIn? SignIn(DetectionHost h) => SignInCatalog.Antigravity(h);
-
-    public override IReadOnlyList<string> ConfigFolders(DetectionHost h) => [h.Combine(h.Home, ".gemini")];
-
-    protected override InstallLayout? NativeLayout(DetectionHost h, ResolvedProgram p)
-    {
-        var dir = h.Parent(p.Executable);
-        if (dir is null) return null;
-        var folders = new List<string> { dir };
-        if (h.Os == TargetOs.Windows && h.FromVar("LOCALAPPDATA", "antigravity", "bin") is { } tools && h.Fs.DirectoryExists(tools)) folders.Add(tools);
-        return new InstallLayout("native", folders);
-    }
-
-    public override string InstallHelp(TargetOs os) =>
-        "Install Google's Antigravity CLI (agy) yourself from https://antigravity.google, then sign in once in your own terminal by running 'agy'.";
-}
-
-/// <summary>
 /// Yawble's own agent CLI (yawble-agent), a single static binary. Layouts, from its installers (install.ps1 / install.sh):
 /// Windows %LOCALAPPDATA%\Programs\yawble-agent\yawble-agent.exe, macOS/Linux ~/.local/bin/yawble-agent. Config, sessions
 /// and its own sign-in: ~/.yawble-agent ($YAWBLE_AGENT_HOME), blocked. "--version" prints "yawble-agent &lt;version&gt;"

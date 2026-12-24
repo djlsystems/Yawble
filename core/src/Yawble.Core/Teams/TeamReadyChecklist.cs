@@ -149,7 +149,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             case SignIn or CliMissing when !Probe.Agents.RunsOfferedCli(item.Name):
                 return MembersOn(teamId, item.Name) is { Count: > 0 } users ? NotOfferedItem(Probe.Agents, item.Name, users) : null;
             // Written while the agent was not offered; its base has changed since, or it is gone.
-            case CliMissing when item.Fails.Contains(Policy.AgentClis.NotOfferedNotice, StringComparison.Ordinal):
+            case CliMissing when Policy.AgentClis.NotOfferedAgents.Any(a => item.Fails.Contains(a.Notice, StringComparison.Ordinal)):
                 return null;
             case SignIn:
                 return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
@@ -169,7 +169,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
 
     /// <summary>The item for an agent that is not offered: who uses it and the notice, as a missing CLI (no new kind).</summary>
     private static ReadyItem? NotOfferedItem(IAgentResolver? agents, string name, IReadOnlyCollection<string> members) =>
-        agents.NotOfferedUse(name, members) is { } hidden ? new(CliMissing, hidden.Name, hidden.Text, Policy.AgentClis.NotOfferedFix) : null;
+        agents.NotOfferedUse(name, members) is { } hidden ? new(CliMissing, hidden.Name, hidden.Text, Policy.AgentClis.NotOfferedWords(agents.CliIdOf(name)).Fix) : null;
 
     /// <summary>An item stored with a custom agent's name, told of the CLI that agent runs: there is no CLI of the agent's own name to install.</summary>
     private ReadyItem OfBaseCli(ReadyItem item)

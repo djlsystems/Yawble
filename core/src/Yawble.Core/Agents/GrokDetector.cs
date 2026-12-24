@@ -119,7 +119,7 @@ public partial class GrokDetector : AgentCliDetector
         return Refused(found, kind, kind == Unified
             ? $"Grok Build (xAI) needs Grok 1.0.x, but only Grok 2.x is installed on this computer{(found.Version is { } v ? $" (grok {v})" : "")}. "
               + $"To install Grok 1.0.x, run in a terminal: {InstallCommand(h.Os)}"
-            : $"grok {found.Version ?? "1.0.x"} is installed, and Grok (unified) needs Grok 2.x. {AgentClis.NotOfferedNotice}");
+            : $"grok {found.Version ?? "1.0.x"} is installed, and Grok (unified) needs Grok 2.x. {AgentClis.GrokUnifiedNotice}");
     }
 
     /// <summary>The installed CLI is not one this agent runs: the reason, and no sign-in command.</summary>
@@ -207,7 +207,7 @@ public sealed class GrokUnifiedDetector : GrokDetector
     protected override string Runs => Unified;
 
     /// <summary>Why this agent is refused on Windows, whatever grok is installed there: the notice every system gives for it.</summary>
-    public const string NotOnWindows = AgentClis.NotOfferedNotice;
+    public const string NotOnWindows = AgentClis.GrokUnifiedNotice;
 
     protected override bool NotOnThisSystem(TargetOs os) => os == TargetOs.Windows;
 

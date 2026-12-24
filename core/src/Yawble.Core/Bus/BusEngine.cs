@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Scheduling;
 using Yawble.Core.Triggers;
 using static Yawble.Core.Bus.MessageFields;
@@ -352,7 +353,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
             if (_store.Team(target.TeamId) is { Archived: true } archived)
                 throw ArchivedRefusal(archived.Name);
-            RefuseIfPolicyBlocked(target);
+            RefuseIfCannotStart(target);
             if (causation is { } cause) CheckDepth(cause);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), MessageTypes.PersonSource, causation));
         }, ct);
@@ -415,14 +416,30 @@ public sealed partial class BusEngine : IAsyncDisposable
         new("archived", $"'{team}' is archived, and an archived team does no work. Nothing was sent. Unarchive it first (it comes back paused), then resume it.");
 
     /// <summary>
-    /// A member whose start was refused by the effective policy takes no new work until a policy save clears the mark.
-    /// The tell is refused with that reason and nothing is queued.
+    /// A member whose agent does not run takes no new work until another agent is chosen for it, and one whose start was
+    /// refused by the effective policy none until a policy save clears the mark. The tell is refused with that reason and
+    /// nothing is queued.
     /// </summary>
-    private void RefuseIfPolicyBlocked(MemberRef target)
+    private void RefuseIfCannotStart(MemberRef target)
     {
+        RefuseIfAgentDoesNotRun(target);
         if (Policies?.PolicyRefusedStart(target.Id) is not { Length: > 0 } reason) return;
         throw new BusRefusal("policy_refused", reason);
     }
+
+    /// <summary>Refuses, with the agent's notice, a member whose agent does not run (<see cref="AgentClis.RunRefusal(string?)"/>). Under the gate.</summary>
+    private void RefuseIfAgentDoesNotRun(MemberRef target)
+    {
+        if (AgentResolver.RunRefusal(_store.MemberRows(memberId: target.Id).SingleOrDefault()?.Cli) is { } notice)
+            throw new BusRefusal("not_offered", notice);
+    }
+
+    /// <summary>
+    /// Whether the member's newest run ended because its agent does not run: what comes for it then waits, so its work is
+    /// not used up by runs that cannot start and nobody is woken again, until another agent is chosen for it.
+    /// </summary>
+    private bool RefusedForItsAgent(long memberId) =>
+        _store.LastRun(memberId) is { } last && Policy.AgentClis.IsRunRefusal(last.FailureClass, last.Reason);
 
     /// <summary>
     /// The refusals of an answer (under the gate): the member, an archived team, the depth limit, the decision still
@@ -433,7 +450,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
         if (_store.Team(target.TeamId) is { Archived: true } archived)
             throw ArchivedRefusal(archived.Name);
-        RefuseIfPolicyBlocked(target);
+        RefuseIfCannotStart(target);
         CheckDepth(decision);
         if (_store.OpenDecisions(team).Any(m => m.Seq == decision)) return target;
         var old = _store.OldDecisions(team).FirstOrDefault(o => o.Question.Seq == decision) ?? throw new BusRefusal("no_such_decision", AnsweredAlready);
@@ -471,7 +488,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             {
                 throw new BusRefusal("not_allowed", "members may tell only the Manager; telling a member is the Manager's");
             }
-            RefuseIfPolicyBlocked(target);
+            RefuseIfCannotStart(target);
             CheckDepth(run.Causation);
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), run.Member.Qualified, run.Causation));
         }, ct);
@@ -975,6 +992,13 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
         bool HeldForPolicyRefused(MemberRef member) =>
             Policies?.PolicyRefusedStart(member.Id) is { Length: > 0 };
+        // The members whose agent does not run, read once per pass and only when a member could join.
+        HashSet<long>? doNotRun = null;
+        bool HeldForItsAgent(MemberRef member)
+        {
+            doNotRun ??= [.. _store.MemberRows().Where(m => AgentResolver.RunRefusal(m.Cli) is not null).Select(m => m.Id)];
+            return doNotRun.Contains(member.Id) && RefusedForItsAgent(member.Id);
+        }
         foreach (var (group, retroOnly) in waiting)
         {
             // A subscriber is "<team>/<name>", the team ending at the first '/'.
@@ -991,6 +1015,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             }
             if (HeldForUsageLimit(member)) continue; // a rate or usage hold: the work stays queued, unstarted
             if (HeldForPolicyRefused(member)) continue; // a refused policy: no card starts until a policy save
+            if (HeldForItsAgent(member)) continue; // its agent does not run: said once, the rest waits for another agent
             var waiter = _leaseWaiters.FindIndex(w => w.MemberId == member.Id);
             if (waiter >= 0 && !queued.Contains(member.Id))
             {
@@ -1048,9 +1073,11 @@ public sealed partial class BusEngine : IAsyncDisposable
         var putBack = _putBackWaits.Remove(entry.MemberId, out var pb) ? pb : ((DateTimeOffset Since, long Deliverable)?)null;
         if (admitted is not var (runId, rows)) return;
         var items = rows.Select(r => _store.Find(r.Seq)!).ToArray();
-        var context = new RunContext(this, runId, member!, items)
+        var memberRow = _store.MemberRows(memberId: member!.Id).SingleOrDefault();
+        var context = new RunContext(this, runId, member, items)
         {
-            Instructions = _store.MemberRows(memberId: member!.Id).SingleOrDefault()?.Instructions ?? "",
+            Instructions = memberRow?.Instructions ?? "",
+            AgentDoesNotRun = AgentResolver.RunRefusal(memberRow?.Cli),
             Approvals = member.Role == MemberRole.Manager ? [.. _store.Approvals(member.TeamId).Select(a => a.Text)] : [],
             // What this member already asked the person in this deliverable and is still waiting on: a run woken by
             // something else (a second member's hand-back) must not ask the same thing again.
@@ -1082,7 +1109,10 @@ public sealed partial class BusEngine : IAsyncDisposable
         RunResult? result;
         try
         {
-            result = await _runner.RunAsync(run, cancel.Token);
+            // An agent that does not run is refused before the runner: no clone is made ready for it, nothing is launched.
+            result = run.AgentDoesNotRun is { } notice
+                ? new RunResult(false, notice, FailureClasses.StartFailed)
+                : await _runner.RunAsync(run, cancel.Token);
         }
         catch (OperationCanceledException) when (_stopping)
         {

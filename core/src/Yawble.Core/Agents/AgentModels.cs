@@ -261,7 +261,6 @@ public sealed class ModelCatalog(
         AgentCli.Grok => GrokModels,
         AgentCli.GrokUnified => GrokUnifiedModels,
         AgentCli.Copilot => CopilotModels,
-        AgentCli.Antigravity => AntigravityModels,
         AgentCli.YawbleAgent => YawbleAgentModels,
         _ => [],
     };
@@ -309,9 +308,7 @@ public sealed class ModelCatalog(
     public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
     public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     /// <summary>Yawble Agent's own default deployment (what it runs with when nothing names one).</summary>
-    public static IReadOnlyList<string> YawbleAgentModels { get; } = ["gpt-5.4-mini"];
-    public static IReadOnlyList<string> AntigravityModels { get; } = ["gemini-4-carbon-medium", "gemini-4-neon-medium", "gemini-3.8-flash-medium", "gemini-3.1-pro-high"];
-}
+    public static IReadOnlyList<string> YawbleAgentModels { get; } = ["gpt-5.4-mini"];}
 
 /// <summary>The command line as recorded on a run: the prompt cut, secrets and run tokens redacted.</summary>
 public static class RunArgv
@@ -347,7 +344,6 @@ public static class UpdateCommands
         AgentCli.GrokUnified => [executable, "update"],
         AgentCli.Codex => ["npm", "install", "-g", "@openai/codex@latest"],
         AgentCli.Copilot => [executable, "update"],
-        AgentCli.Antigravity => [executable, "update"],
         // Yawble Agent is updated by the core from Yawble Cloud's release list (YawbleAgentInstaller, agents.update).
         _ => null,
     };
@@ -355,8 +351,8 @@ public static class UpdateCommands
 
 /// <summary>
 /// The install command each CLI's maker documents for Windows, run in a visible terminal when the person asks (Settings >
-/// Agents, Install): the person sees it, answers anything it asks, and signs in afterwards. Null when the maker offers no
-/// command (Antigravity installs from its site) and for Yawble Agent, which the core installs itself (YawbleAgentInstaller). The app finds an installed CLI without PATH (each detector also looks
+/// Agents, Install): the person sees it, answers anything it asks, and signs in afterwards. Null for a CLI
+/// with no such command and for Yawble Agent, which the core installs itself (YawbleAgentInstaller). The app finds an installed CLI without PATH (each detector also looks
 /// in its maker's install folder); PATH matters to the person, who runs the CLI once to sign in. Claude Code's installer
 /// leaves %USERPROFILE%\.local\bin off PATH, so its command adds it to the person's PATH when missing. The PowerShell
 /// window stays open, with PATH as it is now, for that sign-in.

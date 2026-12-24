@@ -92,6 +92,25 @@ public sealed class CatalogCacheTests : IDisposable
         Assert.Equal(3.25, m.Blended);
     }
 
+    /// <summary>A catalog from an older or newer Cloud may still list Antigravity, which this app does not: it is read and kept whole.</summary>
+    [Fact]
+    public async Task ACatalogThatStillListsAntigravity_IsReadAndKept_AndTheBuiltInOneHasNone()
+    {
+        Assert.DoesNotContain(CatalogSnapshot.Document.Models, m => m.Agent == "antigravity");
+        var body = Json(7)
+            .Replace("\"agents\":[", "\"agents\":[" + """{"id":"antigravity","name":"Antigravity","billing":"subscription"},""", StringComparison.Ordinal)
+            .Replace("\"models\":[", "\"models\":[" + """{"agent":"antigravity","id":"gemini-3-pro","name":"G","maker":"Google","tier":"premium","state":"active","price":{"input":1,"cachedInput":0.1,"output":4},"blended":3.25,"description":"d"},""", StringComparison.Ordinal);
+        var doc = CatalogJson.Parse(B(body), out var error);
+        Assert.Null(error);
+        Assert.Equal(["antigravity", "claude"], doc!.Models.Select(m => m.Agent));
+
+        var (refresher, _, _, _) = Make(_ => Ok(body));
+        await refresher.RefreshAsync(TestContext.Current.CancellationToken);
+        var kept = new CatalogStore(_dir).Load()!;
+        Assert.False(kept.FromSnapshot);
+        Assert.Equal(["antigravity", "claude"], kept.Document.Models.Select(m => m.Agent));
+    }
+
     [Theory]
     [InlineData("""{"schema":2,"models":[]}""")]
     [InlineData("""{"models":[]}""")]

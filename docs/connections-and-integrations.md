@@ -592,10 +592,8 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
 - For an asked call: that it waits for your approval, and later the outcome.
 
 Agents never see a Connection, a secret, a session, a rule they could change, or your sign-in to a CLI of the
-integrations. They run their own agent CLI with its own sign-in, and one case is the exception: Antigravity on Windows
-keeps its sign-in in Windows Credential Manager, which a sandbox cannot read, so at each launch the app writes that
-sign-in, with the real tokens, into the member's own home as `.gemini/antigravity-cli/antigravity-oauth-token`, and the
-agent can read it. The app removes the file when the run ends (see [Architecture](architecture.md)).
+integrations. They run their own agent CLI, and its sign-in stays outside the sandbox
+(see [Architecture](architecture.md)).
 
 ## Over Cloud Link
 

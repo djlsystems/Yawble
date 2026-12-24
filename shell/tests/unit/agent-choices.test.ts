@@ -104,8 +104,8 @@ describe('the agents a picker offers', () => {
     expect(agentChoicesOf([row('newcli'), row('claude')])).toEqual([{ id: 'claude', label: 'Claude Code' }, { id: 'newcli', label: 'newcli' }]);
   });
 
-  it('are the fallback, without Grok (unified), when the core gives no built-ins', () => {
-    const fallback = OFFERED.map((id, i) => ({ id, label: OFFERED_LABELS[i] }));
+  it('are the fallback, without Grok (unified) and Antigravity, when the core gives no built-ins', () => {
+    const fallback = OFFERED.map((id, i) => ({ id, label: OFFERED_LABELS[i] })).filter((c) => c.id !== 'antigravity');
     expect(agentChoicesOf(null)).toEqual(fallback);
     expect(agentChoicesOf(undefined)).toEqual(fallback);
     expect(agentChoicesOf([])).toEqual(fallback);
@@ -149,7 +149,7 @@ it('Change agent / model for several members does not offer Grok (unified)', asy
   const w = await show(MembersAgentDialog, { api: core().api, cards: [] });
   expect(labelsOf(w, 'members-agent-cli')).toEqual([...OFFERED_LABELS, 'Reviewer (my agent)']);
   const failed = await show(MembersAgentDialog, { api: core({ 'agentProfiles.list': () => { throw new Error('down'); } }).api, cards: [] });
-  expect(labelsOf(failed, 'members-agent-cli')).toEqual(OFFERED_LABELS);
+  expect(labelsOf(failed, 'members-agent-cli')).toEqual(OFFERED_LABELS.filter((l) => !l.startsWith('Antigravity')));
 });
 
 // Every screen where Grok (unified) may already be saved: [screen, how to open it, its select].

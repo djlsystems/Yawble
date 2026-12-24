@@ -117,7 +117,7 @@ public class AgentRunRecordTests
         {
             var listing = await catalog.ListAsync(cli, false, Ct);
             Assert.Equal("builtin", listing.Source);
-            Assert.NotEmpty(listing.Models);
+            Assert.Equal(cli == AgentCli.Antigravity, listing.Models.Count == 0); // it does not run: no models, and still an answer
             Assert.All(listing.Models, m => Assert.True(AgentModels.IsValidModel(m), m));
             Assert.All(listing.Items, i => Assert.Equal(("builtin", "built-in"), (i.From, i.FromLabel)));
         }
@@ -137,7 +137,7 @@ public class AgentRunRecordTests
         {
             using (Actor.Use(actor))
             {
-                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "antigravity", "yawble-agent" })
+                foreach (var cli in new[] { "claude", "grok", "codex", "copilot", "yawble-agent" })
                 {
                     // What Settings > Agents and Member settings call when they open and after a save.
                     var models = await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = cli }, Ct);
@@ -225,7 +225,7 @@ public class AgentRunRecordTests
             Assert.DoesNotContain("GROK_SIGN_IN_CHOOSER", grok[^1]);
             Assert.EndsWith("Next: here, run ''grok login'' and sign in with your Grok (xAI) account.'", grok[^1]);
             Assert.Contains("already installed", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "claude" }, Ct))).Message);
-            Assert.Contains("maker's site", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "antigravity" }, Ct))).Message);
+            Assert.Equal("Yawble does not support Antigravity.", (await Assert.ThrowsAsync<RpcException>(() => rpc.DispatchAsync("agents.install", new JsonObject { ["cli"] = "antigravity" }, Ct))).Message);
         }
         Assert.Single(terminal.Opened);
         Assert.Equal(["npm", "install", "-g", "@openai/codex"], InstallCommands.For(AgentCli.Codex));

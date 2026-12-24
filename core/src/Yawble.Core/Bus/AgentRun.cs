@@ -79,6 +79,9 @@ public sealed class RunContext
     /// <summary>Set on a deliverable's first run when the branch sync before it conflicted: said at the top of the prompt.</summary>
     public string? SyncNote { get; internal set; }
 
+    /// <summary>Why the member's agent does not run (its notice): the run ends with it before the runner is asked. Null for every agent that runs.</summary>
+    internal string? AgentDoesNotRun { get; init; }
+
     /// <summary>What the run reported, carried in its agent.completed / agent.failed notice to the Manager.</summary>
     internal bool HandedBack { get; set; }
     internal List<BlockedItem> Blocked { get; } = [];
@@ -365,6 +368,14 @@ public static class BatchText
                     // The member waits until run.retryAfter (the reason names no time). This is not a failed try.
                     sb.Append(who).Append("'s run is rate limited: ").Append(S("reason")).Append(". The member waits until ")
                         .Append(RetryAfterText(root) ?? "the limit resets").Append("; do not tell the member to resume before then.");
+                    return sb.ToString();
+                }
+                else if (Policy.AgentClis.IsRunRefusal(S("failureClass"), S("reason")))
+                {
+                    // Final: no run of this member starts until the person chooses another agent for it.
+                    sb.Append(who).Append(" cannot start: ").Append(S("reason"))
+                        .Append(" Only the person can choose another agent for it. Do not give ")
+                        .Append(who).Append(" a new card until they have.");
                     return sb.ToString();
                 }
                 else if (Policy.PolicyStore.IsRefusedStart(S("failureClass"), S("reason")))

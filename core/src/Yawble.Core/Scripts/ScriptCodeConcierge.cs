@@ -61,6 +61,11 @@ public sealed class ScriptCodeConcierge
     /// </summary>
     public Func<string?>? YawbleAgentNotReady { get; set; }
 
+    private static void RefuseAgentThatDoesNotRun(ResolvedAgent agent)
+    {
+        if (Policy.AgentClis.RunRefusal(agent.Cli) is { } notice) throw new RpcException("not_offered", notice);
+    }
+
     private void RefuseYawbleAgentNotReady(ResolvedAgent agent)
     {
         if (agent.Cli == Policy.AgentCli.YawbleAgent && YawbleAgentNotReady?.Invoke() is { } sentence) throw new RpcException("unavailable", sentence);
@@ -192,13 +197,12 @@ public sealed class ScriptCodeConcierge
         if (text.Length == 0) throw new RpcException("empty", "write a message");
         if (text.Length > 20_000) throw new RpcException("too_long", "a message is at most 20,000 characters");
         var memberRoot = _memberRoot ?? throw new RpcException("unavailable", "agents cannot run on this computer");
-        if (cli is not null)
-        {
-            cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
-            Pick(script, cli, await AgentAsync(script, ct));
-        }
-        var agentName = cli ?? await AgentAsync(script, ct);
+        if (cli is not null) cli = AgentResolver.Canonical(cli) ?? throw new RpcException("bad_params", $"no agent named '{cli}'");
+        var current = await AgentAsync(script, ct);
+        var agentName = cli ?? current;
         var agent = AgentResolver.Resolve(agentName);
+        RefuseAgentThatDoesNotRun(agent); // before the pick is kept
+        if (cli is not null) Pick(script, cli, current);
         RefuseYawbleAgentNotReady(agent);
         var turn = new Turn(script.Id, agentName, ModelOf(script) is { Length: > 0 } picked ? picked : null, MemberOf(script.Id), new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(script.Id, turn)) throw new RpcException("busy", "the script's own Concierge is still working on it: wait, or stop it");
@@ -351,6 +355,7 @@ public sealed class ScriptCodeConcierge
         var memberRoot = _memberRoot ?? throw new RpcException("unavailable", "agents cannot run on this computer");
         var cli = await AgentAsync(script, ct);
         var agent = AgentResolver.Resolve(cli);
+        RefuseAgentThatDoesNotRun(agent);
         RefuseYawbleAgentNotReady(agent);
         var name = ReplyMemberOf(script.Id);
         var output = new ConciergeOutput(agent.Cli);

@@ -124,7 +124,6 @@ public class WindowsPSModulePathRequiredVerifyTests
         Assert.Equal(Enum.GetValues<CredentialMode>().Length, ClaudeModes.Length + NonClaudeModes.Length);
         foreach (var mode in NonClaudeModes)
         {
-            if (mode == CredentialMode.AntigravityHostSignIn && Record.Exception(() => Compile(TargetOs.Windows, mode)) is not null) continue;
             var (c, run) = Compile(TargetOs.Windows, mode);
             Assert.DoesNotContain(EnvLines(c.Request), IsPsKeyAnyCase);
             Assert.Empty(SandboxRequestInvariants.CheckRequest(c.Request, run));

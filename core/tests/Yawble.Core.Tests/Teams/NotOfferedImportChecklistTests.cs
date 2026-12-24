@@ -257,6 +257,39 @@ public class NotOfferedImportChecklistTests
     }
 
     [Fact]
+    public async Task Antigravity_HasItsOwnNoticeAndFix_InTheCheckAndTheChecklist_AndClosesOnceNoMemberUsesIt()
+    {
+        using var db = new TempDb();
+        var store = CustomAgents(db).Store;
+        var mine = NotOfferedAgentTests.OnTheHidden(db, store, "My Agy", "antigravity");
+        var probe = new FakeDependencyProbe { Agents = store };
+        const string agyNotice = "Yawble does not support Antigravity.";
+        string[] uses = ["Ada uses Antigravity. " + agyNotice, "Bo uses My Agy, which is based on Antigravity. " + agyNotice];
+        var needs = Needs(("Ada", "Antigravity"), ("Bo", "my agy"));
+
+        Assert.Equal(uses, TeamDependencyCheck.Run(needs, probe).Missing.Select(m => m.Fix));
+        var items = TeamReadyChecklist.Items(needs, probe, 0, envToSet: []);
+        Assert.Equal(uses, items.Select(i => i.Fails));
+        Assert.All(items, i => Assert.Equal((TeamReadyChecklist.CliMissing, "choose another agent"), (i.Kind, i.Fix)));
+        Assert.DoesNotContain(probe.Asked, q => q.StartsWith("signin:") || q.StartsWith("cli:") || q.StartsWith("model:"));
+
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false }) { AgentResolver = store };
+        await bus.StartAsync(Ct);
+        var team = await bus.CreateTeamAsync("Alpha", ct: Ct);
+        var ada = await bus.AddMemberAsync(team, "Ada", "antigravity", Ct);
+        await bus.AddMemberAsync(team, "Bo", "My Agy", Ct);
+        bus.ReadyChecklist.Probe = probe;
+        bus.ReadyChecklist.Write(team, items);
+        Assert.Equal(uses.Order(), bus.ReadyChecklist.Read(team).Select(i => i.Fails).Order());
+
+        await bus.UpdateMemberAsync(ada.Id, "claude", "", "", "default", Ct);
+        // The custom agent moved to another base: its stored notice no longer holds, though the new CLI is not installed here.
+        store.CliInstallFor = id => CliInstall.Missing(TargetOsExtensions.Host, TestTemp.Root, id);
+        store.ChangeBase(mine.Id, AgentCli.Claude, null);
+        Assert.Empty(bus.ReadyChecklist.Read(team));
+    }
+
+    [Fact]
     public void WithNoMemberNames_TheAgentIsNamedOnce()
     {
         using var db = new TempDb();

@@ -1,5 +1,14 @@
 namespace Yawble.Core.Policy;
 
+/// <summary>A built-in agent Yawble knows but does not offer, and what a person is told about it.</summary>
+/// <param name="Cli">Its id.</param>
+/// <param name="Notice">The same words on every system, wherever it is named to a person.</param>
+/// <param name="Fix">What a person does about it when it is in use, in the Ready checklist's "fix" words.</param>
+/// <param name="SwitchTo">The id of the agent a person is sent to.</param>
+/// <param name="ChooseAgent">The person chooses any other agent: no one agent stands in for it, and <paramref name="SwitchTo"/> is only filled for a window that does not know this.</param>
+/// <param name="StillRuns">Where it is already set it goes on running. False: no run of any kind starts on it, and nothing looks for it on this computer.</param>
+public sealed record NotOfferedAgent(string Cli, string Notice, string Fix, string SwitchTo, bool ChooseAgent, bool StillRuns);
+
 /// <summary>The agent CLI presets by id, as stored in members.cli and shown in the UI.</summary>
 public static class AgentClis
 {
@@ -16,15 +25,39 @@ public static class AgentClis
 
     /// <summary>
     /// The one switch: the agents Yawble does not offer. They are known everywhere (<see cref="Ids"/>, <see cref="Parse"/>,
-    /// what is stored and what runs) but left out of what a person is offered to choose. Empty it and they are offered again.
+    /// what is stored) but left out of what a person is offered to choose; whether one still runs where it is set is its
+    /// row's <see cref="NotOfferedAgent.StillRuns"/>. Empty it and they are offered again.
     /// </summary>
-    public static IReadOnlyList<string> NotOffered { get; } = [GrokUnified];
+    public static IReadOnlyList<NotOfferedAgent> NotOfferedAgents { get; } =
+    [
+        new(GrokUnified, GrokUnifiedNotice, "switch to Grok Build (xAI)", Grok, ChooseAgent: false, StillRuns: true),
+        new(Antigravity, "Yawble does not support Antigravity.", "choose another agent", Claude, ChooseAgent: true, StillRuns: false),
+    ];
 
-    /// <summary>The same words on every system, wherever a not-offered agent is named to a person.</summary>
-    public const string NotOfferedNotice = "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.";
+    /// <summary>
+    /// Why nothing runs on a CLI, by its id: its notice, for one that is not offered and does not run where it is set
+    /// either. Null for every CLI that runs. A final answer: only choosing another agent changes it.
+    /// </summary>
+    public static string? RunRefusal(string? id) =>
+        NotOfferedAgents.FirstOrDefault(a => !a.StillRuns && string.Equals(a.Cli, (id ?? "").Trim(), StringComparison.OrdinalIgnoreCase))?.Notice;
 
-    /// <summary>The agent a person is sent to from a not-offered one.</summary>
-    public const string SwitchTo = Grok;
+    /// <summary><see cref="RunRefusal(string?)"/> for a CLI.</summary>
+    public static string? RunRefusal(this AgentCli cli) => RunRefusal(cli.Id());
+
+    /// <summary>Whether a run ended because its agent does not run (<see cref="RunRefusal(string?)"/>): its reason is that agent's notice.</summary>
+    public static bool IsRunRefusal(string? failureClass, string? reason) =>
+        failureClass == Bus.FailureClasses.StartFailed && NotOfferedAgents.Any(a => !a.StillRuns && a.Notice == reason);
+
+    /// <summary>The ids of <see cref="NotOfferedAgents"/>.</summary>
+    public static IReadOnlyList<string> NotOffered { get; } = [.. NotOfferedAgents.Select(a => a.Cli)];
+
+    /// <summary>Grok (unified)'s notice (<see cref="NotOfferedAgent.Notice"/>).</summary>
+    public const string GrokUnifiedNotice = "Yawble does not offer Grok 2.x yet. Switch to Grok Build (xAI), which uses Grok 1.0.x.";
+
+    /// <summary>The words for a CLI that is not offered, by its id (a custom agent's is its base's). Throws for one that is offered.</summary>
+    public static NotOfferedAgent NotOfferedWords(string id) =>
+        NotOfferedAgents.FirstOrDefault(a => string.Equals(a.Cli, (id ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"'{id}' is not an agent Yawble leaves out");
 
     public static bool IsOffered(string id) => !NotOffered.Contains((id ?? "").Trim().ToLowerInvariant(), StringComparer.Ordinal);
 
@@ -40,11 +73,8 @@ public static class AgentClis
         var name = Parse(id).DisplayName();
         var who = members.Count == 0 ? "Members of this team" : string.Join(", ", members);
         var what = custom is null ? name : $"{custom}, which is based on {name}";
-        return $"{who} {(members.Count == 1 ? "uses" : "use")} {what}. {NotOfferedNotice}";
+        return $"{who} {(members.Count == 1 ? "uses" : "use")} {what}. {NotOfferedWords(id).Notice}";
     }
-
-    /// <summary>What a person does about a not-offered agent in use, in the Ready checklist's "fix" words.</summary>
-    public static string NotOfferedFix => $"switch to {Parse(SwitchTo).DisplayName()}";
 
     /// <summary>Every preset that is offered, in the order of <see cref="Ids"/>.</summary>
     public static IReadOnlyList<string> OfferedIds => [.. Ids.Where(IsOffered)];

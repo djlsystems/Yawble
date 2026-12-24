@@ -1,7 +1,9 @@
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Bus;
 using Yawble.Core.Guardrail;
+using Yawble.Core.Policy;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Ops;
@@ -75,6 +77,8 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
         var stuck = Stuck();
         var result = new List<DoctorTeam>();
         var uids = (await bus.TeamKeysForScreenAsync(ct).ConfigureAwait(false)).ToDictionary(k => k.TeamId, k => k.Uid);
+        var members = await bus.AllMemberRowsAsync(ct).ConfigureAwait(false);
+        static string Capital(string fix) => char.ToUpperInvariant(fix[0]) + fix[1..];
         foreach (var t in await bus.TeamsAsync(ct).ConfigureAwait(false))
         {
             var last = (await bus.RecentTeamMessagesAsync(t.Name, 1, ct).ConfigureAwait(false)).FirstOrDefault()?.OccurredAt;
@@ -88,7 +92,12 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
             }
             result.Add(new DoctorTeam(t.Name, t.Paused, t.Archived, last ?? created,
                 deliverables.Count(w => w.Undeclared), stuck.TryGetValue(t.Id, out var s) ? s : [],
-                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? "", t.Id, uids.GetValueOrDefault(t.Id) ?? ""));
+                behind?.Behind ?? 0, behind?.Age, behind?.TeamBranch ?? "", behind?.BaseBranch ?? "", t.Id, uids.GetValueOrDefault(t.Id) ?? "")
+            {
+                AgentsThatDoNotRun = [.. members.Where(m => m.TeamId == t.Id && bus.AgentResolver.RunRefusal(m.Cli) is not null)
+                    .GroupBy(m => m.Cli, StringComparer.OrdinalIgnoreCase)
+                    .Select(g => $"{bus.AgentResolver.NotOfferedUse(g.Key, [.. g.Select(m => m.Name)])!.Value.Text} {Capital(AgentClis.NotOfferedWords(bus.AgentResolver.CliIdOf(g.Key)).Fix)}.")],
+            });
         }
         return result;
     }
