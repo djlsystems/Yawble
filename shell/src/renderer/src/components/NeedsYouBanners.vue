@@ -14,7 +14,7 @@ defineProps<{ api: YawbleApi; pollMs?: number; onBoard: boolean }>();
   <CompanionAsks :api="api" :poll-ms="pollMs" />
   <!-- Hosts agents were refused, waiting for the person (in a remote view too); the Board shows them in its Needs You lane instead. -->
   <NetworkAsks v-if="!onBoard" banner :api="api" :poll-ms="pollMs" />
-  <!-- Developer tools agents asked for (request_tool): Install in the window only, Not now anywhere; on the Board, its Needs You lane. -->
+  <!-- Developer tools agents asked for (request_tool): Install and Not now, for a full viewer in a remote view too; on the Board, its Needs You lane. -->
   <ToolAsks v-if="!onBoard" banner :api="api" :poll-ms="pollMs" />
   <!-- Folders outside a clone agents asked for: Approve / Deny, in a remote view too; on the Board, its Needs You lane. -->
   <FolderAsks v-if="!onBoard" banner :api="api" :poll-ms="pollMs" />

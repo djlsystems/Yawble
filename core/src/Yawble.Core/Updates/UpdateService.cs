@@ -66,8 +66,8 @@ public static class ReleaseVersion
 }
 
 /// <summary>
-/// Updates to the app itself: GitHub Releases is checked on start and every few hours (when automatic checks are on,
-/// as they are by default) or when the person asks. A newer release's installer for this computer is downloaded to
+/// Updates to the app itself: GitHub Releases is checked about a minute after start and then every few hours (when
+/// automatic checks are on, as they are by default) or when the person asks. A newer release's installer for this computer is downloaded to
 /// &lt;data&gt;/updates/, then verified: its SHA-256 must match the release's SHA256SUMS, and it must carry a valid
 /// signature by the publisher. Only then is it ready, and only the window installs it (the shell quits and runs it).
 /// On Linux (os "linux") the file is the release's tarball, listed in SHA256SUMS-linux, and it has no signature: its

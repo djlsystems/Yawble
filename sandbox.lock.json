@@ -1,5 +1,5 @@
 {
-  "$comment": "The one sandbox release (microsoft/mxc) this build uses. Bump all fields together, then run the sandbox check (README). Never an alpha, rc or other pre-release.",
+  "$comment": "The one sandbox release (microsoft/mxc) this build uses. Bump all fields together, then run the sandbox check (docs/architecture.md, Release gate). Never an alpha, rc or other pre-release.",
   "release": {
     "version": "1.1.0",
     "githubRepo": "microsoft/mxc",

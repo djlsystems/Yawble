@@ -353,7 +353,9 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
       <div v-if="push" class="block">
         <h4>Pushing</h4>
         <label class="check"><input type="checkbox" :checked="push.on" data-test="team-push" :disabled="busy" @change="setPush(($event.target as HTMLInputElement).checked)" />
-          Push the team's branches to its repository's origin after each run (never main, never forced)</label>
+          Push the team's branches to its repository's origin after each run (never forced)</label>
+        <p class="muted small" data-test="team-push-base">The base branch, main and master are not pushed. One exception: when Pull requests of the main
+          repository is Never, its base branch is pushed too, only as a fast-forward.</p>
         <p class="muted small">Off: the work stays in the team's repository on this computer until you push it yourself or turn this back on.</p>
       </div>
       <div class="block" data-test="team-approvals">
@@ -384,10 +386,11 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
     </section>
 
     <section v-else-if="tab === 'repos'" class="pane">
-      <p class="muted">
+      <p class="muted" data-test="repos-intro">
         The team works in its main repository; it can have more. A writable one works like the main one: each member gets its
-        own clone, and the team's branches come back and are pushed to its origin (never main, never forced). A read-only one is
-        a reference the members can read, kept up to date with its base branch.
+        own clone, and the team's branches come back and are pushed to its origin (never forced, and never its base branch, main or
+        master). One exception: the main repository's base branch is pushed too when its Pull requests is Never. A read-only
+        one is a reference the members can read, kept up to date with its base branch.
       </p>
       <div class="block" data-test="repo-main">
         <h4>{{ repos?.main?.name ?? 'Main' }} <span class="tag">main · every member's working directory</span></h4>

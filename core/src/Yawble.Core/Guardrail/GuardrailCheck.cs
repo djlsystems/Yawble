@@ -170,7 +170,7 @@ public sealed class GuardrailCheck(SandboxLauncher launcher, string connectionSt
             if (probe.Context is { CredentialConfigured: false } hc && AgentPresets.NeedsHostSignIn(hc.Credential))
                 notes.Add($"{cliName} is not signed in on this computer (or its sign-in cannot be used here yet): the check never uses it, but the member's runs will not start until you sign in to {cliName} in your own terminal.");
             else if (probe.Context is { CredentialConfigured: false } c)
-                notes.Add($"No model credential is set up for {cliName} yet: the check ran as {c.Credential} (it never uses one), but the member's runs will not start until one is added in Settings → Model credentials.");
+                notes.Add($"No model credential is set up for {cliName} yet: the check ran as {c.Credential} (it never uses one), but the member's runs will not start until one is added in Settings → Agents.");
             // Only when the sandbox itself refused the request (the probe's request was built and submitted), not when
             // the launcher refused the run before calling the sandbox (policy, layout, compiler invariants).
             if (status == -1 && probe.Plan is not null && Host.Os == TargetOs.Linux)

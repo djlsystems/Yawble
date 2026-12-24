@@ -219,6 +219,8 @@ describe('Settings tabs: each (i) renders with its text and opens', () => {
 
   it('System', async () => {
     const t = settingsTips.system;
+    expect(t.requestContract).toContain('on Windows the sandbox still sends Microsoft four diagnostic events about each run');
+    expect(t.requestContract).not.toContain('no usage data');
     await expectTips(await open('system'), {
       'tip-system-sandbox-sdk': t.sandboxSdk, 'tip-system-request-contract': t.requestContract, 'tip-system-schema': t.schema,
     });

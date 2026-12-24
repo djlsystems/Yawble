@@ -15,8 +15,8 @@ roles: [manager, member]
 repository never share a member branch.
 
 - You commit on your own branch only. When your run ends, the app fetches your branch into the team's
-  repository and the shared view, and pushes it to the team repository's origin if there is one (never main,
-  never forced). You never push: your clone has no remote and no credential.
+  repository and the shared view, and pushes it to the team repository's origin if there is one (never forced;
+  main only when the repository's Pull requests setting is Never). You never push: your clone has no remote and no credential.
 - The shared view's branches are also in one file, `team.bundle`, whose path is in the environment variable
   `YAWBLE_TEAM_BUNDLE` (PowerShell: `$env:YAWBLE_TEAM_BUNDLE`, sh: `$YAWBLE_TEAM_BUNDLE`). **Fetch from the bundle**, not
   from `YAWBLE_TEAM_REPO`: fetching from the repository path fails in the sandbox ("Could not read from remote

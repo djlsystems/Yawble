@@ -22,7 +22,8 @@ import {
 // with "Allow it after all", which opens the approval dialog for it. Everything follows the link.devicesChanged push.
 // Org Admin browser keys (docs/cloud-link.md, "Approvals from Yawble Cloud"): the keys that may approve browsers here with Remove,
 // "Trust an admin key…" (a dialog listing the keys the organization lists), the revoked keys with Trust again behind a confirm,
-// the notices for what the cloud did, and Approvals from Yawble Cloud on or off.
+// the notices for what the cloud did, and Approvals from Yawble Cloud on or off. That section shows only when link.devices
+// carries cloudApprovals (true or false): a core that keeps no admin keys leaves it out and refuses every one of its calls.
 // The window only: every link.* call is refused from the site.
 const props = defineProps<{ api: YawbleApi }>();
 
@@ -196,43 +197,45 @@ onBeforeUnmount(() => { off?.(); if (retryTimer) clearTimeout(retryTimer); });
         </div>
       </div>
 
-      <h4 class="head" data-test="link-admin-head">Approvals from Yawble Cloud</h4>
-      <p v-if="state.storesFull" class="error" role="alert" data-test="link-stores-full">{{ STORES_FULL_TEXT }}</p>
-      <label class="check">
-        <input :key="`cloud-${rev}`" type="checkbox" :checked="state.cloudApprovals" :disabled="!!doing" data-test="link-cloud-approvals"
-          @change="setCloudApprovals(($event.target as HTMLInputElement).checked)" />
-        <span><b>Approvals from Yawble Cloud</b> <span class="muted small">An Org Admin's browser can approve browsers for this computer. The window still approves as before.</span></span>
-      </label>
-      <p class="muted small" data-test="link-keys-at">{{ state.keysAt ? `The key list arrived ${when(state.keysAt)}.` : 'The key list has not arrived yet.' }}</p>
+      <template v-if="state.cloudApprovals !== null">
+        <h4 class="head" data-test="link-admin-head">Approvals from Yawble Cloud</h4>
+        <p v-if="state.storesFull" class="error" role="alert" data-test="link-stores-full">{{ STORES_FULL_TEXT }}</p>
+        <label class="check">
+          <input :key="`cloud-${rev}`" type="checkbox" :checked="state.cloudApprovals" :disabled="!!doing" data-test="link-cloud-approvals"
+            @change="setCloudApprovals(($event.target as HTMLInputElement).checked)" />
+          <span><b>Approvals from Yawble Cloud</b> <span class="muted small">An Org Admin's browser can approve browsers for this computer. The window still approves as before.</span></span>
+        </label>
+        <p class="muted small" data-test="link-keys-at">{{ state.keysAt ? `The key list arrived ${when(state.keysAt)}.` : 'The key list has not arrived yet.' }}</p>
 
-      <p class="muted small sub">Admins who may approve browsers</p>
-      <p v-if="!state.adminKeys.length" class="muted small" data-test="link-admin-none">No admin browser can approve browsers on this computer.</p>
-      <ul v-else class="list" data-test="link-admin-keys">
-        <li v-for="k in state.adminKeys" :key="k.kid" class="row" data-test="link-admin-key" :data-kid="k.kid">
-          <span class="grow">
-            <span><b data-test="link-admin-key-admin">{{ visible(k.admin) }}</b> · <span data-test="link-admin-key-name">{{ visible(k.deviceName) }}</span>
-              <code class="fp" data-test="link-admin-key-fingerprint">{{ k.fingerprint }}</code></span>
-            <span class="muted small" data-test="link-admin-key-via">{{ viaText(k) }} · since {{ when(k.since) }}</span>
-          </span>
-          <button class="danger" :disabled="!!doing" data-test="link-admin-key-remove" @click="removeKey(k.kid)">
-            <BusyLabel :busy="doing === `removekey:${k.kid}`" text="Removing…">Remove</BusyLabel>
-          </button>
-        </li>
-      </ul>
-      <div class="row"><button :disabled="!!doing || !state.offeredKeys.length" data-test="link-trust-open" @click="trusting = true">Trust an admin key…</button></div>
-
-      <template v-if="state.revokedKeys.length">
-        <p class="muted small sub">Revoked admin keys</p>
-        <ul class="list" data-test="link-revoked-keys">
-          <li v-for="k in state.revokedKeys" :key="k.kid" class="row" data-test="link-revoked-key" :data-kid="k.kid">
+        <p class="muted small sub">Admins who may approve browsers</p>
+        <p v-if="!state.adminKeys.length" class="muted small" data-test="link-admin-none">No admin browser can approve browsers on this computer.</p>
+        <ul v-else class="list" data-test="link-admin-keys">
+          <li v-for="k in state.adminKeys" :key="k.kid" class="row" data-test="link-admin-key" :data-kid="k.kid">
             <span class="grow">
-              <span><b>{{ visible(k.admin) }}</b> · {{ visible(k.deviceName) }} <code class="fp">{{ k.fingerprint }}</code></span>
-              <span class="muted small" data-test="link-revoked-by">revoked by {{ visible(k.revokedBy) }} {{ when(k.revokedAt) }}</span>
-              <span v-if="!k.listed" class="warn small" data-test="link-revoked-not-listed">{{ NOT_LISTED_TEXT }}</span>
+              <span><b data-test="link-admin-key-admin">{{ visible(k.admin) }}</b> · <span data-test="link-admin-key-name">{{ visible(k.deviceName) }}</span>
+                <code class="fp" data-test="link-admin-key-fingerprint">{{ k.fingerprint }}</code></span>
+              <span class="muted small" data-test="link-admin-key-via">{{ viaText(k) }} · since {{ when(k.since) }}</span>
             </span>
-            <button :disabled="!!doing" data-test="link-revoked-trust-again" @click="again = k">Trust again</button>
+            <button class="danger" :disabled="!!doing" data-test="link-admin-key-remove" @click="removeKey(k.kid)">
+              <BusyLabel :busy="doing === `removekey:${k.kid}`" text="Removing…">Remove</BusyLabel>
+            </button>
           </li>
         </ul>
+        <div class="row"><button :disabled="!!doing || !state.offeredKeys.length" data-test="link-trust-open" @click="trusting = true">Trust an admin key…</button></div>
+
+        <template v-if="state.revokedKeys.length">
+          <p class="muted small sub">Revoked admin keys</p>
+          <ul class="list" data-test="link-revoked-keys">
+            <li v-for="k in state.revokedKeys" :key="k.kid" class="row" data-test="link-revoked-key" :data-kid="k.kid">
+              <span class="grow">
+                <span><b>{{ visible(k.admin) }}</b> · {{ visible(k.deviceName) }} <code class="fp">{{ k.fingerprint }}</code></span>
+                <span class="muted small" data-test="link-revoked-by">revoked by {{ visible(k.revokedBy) }} {{ when(k.revokedAt) }}</span>
+                <span v-if="!k.listed" class="warn small" data-test="link-revoked-not-listed">{{ NOT_LISTED_TEXT }}</span>
+              </span>
+              <button :disabled="!!doing" data-test="link-revoked-trust-again" @click="again = k">Trust again</button>
+            </li>
+          </ul>
+        </template>
       </template>
 
       <p v-if="!state.people.length" class="muted small" data-test="link-devices-none">No browser is enrolled on this computer yet.</p>
@@ -263,7 +266,7 @@ onBeforeUnmount(() => { off?.(); if (retryTimer) clearTimeout(retryTimer); });
       </div>
     </template>
 
-    <Modal v-if="trusting && state" title="Trust an admin key" @close="closeTrusting">
+    <Modal v-if="trusting && state && state.cloudApprovals !== null" title="Trust an admin key" @close="closeTrusting">
       <div data-test="link-trust-dialog">
         <p class="muted small" data-test="link-trust-hint">{{ COMPARE_HINT }}</p>
         <p v-if="error" class="error" role="alert" data-test="link-trust-error">{{ error }}</p>

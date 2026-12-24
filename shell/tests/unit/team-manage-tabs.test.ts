@@ -45,6 +45,27 @@ describe('Team Settings tabs', () => {
     w.unmount();
   });
 
+  it('Repositories and State say when the base branch is pushed too, and do not say "never main"', async () => {
+    screen(1280);
+    const withPush = {
+      call: async (method: string) => { if (method === 'teams.push') return { on: true, origin: 'https://git.example.com/ops.git' }; throw new Error('no core'); },
+      onEvent: () => () => {},
+    } as unknown as YawbleApi;
+    const w = mount(TeamManageDialog, { props: { team, api: withPush }, global: { stubs: { IntegrationDialog: true, Modal: { template: '<div><slot /></div>' } } } });
+    await flushPromises();
+    await w.get('[data-test=manage-tab-repos]').trigger('click');
+    await flushPromises();
+    const intro = w.get('[data-test=repos-intro]').text().replace(/\s+/g, ' ');
+    expect(intro).toContain("the main repository's base branch is pushed too when its Pull requests is Never");
+    expect(intro).not.toContain('never main,');
+    await w.get('[data-test=manage-tab-state]').trigger('click');
+    await flushPromises();
+    const push = w.get('[data-test=team-push-base]').text().replace(/\s+/g, ' ');
+    expect(push).toBe('The base branch, main and master are not pushed. One exception: when Pull requests of the main repository is Never, its base branch is pushed too, only as a fast-forward.');
+    expect(w.text()).not.toContain('never main,');
+    w.unmount();
+  });
+
   it('keeps the desktop row on one line (never wraps Delete onto a second row): too narrow, it scrolls sideways', () => {
     const tabs = rule('.tabs');
     expect(tabs).toMatch(/flex-wrap:\s*nowrap/);

@@ -39,7 +39,7 @@ param(
     [string]$CoreProgram = '',
     # Run core even when a passed record would let it be skipped (-SkipCore still wins).
     [switch]$RunCore,
-    # The passed-runs file (a JSON array, see README, Release): wins over the YAWBLE_PASSED_RUNS variable. Needs
+    # The passed-runs file (a JSON array, see docs/development.md, "Reusing a passed core run"): wins over the YAWBLE_PASSED_RUNS variable. Needs
     # -CoreProgram to have any effect.
     [string]$PassedRunsFile = '',
     # Rebuild the coverage map after the suites even when it is not due (core/tests/coverage-map.json, about 35 minutes;

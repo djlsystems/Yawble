@@ -130,7 +130,7 @@ public static class WindowsBuildCheck
         if (!verdict.Supported) return verdict.Message + $" (the sandbox refused to start: {code})";
         return verdict.Needed is { } line
             ? $"The sandbox cannot run on this Windows ({code}), although this PC has build {build} and the sandbox lists Windows 11 " +
-              $"{line.Needs} or later. Run Windows Update, then try again; Doctor (Settings) shows the sandbox's own check."
+              $"{line.Needs} or later. Run Windows Update, then try again; the Health tab in Settings shows the sandbox's own check."
             : $"The sandbox cannot run on this Windows ({code}). This PC has build {build}, a release the sandbox does not list " +
               $"(it lists Windows 11 {Lines(table)} or later). Run Windows Update, then try again.";
     }
