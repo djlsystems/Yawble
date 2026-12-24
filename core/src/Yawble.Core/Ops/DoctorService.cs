@@ -350,17 +350,20 @@ public sealed class DoctorService(
         found = found.Where(c => !unusable.Contains(c.CliId)).ToList();
         var ready = found.Where(c => c.Found && c.SignIn?.Status == SignInStatus.SignedIn).Select(c => c.CliId).ToList();
         var needsPermission = found.Where(c => c is { Found: true, SignIn.NeedsPermission: true }).Select(c => c.CliId).ToList();
-        var notSignedIn = found.Where(c => c.Found && c.SignIn?.Status != SignInStatus.SignedIn).Select(c => c.CliId).Except(needsPermission).ToList();
+        // Whether the person is signed in is not known: the reader's own sentence says why, and what to do.
+        var storeProblem = found.Where(c => c is { Found: true, SignIn.StoreProblem: true }).ToList();
+        var notSignedIn = found.Where(c => c.Found && c.SignIn?.Status != SignInStatus.SignedIn).Except(storeProblem).Select(c => c.CliId).Except(needsPermission).ToList();
         var missing = found.Where(c => !c.Found).Select(c => c.CliId).ToList();
         var parts = new List<string>();
         if (ready.Count > 0) parts.Add($"ready: {string.Join(", ", ready)}");
         if (notSignedIn.Count > 0) parts.Add($"installed, not signed in: {string.Join(", ", notSignedIn)}");
         if (needsPermission.Count > 0) parts.Add($"needs your permission in Settings, then Agents: {string.Join(", ", needsPermission)}");
+        parts.AddRange(storeProblem.Select(c => $"{c.CliId}: {c.SignIn!.Detail.TrimEnd('.')}"));
         if (missing.Count > 0) parts.Add($"not installed: {string.Join(", ", missing)}");
         if (notHere.Count > 0) parts.Add($"not on Windows yet: {string.Join(", ", notHere)}"); // Windows is the only system an agent is refused on
         if (unusable.Count > 0) parts.Add($"cannot be used on this system yet: {string.Join(", ", unusable)}");
         parts.AddRange(cloudDetails);
-        var status = ready.Count == 0 ? DoctorStatus.Fail : notSignedIn.Count + needsPermission.Count > 0 ? DoctorStatus.Warn : DoctorStatus.Ok;
+        var status = ready.Count == 0 ? DoctorStatus.Fail : notSignedIn.Count + needsPermission.Count + storeProblem.Count > 0 ? DoctorStatus.Warn : DoctorStatus.Ok;
         return new DoctorCheck("agents", "Agent CLIs", status, parts.Count == 0 ? "no agent CLIs known" : string.Join("; ", parts));
     }
 
