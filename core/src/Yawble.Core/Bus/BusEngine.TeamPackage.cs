@@ -387,7 +387,7 @@ public sealed partial class BusEngine
         // Told before the notes and the checklist, so a failure in them also finds the team to take back.
         teamMade?.Invoke(imported.TeamId, TeamUidOf(imported.TeamId));
         await ForgetOlderMoveNotesAsync(imported);
-        var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None), CancellationToken.None);
+        var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None, creating: setup is not null), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
         if (setup is null || creating is null) return new CreatingImportResult(imported, null, null);
 
@@ -398,7 +398,29 @@ public sealed partial class BusEngine
             using var c = Db.Open(_store.ConnectionString);
             return c.InTransaction(tx => TeamProgramBindings.BindThroughIds(c, tx, imported.TeamId, made.Ids));
         }, CancellationToken.None);
+        imported = await Task.Run(() => WriteMoveReady(imported, setup, made, bound), CancellationToken.None);
         return new CreatingImportResult(imported, made, bound);
+    }
+
+    /// <summary>
+    /// What the creation leaves for the person, once <see cref="TeamLinkCreate.Apply"/> and the bindings are done: the items to do (the team's checklist,
+    /// <see cref="TeamReadyChecklist.WriteMoveItems"/>), the lines to know (put in the import's needs, which are the move notes) and the audit line. A failure in
+    /// any of it is logged by name and never fails the move.
+    /// </summary>
+    private ImportResult WriteMoveReady(ImportResult imported, SetupData setup, LinkCreateResult made, TeamProgramBindings.BoundBindings bound)
+    {
+        try { ReadyChecklist.WriteMoveItems(imported.TeamId, setup, made, line => Log($"team {imported.Name}: {line}")); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {imported.Name}: the Ready data of the move was not written ({e.GetType().Name})"); }
+        try
+        {
+            var lines = TeamMoveNotes.Lines(setup, made, bound);
+            return imported with { Needs = [.. lines.First, .. imported.Needs, .. lines.Last] };
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            Log($"team {imported.Name}: the notes of the move were not written ({e.GetType().Name})");
+            return imported;
+        }
     }
 
     private Guid? TeamUidOf(long teamId)

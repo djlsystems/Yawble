@@ -15,7 +15,8 @@ namespace Yawble.Core.Teams;
 /// <param name="Fields">For a Connection: the secret fields the import named; none named: any one secret stored is enough.</param>
 /// <param name="LinkEntry">For a notLinked item of subject <see cref="TeamReadyChecklist.LinkSubject"/>: the entry of the team file it is about, as the file wrote it (JSON).</param>
 /// <param name="Link">The same entry matched against this computer now (the contract's ImportLink), set when the checklist is read; never stored.</param>
-public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null, string LinkEntry = "", JsonObject? Link = null)
+/// <param name="Detail">For an item a move that creates wrote: what the row says now (its id, fields, address or command), set when the checklist is read; never stored.</param>
+public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null, string LinkEntry = "", JsonObject? Link = null, JsonObject? Detail = null)
 {
     /// <summary>The named fields, never null.</summary>
     public IReadOnlyList<string> NamedFields => Fields ?? [];
@@ -25,6 +26,8 @@ public sealed record ReadyItem(string Kind, string Name, string Fails, string Fi
     {
         var o = new JsonObject { ["kind"] = Kind, ["name"] = Name, ["fails"] = Fails, ["fix"] = Fix };
         if (Link is not null) o["link"] = Link.DeepClone();
+        // What a move that creates adds to its items (the row's id, the address or command read from the row now); it never replaces a field above.
+        if (Detail is not null) foreach (var (key, value) in Detail) o.TryAdd(key, value?.DeepClone());
         return o;
     }
 }
@@ -34,8 +37,10 @@ public sealed record ReadyItem(string Kind, string Name, string Fails, string Fi
 /// checked again each time it is read, so an item the person has done is no longer shown. An empty checklist shows
 /// nothing. The team can be resumed with open items.
 /// </summary>
-public sealed class TeamReadyChecklist(string connectionString, TimeProvider? clock = null)
+public sealed partial class TeamReadyChecklist(string connectionString, TimeProvider? clock = null)
 {
+    private string Cs => connectionString;
+
     public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing", NotLinked = "notLinked";
 
     /// <summary>Every kind an item can have.</summary>
@@ -136,6 +141,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     /// <summary>The item as it stands now, or null when it is done.</summary>
     private ReadyItem? StillOpen(long teamId, ReadyItem item, Func<string, bool>? envSet, Func<string, bool>? envKnown)
     {
+        if (IsMoveSubject(item.Subject)) return MoveStillOpen(teamId, item);
         switch (item.Kind)
         {
             case Secret when item.Subject == EnvSubject:
@@ -245,7 +251,8 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         if (row.Count == 0 || row[0].All) return null;
         if (c.ScalarLong($"SELECT count(*) FROM {links} = $i AND team_id = $t;", ("$i", id), ("$t", teamId)) > 0) return null;
         var team = c.Query("SELECT name FROM teams WHERE id = $t;", r => r.GetString(0), ("$t", teamId)).FirstOrDefault() ?? "";
-        return NotLinkedText(item, row[0].Name, team);
+        var text = NotLinkedText(item, row[0].Name, team);
+        return item.LinkEntry == MoveMark ? OffIntegration(c, text, id, team) : text;
     }
 
     /// <summary>The entry a link item holds, or null when it cannot be read.</summary>
