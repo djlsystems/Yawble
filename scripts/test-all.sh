@@ -40,6 +40,8 @@ node --test packaging/tests/nsis-include.test.mjs
 node --test packaging/tests/windows-signing.test.mjs
 # The .NET runtime floor: the core's runtimeconfig and the Native AOT programs' record, with fake version files.
 node --test packaging/tests/dotnet-runtime.test.mjs
+# The Mac build's signatures: removed under core and bin, then checked file by file (a fake codesign stands in; nothing is signed).
+node --test packaging/tests/mac-signatures.test.mjs
 
 # The code browser's unit tests (vitest).
 (
