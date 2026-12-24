@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Yawble.Core.Agents;
 using Yawble.Core.Policy;
 
@@ -13,10 +14,11 @@ public sealed record CopilotSignInEntry(bool Found, string Where, string What, s
 /// <summary>One read of Copilot CLI's token. Not a record: its text form never holds the token.</summary>
 public sealed class CopilotTokenRead
 {
-    private CopilotTokenRead(string? token, string? problem)
+    private CopilotTokenRead(string? token, string? problem, bool needsPermission = false)
     {
         Token = token;
         Problem = problem;
+        NeedsPermission = needsPermission;
     }
 
     /// <summary>The token, never empty; null when there is none.</summary>
@@ -25,7 +27,15 @@ public sealed class CopilotTokenRead
     /// <summary>Why there is no token, as one plain sentence; null when there is one or when Copilot is simply not signed in.</summary>
     public string? Problem { get; }
 
+    /// <summary>The system would have to ask the person first (macOS). <see cref="Problem"/> then says where to allow it.</summary>
+    public bool NeedsPermission { get; }
+
+    public const string PermissionText = "Yawble needs your permission to read GitHub Copilot's sign-in from the Keychain. "
+        + "Press \"Allow access\" in Settings, then Agents, and choose Always Allow.";
+
     public static CopilotTokenRead None { get; } = new(null, null);
+
+    public static CopilotTokenRead PermissionNeeded { get; } = new(null, PermissionText, needsPermission: true);
 
     public static CopilotTokenRead Of(string? token) => token is { Length: > 0 } ? new(token, null) : None;
 
@@ -50,8 +60,22 @@ public interface ICopilotSignInReader
     /// </summary>
     CopilotTokenRead Read(string? where = null);
 
+    /// <summary>Whether the person must permit the read first (macOS), told without asking them.</summary>
+    bool NeedsPermission(string? where = null) => false;
+
     /// <summary>Drops a token kept in memory: GitHub refused it, so the next read goes to the store again.</summary>
     void Forget();
+}
+
+/// <summary>The account names Copilot CLI gives its entries on Linux and macOS.</summary>
+internal static partial class CopilotAccounts
+{
+    /// <summary>Whether <paramref name="name"/> is an account of Copilot CLI for github.com; no other host or form is.</summary>
+    public static bool IsGitHub(string name) => AccountName().IsMatch(name);
+
+    // https://github.com:<login>, with or without the ":github" that newer versions are reported to add.
+    [GeneratedRegex(@"\Ahttps://github\.com:[A-Za-z0-9][A-Za-z0-9_-]*(?::github)?\z")]
+    private static partial Regex AccountName();
 }
 
 /// <summary>The systems on which people can use Copilot's sign-in: the one switch for each.</summary>
@@ -73,6 +97,7 @@ public static class CopilotSignInReaders
         !CopilotSignInSystems.IsOn(TargetOsExtensions.Host) ? new NoCopilotSignInReader()
         : OperatingSystem.IsWindows() ? new WindowsCopilotSignInReader(HostCredentials.ForThisHost())
         : OperatingSystem.IsLinux() ? LinuxCopilotSignInReader.ForThisHost()
+        : OperatingSystem.IsMacOS() ? new MacCopilotSignInReader(new MacKeychainItems())
         : new NoCopilotSignInReader();
 }
 

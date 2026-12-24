@@ -180,25 +180,26 @@ public class MacHostCredentialReaderTests
     }
 
     [Fact]
-    public void TheAppsOwnStoreRefusesClaudeCodesItem_ForAnyWriteOrDelete()
+    public void TheAppsOwnStoreRefusesAnotherProgramsItem_ForAnyWriteOrDelete()
     {
-        Assert.True(ForeignKeychainItems.IsForeign(ClaudeHostSession.KeychainService));
+        Assert.Equal([ClaudeHostSession.KeychainService, "copilot-cli"], ForeignKeychainItems.Services);
         Assert.False(ForeignKeychainItems.IsForeign(CredentialService.ServiceName));
+        foreach (var foreign in ForeignKeychainItems.Services)
         foreach (var op in new[] { "a write", "a delete", "a credential store" })
         {
-            var e = Assert.Throws<CredentialStoreException>(() => ForeignKeychainItems.EnsureWritable(Service, op));
+            var e = Assert.Throws<CredentialStoreException>(() => ForeignKeychainItems.EnsureWritable(foreign, op));
             Assert.Contains(op, e.Message);
         }
         ForeignKeychainItems.EnsureWritable(CredentialService.ServiceName, "a write"); // the app's own: allowed
 #pragma warning disable CA1416 // the guard runs before any Keychain call, so this is safe off macOS
-        Assert.Throws<CredentialStoreException>(() => new MacKeychainStore(ClaudeHostSession.KeychainService));
+        foreach (var foreign in ForeignKeychainItems.Services) Assert.Throws<CredentialStoreException>(() => new MacKeychainStore(foreign));
 #pragma warning restore CA1416
     }
 
     /// <summary>
     /// No source file of the core asks macOS to add, change, delete or re-permission a Keychain item other than through
-    /// the app's own store (which refuses Claude Code's service, above), and nothing but MacKeychainStore calls the
-    /// Security framework. A new code path that would write Claude Code's item fails here.
+    /// the app's own store (which refuses the other programs' services, above), and nothing but MacKeychainStore and the
+    /// read-only MacKeychainItems calls the Security framework. A new code path that would write such an item fails here.
     /// </summary>
     [Fact]
     public void NoCodePathCanWriteAnotherProgramsKeychainItem()
@@ -217,11 +218,20 @@ public class MacHostCredentialReaderTests
             if (rel.Contains("/obj/") || rel.Contains("/bin/")) continue;
             var text = File.ReadAllText(file);
             problems.AddRange(writes.Where(w => text.Contains(w, StringComparison.Ordinal)).Select(w => $"{rel}: {w}"));
-            if (!rel.EndsWith("Credentials/MacKeychainStore.cs", StringComparison.Ordinal) && text.Contains("Security.framework", StringComparison.Ordinal))
+            if (!rel.EndsWith("Credentials/MacKeychainStore.cs", StringComparison.Ordinal)
+                && !rel.EndsWith("Credentials/MacKeychainItems.cs", StringComparison.Ordinal) && text.Contains("Security.framework", StringComparison.Ordinal))
                 problems.Add($"{rel}: calls the Security framework");
             if (text.Contains("new ProcessSecurityTool(", StringComparison.Ordinal) && !rel.EndsWith("Credentials/HostCredentialReader.cs", StringComparison.Ordinal))
                 problems.Add($"{rel}: runs /usr/bin/security outside the reader");
         }
+        // The reader of Copilot's items declares these native calls and no other: none writes, deletes, unlocks or sets access.
+        var reader = File.ReadAllText(Path.Combine(src, "Yawble.Core", "Credentials", "MacKeychainItems.cs"));
+        Assert.Equal(
+            ["CFRelease", "SecKeychainGetStatus", "SecKeychainGetUserInteractionAllowed", "SecKeychainItemCopyAttributes", "SecKeychainItemCopyContent",
+                "SecKeychainItemCopyKeychain", "SecKeychainItemFreeContent", "SecKeychainSearchCopyNext", "SecKeychainSearchCreateFromAttributes",
+                "SecKeychainSetUserInteractionAllowed"],
+            System.Text.RegularExpressions.Regex.Matches(reader, @"static partial \w+ (\w+)\(").Select(m => m.Groups[1].Value).Order(StringComparer.Ordinal));
+        Assert.DoesNotContain("ProcessStartInfo", reader);
         // The app's own store guards each write and delete before any Keychain call.
         var store = File.ReadAllText(Path.Combine(src, "Yawble.Core", "Credentials", "MacKeychainStore.cs"));
         Assert.Contains("ForeignKeychainItems.EnsureWritable(service, \"a write\");", store);
