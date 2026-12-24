@@ -8,8 +8,8 @@ using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
-/// <summary>One rule of an integration as the setup carries it: the pattern and what happens (allow, ask or deny).</summary>
-public sealed record SetupRule(string Pattern, string Decision);
+/// <summary>One rule of an integration as the setup carries it: the pattern, what happens (allow, ask or deny) and the layer it was in (the team's own row or a row for all teams).</summary>
+public sealed record SetupRule(string Pattern, string Decision, bool AllTeams = false);
 
 /// <summary>One field of a Connection or one variable of an MCP server. <see cref="Open"/>: a non-secret value was left out because it looked like a secret (the field needs a value on the new computer).</summary>
 public sealed record SetupField(string Key, string Label, bool Secret, string? Value, bool Open);
@@ -55,6 +55,8 @@ public sealed record SetupEntry(string Key, string Type, string Name, string? No
     public IReadOnlyList<SetupRule> Rules { get; init; } = [];
     /// <summary>How many rules were left out (a pattern that held a secret or could not be saved as written).</summary>
     public int RulesLeftOut { get; init; }
+    /// <summary>True when an <c>ask</c> or <c>deny</c> row (or a row of an unknown decision) was left out: what it asked about or refused is no longer decided by it.</summary>
+    public bool StrictRulesLeftOut { get; init; }
     /// <summary>The names of the non-secret fields whose value was left out, in order.</summary>
     public IReadOnlyList<string> OpenFields => [.. Fields.Where(f => f.Open).Select(f => f.Key), .. Env.Where(f => f.Open).Select(f => f.Key)];
 }
@@ -89,7 +91,7 @@ public static class TeamLinkSetup
     public const int Version = 1;
 
     public const int MaxEntries = 200, MaxActions = 2000, MaxEntryBytes = 1024 * 1024, MaxFileBytes = 8 * 1024 * 1024;
-    public const int MaxFields = 50, MaxArgs = 500, MaxRules = 500, MaxName = 100, MaxPattern = 200, MaxNote = 500, MaxText = 2000, MaxSkipped = 200;
+    public const int MaxFields = 50, MaxArgs = 500, MaxRules = 2000, MaxName = 100, MaxPattern = 200, MaxNote = 500, MaxText = 2000, MaxSkipped = 200;
     public const int MaxRecipients = IntegrationService.MaxAllowedRecipients;
 
     public const string HiddenCharactersWhy = "its text holds hidden characters; add it by hand";
@@ -130,33 +132,6 @@ public static class TeamLinkSetup
     /// <summary>Why a name, address or command is not created because of its characters, or null.</summary>
     private static string? NotShown(params string?[] texts) =>
         texts.Any(t => HasHiddenCharacters(t)) ? HiddenCharactersWhy : null;
-
-    // ------------------------------------------------------------------ the rule an all-teams row travels by
-
-    /// <summary>
-    /// The team's effective rules for one entry: its own rows with their decision, then the entry's all-teams rows whose pattern no team row
-    /// already decides. The first layer that matches decides, so a team row that decides a pattern makes the all-teams row of it dead
-    /// weight; carried as a team row it would only compete with it. How a row "decides" a pattern is the kind's own matcher.
-    /// </summary>
-    /// <param name="type">cli and mcp: <see cref="CliRules.Matches"/> against the pattern read as a line; api and website: the whole pattern, case-sensitive.</param>
-    public static IReadOnlyList<SetupRule> EffectiveRules(string type, IReadOnlyList<SetupRule> team, IReadOnlyList<SetupRule> everyTeam)
-    {
-        var all = new List<SetupRule>(team);
-        foreach (var g in everyTeam)
-            if (!team.Any(t => Decides(type, t.Pattern, g.Pattern))) all.Add(g);
-        var seen = new HashSet<(string, string)>();
-        return [.. all.Where(r => seen.Add((type is TeamLinks.Api or TeamLinks.Website ? r.Pattern : r.Pattern.ToUpperInvariant(), r.Decision)))];
-    }
-
-    /// <summary>Whether a team row with <paramref name="teamPattern"/> decides every line the all-teams <paramref name="everyTeamPattern"/> would.</summary>
-    public static bool Decides(string type, string teamPattern, string everyTeamPattern)
-    {
-        if (type is TeamLinks.Api or TeamLinks.Website) return string.Equals(teamPattern, everyTeamPattern, StringComparison.Ordinal);
-        if (CommitRules.IsCommitPattern(teamPattern) || CommitRules.IsCommitPattern(everyTeamPattern) || CommitRules.IsReadOnlyPattern(teamPattern) || CommitRules.IsReadOnlyPattern(everyTeamPattern))
-            return string.Equals(teamPattern.Trim(), everyTeamPattern.Trim(), StringComparison.OrdinalIgnoreCase);
-        try { return CliRules.Matches(teamPattern, everyTeamPattern); }
-        catch (System.Text.RegularExpressions.RegexMatchTimeoutException) { return false; }
-    }
 
     // ------------------------------------------------------------------ writing
 
@@ -439,19 +414,43 @@ public static class TeamLinkSetup
     private static void AddRules(JsonObject o, SqliteConnection c, string type, string table, string link, long id, long teamId)
     {
         if (!Has(c, table)) { o["rules"] = new JsonArray(); return; }
-        var rows = c.Query($"SELECT team_id, pattern, decision FROM {table} WHERE {link} = $i AND (team_id = $t OR team_id IS NULL) ORDER BY id;",
-            r => (Team: !r.IsDBNull(0), Rule: new SetupRule(r.GetString(1), r.GetString(2))), ("$i", id), ("$t", teamId));
-        var team = rows.Where(r => r.Team).Select(r => r.Rule).ToList();
-        var everyTeam = rows.Where(r => !r.Team).Select(r => r.Rule).ToList();
-        var left = 0;
-        var kept = new List<SetupRule>();
-        foreach (var r in EffectiveRules(type, team, everyTeam))
-        {
-            if (kept.Count >= MaxRules || !RuleFits(r)) { left++; continue; }
-            kept.Add(r);
-        }
-        o["rules"] = new JsonArray(kept.Select(r => (JsonNode?)new JsonObject { ["pattern"] = r.Pattern, ["decision"] = r.Decision }).ToArray());
+        // Every row of the team, then every all-teams row of the entry, as they stand: the join is done on the new computer.
+        var rows = c.Query($"SELECT team_id, pattern, decision FROM {table} WHERE {link} = $i AND (team_id = $t OR team_id IS NULL) ORDER BY team_id IS NULL, id;",
+            r => new SetupRule(r.GetString(1), r.GetString(2), r.IsDBNull(0)), ("$i", id), ("$t", teamId));
+        var kept = FitRules(rows, out var left, out var strict);
+        o["rules"] = new JsonArray(kept.Select(r => (JsonNode?)new JsonObject { ["pattern"] = r.Pattern, ["decision"] = r.Decision, ["allTeams"] = r.AllTeams }).ToArray());
         if (left > 0) o["rulesLeftOut"] = left;
+        if (strict) o["strictRulesLeftOut"] = true;
+    }
+
+    /// <summary>
+    /// The rows that can be carried. An exact duplicate is dropped without being counted. A row that does not fit (<see cref="RuleFits"/>) is counted
+    /// as left out. Over <see cref="MaxRules"/>, <c>allow</c> rows are left out first (the last ones first); an <c>ask</c> or <c>deny</c> row is
+    /// left out only when the strict rows alone are still too many. <paramref name="strict"/> is true when an <c>ask</c>, a <c>deny</c> or a row
+    /// of an unknown decision was left out for any reason.
+    /// </summary>
+    private static List<SetupRule> FitRules(IEnumerable<SetupRule> rows, out int left, out bool strict)
+    {
+        left = 0;
+        strict = false;
+        var seen = new HashSet<SetupRule>();
+        var fit = new List<SetupRule>();
+        foreach (var r in rows)
+        {
+            if (!seen.Add(r)) continue;
+            if (RuleFits(r)) { fit.Add(r); continue; }
+            left++;
+            if (r.Decision != Decisions.Allow) strict = true;
+        }
+        for (var i = fit.Count - 1; i >= 0 && fit.Count > MaxRules; i--)
+            if (fit[i].Decision == Decisions.Allow) { fit.RemoveAt(i); left++; }
+        for (var i = fit.Count - 1; i >= 0 && fit.Count > MaxRules; i--)
+        {
+            fit.RemoveAt(i);
+            left++;
+            strict = true;
+        }
+        return fit;
     }
 
     /// <summary>
@@ -529,7 +528,7 @@ public static class TeamLinkSetup
             return type switch
             {
                 TeamLinks.Connection => ReadConnection(o, entry),
-                TeamLinks.Cli => entry with { Rules = ReadRules(o, type, out var left), RulesLeftOut = left },
+                TeamLinks.Cli => entry with { Rules = ReadRules(o, out var left, out var strict), RulesLeftOut = left, StrictRulesLeftOut = strict },
                 TeamLinks.Mcp => ReadMcp(o, entry),
                 TeamLinks.Api or TeamLinks.Website => ReadApi(o, entry),
                 _ => entry with { SendPolicy = o["sendPolicy"] is JsonObject p ? ReadPolicy(p) : null },
@@ -566,16 +565,14 @@ public static class TeamLinkSetup
         return fields;
     }
 
-    private static IReadOnlyList<SetupRule> ReadRules(JsonObject o, string type, out int left)
+    private static IReadOnlyList<SetupRule> ReadRules(JsonObject o, out int left, out bool strict)
     {
-        left = o["rulesLeftOut"] is JsonValue lv && lv.TryGetValue<int>(out var l) && l > 0 ? l : 0;
-        var rules = new List<SetupRule>();
-        foreach (var r in (o["rules"] as JsonArray ?? []).OfType<JsonObject>())
-        {
-            var rule = new SetupRule(Str(r, "pattern"), Str(r, "decision"));
-            if (rules.Count >= MaxRules || !RuleFits(rule) || rules.Contains(rule)) { left++; continue; }
-            rules.Add(rule);
-        }
+        var carried = o["rulesLeftOut"] is JsonValue lv && lv.TryGetValue<int>(out var l) && l > 0 ? l : 0;
+        var rows = (o["rules"] as JsonArray ?? []).OfType<JsonObject>()
+            .Select(r => new SetupRule(Str(r, "pattern"), Str(r, "decision"), r["allTeams"] is JsonValue av && av.TryGetValue<bool>(out var all) && all));
+        var rules = FitRules(rows, out left, out strict);
+        left += carried;
+        strict |= o["strictRulesLeftOut"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s;
         return rules;
     }
 
@@ -583,7 +580,7 @@ public static class TeamLinkSetup
     {
         var transport = Str(o, "transport");
         if (transport is not ("http" or "stdio")) throw new SetupRefusal("its kind of server is not known here");
-        var e = entry with { Transport = transport, Rules = ReadRules(o, TeamLinks.Mcp, out var left), RulesLeftOut = left, Env = ReadFields(o["env"]) };
+        var e = entry with { Transport = transport, Rules = ReadRules(o, out var left, out var strict), RulesLeftOut = left, StrictRulesLeftOut = strict, Env = ReadFields(o["env"]) };
         var authType = Str(o, "authType");
         e = e with { AuthType = AuthTypes.Contains(authType) ? authType : "none", AuthHeader = Str(o, "authHeader") is { Length: > 0 } h && !HasHiddenCharacters(h) ? h : null };
         if (transport == "http")
@@ -621,7 +618,7 @@ public static class TeamLinkSetup
         return entry with
         {
             BaseUrl = baseUrl, DocsUrl = Url("docsUrl"), SpecUrl = Url("specUrl"), Title = Str(o, "title") is { Length: > 0 } title && !HasHiddenCharacters(title) ? title : null,
-            Auth = o["auth"] as JsonObject, Actions = actions, Rules = ReadRules(o, entry.Type, out var left), RulesLeftOut = left,
+            Auth = o["auth"] as JsonObject, Actions = actions, Rules = ReadRules(o, out var left, out var strict), RulesLeftOut = left, StrictRulesLeftOut = strict,
         };
     }
 

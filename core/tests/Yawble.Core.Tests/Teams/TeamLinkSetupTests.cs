@@ -289,7 +289,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     // ---- rules
 
     [Fact]
-    public async Task TheTeamsRules_AllThreeDecisions_Travel()
+    public async Task TheTeamsRules_AllThreeDecisions_Travel_AsRowsOfTheTeam()
     {
         await Start();
         var cli = Cli("gh");
@@ -298,52 +298,45 @@ public class TeamLinkSetupTests : IAsyncDisposable
         Rule("integration_rules", "integration_id", cli, "repo delete*", "deny");
         var (_, data) = Roundtrip();
         Assert.Equal([new SetupRule("pr view*", "allow"), new SetupRule("pr merge*", "ask"), new SetupRule("repo delete*", "deny")], Named(data, "gh").Rules);
+        Assert.All(Named(data, "gh").Rules, r => Assert.False(r.AllTeams));
     }
 
     [Fact]
-    public async Task AnAllTeamsRow_TravelsOnlyWhenNoTeamRowDecidesItsPattern_ForAnApi()
+    public async Task EveryAllTeamsRow_TravelsUnjoined_BesideTheTeamsRows_ForEachKind()
     {
         await Start();
         var api = Api("Billing", "https://api.example.com");
         Rule("api_rules", "api_id", api, "GET /a", "allow");
-        Rule("api_rules", "api_id", api, "GET /a", "deny", team: false);   // decided by the team's row: stays behind
-        Rule("api_rules", "api_id", api, "GET /b", "ask", team: false);    // nobody decides it: comes along
-        Rule("api_rules", "api_id", api, "get /a", "deny", team: false);   // exact, case-sensitive: another pattern, comes along
-        var (_, data) = Roundtrip();
-        Assert.Equal([new SetupRule("GET /a", "allow"), new SetupRule("GET /b", "ask"), new SetupRule("get /a", "deny")], Named(data, "Billing").Rules);
-    }
-
-    [Fact]
-    public async Task AnAllTeamsRow_ForACliOrMcp_IsDecidedByTheMatcherTheDecisionUses_AWildcardTeamRowCoversIt()
-    {
-        await Start();
+        Rule("api_rules", "api_id", api, "GET /a", "deny", team: false);   // the same pattern once per layer: both come along
+        Rule("api_rules", "api_id", api, "GET /b", "ask", team: false);
         var cli = Cli("gh");
         Rule("integration_rules", "integration_id", cli, "pr*", "ask");
-        Rule("integration_rules", "integration_id", cli, "pr view 3*", "allow", team: false);  // "pr*" matches the text of this pattern: decided
-        Rule("integration_rules", "integration_id", cli, "issue list*", "allow", team: false); // nobody covers it
+        Rule("integration_rules", "integration_id", cli, "pr view 3*", "allow", team: false);   // a team row that matches it does not take it out
         var mcp = Mcp("files");
         Rule("mcp_rules", "server_id", mcp, "READ*", "allow");
-        Rule("mcp_rules", "server_id", mcp, "read_file", "deny", team: false); // case-insensitive wildcard: covered
-        Rule("mcp_rules", "server_id", mcp, "write_file", "deny", team: false);
+        Rule("mcp_rules", "server_id", mcp, "read_file", "deny", team: false);
         var (_, data) = Roundtrip();
-        Assert.Equal([new SetupRule("pr*", "ask"), new SetupRule("issue list*", "allow")], Named(data, "gh").Rules);
-        Assert.Equal([new SetupRule("READ*", "allow"), new SetupRule("write_file", "deny")], Named(data, "files").Rules);
+        Assert.Equal([new SetupRule("GET /a", "allow"), new SetupRule("GET /a", "deny", true), new SetupRule("GET /b", "ask", true)], Named(data, "Billing").Rules);
+        Assert.Equal([new SetupRule("pr*", "ask"), new SetupRule("pr view 3*", "allow", true)], Named(data, "gh").Rules);
+        Assert.Equal([new SetupRule("READ*", "allow"), new SetupRule("read_file", "deny", true)], Named(data, "files").Rules);
     }
 
     [Fact]
-    public void DecidesUsesEachKindsOwnMatcher()
+    public void AMissingAllTeams_ReadsAsFalse_AndADuplicateIsDroppedWithoutBeingCounted()
     {
-        Assert.True(TeamLinkSetup.Decides("api", "GET /a", "GET /a"));
-        Assert.False(TeamLinkSetup.Decides("api", "GET /*", "GET /a"));      // an API has no wildcards
-        Assert.False(TeamLinkSetup.Decides("website", "get /a", "GET /a"));
-        Assert.True(TeamLinkSetup.Decides("cli", "pr*", "pr view*"));
-        Assert.True(TeamLinkSetup.Decides("cli", "PR *", "pr lock 4"));       // case-insensitive, " *" = the words alone or with more
-        Assert.False(TeamLinkSetup.Decides("cli", "pr view*", "pr*"));        // a narrower team row does not cover a broader all-teams one
-        Assert.False(TeamLinkSetup.Decides("mcp", "write*", "read*"));
+        var crafted = Crafted(Entry("cli:1", "cli", "gh",
+            ("rules", new JsonArray(
+                new JsonObject { ["pattern"] = "pr*", ["decision"] = "ask" },
+                new JsonObject { ["pattern"] = "pr*", ["decision"] = "ask", ["allTeams"] = false },
+                new JsonObject { ["pattern"] = "pr*", ["decision"] = "ask", ["allTeams"] = true }))));
+        var entry = Assert.Single(TeamLinkSetup.Read(crafted).Entries);
+        Assert.Equal([new SetupRule("pr*", "ask"), new SetupRule("pr*", "ask", true)], entry.Rules);
+        Assert.Equal(0, entry.RulesLeftOut);
+        Assert.False(entry.StrictRulesLeftOut);
     }
 
     [Fact]
-    public async Task APatternWithASecret_OrOverTheRuleLength_IsLeftOutWhole_AndCounted()
+    public async Task APatternWithASecret_OrOverTheRuleLength_IsLeftOutWhole_AndCounted_AStrictOneSetsTheFlag()
     {
         await Start();
         var cli = Cli("curl");
@@ -356,8 +349,108 @@ public class TeamLinkSetupTests : IAsyncDisposable
         var entry = Named(TeamLinkSetup.Read(file.Bytes), "curl");
         Assert.Equal([new SetupRule("get*", "allow")], entry.Rules);
         Assert.Equal(2, entry.RulesLeftOut);
+        Assert.True(entry.StrictRulesLeftOut);
+        Assert.True(JsonNode.Parse(file.Bytes)!["entries"]![0]!["strictRulesLeftOut"]!.GetValue<bool>());
     }
 
+    [Fact]
+    public async Task AnAllowRowThatDoesNotFit_LeavesTheFlagOff()
+    {
+        await Start();
+        var cli = Cli("curl");
+        Rule("integration_rules", "integration_id", cli, new string('a', 201), "allow");
+        Rule("integration_rules", "integration_id", cli, "get*", "ask");
+        var entry = Named(Roundtrip().Data, "curl");
+        Assert.Equal(1, entry.RulesLeftOut);
+        Assert.False(entry.StrictRulesLeftOut);
+    }
+
+    [Fact]
+    public void TheReader_SetsTheFlagItself_ForAStrictRowItDrops_AndForADecisionItDoesNotKnow()
+    {
+        var bad = Crafted(Entry("cli:1", "cli", "a", ("rules", new JsonArray(new JsonObject { ["pattern"] = new string('x', 201), ["decision"] = "deny" }))));
+        Assert.True(Assert.Single(TeamLinkSetup.Read(bad).Entries).StrictRulesLeftOut);
+        var unknown = Crafted(Entry("cli:1", "cli", "a", ("rules", new JsonArray(new JsonObject { ["pattern"] = "pr*", ["decision"] = "maybe" }))));
+        var entry = Assert.Single(TeamLinkSetup.Read(unknown).Entries);
+        Assert.Empty(entry.Rules);
+        Assert.Equal(1, entry.RulesLeftOut);
+        Assert.True(entry.StrictRulesLeftOut);
+        var allow = Crafted(Entry("cli:1", "cli", "a", ("rules", new JsonArray(new JsonObject { ["pattern"] = new string('x', 201), ["decision"] = "allow" }))));
+        Assert.False(Assert.Single(TeamLinkSetup.Read(allow).Entries).StrictRulesLeftOut);
+    }
+
+    [Fact]
+    public void ThePlainFlagOfTheFile_IsKept_ByTheReader()
+    {
+        var file = Crafted(Entry("cli:1", "cli", "a", ("rulesLeftOut", 3), ("strictRulesLeftOut", true), ("rules", new JsonArray())));
+        var entry = Assert.Single(TeamLinkSetup.Read(file).Entries);
+        Assert.Equal(3, entry.RulesLeftOut);
+        Assert.True(entry.StrictRulesLeftOut);
+    }
+
+    [Fact]
+    public async Task AtThe2000Limit_AllowRowsGoFirst_AskAndDenyRowsStay()
+    {
+        await Start();
+        var cli = Cli("big");
+        using (var c = new SqliteConnection(_db.ConnectionString))
+        {
+            c.Open();
+            using var tx = c.BeginTransaction();
+            for (var i = 0; i < 2100; i++)
+            {
+                using var cmd = c.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, '2026-01-01')";
+                cmd.Parameters.AddWithValue("$i", cli);
+                cmd.Parameters.AddWithValue("$t", i % 2 == 0 ? _alpha : DBNull.Value);
+                cmd.Parameters.AddWithValue("$p", "p" + i + "*");
+                cmd.Parameters.AddWithValue("$d", i < 1900 ? "ask" : "allow");
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        var entry = Named(Roundtrip().Data, "big");
+        Assert.Equal(TeamLinkSetup.MaxRules, entry.Rules.Count);
+        Assert.Equal(100, entry.RulesLeftOut);
+        Assert.False(entry.StrictRulesLeftOut);
+        Assert.Equal(1900, entry.Rules.Count(r => r.Decision == "ask"));
+        Assert.Equal(100, entry.Rules.Count(r => r.Decision == "allow"));
+
+        Rule("integration_rules", "integration_id", cli, "extra*", "deny");
+        Rule("integration_rules", "integration_id", cli, "extra2*", "deny");
+        var more = Named(Roundtrip().Data, "big");
+        Assert.Equal(TeamLinkSetup.MaxRules, more.Rules.Count);
+        Assert.Equal(1902, more.Rules.Count(r => r.Decision != "allow"));
+        Assert.False(more.StrictRulesLeftOut);
+    }
+
+    [Fact]
+    public async Task MoreThan2000StrictRows_LeaveTheSurplusOut_AndSetTheFlag()
+    {
+        await Start();
+        var cli = Cli("big");
+        using (var c = new SqliteConnection(_db.ConnectionString))
+        {
+            c.Open();
+            using var tx = c.BeginTransaction();
+            for (var i = 0; i < 2003; i++)
+            {
+                using var cmd = c.CreateCommand();
+                cmd.Transaction = tx;
+                cmd.CommandText = "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, 'deny', '2026-01-01')";
+                cmd.Parameters.AddWithValue("$i", cli);
+                cmd.Parameters.AddWithValue("$t", _alpha);
+                cmd.Parameters.AddWithValue("$p", "q" + i + "*");
+                cmd.ExecuteNonQuery();
+            }
+            tx.Commit();
+        }
+        var entry = Named(Roundtrip().Data, "big");
+        Assert.Equal(TeamLinkSetup.MaxRules, entry.Rules.Count);
+        Assert.Equal(3, entry.RulesLeftOut);
+        Assert.True(entry.StrictRulesLeftOut);
+    }
     // ---- limits
 
     [Fact]
