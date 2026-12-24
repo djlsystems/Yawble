@@ -27,9 +27,15 @@ public sealed record ExportSecrets(string? Passphrase, string? RecipientKey = nu
             throw new BusRefusal(SecretSeal.PassphraseShortCode, $"The passphrase must be at least {SecretSeal.MinPassphraseLength} characters.");
     }
 
-    internal string Seal(IReadOnlyList<SecretItem> items) => RecipientKey is not null
-        ? SecretSeal.SealToRecipient(items, RecipientKey, MoveId!)
-        : SecretSeal.SealWithPassphrase(items, Passphrase);
+    /// <summary>
+    /// True when the sealed payload is to carry the hashes of the package's <c>setup.json</c> and <c>manifest.json</c> (the object form,
+    /// for a move that creates). False: the bare list, as every export has always written it.
+    /// </summary>
+    public bool BindsHashes { get; init; }
+
+    internal string Seal(IReadOnlyList<SecretItem> items, SealHashes? hashes = null) => RecipientKey is not null
+        ? SecretSeal.SealToRecipient(items, RecipientKey, MoveId!, hashes)
+        : SecretSeal.SealWithPassphrase(items, Passphrase, hashes);
 }
 
 /// <summary>
@@ -43,13 +49,23 @@ public sealed record ImportSecrets(string? Passphrase = null, bool WithoutSecret
 {
     public override string ToString() => WithoutSecrets ? "ImportSecrets(without)" : "ImportSecrets(key)";
 
-    internal IReadOnlyList<SecretItem> Open(string sealedEntry) => RecipientPrivateKey is not null
-        ? SecretSeal.OpenFromRecipient(sealedEntry, RecipientPrivateKey, MoveId ?? "")
-        : SecretSeal.OpenWithPassphrase(sealedEntry, Passphrase);
+    internal IReadOnlyList<SecretItem> Open(string sealedEntry) => OpenPayload(sealedEntry).Items;
+
+    /// <summary>Opens the entry in either payload form; the hashes are there only when the package was sealed with them.</summary>
+    internal SealedPayload OpenPayload(string sealedEntry) => RecipientPrivateKey is not null
+        ? SecretSeal.OpenPayloadFromRecipient(sealedEntry, RecipientPrivateKey, MoveId ?? "")
+        : SecretSeal.OpenPayloadWithPassphrase(sealedEntry, Passphrase);
 }
 
 /// <summary>The secrets as an export carries them: the sealed entry, and the names it holds (never a value; for the manifest).</summary>
-public sealed record PackagedSecrets(string Entry, IReadOnlyList<(string Kind, string Name, string Ref)> Names);
+public sealed record PackagedSecrets(string Entry, IReadOnlyList<(string Kind, string Name, string Ref)> Names)
+{
+    /// <summary>
+    /// Set instead of a ready <see cref="Entry"/> when the payload binds the package's hashes: the export writes <c>setup.json</c> and
+    /// <c>manifest.json</c> first, hashes those exact bytes, then calls this to seal last (the manifest holds no hash of the sealed entry).
+    /// </summary>
+    public Func<SealHashes, string>? SealWith { get; init; }
+}
 
 /// <summary>What importing a package did with its secrets, by name only.</summary>
 /// <param name="Restored">Names written into this computer's own stores.</param>

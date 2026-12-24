@@ -35,6 +35,29 @@ public sealed record SecretRecipient(string PublicKey, string PrivateKey)
     public override string ToString() => "SecretRecipient(" + PublicKey + ")";
 }
 
+/// <summary>The SHA-256 (lowercase hex) of the exact bytes of a package's <c>setup.json</c> and <c>manifest.json</c> entries, sealed with the secrets.</summary>
+public sealed record SealHashes(string SetupSha256, string ManifestSha256)
+{
+    public static SealHashes Of(byte[] setupBytes, byte[] manifestBytes) => new(SecretSeal.Sha256Hex(setupBytes), SecretSeal.Sha256Hex(manifestBytes));
+}
+
+/// <summary>What a sealed entry holds once opened: the secrets, and the hashes of the package's settings when it was sealed with them (null: the bare list).</summary>
+public sealed record SealedPayload(IReadOnlyList<SecretItem> Items, SealHashes? Hashes)
+{
+    public override string ToString() => $"SealedPayload({Items.Count} items, hashes {(Hashes is null ? "absent" : "present")})";
+}
+
+/// <summary>The answer of <see cref="SecretSeal.CompareHashes"/>.</summary>
+public enum HashCheck
+{
+    /// <summary>Both entries hash to what was sealed.</summary>
+    Equal,
+    /// <summary>A hash was sealed and at least one entry differs (or is missing).</summary>
+    Different,
+    /// <summary>The payload carries no hashes (a bare list): nothing to compare.</summary>
+    HashMissing,
+}
+
 /// <summary>
 /// The secrets entry of a team export (<c>secrets.sealed</c>): one JSON object holding the secrets sealed with AES-256-GCM.
 /// The header (every field but ct and tag) is the GCM additional data, so an edit to any header field, to the ciphertext or
@@ -96,11 +119,11 @@ public static class SecretSeal
     }
 
     /// <summary>Seals the items under a passphrase. A passphrase shorter than <see cref="MinPassphraseLength"/> (or none) is refused with code passphrase_too_short.</summary>
-    public static string SealWithPassphrase(IReadOnlyList<SecretItem> items, string? passphrase) =>
-        SealWithPassphrase(items, passphrase, DefaultMemoryKiB, DefaultIterations, DefaultParallelism);
+    public static string SealWithPassphrase(IReadOnlyList<SecretItem> items, string? passphrase, SealHashes? hashes = null) =>
+        SealWithPassphrase(items, passphrase, DefaultMemoryKiB, DefaultIterations, DefaultParallelism, hashes);
 
-    /// <summary>The same with chosen Argon2id costs; for tests that must stay fast.</summary>
-    internal static string SealWithPassphrase(IReadOnlyList<SecretItem> items, string? passphrase, int memoryKiB, int iterations, int parallelism)
+    /// <summary>The same with chosen Argon2id costs; for tests that must stay fast. With <paramref name="hashes"/> the payload is the object that binds the package's settings.</summary>
+    internal static string SealWithPassphrase(IReadOnlyList<SecretItem> items, string? passphrase, int memoryKiB, int iterations, int parallelism, SealHashes? hashes = null)
     {
         if (passphrase is null || passphrase.Length < MinPassphraseLength)
             throw new BusRefusal(PassphraseShortCode, $"The passphrase must be at least {MinPassphraseLength} characters.");
@@ -108,11 +131,14 @@ public static class SecretSeal
         var nonce = RandomNumberGenerator.GetBytes(NonceBytes);
         var aad = PassphraseHeader(memoryKiB, iterations, parallelism, salt, nonce);
         var key = Derive(passphrase, salt, memoryKiB, iterations, parallelism);
-        return Encrypt(items, key, nonce, aad, (salt, memoryKiB, iterations, parallelism));
+        return Encrypt(items, hashes, key, nonce, aad, (salt, memoryKiB, iterations, parallelism));
     }
 
     /// <summary>Opens a passphrase-sealed entry. A wrong passphrase or any change to the entry throws code secrets_wrong_key.</summary>
-    public static IReadOnlyList<SecretItem> OpenWithPassphrase(string sealedEntry, string? passphrase)
+    public static IReadOnlyList<SecretItem> OpenWithPassphrase(string sealedEntry, string? passphrase) => OpenPayloadWithPassphrase(sealedEntry, passphrase).Items;
+
+    /// <summary>Opens a passphrase-sealed entry of either payload form: the bare list, or the object that carries the settings' hashes.</summary>
+    public static SealedPayload OpenPayloadWithPassphrase(string sealedEntry, string? passphrase)
     {
         try
         {
@@ -137,7 +163,7 @@ public static class SecretSeal
     }
 
     /// <summary>Seals the items to a move's destination key (<see cref="SecretRecipient.PublicKey"/>); the move id is the HKDF salt.</summary>
-    public static string SealToRecipient(IReadOnlyList<SecretItem> items, string recipientPublicKey, string moveId)
+    public static string SealToRecipient(IReadOnlyList<SecretItem> items, string recipientPublicKey, string moveId, SealHashes? hashes = null)
     {
         using var eph = ECDiffieHellman.Create(ECCurve.NamedCurves.nistP256);
         using var theirs = ImportPublic(recipientPublicKey);
@@ -146,7 +172,7 @@ public static class SecretSeal
         var epk = eph.ExportSubjectPublicKeyInfo();
         var nonce = RandomNumberGenerator.GetBytes(NonceBytes);
         var aad = RecipientHeader(epk, nonce);
-        var plain = Serialize(items);
+        var plain = Serialize(items, hashes);
         var ct = new byte[plain.Length];
         var tag = new byte[TagBytes];
         try
@@ -163,7 +189,11 @@ public static class SecretSeal
     }
 
     /// <summary>Opens an entry sealed to a destination key with its private key (<see cref="SecretRecipient.PrivateKey"/>). Wrong key or a changed entry: code secrets_wrong_key.</summary>
-    public static IReadOnlyList<SecretItem> OpenFromRecipient(string sealedEntry, string? recipientPrivateKey, string moveId)
+    public static IReadOnlyList<SecretItem> OpenFromRecipient(string sealedEntry, string? recipientPrivateKey, string moveId) =>
+        OpenPayloadFromRecipient(sealedEntry, recipientPrivateKey, moveId).Items;
+
+    /// <summary>Opens an entry sealed to a destination key, of either payload form (see <see cref="OpenPayloadWithPassphrase"/>).</summary>
+    public static SealedPayload OpenPayloadFromRecipient(string sealedEntry, string? recipientPrivateKey, string moveId)
     {
         try
         {
@@ -227,9 +257,9 @@ public static class SecretSeal
     private static byte[] RecipientHeader(byte[] epk, byte[] nonce) =>
         Encoding.UTF8.GetBytes($"{{\"v\":1,\"kdf\":\"{RecipientKdf}\",\"epk\":\"{Convert.ToBase64String(epk)}\",\"nonce\":\"{Convert.ToBase64String(nonce)}\"}}");
 
-    private static string Encrypt(IReadOnlyList<SecretItem> items, byte[] key, byte[] nonce, byte[] aad, (byte[] Salt, int M, int T, int P) h)
+    private static string Encrypt(IReadOnlyList<SecretItem> items, SealHashes? hashes, byte[] key, byte[] nonce, byte[] aad, (byte[] Salt, int M, int T, int P) h)
     {
-        var plain = Serialize(items);
+        var plain = Serialize(items, hashes);
         var ct = new byte[plain.Length];
         var tag = new byte[TagBytes];
         try
@@ -246,7 +276,7 @@ public static class SecretSeal
         }.ToJsonString();
     }
 
-    private static IReadOnlyList<SecretItem> Decrypt(JsonObject o, byte[] key, byte[] nonce, byte[] aad)
+    private static SealedPayload Decrypt(JsonObject o, byte[] key, byte[] nonce, byte[] aad)
     {
         var ct = Convert.FromBase64String(o["ct"]!.GetValue<string>());
         var tag = Bytes(o, "tag", TagBytes);
@@ -255,12 +285,58 @@ public static class SecretSeal
         {
             using var aes = new AesGcm(key, TagBytes);
             aes.Decrypt(nonce, ct, tag, plain, aad);
-            return JsonSerializer.Deserialize<List<SecretItem>>(plain, Json) ?? throw Wrong();
+            return ReadPayload(plain);
         }
         finally { CryptographicOperations.ZeroMemory(key); CryptographicOperations.ZeroMemory(plain); }
     }
 
-    private static byte[] Serialize(IReadOnlyList<SecretItem> items) => JsonSerializer.SerializeToUtf8Bytes(items, Json);
+    /// <summary>The bare list, or the object with exactly items, setupSha256 and manifestSha256 (each hash 64 lowercase hex characters).</summary>
+    private static SealedPayload ReadPayload(byte[] plain)
+    {
+        var root = JsonNode.Parse(plain);
+        if (root is JsonArray) return new SealedPayload(JsonSerializer.Deserialize<List<SecretItem>>(plain, Json) ?? throw Wrong(), null);
+        if (root is not JsonObject o || o.Count != 3 || o["items"] is not JsonArray list) throw Wrong();
+        var setup = HashField(o, "setupSha256");
+        var manifest = HashField(o, "manifestSha256");
+        return new SealedPayload(list.Deserialize<List<SecretItem>>(Json) ?? throw Wrong(), new SealHashes(setup, manifest));
+    }
+
+    private static string HashField(JsonObject o, string field)
+    {
+        var s = o[field] is JsonValue v && v.TryGetValue<string>(out var text) ? text : throw Wrong();
+        return IsHash(s) ? s : throw Wrong();
+    }
+
+    private static bool IsHash(string s) => s.Length == 64 && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    private static byte[] Serialize(IReadOnlyList<SecretItem> items, SealHashes? hashes)
+    {
+        if (hashes is null) return JsonSerializer.SerializeToUtf8Bytes(items, Json);
+        if (!IsHash(hashes.SetupSha256) || !IsHash(hashes.ManifestSha256)) throw new ArgumentException("A hash is 64 lowercase hex characters.", nameof(hashes));
+        return JsonSerializer.SerializeToUtf8Bytes(new JsonObject
+        {
+            ["items"] = JsonSerializer.SerializeToNode(items, Json),
+            ["setupSha256"] = hashes.SetupSha256,
+            ["manifestSha256"] = hashes.ManifestSha256,
+        }, Json);
+    }
+
+    /// <summary>The lowercase hex SHA-256 of the bytes.</summary>
+    public static string Sha256Hex(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant();
+
+    /// <summary>
+    /// Compares the hashes a payload was sealed with to the exact (uncompressed) bytes of the entries now in the package:
+    /// <see cref="HashCheck.Equal"/>, <see cref="HashCheck.Different"/> (one byte changed in either, or an entry missing), or
+    /// <see cref="HashCheck.HashMissing"/> (a bare list holds none). Never throws on the bytes.
+    /// </summary>
+    public static HashCheck CompareHashes(SealedPayload payload, byte[]? setupBytes, byte[]? manifestBytes)
+    {
+        if (payload.Hashes is not { } h) return HashCheck.HashMissing;
+        if (setupBytes is null || manifestBytes is null) return HashCheck.Different;
+        var a = CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h.SetupSha256), Encoding.ASCII.GetBytes(Sha256Hex(setupBytes)));
+        var b = CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h.ManifestSha256), Encoding.ASCII.GetBytes(Sha256Hex(manifestBytes)));
+        return a && b ? HashCheck.Equal : HashCheck.Different;
+    }
 
     /// <summary>Parses the entry as one object holding exactly the named fields (an added or missing field is a change).</summary>
     private static JsonObject Parse(string entry, params string[] fields)
