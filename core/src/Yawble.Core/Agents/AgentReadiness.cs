@@ -17,7 +17,10 @@ public static class AgentReadiness
         var copilot = choices.FindIndex(c => c.Cli == AgentClis.Copilot && c.Ready);
         if (copilot >= 0 && detected.FirstOrDefault(d => d.CliId == AgentClis.Copilot)?.SignIn?.Files.FirstOrDefault() is { } entry
             && SignInCatalog.CopilotReader.Read(entry.Path).Token is { } token && await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
+        {
+            SignInCatalog.CopilotReader.Forget();
             choices[copilot] = new AgentChoice(AgentClis.Copilot, false, Credentials.CopilotSignInCheck.Expired);
+        }
         return choices;
     }
 

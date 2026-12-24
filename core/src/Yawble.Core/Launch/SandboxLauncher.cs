@@ -1033,7 +1033,10 @@ public sealed class SandboxLauncher(
                     ? $"{cliName}: {problem}"
                     : $"{cliName}: its sign-in in the credential store could not be read. Run 'copilot' in your own terminal and sign in with /login.");
             if (await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
+            {
+                SignInCatalog.CopilotReader.Forget();
                 return Fail(Credentials.CopilotSignInCheck.Expired);
+            }
             if (mode == CredentialMode.CopilotHostSignIn)
                 cliInstall = cliInstall with { SecretEnvironment = new Dictionary<string, string> { [AgentPresets.CopilotTokenVariable] = token } };
         }

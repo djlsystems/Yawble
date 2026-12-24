@@ -622,6 +622,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         else if (_spec.CopilotFromHost && vhost.Equals(Vhosts.Copilot, StringComparison.OrdinalIgnoreCase))
         {
+            _host.Credentials.CopilotSignInRefused();
             reason = "GitHub Copilot's sign-in on this computer was refused (expired or revoked): run 'copilot' in your own terminal and sign in again with /login";
         }
         else if (_spec.HostSignIn)

@@ -72,6 +72,7 @@ public static class CopilotSignInReaders
     public static ICopilotSignInReader ForThisHost() =>
         !CopilotSignInSystems.IsOn(TargetOsExtensions.Host) ? new NoCopilotSignInReader()
         : OperatingSystem.IsWindows() ? new WindowsCopilotSignInReader(HostCredentials.ForThisHost())
+        : OperatingSystem.IsLinux() ? LinuxCopilotSignInReader.ForThisHost()
         : new NoCopilotSignInReader();
 }
 
