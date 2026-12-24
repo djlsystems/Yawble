@@ -121,7 +121,7 @@ public sealed class MacKeychainInteraction(Func<bool?> get, Func<bool, bool> set
 /// </para>
 /// <para>
 /// A development build is not signed, so macOS may ask again after each build. Run as <c>dotnet yawble-core.dll</c>, the
-/// program that asks is dotnet: Always Allow would then permit every .NET program started that way.
+/// program that asks would be dotnet: <see cref="MacCopilotSignInReader"/> then never asks.
 /// </para>
 /// </summary>
 [SupportedOSPlatform("macos")]

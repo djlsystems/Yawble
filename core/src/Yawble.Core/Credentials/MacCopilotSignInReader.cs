@@ -7,7 +7,7 @@ public enum CopilotPermission
     Allowed,
     Denied,
 
-    /// <summary>The person has not answered yet (a later answer still counts), or macOS could not ask.</summary>
+    /// <summary>The person has not answered yet (a later answer still counts), or macOS could not ask or was not let.</summary>
     NoAnswer,
 
     /// <summary>Copilot is not signed in on this computer.</summary>
@@ -43,10 +43,21 @@ public interface ICopilotSignInPermission
 /// While the person is being asked, no other Keychain call is made here: macOS handles one access check of a process at a
 /// time, so it would wait for the answer too. <see cref="Find"/> then answers what was found before, and a read is refused.
 /// </para>
+/// <para>
+/// macOS gives the permission to the running program, so only <see cref="OwnProgram"/> asks. Started as
+/// <c>dotnet yawble-core.dll</c>, the program is dotnet, and Always Allow would permit every .NET program.
+/// </para>
 /// </summary>
-public sealed class MacCopilotSignInReader(IMacKeychainItems items, TimeSpan? limit = null) : ICopilotSignInReader, ICopilotSignInPermission
+/// <param name="program">The full path of the running program; null: this process's own (a test gives another).</param>
+public sealed class MacCopilotSignInReader(IMacKeychainItems items, TimeSpan? limit = null, Func<string?>? program = null)
+    : ICopilotSignInReader, ICopilotSignInPermission
 {
     public const string Service = "copilot-cli";
+
+    /// <summary>The file name of the one program that may ask the person.</summary>
+    public const string OwnProgram = "yawble-core";
+
+    private readonly Func<string?> _program = program ?? (() => Environment.ProcessPath);
 
     /// <summary>How long a caller waits for one silent Keychain call.</summary>
     public static readonly TimeSpan CallLimit = TimeSpan.FromSeconds(5);
@@ -201,6 +212,7 @@ public sealed class MacCopilotSignInReader(IMacKeychainItems items, TimeSpan? li
         if (silent.Token is not null) return CopilotPermission.Allowed;
         if (!silent.NeedsPermission) return silent.Problem is null ? CopilotPermission.NotFound : CopilotPermission.NoAnswer;
         if (First(items.Find(Service), null) is not { } item) return CopilotPermission.NotFound;
+        if (Path.GetFileName(_program()) != OwnProgram) return CopilotPermission.NoAnswer;
 
         lock (_gate) _prompt = Entry(item);
         var answer = items.ReadAsking(Service, item.Account);

@@ -51,6 +51,15 @@ public abstract partial class AgentCliDetector
     /// <summary>Extra problems for a layout that works but should be changed (Claude's old ~/.claude/local install).</summary>
     protected virtual IEnumerable<string> LayoutWarnings(DetectionHost h, ResolvedProgram program) => [];
 
+    /// <summary>Whether a launcher found only at a known place, off the person's PATH, gets the problem that says so.</summary>
+    protected virtual bool WarnsWhenOffPath(DetectionHost h, string launcher) => true;
+
+    /// <summary>
+    /// What a Node.js CLI is granted of its runtime: the folder of the real node program (after links): /usr/local/bin,
+    /// ~/.nvm/versions/node/&lt;v&gt;/bin, C:\Program Files\nodejs, ... Node needs nothing else beside it.
+    /// </summary>
+    protected virtual string? NodeGrant(DetectionHost h, string node) => h.Parent(node);
+
     public async Task<DetectedCli> DetectAsync(DetectionHost h, CancellationToken ct)
     {
         var config = ConfigFolders(h);
@@ -81,7 +90,7 @@ public abstract partial class AgentCliDetector
             }
             // Only the core's PATH was searched; on macOS/Linux the person's terminal PATH (login shell) decides the
             // warning: a desktop launch's short PATH must not report ~/.local/bin as missing.
-            if (!isOnPath && !(h.Parent(path) is { } folder && await h.OnPersonsPathAsync(folder, ct)))
+            if (!isOnPath && WarnsWhenOffPath(h, path) && !(h.Parent(path) is { } folder && await h.OnPersonsPathAsync(folder, ct)))
                 problems.Add($"Found at {path}, but its folder is not on your PATH. The app runs it from there; your own terminal will not find '{Command}' until you add {h.Parent(path)} to PATH.");
             program = resolved;
             launcher = path;
@@ -102,12 +111,10 @@ public abstract partial class AgentCliDetector
             if (Unsafe(h, folder, config) is { } why) problems.Add(why);
             else if (!folders.Any(f => h.Paths.Same(f, folder))) folders.Add(folder);
         }
-        if (program.Kind == ProgramKind.NodeScript && program.NodeExecutable is { } node && h.Parent(node) is { } nodeDir)
+        if (program.Kind == ProgramKind.NodeScript && program.NodeExecutable is { } node && NodeGrant(h, node) is { } nodeGrant)
         {
-            // The Node.js runtime: the folder of the real node program (after links): /usr/local/bin,
-            // ~/.nvm/versions/node/<v>/bin, C:\Program Files\nodejs, ... Node needs nothing else beside it.
-            if (Unsafe(h, nodeDir, config) is { } why) problems.Add(why);
-            else if (!folders.Any(f => h.Paths.Same(f, nodeDir))) folders.Add(nodeDir);
+            if (Unsafe(h, nodeGrant, config) is { } why) problems.Add(why);
+            else if (!folders.Any(f => h.Paths.Same(f, nodeGrant))) folders.Add(nodeGrant);
         }
 
         var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);

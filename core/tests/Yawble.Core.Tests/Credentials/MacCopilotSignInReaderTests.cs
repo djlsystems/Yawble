@@ -112,7 +112,10 @@ public class MacCopilotSignInReaderTests
 
     private readonly FakeMacKeychain _keychain = new();
 
-    private MacCopilotSignInReader Reader(TimeSpan? limit = null) => new(_keychain, limit ?? Long);
+    /// <summary>The program of an installed Mac app: the one that may ask.</summary>
+    internal const string OwnProgram = "/Applications/Yawble.app/Contents/Resources/core/yawble-core";
+
+    private MacCopilotSignInReader Reader(TimeSpan? limit = null) => new(_keychain, limit ?? Long, () => OwnProgram);
 
     private Task<CopilotPermission> OpenPrompt(MacCopilotSignInReader reader, TimeSpan? limit = null)
     {
@@ -219,6 +222,42 @@ public class MacCopilotSignInReaderTests
         Assert.Equal(1, _keychain.Finds);
         hang.Set();
         Assert.True(SpinWait.SpinUntil(() => reader.Read().Token == Token, Long));
+    }
+
+    // ------------------------------------------------------------------ who may ask
+
+    [Theory]
+    [InlineData(OwnProgram, 1, CopilotPermission.Allowed)]
+    [InlineData("/usr/local/share/dotnet/dotnet", 0, CopilotPermission.NoAnswer)]
+    [InlineData("/usr/local/share/dotnet/yawble-core.dll", 0, CopilotPermission.NoAnswer)]
+    [InlineData("/Applications/yawble-core/dotnet", 0, CopilotPermission.NoAnswer)]
+    [InlineData(null, 0, CopilotPermission.NoAnswer)]
+    public async Task OnlyYawblesOwnProgramAsks(string? program, int prompts, CopilotPermission expected)
+    {
+        _keychain.Add(Alice, Token);
+        _keychain.Answer.SetResult(FakeMacKeychain.Person.AlwaysAllow);
+        var reader = new MacCopilotSignInReader(_keychain, Long, () => program);
+        Assert.Equal(expected, await reader.AskAsync(Long, Ct));
+        Assert.Equal(prompts, _keychain.Prompts);
+        Assert.Equal(prompts == 0, reader.Read().NeedsPermission);
+    }
+
+    [Fact]
+    public async Task ThisProcess_IsNotYawblesOwnProgram_SoByDefaultItDoesNotAsk()
+    {
+        _keychain.Add(Alice, Token);
+        Assert.Equal(CopilotPermission.NoAnswer, await new MacCopilotSignInReader(_keychain, Long).AskAsync(Long, Ct));
+        Assert.Equal(0, _keychain.Prompts);
+    }
+
+    [Fact]
+    public async Task AnotherProgram_StillSaysWhatNeedsNoQuestion()
+    {
+        var reader = new MacCopilotSignInReader(_keychain, Long, () => "/usr/local/share/dotnet/dotnet");
+        Assert.Equal(CopilotPermission.NotFound, await reader.AskAsync(Long, Ct));
+        _keychain.Add(Alice, Token).Permit(Alice);
+        Assert.Equal(CopilotPermission.Allowed, await reader.AskAsync(Long, Ct));
+        Assert.Equal(0, _keychain.Prompts);
     }
 
     // ------------------------------------------------------------------ asking
