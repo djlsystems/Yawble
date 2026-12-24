@@ -260,12 +260,16 @@ public sealed partial class IntegrationService
     /// integration_action_allow: the operation <paramref name="action"/> of the API <paramref name="integration"/> ("name" or "api:name")
     /// that <paramref name="team"/> would be allowed, with the team's decision on it now ("allow", "ask" or "deny"). Reads only. Throws
     /// <see cref="ScriptApiRefusedException"/> when the team or the API is unknown, the API is not turned on for the team, the action is unknown
-    /// or gone, or it is a sign-in (floor) action that is never allowed.
+    /// or gone, or it is a sign-in (floor) action that is never allowed. A name the team's scripts use for an API a move renamed is that API,
+    /// answered with its present name; when it was removed the call is refused, and no other API of that name is taken.
     /// </summary>
     public ApiActionToAllow ActionToAllow(string team, string integration, string action)
     {
         var (teamId, teamName) = ScriptTeam(team);
-        var api = ScriptApi(teamId, teamName, integration);
+        // As an API's name only: without the kind, a mailbox's alias would come first.
+        var named = ScriptNameFor(teamId, "api:" + ApiNameOf(integration));
+        if (named.Removed) throw new ScriptApiRefusedException("refused: " + named.RemovedText);
+        var api = ScriptApi(teamId, teamName, named.Name);
         var id = action?.Trim() ?? "";
         var op = ApiOps(api.Id).FirstOrDefault(o => o.Id == id);
         if (op is null) throw new ScriptApiRefusedException($"refused: {api.Name} has no action '{Clip(SecretScrubber.Scrub(id), 100)}'");
@@ -288,11 +292,17 @@ public sealed partial class IntegrationService
         throw new ScriptApiRefusedException($"refused: no team named '{Clip(team ?? "", 60)}'. Teams: {string.Join(", ", names.Select(t => t.Name))}");
     }
 
+    /// <summary>An API's name without its kind ("api:name" is "name").</summary>
+    private static string ApiNameOf(string? integration)
+    {
+        var name = (integration ?? "").Trim();
+        return name.StartsWith("api:", StringComparison.OrdinalIgnoreCase) ? name[4..].Trim() : name;
+    }
+
     /// <summary>The web API by its name ("name" or "api:name"), turned on for the team.</summary>
     private ApiRecord ScriptApi(long teamId, string teamName, string integration)
     {
-        var name = (integration ?? "").Trim();
-        if (name.StartsWith("api:", StringComparison.OrdinalIgnoreCase)) name = name[4..].Trim();
+        var name = ApiNameOf(integration);
         var api = name.Length == 0 ? null : ApiRows(name).FirstOrDefault();
         if (api is null) throw new ScriptApiRefusedException($"refused: no API named '{Clip(SecretScrubber.Scrub(name), 60)}'");
         if (api.Kind != "http") throw new ScriptApiRefusedException($"refused: {api.Name} is a website, not a web API");
