@@ -272,6 +272,8 @@ small), so the build uses the same Node and .NET SDK as a build by hand.
 The computer needs, once (the checklist names each one that is missing):
 - `GH_TOKEN` from the Connection, or `gh auth login` done for the account that may upload to the repository's
   releases; Node.js 22, .NET and git.
+- A .NET SDK that carries runtime 10.0.16 or later (10.0.405 is one): the build refuses an older runtime. See
+  [development.md](development.md).
 - macOS: the Developer ID Application identity in the login keychain, and an App Store Connect API key for
   notarization: the Connection's `key`, `keyId` and `issuer`, or the file `~/.config/yawble-release/notary.json`: `{ "key": "<path of AuthKey_XXXX.p8>", "keyId": "<Key ID>",
   "issuer": "<Issuer ID>" }`, the `.p8` readable only by you. The key needs no keychain, so notarization works with the
