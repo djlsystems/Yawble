@@ -26,9 +26,8 @@ namespace Yawble.Core.Tests.Launch;
 /// a fake credential store for Antigravity and a scripted sandbox. Bypass inputs: Codex headless and interactive, a member
 /// CODEX_HOME already holding the person's real auth.json, a member .codex linked to the person's own, the sandbox
 /// leaving a tampered or "refreshed" auth.json (never copied back), a host auth.json of another shape (API key, no
-/// id_token, junk); Antigravity with its entry present, expired, absent, empty, blank, not JSON, and a member that later
-/// runs another CLI. After each run every file under the kit (the members' homes, the app data, the database) and the
-/// run's environment and argv are searched for the secrets. Nothing real is run or read.
+/// id_token, junk); a member with Antigravity's earlier sign-in copy that now runs another CLI. After each run every file
+/// under the kit (the members' homes, the app data, the database) and the run's environment and argv are searched for the secrets. Nothing real is run or read.
 /// </summary>
 public class NoSignInInRunVerifyTests
 {
@@ -42,7 +41,6 @@ public class NoSignInInRunVerifyTests
     private const string AgyRefresh = "1//FAKE-verify-agy-refresh";
 
     private static readonly string[] CodexSecrets = [CodexAccess, CodexRefresh, CodexIdSignature, CodexApiKey];
-    private static readonly string[] AgySecrets = [AgyAccess, AgyRefresh];
 
     private static string Jwt(JsonObject claims) =>
         "eyJhbGciOiJSUzI1NiJ9." + Convert.ToBase64String(Encoding.UTF8.GetBytes(claims.ToJsonString())).TrimEnd('=').Replace('+', '-').Replace('/', '_')
@@ -328,78 +326,6 @@ public class NoSignInInRunVerifyTests
     // ---- Antigravity ----
 
     /// <summary>
-    /// Antigravity's entry in the (fake) credential store, present or expired: the run starts, the entry is written only
-    /// at the member's antigravity-oauth-token (the documented "copied" mode) and nowhere else, not in the environment or
-    /// argv; nothing is written back to the store.
-    /// </summary>
-    [Theory]
-    [InlineData(RunKind.Headless, false)]
-    [InlineData(RunKind.Interactive, false)]
-    [InlineData(RunKind.Headless, true)]
-    public async Task Antigravity_AnEntryPresentOrExpired_IsWrittenOnlyToTheMembersTokenFile(RunKind kind, bool expired)
-    {
-        var entry = AgyEntry(DateTimeOffset.UtcNow.AddHours(expired ? -5 : 1));
-        var store = new FakeKeychain().Set(SignInCatalog.AntigravityTarget, entry);
-        var before = SignInCatalog.Store;
-        SignInCatalog.Store = store;
-        try
-        {
-            await using var kit = GuardrailKit.Create();
-            InstallAntigravity(kit);
-            AddMember(kit, "eve", "antigravity");
-            string? inside = null;
-
-            var ran = await RunAsync(kit, "eve", kind, env => inside = File.ReadAllText(Path.Combine(MemberHome(kit, "eve"), ".gemini", "antigravity-cli", "antigravity-oauth-token")));
-
-            Assert.True(ran.Outcome.End != RunEnd.StartFailed, ran.Outcome.Reason);
-            Assert.Equal(CredentialMode.AntigravityHostSignIn, ran.Spec!.Credential);
-            Assert.Equal(entry, inside);
-            AssertNotIn(ran.RequestJson, AgySecrets, "the sandbox request (env, argv, grants)");
-            var tokenFile = Path.Combine(MemberHome(kit, "eve"), ".gemini", "antigravity-cli", "antigravity-oauth-token");
-            Assert.Empty(FilesHolding(kit, AgySecrets, tokenFile));
-            Assert.All(store.Reads, t => Assert.Equal(SignInCatalog.AntigravityTarget, t));
-        }
-        finally
-        {
-            SignInCatalog.Store = before;
-        }
-    }
-
-    /// <summary>The entry absent, empty, blank, not JSON or a JSON list: the run refuses with the reason, writes no token file.</summary>
-    [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("   ")]
-    [InlineData("not json " + AgyAccess)]
-    [InlineData("[\"" + AgyAccess + "\"]")]
-    public async Task Antigravity_AnEntryAbsentOrNotJson_Refuses_AndWritesNothing(string? entry)
-    {
-        var store = new FakeKeychain();
-        if (entry is not null) store.Set(SignInCatalog.AntigravityTarget, entry);
-        var before = SignInCatalog.Store;
-        SignInCatalog.Store = store;
-        try
-        {
-            await using var kit = GuardrailKit.Create();
-            InstallAntigravity(kit);
-            AddMember(kit, "eve", "antigravity");
-
-            var ran = await RunAsync(kit, "eve", RunKind.Headless);
-
-            Assert.Equal(RunEnd.StartFailed, ran.Outcome.End);
-            Assert.Contains("sign-in in the credential store could not be read", ran.Outcome.Reason);
-            AssertNotIn(ran.Outcome.Reason, AgySecrets, "the start failure's reason");
-            Assert.Null(ran.RequestJson);
-            Assert.False(File.Exists(Path.Combine(MemberHome(kit, "eve"), ".gemini", "antigravity-cli", "antigravity-oauth-token")));
-            Assert.Empty(FilesHolding(kit, AgySecrets));
-        }
-        finally
-        {
-            SignInCatalog.Store = before;
-        }
-    }
-
-    /// <summary>
     /// A member that ran on Antigravity and now runs on Codex (its agent changed): the Google sign-in written for the
     /// earlier run must not be in the Codex run's home.
     /// </summary>
@@ -414,10 +340,11 @@ public class NoSignInInRunVerifyTests
             InstallAntigravity(kit);
             SignInCodex(kit);
             AddMember(kit, "eve", "antigravity");
-            var first = await RunAsync(kit, "eve", RunKind.Headless);
-            Assert.True(first.Outcome.End != RunEnd.StartFailed, first.Outcome.Reason);
-            SetCli(kit, "eve", "codex");
+            // What an earlier version wrote: a run on Antigravity itself is refused and writes none.
             var tokenFile = Path.Combine(MemberHome(kit, "eve"), ".gemini", "antigravity-cli", "antigravity-oauth-token");
+            Directory.CreateDirectory(Path.GetDirectoryName(tokenFile)!);
+            File.WriteAllText(tokenFile, AgyEntry(DateTimeOffset.UtcNow.AddHours(1)));
+            SetCli(kit, "eve", "codex");
             bool? seen = null;
 
             var ran = await RunAsync(kit, "eve", RunKind.Headless, env => seen = File.Exists(tokenFile));

@@ -494,10 +494,17 @@ public sealed partial class BusEngine
                 Log($"{run.Member.Qualified} hire refused: {message}");
                 throw new BusRefusal("hiring_off", message);
             }
+            // An agent that does not run is never hired: not by name, and (below) not from a hire list's row.
+            void RefuseAgentThatDoesNotRun(string? agent)
+            {
+                if (AgentResolver.RunRefusal(agent) is { } notice) throw new BusRefusal("not_offered", notice);
+            }
+            RefuseAgentThatDoesNotRun(askedCli);
             // An agent that is not offered is not hired by name. A team whose hire list already names it keeps hiring from that row.
             if (!string.IsNullOrWhiteSpace(askedCli) && _store.HireList(run.Member.TeamId).Count == 0 && !AgentResolver.RunsOfferedCli(askedCli))
                 throw new BusRefusal("not_offered", AgentClis.NotOfferedWords(AgentResolver.CliIdOf(askedCli)).Notice);
             var (name, cli, instructions, model, hireRole) = _hiring.HireTerms(run.Member.TeamId, asked, askedCli, askedJob, role);
+            RefuseAgentThatDoesNotRun(cli);
             // The job word alone gets a first name from the person's list; a full name must have an unused first name.
             var (label, given) = _hiring.HireName(name);
             string trimmed;

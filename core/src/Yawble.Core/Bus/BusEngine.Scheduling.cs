@@ -76,6 +76,7 @@ public sealed partial class BusEngine
         WithGate(() =>
         {
             var target = _store.Member(team, member) ?? throw new BusRefusal("no_such_member", $"'{team}' has no member named '{member}'");
+            RefuseIfAgentDoesNotRun(target);
             if (_active.Values.Any(a => a.Context.Member.Id == target.Id))
                 throw new BusRefusal("busy", $"{target.Name} is running; open the terminal to watch the run");
             if (HasSession(target.Id))

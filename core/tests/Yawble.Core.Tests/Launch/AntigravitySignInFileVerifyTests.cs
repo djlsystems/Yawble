@@ -18,10 +18,8 @@ namespace Yawble.Core.Tests.Launch;
 /// <summary>
 /// Bypass inputs against the removal of the Antigravity Google sign-in copy
 /// (<see cref="AntigravitySignInFile"/>) that the developer's <see cref="AntigravitySignInFileTests"/> do not cover:
-/// a hard link at the token's name (both ways), a symbolic link there when an Antigravity run writes, case variants of the
-/// path, a cancel after the write, a run on another CLI started while an Antigravity run of the same member is live,
-/// another member's home, and the other files of .gemini\antigravity-cli. The app's own wiring, a fake store, fake CLIs,
-/// a scripted sandbox; nothing real is run.
+/// a hard link at the token's name, case variants of the path, another member's home, and the other files of
+/// .gemini\antigravity-cli. The app's own wiring, a fake store, fake CLIs, a scripted sandbox; nothing real is run.
 /// </summary>
 public class AntigravitySignInFileVerifyTests
 {
@@ -114,16 +112,6 @@ public class AntigravitySignInFileVerifyTests
         return kit;
     }
 
-    private static void SetCli(GuardrailKit kit, string cli)
-    {
-        using var c = new SqliteConnection(kit.ConnectionString);
-        c.Open();
-        using var cmd = c.CreateCommand();
-        cmd.CommandText = "UPDATE members SET cli = $c WHERE name = 'eve';";
-        cmd.Parameters.AddWithValue("$c", cli);
-        cmd.ExecuteNonQuery();
-    }
-
     private static async Task WithStore(Func<Task> run)
     {
         var before = SignInCatalog.Store;
@@ -175,44 +163,6 @@ public class AntigravitySignInFileVerifyTests
     });
 
     /// <summary>
-    /// A hard link at the token's name before an Antigravity run writes its copy: the write replaces the name (temp file
-    /// and rename), so the person's file is not written through; and the run's end removes the name.
-    /// </summary>
-    [Fact]
-    public Task AnAntigravityRun_WithTheTokenNameAHardLinkToAFileOutsideTheHome_NeverWritesTheSignInIntoThatFile() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        var outside = Path.Combine(kit.Home, "persons-agy-token-hard");
-        File.WriteAllText(outside, PersonsOwn);
-        Directory.CreateDirectory(TokenFolder(kit));
-        if (TryHardLink(TokenFile(kit), outside) is { } refused) Assert.Skip(refused);
-        string? during = null;
-
-        var ran = await RunAsync(kit, inside: () => during = File.ReadAllText(TokenFile(kit)));
-
-        Assert.True(ran.Spawned, ran.Outcome.Reason);
-        Assert.Equal(Entry, during);
-        Assert.Equal(PersonsOwn, File.ReadAllText(outside));
-        Assert.False(Present(TokenFile(kit)));
-    });
-
-    /// <summary>A symbolic link at the token's name before an Antigravity run: the write replaces the link, the person's file keeps its bytes.</summary>
-    [Fact]
-    public Task AnAntigravityRun_WithTheTokenNameASymbolicLinkToAFileOutsideTheHome_NeverWritesThroughIt() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        var outside = Path.Combine(kit.Home, "persons-agy-token-sym");
-        File.WriteAllText(outside, PersonsOwn);
-        Directory.CreateDirectory(TokenFolder(kit));
-        if (!TestLinks.TryFileLink(TokenFile(kit), outside)) Assert.Skip(NoLinks);
-
-        var ran = await RunAsync(kit);
-
-        Assert.True(ran.Spawned, ran.Outcome.Reason);
-        Assert.Equal(PersonsOwn, File.ReadAllText(outside));
-        Assert.False(Present(TokenFile(kit)));
-    });
-
     // ---- Case variants (Windows) ----
 
     [Theory]
@@ -233,90 +183,11 @@ public class AntigravitySignInFileVerifyTests
         Assert.False(seen);
     });
 
-    // ---- A cancel after the write ----
-
-    /// <summary>The run is cancelled just as the copy lands (between its temp file and the rename): the copy still goes.</summary>
-    [Fact]
-    public Task AnAntigravityRun_CancelledAsTheCopyIsWritten_LeavesNoSignInInTheMembersHome() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        using var cts = CancellationTokenSource.CreateLinkedTokenSource(Ct);
-        var token = TokenFile(kit);
-        var hooked = false;
-        HostWrites.BeforeRename.Value = target =>
-        {
-            if (!string.Equals(Path.GetFullPath(target), Path.GetFullPath(token), StringComparison.OrdinalIgnoreCase)) return;
-            hooked = true;
-            cts.Cancel();
-        };
-        var backend = new ScriptedBackend();
-        backend.Script = (_, p) => { p.Exit(0); return Task.CompletedTask; };
-        var launcher = kit.Launcher(backend, new HostSignInModes());
-        try
-        {
-            try { await launcher.RunAsync(new LaunchRequest("payments", "eve", RunKind.Headless, "hi", null), cts.Token); }
-            catch (OperationCanceledException) { }
-        }
-        finally
-        {
-            HostWrites.BeforeRename.Value = null;
-        }
-
-        Assert.True(hooked, "the copy was written");
-        Assert.False(Present(token));
-    });
-
-    // ---- Another CLI's run while an Antigravity run of the same member is live ----
-
-    /// <summary>
-    /// The bus never starts a second run of a member while one runs (BusEngine: one active run or session per member),
-    /// but the launcher alone does not refuse it: a run on another CLI started beside a live Antigravity run of the same
-    /// member removes the live copy first, so it never finds the Google sign-in; the Antigravity run ends cleanly.
-    /// </summary>
-    [Fact]
-    public Task AnotherClisRun_StartedWhileAnAntigravityRunOfTheSameMemberIsLive_NeverFindsTheSignIn() => WithStore(async () =>
-    {
-        await using var kit = Kit("antigravity");
-        var live = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var agBackend = new ScriptedBackend();
-        agBackend.Script = async (_, p) =>
-        {
-            live.TrySetResult();
-            await release.Task;
-            p.Exit(0);
-        };
-        var agLog = new List<string>();
-        var agLauncher = kit.Launcher(agBackend, new HostSignInModes(), log: line => { lock (agLog) agLog.Add(line); });
-        var agRun = agLauncher.RunAsync(new LaunchRequest("payments", "eve", RunKind.Headless, "hi", null), Ct);
-        try
-        {
-            await live.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-            Assert.True(File.Exists(TokenFile(kit)), "the Antigravity run has its copy while it runs");
-
-            SetCli(kit, "codex");
-            bool? seen = null;
-            var codex = await RunAsync(kit, inside: () => seen = Present(TokenFile(kit)));
-
-            Assert.True(codex.Spawned, codex.Outcome.Reason);
-            Assert.False(seen);
-        }
-        finally
-        {
-            release.TrySetResult();
-        }
-        var ag = await agRun.WaitAsync(TimeSpan.FromSeconds(30), Ct);
-        Assert.True(agBackend.Requests.Count > 0, ag.Reason);
-        Assert.False(Present(TokenFile(kit)));
-        lock (agLog) Assert.DoesNotContain(agLog, l => l.Contains("FAKE-agy-verify", StringComparison.Ordinal));
-    });
-
     // ---- What is never touched ----
 
-    /// <summary>Another member's copy (frank, also on Antigravity) is never removed by eve's runs, on either CLI.</summary>
+    /// <summary>Another member's copy (frank, also on Antigravity) is never removed by eve's runs.</summary>
     [Theory]
     [InlineData("codex")]
-    [InlineData("antigravity")]
     public Task EvesRun_NeverTouchesAnotherMembersHome(string cli) => WithStore(async () =>
     {
         await using var kit = Kit(cli);
@@ -330,10 +201,9 @@ public class AntigravitySignInFileVerifyTests
         Assert.Equal(PersonsOwn, File.ReadAllText(franks));
     });
 
-    /// <summary>The other files of .gemini and of .gemini\antigravity-cli, and the folder itself, stay (both removal points).</summary>
+    /// <summary>The other files of .gemini and of .gemini\antigravity-cli, and the folder itself, stay.</summary>
     [Theory]
     [InlineData("codex")]
-    [InlineData("antigravity")]
     public Task TheRemoval_KeepsTheOtherFilesOfGeminiAndOfItsAntigravityFolder(string cli) => WithStore(async () =>
     {
         await using var kit = Kit(cli);

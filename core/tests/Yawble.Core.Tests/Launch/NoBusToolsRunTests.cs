@@ -19,7 +19,7 @@ namespace Yawble.Core.Tests.Launch;
 /// Copilot runs on its gateway-held sign-in: its launch first asks GitHub whether the stored token is accepted, and that
 /// answer is faked here (<see cref="CopilotSignInCheck.Send"/>), so no request leaves the process and no real token is held.
 /// The check does not depend on the CLI (the bus server and the bus runner decide it).
-/// Antigravity's and Copilot's sign-ins are read from the host credential store, faked here; the swapped store and
+/// Copilot's sign-in is read from the host credential store, faked here; the swapped store and
 /// GitHub answer belong to each test's own flow, so the class runs beside others.
 /// </summary>
 public class NoBusToolsRunTests : IDisposable
@@ -36,8 +36,6 @@ public class NoBusToolsRunTests : IDisposable
     public NoBusToolsRunTests()
     {
         Yawble.Core.Agents.SignInCatalog.Store = new PrefixKeychain()
-            .Set(Yawble.Core.Agents.SignInCatalog.AntigravityTarget,
-                """{"access_token":"fake-agy-access","token_type":"Bearer","refresh_token":"fake-agy-refresh","expiry":"2099-01-01T00:00:00Z"}""")
             .Set(CopilotTarget, FakeSecrets.CopilotToken);
         CopilotSignInCheck.Send = _gitHub.SendAsync;
     }
@@ -116,7 +114,7 @@ public class NoBusToolsRunTests : IDisposable
     {
         var kit = await LaunchKit.StartAsync(credentials: new EachCliModes());
         kit.Gateways.ServeBus = true;
-        foreach (var cli in new[] { AgentCli.Codex, AgentCli.Antigravity, AgentCli.Copilot, AgentCli.YawbleAgent })
+        foreach (var cli in new[] { AgentCli.Codex, AgentCli.Copilot, AgentCli.YawbleAgent })
         {
             // Installed and signed in (the gateway is a fake: it reads no sign-in).
             ((Agents.FakeCliDetector)kit.Clis).Replace(Agents.TestClis.StandIn(kit.Root, kit.Host.Home, cli.Id()) with
@@ -150,7 +148,6 @@ public class NoBusToolsRunTests : IDisposable
     [InlineData(AgentCli.Claude)]
     [InlineData(AgentCli.Grok)]
     [InlineData(AgentCli.Codex)]
-    [InlineData(AgentCli.Antigravity)]
     [InlineData(AgentCli.Copilot)]
     [InlineData(AgentCli.YawbleAgent)]
     public async Task ARunWhoseAgentNeverReachedTheBusTools_Fails_WithAReasonThatSaysSo_AndTheManagerIsToldIt(AgentCli cli)
@@ -206,7 +203,6 @@ public class NoBusToolsRunTests : IDisposable
     [Theory]
     [InlineData(AgentCli.Claude)]
     [InlineData(AgentCli.Codex)]
-    [InlineData(AgentCli.Antigravity)]
     [InlineData(AgentCli.Copilot)]
     [InlineData(AgentCli.YawbleAgent)]
     public async Task ARunWhoseAgentListedTheTools_ButDidNotHandBack_EndsAsBefore(AgentCli cli)

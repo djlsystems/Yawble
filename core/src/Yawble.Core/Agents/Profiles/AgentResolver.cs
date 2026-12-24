@@ -57,6 +57,9 @@ public static class AgentResolvers
         return resolver?.Find(id) is { Custom: true } found ? found.Cli.Id() : id;
     }
 
+    /// <summary>Why nothing runs on a name (<see cref="AgentClis.RunRefusal(string?)"/>), a custom agent by its base. Null when it runs, or does not resolve.</summary>
+    public static string? RunRefusal(this IAgentResolver? resolver, string? name) => AgentClis.RunRefusal(resolver.CliIdOf(name));
+
     /// <summary>
     /// For a name that runs a CLI that is not offered: the agent's name (a built-in's id) and who uses it with the notice
     /// (<see cref="AgentClis.NotOfferedUse"/>). Null when it runs an offered one, or does not resolve.

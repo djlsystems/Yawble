@@ -956,6 +956,10 @@ public sealed class SandboxLauncher(
 
         LaunchOutcome Fail(string reason) => Finish(runKey, RunEnd.StartFailed, reason, null, []);
 
+        // An agent Yawble does not run: every run on it, of any kind, a probe too, ends here. Nothing is looked for, read,
+        // written or started for it.
+        if (member.Cli.RunRefusal() is { } doesNotRun) return Fail(doesNotRun);
+
         // Windows: a build the sandbox's table says is too old (it refuses every run there) stops here, saying which build
         // it needs, for agent runs, scripts and the guardrail check alike.
         if (host.Os == TargetOs.Windows && host.WindowsBuildNow?.Invoke() is { } windowsBuild

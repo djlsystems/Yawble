@@ -6,7 +6,8 @@ namespace Yawble.Core.Policy;
 /// <param name="Fix">What a person does about it when it is in use, in the Ready checklist's "fix" words.</param>
 /// <param name="SwitchTo">The id of the agent a person is sent to.</param>
 /// <param name="ChooseAgent">The person chooses any other agent: no one agent stands in for it, and <paramref name="SwitchTo"/> is only filled for a window that does not know this.</param>
-public sealed record NotOfferedAgent(string Cli, string Notice, string Fix, string SwitchTo, bool ChooseAgent);
+/// <param name="StillRuns">Where it is already set it goes on running. False: no run of any kind starts on it, and nothing looks for it on this computer.</param>
+public sealed record NotOfferedAgent(string Cli, string Notice, string Fix, string SwitchTo, bool ChooseAgent, bool StillRuns);
 
 /// <summary>The agent CLI presets by id, as stored in members.cli and shown in the UI.</summary>
 public static class AgentClis
@@ -24,13 +25,28 @@ public static class AgentClis
 
     /// <summary>
     /// The one switch: the agents Yawble does not offer. They are known everywhere (<see cref="Ids"/>, <see cref="Parse"/>,
-    /// what is stored and what runs) but left out of what a person is offered to choose. Empty it and they are offered again.
+    /// what is stored) but left out of what a person is offered to choose; whether one still runs where it is set is its
+    /// row's <see cref="NotOfferedAgent.StillRuns"/>. Empty it and they are offered again.
     /// </summary>
     public static IReadOnlyList<NotOfferedAgent> NotOfferedAgents { get; } =
     [
-        new(GrokUnified, GrokUnifiedNotice, "switch to Grok Build (xAI)", Grok, ChooseAgent: false),
-        new(Antigravity, "Yawble does not support Antigravity.", "choose another agent", Claude, ChooseAgent: true),
+        new(GrokUnified, GrokUnifiedNotice, "switch to Grok Build (xAI)", Grok, ChooseAgent: false, StillRuns: true),
+        new(Antigravity, "Yawble does not support Antigravity.", "choose another agent", Claude, ChooseAgent: true, StillRuns: false),
     ];
+
+    /// <summary>
+    /// Why nothing runs on a CLI, by its id: its notice, for one that is not offered and does not run where it is set
+    /// either. Null for every CLI that runs. A final answer: only choosing another agent changes it.
+    /// </summary>
+    public static string? RunRefusal(string? id) =>
+        NotOfferedAgents.FirstOrDefault(a => !a.StillRuns && string.Equals(a.Cli, (id ?? "").Trim(), StringComparison.OrdinalIgnoreCase))?.Notice;
+
+    /// <summary><see cref="RunRefusal(string?)"/> for a CLI.</summary>
+    public static string? RunRefusal(this AgentCli cli) => RunRefusal(cli.Id());
+
+    /// <summary>Whether a run ended because its agent does not run (<see cref="RunRefusal(string?)"/>): its reason is that agent's notice.</summary>
+    public static bool IsRunRefusal(string? failureClass, string? reason) =>
+        failureClass == Bus.FailureClasses.StartFailed && NotOfferedAgents.Any(a => !a.StillRuns && a.Notice == reason);
 
     /// <summary>The ids of <see cref="NotOfferedAgents"/>.</summary>
     public static IReadOnlyList<string> NotOffered { get; } = [.. NotOfferedAgents.Select(a => a.Cli)];
