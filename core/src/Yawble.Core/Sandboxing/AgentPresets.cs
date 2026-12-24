@@ -327,7 +327,10 @@ public static class AgentPresets
     public static string CodexHome(RunLayout l) => Join(l, l.Workspace, ".codex");
 
     /// <summary>Where Antigravity reads its sign-in when the OS store is unavailable (written by the launcher, never seeded).</summary>
-    public static string AntigravityTokenFile(RunLayout l) => Join(l, l.Workspace, ".gemini", "antigravity-cli", "antigravity-oauth-token");
+    public static string AntigravityTokenFile(RunLayout l) => Join(l, l.Workspace, AntigravityTokenParts);
+
+    /// <summary><see cref="AntigravityTokenFile"/> below a home, name by name.</summary>
+    internal static readonly string[] AntigravityTokenParts = [".gemini", "antigravity-cli", "antigravity-oauth-token"];
 
     /// <summary>
     /// Yawble Agent's data folder in a run (YAWBLE_AGENT_HOME): config, sessions, usage, its models cache and any sign-in

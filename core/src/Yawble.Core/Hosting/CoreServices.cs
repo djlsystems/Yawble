@@ -226,6 +226,10 @@ public sealed class CoreServices : IAsyncDisposable
         RunProcesses = Own(new Yawble.Core.Launch.RunProcessKeeper(Runs, Path.Combine(_dataDir, Yawble.Core.Launch.RunProcessKeeper.FileName),
             Yawble.Core.Launch.SystemRunProcessOs.Instance, log: line => _log($"run processes: {line}")));
         RunProcesses.CleanUpEarlierSession();
+        // A sign-in copy a crash left in a member's home goes now: the earlier session's processes, which could hold it open,
+        // are ended, and there is no launcher yet, so no run can start before this is done.
+        if (Yawble.Core.Bus.BusHost.AppRootFor(_dataDir) is { } signInRoot)
+            Yawble.Core.Launch.AntigravitySignInFile.RemoveAll(signInRoot, line => _log($"launch: {line}"));
         RunProcesses.Start();
         // The memory budget for agent runs (app.runMemoryMb, else 60% of this computer's memory, read at every check): a
         // queued run starts only while the going runs' measured memory is below it, a run started since the last measure counted at an estimate until measured.
