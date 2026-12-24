@@ -108,7 +108,8 @@ public static class TeamDependencyCheck
                 Add(Cli, cli.Key, $"install the {cli.Key} CLI{forWhom}");
                 continue;
             }
-            if (!probe.CliSignedIn(cli.Key)) Add(SignIn, cli.Key, $"sign in to the {cli.Key} CLI{forWhom}");
+            if (!probe.CliSignedIn(cli.Key))
+                Add(SignIn, cli.Key, (probe.CliSignInUnusable(cli.Key)?.TrimEnd('.') ?? $"sign in to the {cli.Key} CLI") + forWhom);
             modelKnown ??= probe.ModelKnown;
             foreach (var model in cli.Select(a => a.Model?.Trim()).Where(m => !string.IsNullOrEmpty(m)).Distinct(StringComparer.OrdinalIgnoreCase))
                 if (!modelKnown(cli.Key, model!))

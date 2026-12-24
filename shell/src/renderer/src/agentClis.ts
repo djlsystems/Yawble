@@ -96,6 +96,28 @@ export function signInOffer(cli: DetectedCli | null | undefined): SignInOffer | 
   return { command: s.signInCommand, note: s.signInNote || null };
 }
 
+/**
+ * GitHub Copilot on a Mac whose sign-in the person has not yet let Yawble read (agents.detect's signIn.needsPermission).
+ * An older core does not send the field: false, so no button. A custom agent is never asked here (its tile passes custom).
+ */
+export function needsSignInPermission(cli: DetectedCli | null | undefined): boolean {
+  return cli?.cliId === 'copilot' && !!cli.found && cli.signIn?.status === 'not-signed-in' && cli.signIn.needsPermission === true;
+}
+
+/** What the person is told before pressing Allow access, and after each answer of agents.allowSignInRead. */
+export const allowAccessText = {
+  before: "macOS will ask whether Yawble may read GitHub Copilot's sign-in. Choose Always Allow, or it asks again after a restart.",
+  waiting: 'Waiting for your answer: answer the macOS prompt.',
+  remote: 'Allowing access is done in the Yawble window on the Mac itself. Open Settings, then Agents there, and press Allow access.',
+  allowed: "Access allowed. GitHub Copilot's sign-in is checked again.",
+  notNeeded: "Yawble did not need to ask. GitHub Copilot's sign-in is checked again.",
+  denied: "macOS did not allow it, so Yawble cannot read GitHub Copilot's sign-in. Press Allow access to try again.",
+  noAnswer: 'No answer arrived in time. If the macOS prompt is still open, answer it, then press Detect again. Otherwise press Allow access again.',
+  notFound: "GitHub Copilot has no sign-in on this Mac yet. Sign in to Copilot first, then press Allow access.",
+  busy: 'macOS is still asking. Answer its prompt; this list updates when you are back in this window.',
+  unknown: 'macOS gave an answer this version of Yawble does not know. Press Detect again.',
+} as const;
+
 const GROK_REFUSED = "The app's last Grok request was refused";
 
 /**

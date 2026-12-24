@@ -5,7 +5,7 @@ import type { TerminalSessionInfo } from '../../../shared/coreTypes';
 import BusyLabel from './BusyLabel.vue';
 import CliSignInAction from './CliSignInAction.vue';
 import { errorText, resolveApi } from '../api';
-import { signInDetailText, signInOffer, type SignInOffer } from '../agentClis';
+import { needsSignInPermission, signInDetailText, signInOffer, type SignInOffer } from '../agentClis';
 import { usePhone } from '../phone';
 import { AGENT_SESSION_PREFIX, closeTerminalPane, isAgentSession, PaneHeaderKey, setTerminalPaneWidth, terminalPane } from '../terminalPane';
 import TerminalScreen from './TerminalScreen.vue';
@@ -48,7 +48,9 @@ watch(() => terminalPane.target, () => { moreOpen.value = false; });
 // (run `grok`); Grok (unified)'s is the core's detail itself, with Sign in under it as on its tile.
 type SignInHeading = { before: string; command: string; after: string };
 const GROK_HEADING: SignInHeading = { before: 'Not signed in: run ', command: 'grok', after: ' in your own terminal and sign in' };
-const SIGN_IN_CLIS: ReadonlyMap<string, SignInHeading | null> = new Map([['grok', GROK_HEADING], ['grok-unified', null]]);
+// GitHub Copilot's banner shows only while macOS has to be asked (signIn.needsPermission): the core's sentence, with no
+// button here (Allow access is on its tile in Settings > Agents, and the prompt only comes from that press).
+const SIGN_IN_CLIS: ReadonlyMap<string, SignInHeading | null> = new Map([['grok', GROK_HEADING], ['grok-unified', null], ['copilot', null]]);
 const SIGN_IN_POLL_MS = 5000;
 const signInCli = computed(() => {
   const t = terminalPane.target;
@@ -87,7 +89,7 @@ async function checkSignIn() {
     const found = (await api.call('agents.detect')).find((c) => c.cliId === cli);
     if (asked !== signInAsked) return;
     const before = notSignedIn.value?.reason;
-    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in'
+    notSignedIn.value = found?.found && found.signIn?.status === 'not-signed-in' && (cli !== 'copilot' || needsSignInPermission(found))
       ? { detail: paneDetail(signInDetailText(found.signIn), !!signInHeading.value), reason: found.signIn.reason ?? null, offer: signInOffer(found) } : null;
     // Signed in with a Cursor account meanwhile: the banner's sentence now says what is missing, not "a terminal opened".
     if (notSignedIn.value?.reason === 'cursor-only' && before !== 'cursor-only') signInOpened.value = false;

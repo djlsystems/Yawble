@@ -13,7 +13,7 @@ namespace Yawble.Core.Tests.Policy;
 /// <summary>
 /// The sandbox of a GitHub Copilot run on macOS (Seatbelt) and Linux (bubblewrap), for each kind of install, from the
 /// detector's answer to the compiled request: what it may read and start, what stays blocked, its network and its
-/// environment. Fake hosts: nothing is started, and the systems stay switched off for people.
+/// environment. Fake hosts: nothing is started.
 /// <para>
 /// The sandbox library writes the last form of a grant. Release 1.1.0 gives every readonlyPaths entry the same one, a file
 /// or a folder: Seatbelt (allow file-read* (subpath "P")), which covers P and what is below P, so a file alone and never
@@ -24,6 +24,9 @@ namespace Yawble.Core.Tests.Policy;
 public class CopilotProfileTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    // Detection also looks for the sign-in: never in this computer's own store.
+    public CopilotProfileTests() => SignInCatalog.CopilotReader = new NoCopilotSignInReader();
 
     private const string CopilotHome = "/data/copilot-home";
     private const string UserBus = "/run/user/1000/bus";

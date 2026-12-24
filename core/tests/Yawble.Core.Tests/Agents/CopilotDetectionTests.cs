@@ -12,6 +12,9 @@ public class CopilotDetectionTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
+    // Detection also looks for the sign-in: never in this computer's own store.
+    public CopilotDetectionTests() => SignInCatalog.CopilotReader = new Yawble.Core.Credentials.NoCopilotSignInReader();
+
     private static Task<DetectedCli> Detect(FakeHost f)
     {
         f.VersionOutput = "GitHub Copilot CLI 1.0.73";
