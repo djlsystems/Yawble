@@ -41,7 +41,7 @@ transcripts and logs. Nothing of one user's is visible to another.
 
 What each person sets up for themselves:
 
-- **Agent CLIs** (Claude Code, Codex, Grok Build (xAI), GitHub Copilot, Antigravity): installed and signed in to by each
+- **Agent CLIs** (Claude Code, Codex, Grok Build (xAI), GitHub Copilot): installed and signed in to by each
   person, or deployed by IT where their makers offer an all-users install. Yawble finds them on PATH and in each maker's
   install folders. Grok Build (xAI) needs Grok CLI 1.0.x; Grok 2.x is not supported yet. Yawble Agent is the exception:
   the app installs and updates it for the person, when they ask.
@@ -187,7 +187,6 @@ The sandbox gives an agent one way to the network: a gateway that Yawble runs on
 | Codex | `chatgpt.com` |
 | Grok Build (xAI) | `cli-chat-proxy.grok.com` |
 | GitHub Copilot | `api.githubcopilot.com`, and `api.github.com` to check the sign-in |
-| Antigravity | `cloudcode-pa.googleapis.com`, `*.rep.googleapis.com`, `aiplatform.googleapis.com`, `www.googleapis.com`, `oauth2.googleapis.com` |
 | Yawble Agent | The Yawble Cloud site the computer is linked to |
 
 **Sign-in renewal.** When a sign-in is about to expire, Yawble runs the person's own Claude Code, Codex or Grok program

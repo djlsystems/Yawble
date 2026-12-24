@@ -1990,6 +1990,8 @@ export interface NotOfferedAgent {
   name: string;
   notice: string;
   switchTo: { cli: string; name: string };
+  /** The person chooses which agent to switch to (the list of offered agents); switchTo is then for older shells only. Missing (an older core): false. */
+  chooseAgent?: boolean;
   /** Only when asked with detect: true. */
   detected?: DetectedCli;
 }

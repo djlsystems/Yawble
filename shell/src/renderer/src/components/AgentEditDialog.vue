@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { ArgGroup, ArgRefusal, CommandLines } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi } from '../api';
+import { errorText, notOfferedSentence, resolveApi } from '../api';
 import { groupRemoved, toggleRemoved, type AgentDraft } from '../agentArgs';
 import Modal from './Modal.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -45,6 +45,9 @@ const lines = ref<CommandLines | null>(null);
 const stale = ref(false);
 const checking = ref(false);
 const error = ref<string | null>(null);
+// The core's sentence when the base agent is one Yawble does not offer (error code not_offered): shown once, and the
+// preview is not asked again.
+const notOffered = ref<string | null>(null);
 const saving = ref(false);
 const addBefore = ref('');
 const addAfter = ref('');
@@ -77,7 +80,9 @@ async function check(previewNow = false) {
     } else if (previewNow) void preview();
     else schedulePreview();
   } catch (e) {
-    if (mine === checkSeq) error.value = errorText(e);
+    if (mine !== checkSeq) return;
+    const sentence = notOfferedSentence(e);
+    if (sentence) { notOffered.value = sentence; cancelPreview(); } else error.value = errorText(e);
   } finally {
     if (mine === checkSeq) checking.value = false;
   }
@@ -96,7 +101,7 @@ function schedulePreview() {
   timer = setTimeout(() => { timer = null; void preview(); }, PREVIEW_DELAY_MS);
 }
 async function preview() {
-  if (closed || refusals.value.length) return;
+  if (closed || refusals.value.length || notOffered.value) return;
   const mine = ++previewSeq;
   try {
     const shown = await api.call('agents.commandLine', { cli: props.baseCli, model: model.value || undefined, ...draft() });
@@ -106,14 +111,21 @@ async function preview() {
     if (previewError !== null && error.value === previewError) error.value = null; // only the preview's own error
     previewError = null;
   } catch (e) {
-    if (mine === previewSeq) { previewError = errorText(e); error.value = previewError; }
+    if (mine !== previewSeq) return;
+    const sentence = notOfferedSentence(e);
+    if (sentence) { notOffered.value = sentence; return; }
+    previewError = errorText(e);
+    error.value = previewError;
   }
 }
 
 onMounted(async () => {
   void check(true);
   try { models.value = modelOptions(await api.call('agents.models', { cli: props.baseCli })); }
-  catch (e) { error.value = errorText(e); }
+  catch (e) {
+    const sentence = notOfferedSentence(e);
+    if (sentence) notOffered.value = sentence; else error.value = errorText(e);
+  }
   modelsReady.value = true;
 });
 onBeforeUnmount(() => { closed = true; cancelPreview(); });
@@ -239,7 +251,9 @@ const title = computed(() => (creating.value ? `New agent based on ${props.baseT
         <div data-test="preview-interactive"><b>Interactive run</b> <code class="mono">{{ lines.interactive.argv.join(' ') }}</code></div>
         <p v-if="stale" class="muted small">The lines update once the refusals above are fixed.</p>
       </div>
-      <LoadingNote v-else-if="!error" text="Loading the command line…" />
+      <LoadingNote v-else-if="!error && !notOffered" text="Loading the command line…" />
+
+      <p v-if="notOffered" class="not-offered-note" role="note" data-test="editor-not-offered">{{ notOffered }}</p>
 
       <p v-if="error" class="error" data-test="editor-error">{{ error }}</p>
       <div class="row"><span class="grow"></span>
@@ -251,6 +265,7 @@ const title = computed(() => (creating.value ? `New agent based on ${props.baseT
 </template>
 
 <style scoped>
+.not-offered-note { margin: 0; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere; color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; }
 .editor { display: flex; flex-direction: column; gap: 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
 .field input { color: var(--ink); }

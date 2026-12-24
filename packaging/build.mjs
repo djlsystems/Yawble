@@ -195,6 +195,10 @@ else run('npm', ['run', 'build'], { cwd: shell });
 mustExist(path.join(shell, 'out', 'main', 'main', 'index.js'), 'the shell build wrote no out/main/main/index.js');
 const electronVersion = JSON.parse(readFileSync(path.join(shell, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
 
+// electron-builder hard-links extraResources from the stage when USE_HARD_LINKS is true; the app's files are changed in
+// place (signatures removed, then signed), which must never reach the stage. Read when electron-builder loads.
+process.env.USE_HARD_LINKS = 'false';
+const macSignatures = require('./mac-signatures.cjs');
 const builder = require('electron-builder');
 const archName = rid.endsWith('arm64') ? 'arm64' : 'x64';
 const arch = builder.Arch[archName];
@@ -310,6 +314,12 @@ const config = {
     packedApp = path.join(context.appOutDir, os === 'win' ? `${packager.appInfo.productFilename}.exe` : os === 'osx' ? `${packager.appInfo.productFilename}.app` : packager.executableName);
     await flipAppFuses(packedApp, os);
     if (os === 'osx' && !macSign) await require('./mac-adhoc-sign.cjs').default(context);
+    if (os === 'osx' && macSign) {
+      // The core's and bin's Mach-O files arrive signed by their makers; electron-builder signs with --force, which cannot
+      // replace such a signature. Removed here, after the fuses and before electron-builder signs.
+      const { removed, alreadyUnsigned } = macSignatures.removeSignatures(packedApp);
+      console.log(`> removed the signature of ${removed} Mach-O file(s) under core and bin (${alreadyUnsigned} had none)`);
+    }
   },
   linux: {
     target: [{ target: 'tar.gz', arch: [archName] }],
@@ -356,6 +366,9 @@ if (macSign) {
   // Gatekeeper's own verdict on what ships: the signed, notarized, stapled app, and the stapled ticket on it.
   const app = path.join(out, `mac-${archName}`, 'Yawble.app');
   run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
+  // Every Mach-O under core and bin by itself: verified, our Team ID (the app's, which is the publisher's), hardened runtime.
+  const checkedFiles = macSignatures.verifyFiles(app, { teamId: macSignatures.expectedTeamId(app, repo) });
+  console.log(`\nsigned: ${checkedFiles.length} Mach-O file(s) under core and bin each verify, carry the publisher's Team ID and the hardened runtime`);
   run('spctl', ['--assess', '--type', 'execute', '--verbose=2', app]);
   run('xcrun', ['stapler', 'validate', app]);
   // The disk image itself: notarized and stapled as well, so Gatekeeper accepts it before it is opened, even offline.

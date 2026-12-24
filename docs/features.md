@@ -323,9 +323,11 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 ## Agent CLIs
 
-- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok Build (xAI)**, **Codex (OpenAI)**, **GitHub Copilot**,
-  **Antigravity (Google)**. Each member's CLI and model are its own, so one team can mix them, and an agent can be
-  changed later (Member settings, or the Concierge when asked).
+- Yawble is agent-agnostic. Supported: **Claude Code**, **Grok Build (xAI)**, **Codex (OpenAI)**, **GitHub Copilot**
+  and **Yawble Agent**, which the app can install for you. Each member's CLI and model are its own, so one team can mix
+  them, and an agent can be changed later (Member settings, or the Concierge when asked).
+- A setting may name an agent Yawble does not offer. Where that agent does not run, every run on it is refused, and
+  its screen asks you to choose another agent.
 - **Grok Build (xAI)** is the one Grok agent. It runs xAI's Grok CLI 1.0.x. **Grok 2.x is not supported yet.**
   - Install Grok with xAI's standard installer: `irm https://x.ai/cli/install.ps1 | iex` in PowerShell on Windows,
     `curl -fsSL https://x.ai/cli/install.sh | bash` elsewhere. **Install** on its card in Settings > Agents runs the same
@@ -356,8 +358,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
   off in the sandbox.
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
-  command: PowerShell install scripts for Claude Code and Grok, npm for Codex, winget for GitHub Copilot. Antigravity
-  installs from its site. You sign in to each CLI in that terminal, your own way, then press **Detect again**.
+  command: PowerShell install scripts for Claude Code and Grok, npm for Codex, winget for GitHub Copilot. You sign in
+  to each CLI in that terminal, your own way, then press **Detect again**.
   Yawble Agent is the exception: the app installs and updates it itself, with no terminal, from Yawble Cloud's release
   list, each download checked against its SHA-256 ([agent-install.md](agent-install.md)).
 - A member's **Credential** setting does not change the sign-in its runs use today. It lists these choices:
@@ -366,19 +368,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
   Whichever you pick, runs use the sign-in that Claude Code or Grok itself has on this computer. No run uses an API key
   from this setting, and no screen in the app stores one.
-- Credentials are kept in the OS credential store and used by the run's gateway outside the sandbox. One case puts
-  your sign-in inside a member's own folder, where its agent can read it: every Antigravity run.
+- Your sign-in stays outside the sandbox. Credentials are kept in the OS credential store and used by the run's gateway
+  outside the sandbox; no agent's run, headless or terminal, has your sign-in in its folder, its variables or its files.
 - Each agent's card in Settings > Agents says where its sign-in is during its runs, and its Command line dialog says it
   for each run kind:
-  - **sign-in held by Yawble**: Claude Code, Grok Build (xAI), GitHub Copilot, and Codex (headless runs and terminal sessions). The
-    run has only its run token; the gateway adds your sign-in to each model request.
-  - **sign-in copied into the run**: Antigravity (Windows). Signed in with a Google account, it talks to Google over TLS,
-    which the gateway cannot hold. At each launch the app reads its sign-in from Windows Credential Manager, refuses the
-    run if that is empty or not JSON, and writes it into the member's own folder; nothing is copied back after the run.
-    The copy is removed when the run ends (done, failed, stopped or a start that failed), and again before any run of
-    that member on another CLI, so a member whose agent you change never finds it. A link there is removed itself, never
-    what it points at. If the copy cannot be removed, the app logs it and does not start the member's run on another
-    CLI until it is gone.
+  - **sign-in held by Yawble**: Claude Code, Grok Build (xAI), GitHub Copilot and Codex, in headless runs and terminal
+    sessions. The run has only its run token (Codex: a placeholder file with no secret in it); the gateway adds your
+    sign-in to each model request.
+  - Yawble Agent has no sign-in of its own: its model calls go through the gateway, which uses this computer's link to
+    Yawble Cloud.
 - A member may keep files in its own home, including an agent's config. When you change which agent a member runs,
   Yawble removes only the config files it wrote for the other agents. It does not remove chat history, sessions, or
   a file it did not write, and it never changes your own home. The agent you run is set up again, so the next
@@ -410,10 +408,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     `grok models` printed (the run that keeps your Grok sign-in fresh; it is never run just for the list) and the
     models cache grok keeps in its folder. Codex: the models cache Codex keeps in `~/.codex` (`models_cache.json`).
     GitHub Copilot: the `--model` choices of `copilot --help`, run with a throwaway home and a time limit.
-    Antigravity and Claude Code give no list.
+    Claude Code gives no list.
   - **your settings**: the model your own CLI settings name: the top-level `model` in `~/.codex/config.toml` (or
     `$CODEX_HOME`), `model` or `default_model` in `~/.grok/config.toml`, `model` in `~/.copilot/settings.json` or
-    `config.json`, in `~/.gemini/antigravity-cli/settings.json` and in `~/.claude/settings.json`.
+    `config.json`, and in `~/.claude/settings.json`.
   - **your runs**: the models this CLI's runs used over the last 90 days, as the providers reported them.
   - **built-in**: the list the app carries.
   The app only reads these files; it never writes them. A source that fails or times out adds nothing and the others
@@ -427,7 +425,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   Settings > Agents and cannot be picked again. A run whose member or agent names one uses the next model in the order
   above, normally the agent's default, and says so ("The model grok-4-fast is no longer offered by Grok Build (xAI); this run uses
   the agent's default (grok-4.7)."). **Refresh list** judges the stored name again.
-- Claude Code and Antigravity runs stream their steps (`--output-format stream-json`): the text as it is written and
+- Claude Code runs stream their steps (`--output-format stream-json`): the text as it is written and
   each tool step once it is done, so the Monitor and the member's terminal follow the run as it goes.
 - A team run whose agent never listed or called Yawble's tools fails, on every CLI, whatever the agent said: it could
   not report, hand back or ask. The run's reason says the agent did not load Yawble's tools (its MCP server was not
@@ -440,8 +438,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 
 - Every agent run, Concierge turn and guardrail check runs in its own sandbox.
 - Each run has its own gateway on this computer. It is the run's only network path, and it adds the real credential
-  to model requests outside the sandbox. The sandbox holds no model credential, except in an Antigravity run, which
-  gets a copy of your sign-in to that CLI.
+  to model requests outside the sandbox. The sandbox holds no model credential.
 - The run gets a random run token. It works only for that run and stops when the run ends.
 - A prompt too long for a command line (past about 30,500 characters quoted) is written to `.yawble/prompt.md` in the
   member's home, and the agent is told to read that whole file first and follow it as its prompt. The member's next
@@ -1334,8 +1331,9 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   to origin), and per-member branch state. Old-style `members/<name>` branches are listed beside the member branches,
   marked old. **Delete…** on a branch first shows exactly what will be deleted, here and on origin; nothing is deleted
   until you press **Delete**. A branch whose commits are not merged is deleted only when you tick that you accept
-  losing them. If the branches changed since the plan, the dialog says so and shows the new plan. The app never
-  forces, rebases or stashes.
+  losing them. If the branches changed since the plan, the dialog says so and shows the new plan. By itself the app
+  never forces, rebases or stashes. The one forced update is realigning a member's branch to its clone, which runs only
+  after you say yes.
 - A banner shows when branches could not be brought up to date on their own.
 - Each member's working copy has a read-only code browser.
   - It never follows a link and never shows `.git` or likely secrets.
@@ -1936,10 +1934,10 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   The disk space they took is given back at a later start of the app, when more than a fifth of a database file over
   50 MB is free. A backup is made first when none is recent.
 - **Settings > Health** shows the doctor's checks: Database, Disk space, Sandbox, Git, Agent CLIs, Cloud Link,
-  Connections, Teams and Logs. Opening it runs nothing: it shows the last result and when it was checked ("Checked
-  14:02, 3 hours ago", local time). **Run checks** runs them again. The last result is any finished run's, the app's own
-  ones at start-up and every 15 minutes included. The core keeps it in memory only, so a restart forgets it until the
-  next run.
+  Connections, Teams, Logs, Leftover run processes, Kernel memory (Windows) and Usage limits. Opening it runs nothing:
+  it shows the last result and when it was checked ("Checked 14:02, 3 hours ago", local time). **Run checks** runs
+  them again. The last result is any finished run's, the app's own ones at start-up and every 15 minutes included. The
+  core keeps it in memory only, so a restart forgets it until the next run.
 - Each warning says what is wrong and where to fix it. Teams: "N open deliverables nobody is working", with a link
   that opens that team's deliverables. Logs: how much space the logs take over the limit, with a link to the Logs
   page's **Retention**.

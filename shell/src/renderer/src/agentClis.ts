@@ -2,7 +2,8 @@
 import { dateTime } from './time';
 
 // Every agent CLI preset the app knows (core: Policy/AgentClis.cs), in the order the UI lists them, with the one name each
-// has everywhere. Which of them can be picked is the core's to say (agentProfiles.list; see agentOptions.ts).
+// has everywhere. Which of them can be picked is the core's to say (agentProfiles.list; see agentOptions.ts). Antigravity
+// is not offered; it stays here so a saved setting, an old run or a chat that names it still shows its name.
 export const agentClis = [
   { id: 'claude', label: 'Claude Code' },
   { id: 'grok', label: 'Grok Build (xAI)' },
@@ -53,15 +54,12 @@ export function agentAvailability(cli: DetectedCli): { ready: boolean; unavailab
 
 /**
  * Where an agent's model sign-in is during its runs, as agents.commandLine's signInMode says it: "held" (the run's gateway
- * holds it; the run has a run token only) or "copied" (the sign-in itself is inside the run). Antigravity's says why.
+ * holds it; the run has a run token only) or "copied" (the sign-in itself is inside the run: only an older core sends it).
  * Any other value (an older core sends none) shows nothing.
  */
-export function signInModeLabel(mode: string | null | undefined, cliId: string): string | null {
+export function signInModeLabel(mode: string | null | undefined): string | null {
   if (mode === 'held') return 'sign-in held by Yawble';
-  if (mode !== 'copied') return null;
-  return cliId === 'antigravity'
-    ? 'sign-in copied into the run (its Google account sign-in talks to Google over TLS, which the gateway cannot hold)'
-    : 'sign-in copied into the run';
+  return mode === 'copied' ? 'sign-in copied into the run' : null;
 }
 
 /**

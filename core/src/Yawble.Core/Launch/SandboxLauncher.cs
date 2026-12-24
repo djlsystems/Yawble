@@ -1025,13 +1025,18 @@ public sealed class SandboxLauncher(
         if (mode is CredentialMode.CopilotHostSignIn or CredentialMode.CopilotGatewaySignIn && credentialReady && probe is null)
         {
             // The gateway-held mode does not carry the sign-in details here (nothing of it is granted): read it afresh.
-            var stored = mode == CredentialMode.CopilotGatewaySignIn
-                ? SignInCatalog.CopilotToken()
-                : SignInCatalog.Store.Read(cliInstall.SignIn!.Files.First(f => f.Access == SignInAccess.HostStore).Path);
-            if (stored is not { Length: > 0 } token)
-                return Fail($"{cliName}: its sign-in in the credential store could not be read. Run 'copilot' in your own terminal and sign in with /login.");
+            var stored = SignInCatalog.CopilotReader.Read(mode == CredentialMode.CopilotGatewaySignIn
+                ? null
+                : cliInstall.SignIn!.Files.First(f => f.Access == SignInAccess.HostStore).Path);
+            if (stored.Token is not { } token)
+                return Fail(stored.Problem is { } problem
+                    ? $"{cliName}: {problem}"
+                    : $"{cliName}: its sign-in in the credential store could not be read. Run 'copilot' in your own terminal and sign in with /login.");
             if (await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
+            {
+                SignInCatalog.CopilotReader.Forget();
                 return Fail(Credentials.CopilotSignInCheck.Expired);
+            }
             if (mode == CredentialMode.CopilotHostSignIn)
                 cliInstall = cliInstall with { SecretEnvironment = new Dictionary<string, string> { [AgentPresets.CopilotTokenVariable] = token } };
         }

@@ -101,6 +101,16 @@ signature, and the build fails if any file ends unsigned. It needs:
 
 The build fails unless `codesign`, Gatekeeper (`spctl`) and `stapler` accept the app.
 
+The .NET runtime's Mach-O files (`libclrgc.dylib` and others) arrive signed by Microsoft, and `codesign --force` cannot
+replace that signature. So on macOS, signed or not, the build first runs `codesign --remove-signature` on every Mach-O
+file it finds under the packed app's `Contents/Resources/core` and `bin` (no list of names; a file with no signature is
+fine; any other failure stops the build and names the file). Electron's own frameworks and helpers, and
+`packaging/stage/`, are not touched. The unsigned Mac build (no `--sign`) then ad-hoc signs those files and the app. After
+signing, each of those files is verified by itself with `codesign --verify --strict`, and a file without a signature stops
+the build. With `--sign`, each file must also carry the publisher's Team ID (the signed app's own, which must equal
+`PublisherTeamId` in `core/src/Yawble.Core/Updates/MacUpdate.cs`) and the hardened runtime flag, read from
+`codesign --display --verbose=4`; a missing or different Team ID fails the build. Any failing `codesign` shows its own words.
+
 ### Run in development
 
 The shell finds the core in this order: `YAWBLE_CORE_PATH` (a `.dll` runs under `dotnet`), `resources/core` in a

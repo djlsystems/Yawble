@@ -84,7 +84,7 @@ const offer = computed(() => (props.custom ? null : signInOffer(props.detected))
 const terminalOk = computed(() => props.mayTerminal);
 const installOk = computed(() => props.mayInstall);
 const changeOk = computed(() => props.mayChange);
-const signInMode = computed(() => signInModeLabel(props.signInMode, props.cliId));
+const signInMode = computed(() => signInModeLabel(props.signInMode));
 const variant = computed(() => cliVariantLabel(props.detected?.variant));
 // A CLI the core installs and updates itself (Yawble Agent): no terminal, its own busy words, and its model calls go to
 // Yawble Cloud only, so the tile shows its access over the Cloud Link.
