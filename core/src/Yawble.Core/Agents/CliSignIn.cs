@@ -49,7 +49,7 @@ public static class SignInStatus
     public const string SignedIn = "signed-in";
     public const string NotSignedIn = "not-signed-in";
 
-    /// <summary>The sandbox has no way to use this sign-in (Copilot off Windows: the system keychain). Runs refuse with Detail.</summary>
+    /// <summary>The sandbox has no way to use this sign-in (Copilot on a system that is not in <see cref="Credentials.CopilotSignInSystems"/>). Runs refuse with Detail, and nobody is told to sign in.</summary>
     public const string Pending = "pending";
 }
 
