@@ -102,7 +102,7 @@ public sealed class AgentInfoRpc(
         };
     }
 
-    /// <summary>The OS whose terminal the sign-in opens (this computer's; a test sets another).</summary>
+    /// <summary>The OS whose terminal the sign-in, an install or an update opens (this computer's; a test sets another).</summary>
     public TargetOs TerminalOs { get; set; } = TargetOsExtensions.Host;
 
     /// <summary>Finds a terminal program on the PATH (Linux); a test sets a fake.</summary>
@@ -294,6 +294,8 @@ public sealed class AgentInfoRpc(
                     }
                     catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
                 }
+                if (cli == AgentCli.Copilot && TerminalOs != TargetOs.Windows)
+                    throw new RpcException("unavailable", CopilotDetector.PosixUpdateRefusal(exe, found.InstallKind));
                 var command = UpdateCommands.For(cli, exe) ?? throw new RpcException("unavailable", $"the app does not know an update command for {cli.Id()}");
                 try { terminal.Open($"Update {cli.Id()}", command); }
                 catch (Exception e) when (e is PlatformNotSupportedException or System.ComponentModel.Win32Exception)
@@ -323,6 +325,8 @@ public sealed class AgentInfoRpc(
                     }
                     catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
                 }
+                if (cli == AgentCli.Copilot && TerminalOs != TargetOs.Windows)
+                    throw new RpcException("unavailable", CopilotDetector.PosixInstallRefusal);
                 var command = InstallCommands.For(cli)
                     ?? throw new RpcException("unavailable", $"{cli.Id()} has no install command; install it from its maker's site");
                 try { terminal.Open($"Install {cli.Id()}", command); }

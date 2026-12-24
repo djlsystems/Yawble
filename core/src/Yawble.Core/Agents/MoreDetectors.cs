@@ -130,9 +130,41 @@ public sealed class CopilotDetector : AgentCliDetector
     protected override string? CheckVersionOutput(string stdout) =>
         stdout.Contains("Copilot", StringComparison.OrdinalIgnoreCase) ? null : "Its --version output does not look like GitHub Copilot CLI.";
 
-    public override string InstallHelp(TargetOs os) =>
-        "Install GitHub Copilot CLI yourself (with Node.js 22+: npm install -g @github/copilot; or winget install GitHub.Copilot), then "
-        + "sign in once in your own terminal: run 'copilot' and type /login. Then reopen this dialog. Official page: https://github.com/features/copilot/cli";
+    /// <summary>GitHub's install script for macOS and Linux: it needs neither Homebrew, Node.js nor root.</summary>
+    public const string PosixInstall = "curl -fsSL https://gh.io/copilot-install | bash";
+
+    public override string InstallHelp(TargetOs os) => os == TargetOs.Windows
+        ? "Install GitHub Copilot CLI yourself (with Node.js 22+: npm install -g @github/copilot; or winget install GitHub.Copilot), then "
+          + "sign in once in your own terminal: run 'copilot' and type /login. Then reopen this dialog. Official page: https://github.com/features/copilot/cli"
+        : $"Install GitHub Copilot CLI yourself, then sign in once in your own terminal: {PosixInstall} "
+          + "(or: brew install --cask copilot-cli, or with Node.js 22+: npm install -g @github/copilot). "
+          + "Open a new terminal, run 'copilot' and type /login, then reopen this dialog. Official page: https://github.com/features/copilot/cli";
+
+    /// <summary>What Install answers on macOS and Linux, where the app opens no terminal for it.</summary>
+    public const string PosixInstallRefusal =
+        "The app opens a terminal for an install on Windows only. To install GitHub Copilot, run this in your own terminal: " + PosixInstall;
+
+    /// <summary>What Update answers on macOS and Linux, where the app opens no terminal for it: the way that fits the install.</summary>
+    public static string PosixUpdateRefusal(string executable, string installKind)
+    {
+        const string windowsOnly = "The app opens a terminal for an update on Windows only. ";
+        const string run = windowsOnly + "To update GitHub Copilot, run this in your own terminal: ";
+        if (IsGhCopy(executable))
+            return windowsOnly + "The GitHub CLI downloaded this copy of GitHub Copilot and never updates it. To get the newest one, run this in your own terminal: "
+                + "gh copilot --remove, then gh copilot";
+        return installKind switch
+        {
+            "npm" => run + "npm install -g @github/copilot",
+            "homebrew" => run + "brew upgrade --cask " + Cask(executable),
+            // As root, so 'copilot update' could not replace it.
+            "native" when executable.StartsWith("/usr/local/", StringComparison.Ordinal) => run + "curl -fsSL https://gh.io/copilot-install | sudo bash",
+            "native" => run + "copilot update",
+            _ => windowsOnly + "Update GitHub Copilot the way you installed it.",
+        };
+    }
+
+    /// <summary>The cask of .../Caskroom/&lt;cask&gt;/...: copilot-cli, or its prerelease.</summary>
+    private static string Cask(string executable) => executable.Contains("/Caskroom/copilot-cli@prerelease/", StringComparison.Ordinal) ? "copilot-cli@prerelease" : "copilot-cli";
 }
 
 /// <summary>
