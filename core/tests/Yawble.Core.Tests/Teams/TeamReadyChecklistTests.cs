@@ -129,6 +129,63 @@ public class TeamReadyChecklistTests
     }
 
     [Fact]
+    public async Task ThePackageCodeOfAMove_IsInTheNotesAndTheTeamsList_AtTheWindowOnly()
+    {
+        const string code = "FYNCBR6HKHM3LIGTSWLU";
+        await using var rig = await Rig.StartAsync();
+        var dir = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "movecode-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        try
+        {
+            var keys = await rig.Engine.TeamKeysAsync(Ct);
+            var uid = keys.Single(k => k.TeamId == rig.Alpha).Uid!;
+            var beta = keys.Single(k => k.TeamId == rig.Beta).Uid!;
+            var file = Path.Combine(dir, "in-move0123456789.json");
+            void Record(params string[] lines) => File.WriteAllText(file, new JsonObject
+            {
+                ["state"] = "active", ["team"] = "Alpha", ["uid"] = uid, ["from"] = "Source PC", ["teamId"] = rig.Alpha,
+                ["at"] = "2026-12-01T10:00:00.0000000+00:00", ["lines"] = new JsonArray([.. lines.Select(l => (JsonNode?)l)]), ["checkCode"] = code,
+            }.ToJsonString());
+            rig.Engine.MovesIn = new TeamMoveTarget(rig.Engine, null!, dir);
+            Actor[] others = [Actor.CloudViewer("ann"), Actor.CloudViewer("vera", RemoteAccess.Read), Actor.ExternalClient("cli"), new Actor(Actor.Concierge, "ann")];
+            async Task<string> Notes(Actor actor) =>
+                (await rig.Rpc.DispatchAsAsync(actor, "teams.readyChecklist", new JsonObject { ["teamId"] = uid }, Ct))!["moveNotes"]?.ToJsonString() ?? "null";
+            Task Dismiss(Actor actor) => rig.Rpc.DispatchAsAsync(actor, "teams.moveNotesDismiss", new JsonObject { ["teamId"] = uid }, Ct);
+
+            Record("one");
+            Assert.Equal($$"""{"from":"Source PC","lines":["one"],"code":"{{code}}"}""", await Notes(Actor.Window));
+            foreach (var actor in others) Assert.Equal("""{"from":"Source PC","lines":["one"]}""", await Notes(actor));
+
+            // A viewer dismisses what they see: the code stays for the person who is to compare it.
+            await Dismiss(Actor.CloudViewer("ann"));
+            foreach (var actor in others) Assert.Equal("null", await Notes(actor));
+            Assert.Equal($$"""{"from":"Source PC","lines":[],"code":"{{code}}"}""", await Notes(Actor.Window));
+            await Dismiss(Actor.Window);
+            Assert.Equal("null", await Notes(Actor.Window));
+
+            // The old computer: beside the "Moved to" mark of an archived team.
+            var moved = new Dictionary<string, MovedTo>(StringComparer.OrdinalIgnoreCase) { [uid] = new("Birch", code), [beta] = new("Birch", null) };
+            rig.Engine.MovedAway = () => moved;
+            async Task<JsonObject> Row(Actor actor, string team) =>
+                (await rig.Rpc.DispatchAsAsync(actor, "teams.list", [], Ct))!.AsArray().Single(t => t!["name"]!.GetValue<string>() == team)!.AsObject();
+            Assert.False((await Row(Actor.Window, "Alpha")).ContainsKey("movedCode")); // not archived: not "moved to"
+            await rig.Engine.ArchiveTeamAsync("Alpha", Ct);
+            await rig.Engine.ArchiveTeamAsync("Beta", Ct);
+            Assert.Equal(("Birch", code), ((await Row(Actor.Window, "Alpha"))["movedTo"]!.GetValue<string>(), (await Row(Actor.Window, "Alpha"))["movedCode"]!.GetValue<string>()));
+            var none = await Row(Actor.Window, "Beta");
+            Assert.Equal("Birch", none["movedTo"]!.GetValue<string>());
+            Assert.False(none.ContainsKey("movedCode"));
+            foreach (var actor in others)
+            {
+                var row = await Row(actor, "Alpha");
+                Assert.Equal("Birch", row["movedTo"]!.GetValue<string>());
+                Assert.DoesNotContain(code, row.ToJsonString());
+                Assert.False(row.ContainsKey("movedCode"));
+            }
+        }
+        finally { TestFiles.DeleteTree(dir); }
+    }
+
+    [Fact]
     public async Task EachItem_HasKindNameFailsAndFix()
     {
         await using var rig = await Rig.StartAsync();

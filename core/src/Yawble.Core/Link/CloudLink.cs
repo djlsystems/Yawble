@@ -1144,7 +1144,11 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         if (agentAccess) caps.Add(Credentials.LinkAgentAccess.Cap);
         if (teamKeys) caps.Add(LinkTeamKeyReservations.Cap);
         if (policy2) caps.Add(PolicyLinkMessages.Cap);
-        if (teamMoves) caps.Add(TeamMoveLink.Cap);
+        if (teamMoves)
+        {
+            caps.Add(TeamMoveLink.Cap);
+            caps.Add(TeamMoveLink.CheckCap);
+        }
         return caps;
     }
 

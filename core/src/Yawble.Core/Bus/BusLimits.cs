@@ -249,8 +249,8 @@ public sealed partial class BusEngine
     /// <summary>Where a runaway member is made visible to the person (set by the app); null: nothing is recorded.</summary>
     public Provenance.AuditLog? Audit { get; set; }
 
-    /// <summary>The teams this computer moved to another one: team uid to that computer's name (set by the host; null: none).</summary>
-    public Func<IReadOnlyDictionary<string, string>>? MovedAway { get; set; }
+    /// <summary>The teams this computer moved to another one: team uid to that computer's name and the package's code (set by the host; null: none).</summary>
+    public Func<IReadOnlyDictionary<string, Teams.MovedTo>>? MovedAway { get; set; }
 
     /// <summary>The moves of this computer's teams to another one, for the key codes the window shows (set by the host; null: none).</summary>
     public Teams.TeamMoveSource? MovesOut { get; set; }

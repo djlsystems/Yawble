@@ -1202,6 +1202,191 @@ public class TeamSecretsPackageTests : IDisposable
         AssertNoValueInTree(m.Target.Root);
     }
 
+    // ------------------------------------------------------------------ the package's code, compared after the move
+
+    /// <summary>The source's half of a move, up to the upload. With <paramref name="secrets"/> the target makes its key and the person confirms it.</summary>
+    private static async Task Send(Move m, bool secrets)
+    {
+        string? key = null;
+        if (secrets)
+        {
+            key = (await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+            await ConfirmKey(m, key);
+        }
+        await Freeze(m);
+        await m.SourceMove.ExportAsync(MoveId, Ct, key);
+        await m.SourceMove.WaitAsync(MoveId);
+        Assert.Equal("uploaded", m.SourceMove.StateOf(MoveId));
+    }
+
+    /// <summary>What a cloud that was taken over does with the package: it changes the bytes, seals them again and passes on the hash that fits. The hash.</summary>
+    private static string Change(Move m, Func<byte[], byte[]> change)
+    {
+        var bytes = change(Reassemble(m.SourceCloud));
+        var key = Convert.FromBase64String(m.SourceCloud.Told!.ContentKey);
+        Assert.Equal(1, m.SourceCloud.Told.Parts);
+        m.SourceCloud.Parts[1] = TeamMoveParts.Seal(key, MoveId, 1, 1, bytes);
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+    }
+
+    /// <summary>The target's half, to the active team; the code its window shows, or null.</summary>
+    private static async Task<string?> Receive(Move m, string? hash = null)
+    {
+        var target = m.TargetMove;
+        var told = m.SourceCloud.Told!;
+        await target.ImportAsync(MoveId, told.ContentKey, m.SourceCloud.Parts.Values.Sum(p => (long)p.Length), told.Parts, hash ?? told.ManifestHash, "Source PC");
+        await target.WaitAsync(MoveId);
+        Assert.Equal("staged", target.StateOf(MoveId));
+        target.Activate(MoveId);
+        return target.NotesOf(m.Uid, Assert.Single(await m.Target.Engine.TeamsAsync(Ct)).Id)?.Code;
+    }
+
+    private static async Task<string?> SourceCode(Move m)
+    {
+        await m.SourceMove.FinishAsync(MoveId, Ct);
+        return m.SourceMove.MovedAway()[m.Uid].Code;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePackageCode_IsTheSameOnBothComputers_AndStillThereAfterTheArchiveAndARestart(bool secrets)
+    {
+        var m = await NewMove();
+        await Send(m, secrets);
+        var there = await Receive(m);
+        var here = await SourceCode(m);
+
+        Assert.Matches("^[A-Z2-7]{20}$", here!);
+        Assert.Equal(here, there);
+        Assert.True((await m.Source.Engine.TeamsAsync(Ct)).Single().Archived);
+
+        var team = Assert.Single(await m.Target.Engine.TeamsAsync(Ct));
+        var source = new TeamMoveSource(m.Source.Engine, m.SourceCloud, Path.Combine(m.Source.Root, "data", "moves"));
+        var target = new TeamMoveTarget(m.Target.Engine, m.TargetCloud, Path.Combine(m.Target.Root, "data", "moves-in"));
+        Assert.Equal(new MovedTo("Other PC", here), source.MovedAway()[m.Uid]);
+        Assert.Equal(here, target.NotesOf(m.Uid, team.Id)!.Code);
+
+        // Dismissed at the window it is gone for good; the old computer keeps its own.
+        target.DismissNotes(m.Uid, team.Id);
+        Assert.Null(target.NotesOf(m.Uid, team.Id));
+        Assert.Null(m.TargetMove.NotesOf(m.Uid, team.Id));
+        Assert.Equal(here, source.MovedAway()[m.Uid].Code);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OneByteOfThePackageChanged_WithTheHashChangedToMatch_TheCodesDiffer(bool secrets)
+    {
+        var m = await NewMove();
+        await Send(m, secrets);
+        // A byte of the first entry's time in its local header: nothing the import reads or checks.
+        var hash = Change(m, bytes => { bytes[10] ^= 1; return bytes; });
+        var there = await Receive(m, hash: hash);
+        var here = await SourceCode(m);
+        Assert.NotNull(there);
+        Assert.NotNull(here);
+        Assert.NotEqual(here, there);
+    }
+
+    [Fact]
+    public async Task AnotherKeyThanTheOneTheTargetMade_TheCodesDiffer()
+    {
+        var m = await NewMove();
+        // The target made a key; the cloud keeps it back, and the source packs without secrets. The package itself is not touched.
+        await m.TargetMove.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true);
+        await Send(m, secrets: false);
+        var there = await Receive(m);
+        Assert.NotNull(there);
+        Assert.NotEqual(await SourceCode(m), there);
+    }
+
+    [Fact]
+    public async Task APackageWithoutANonce_HasNoCodeOnTheTarget_AndTheSourceKeepsItsOwn()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: false);
+        var hash = Change(m, bytes =>
+        {
+            using var file = new MemoryStream();
+            file.Write(bytes);
+            using (var zip = new ZipArchive(file, ZipArchiveMode.Update, leaveOpen: true))
+            {
+                JsonObject manifest;
+                using (var s = zip.GetEntry("manifest.json")!.Open()) manifest = JsonNode.Parse(s)!.AsObject();
+                Assert.True(manifest.Remove("nonce"));
+                zip.GetEntry("manifest.json")!.Delete();
+                using var to = new StreamWriter(zip.CreateEntry("manifest.json").Open());
+                to.Write(manifest.ToJsonString());
+            }
+            return file.ToArray();
+        });
+        Assert.Null(await Receive(m, hash: hash));
+        Assert.NotNull(await SourceCode(m));
+    }
+
+    [Fact]
+    public async Task ATargetThatLostItsKey_RefusesThePackageWithSecrets_AndKeepsNoCode()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true);
+        var told = m.SourceCloud.Told!;
+        var restarted = new TeamMoveTarget(m.Target.Engine, m.TargetCloud, Path.Combine(m.Target.Root, "data", "moves-in"));
+        await restarted.ImportAsync(MoveId, told.ContentKey, m.SourceCloud.Parts.Values.Sum(p => (long)p.Length), told.Parts, told.ManifestHash, "Source PC");
+        await restarted.WaitAsync(MoveId);
+
+        Assert.Equal("failed", restarted.StateOf(MoveId));
+        Assert.Equal([SecretSeal.WrongKeyCode], Assert.Single(m.TargetCloud.Readies).Failed);
+        Assert.Empty(await m.Target.Engine.TeamsAsync(Ct));
+        Assert.Null(JsonNode.Parse(File.ReadAllText(Path.Combine(m.Target.Root, "data", "moves-in", "in-" + MoveId + ".json")))!["checkCode"]);
+    }
+
+    [Fact]
+    public async Task AFailedImport_KeepsNoCode()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: false);
+        var hash = Change(m, bytes => { bytes[10] ^= 1; return bytes; });
+        Assert.NotEqual(hash, m.SourceCloud.Told!.ManifestHash);
+        await StartImport(m); // with the hash the source sent: refused
+        await m.TargetMove.WaitAsync(MoveId);
+        Assert.Equal("failed", m.TargetMove.StateOf(MoveId));
+        Assert.Null(JsonNode.Parse(File.ReadAllText(Path.Combine(m.Target.Root, "data", "moves-in", "in-" + MoveId + ".json")))!["checkCode"]);
+    }
+
+    [Fact]
+    public async Task ThePackageCode_IsInNoLogNoAuditLineAndNoMessageToTheCloud()
+    {
+        var m = await NewMove();
+        var sent = new List<string>();
+        var logged = new List<string>();
+        var wire = new HttpTeamMoveCloud(new HttpClient(), () => null, o => sent.Add(o.ToJsonString()));
+        var sourceLink = new TeamMoveLink(m.SourceMove, () => true, logged.Add);
+        var targetLink = new TeamMoveLink(new TeamMoveSource(m.Target.Engine, m.SourceCloud, Path.Combine(_dir, "none")), () => true, logged.Add, m.TargetMove);
+        async Task Ask(TeamMoveLink link, string type) =>
+            sent.Add((await link.HandleAsync(new JsonObject { ["type"] = type, ["id"] = "1", ["moveId"] = MoveId }, Ct)).ToJsonString());
+
+        await Send(m, secrets: true);
+        var code = (await Receive(m))!;
+        await Ask(targetLink, TeamMoveLink.ActivateType);
+        await Ask(sourceLink, TeamMoveLink.FinishType);
+        foreach (var link in new[] { sourceLink, targetLink }) await Ask(link, TeamMoveLink.StateType);
+        Assert.Equal(code, await SourceCode(m));
+
+        // Everything the two sides gave the cloud, as it goes on the wire.
+        foreach (var (state, note) in m.SourceCloud.Progresses) wire.Progress(MoveId, state, 0, 0, note);
+        wire.Uploaded(m.SourceCloud.Told!);
+        foreach (var ready in m.TargetCloud.Readies) wire.Ready(ready);
+        Assert.Contains(sent, s => s.Contains("move.uploaded"));
+        Assert.Contains(sent, s => s.Contains("move.ready"));
+        Assert.Contains("teams.movedIn", m.Target.AllLog);
+        Assert.NotEmpty(logged);
+        var notes = m.TargetMove.NotesOf(m.Uid, Assert.Single(await m.Target.Engine.TeamsAsync(Ct)).Id)!;
+        foreach (var text in new[] { string.Join("\n", sent), string.Join("\n", logged), m.Source.AllLog, m.Target.AllLog, notes.ToString(), m.SourceMove.MovedAway()[m.Uid].ToString() })
+            Assert.DoesNotContain(code, text);
+    }
+
     [Fact]
     public async Task TheLink_AnswersAPreviewWithSecretsKey_AndPassesTheKeyToTheExport()
     {

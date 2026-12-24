@@ -13,10 +13,10 @@ public sealed partial class BusEngine
     public async Task<MoveNotes?> MoveNotesAsync(long teamId, CancellationToken ct = default) =>
         MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid ? await Task.Run(() => moves.NotesOf(uid, teamId), ct) : null;
 
-    /// <summary>Clears them for good; safe to repeat, and nothing happens for a team that has none.</summary>
-    public async Task DismissMoveNotesAsync(long teamId, CancellationToken ct = default)
+    /// <summary>Clears them for good; safe to repeat, and nothing happens for a team that has none. <paramref name="keepCode"/>: the lines only.</summary>
+    public async Task DismissMoveNotesAsync(long teamId, CancellationToken ct = default, bool keepCode = false)
     {
-        if (MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid) await Task.Run(() => moves.DismissNotes(uid, teamId), ct);
+        if (MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid) await Task.Run(() => moves.DismissNotes(uid, teamId, keepCode), ct);
     }
 
     /// <summary>

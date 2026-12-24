@@ -201,7 +201,25 @@ public class TeamMoveSourceTests : IDisposable
         Assert.Empty(s.Source.MovedAway());
         await s.Source.FinishAsync(MoveId, Ct);
         await s.Source.FinishAsync(MoveId, Ct);
-        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid]);
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // A record of an older version has no code, and one that is no code reads as none.
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        Assert.True(record.Remove("checkCode"));
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+        record["checkCode"] = 5;
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+
+        // A team that moved away twice: the last move's computer and code, whatever the ids are.
+        record["target"] = "Older PC";
+        record["checkCode"] = "AAAAAAAAAAAAAAAAAAAA";
+        var older = Path.Combine(s.StateDir, "zzzz0123456789.json");
+        File.WriteAllText(older, record.ToJsonString());
+        File.SetLastWriteTimeUtc(older, DateTime.UtcNow.AddDays(-1));
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
         var lines = s.Engine.Audit!.Recent().Where(r => r.Method == "teams.movedOut").ToList();
         Assert.Single(lines);
         Assert.Equal("moved out to Other PC", lines[0].Outcome);

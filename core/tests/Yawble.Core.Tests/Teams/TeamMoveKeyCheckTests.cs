@@ -557,7 +557,12 @@ public class TeamMoveKeyCheckTests : IDisposable
     }
 
     [Fact]
-    public void TheHello_DoesNotOfferTheCheckYet() => Assert.DoesNotContain("teamMovesCheck", CloudLink.Hello(teamMoves: true).ToJsonString());
+    public void TheHello_OffersTheCheck_WhileTeamMovesIsOn()
+    {
+        static List<string> Caps(JsonObject hello) => [.. hello["caps"]!.AsArray().Select(c => c!.GetValue<string>())];
+        Assert.Contains("teamMovesCheck", Caps(CloudLink.Hello(teamMoves: true)));
+        Assert.DoesNotContain("teamMovesCheck", Caps(CloudLink.Hello()));
+    }
 
     // ------------------------------------------------------------------ the window
 

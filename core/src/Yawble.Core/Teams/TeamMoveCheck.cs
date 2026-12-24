@@ -73,6 +73,20 @@ public static class TeamMoveCheck
     /// <summary>The code of the new computer's one-time key for this move.</summary>
     public static string KeyCode(string moveId, ReadOnlySpan<byte> secretsKey) => Code(KeyLabel, moveId, secretsKey);
 
+    /// <summary>
+    /// The code of the package that moved, with the key its secrets were sealed to (empty when none came along). Each computer gives
+    /// what it has itself: the source the key it was given and the package it made, the target the key it made and the bytes it downloaded.
+    /// </summary>
+    public static string PackageCode(string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256)
+    {
+        if (packageSha256.IsEmpty) throw new ArgumentException("a package code needs the package's hash", nameof(packageSha256));
+        return Code(PackageLabel, moveId, secretsKey, packageSha256);
+    }
+
+    /// <summary>A code read back from a move's record, or null when it is none (a record of an older version, or a damaged one).</summary>
+    internal static string? CodeOf(System.Text.Json.Nodes.JsonNode? stored) =>
+        stored is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var code) && code.Length == CodeLength && code.All(ch => Alphabet.Contains(ch)) ? code : null;
+
     /// <summary>The bytes of a move's one-time public key (base64), or null when it is no P-256 public key of the fixed size.</summary>
     public static byte[]? KeyOf(string? secretsKey)
     {

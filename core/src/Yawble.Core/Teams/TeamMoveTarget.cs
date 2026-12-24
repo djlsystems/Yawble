@@ -25,11 +25,22 @@ public interface ITeamMoveTargetCloud
     void Ready(MoveReady ready);
 }
 
-/// <summary>What the person should know about a move that brought a team here: the source computer's name and the import's lines.</summary>
-public sealed record MoveNotes(string From, IReadOnlyList<string> Lines)
+/// <summary>What the person should know about a move that brought a team here: the source computer's name, the import's lines and the package's code.</summary>
+/// <param name="Code">The package's code, to compare with the source computer's; null when there is none. For this computer's window only.</param>
+public sealed record MoveNotes(string From, IReadOnlyList<string> Lines, string? Code = null)
 {
-    /// <summary>As <c>teams.readyChecklist</c> answers it: <c>{from, lines}</c>.</summary>
-    public JsonObject ToJson() => new() { ["from"] = From, ["lines"] = new JsonArray([.. Lines.Select(l => (JsonNode?)l)]) };
+    /// <summary>As <c>teams.readyChecklist</c> answers it: <c>{from, lines}</c>, and <c>code</c> when there is one.</summary>
+    public JsonObject ToJson()
+    {
+        var json = new JsonObject { ["from"] = From, ["lines"] = new JsonArray([.. Lines.Select(l => (JsonNode?)l)]) };
+        if (Code is not null) json["code"] = Code;
+        return json;
+    }
+
+    /// <summary>What a caller that is not at this computer's window gets; null when the code is all there is.</summary>
+    public MoveNotes? WithoutCode() => Lines.Count == 0 ? null : this with { Code = null };
+
+    public override string ToString() => $"MoveNotes({From}, {Lines.Count} lines)";
 }
 
 /// <summary>
@@ -131,6 +142,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
         /// <summary>What the import said the person should know, until they dismiss it. It stays on this computer: no cloud message carries it.</summary>
         public IReadOnlyList<string> Lines { get; init; } = [];
+
+        /// <summary>The package's code (<see cref="PackageCodeOf"/>), until the person dismisses it with the lines. No cloud message carries it either.</summary>
+        public string? CheckCode { get; init; }
     }
 
     private const string UnknownComputer = "another computer";
@@ -161,6 +175,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 At = o["at"] is JsonValue a && a.TryGetValue<string>(out var text)
                     && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
                 Lines = o["lines"] is JsonArray lines ? [.. lines.Select(n => n is JsonValue v && v.TryGetValue<string>(out var line) ? line : "").Where(l => l.Length > 0)] : [],
+                CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
             };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
@@ -174,6 +189,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         {
             ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid, ["from"] = r.From,
             ["teamId"] = r.TeamId, ["at"] = r.At?.ToString("O", CultureInfo.InvariantCulture), ["lines"] = new JsonArray([.. r.Lines.Select(l => (JsonNode?)l)]),
+            ["checkCode"] = r.CheckCode,
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -181,7 +197,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     private Record SetState(Record r, string state)
     {
         // A move that failed or was cancelled removed its team: there is nothing left to know about it.
-        var next = r with { State = state, Lines = state is Failed or Restored ? [] : r.Lines };
+        var next = state is Failed or Restored ? r with { State = state, Lines = [], CheckCode = null } : r with { State = state };
         Save(next);
         return next;
     }
@@ -288,6 +304,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Directory.CreateDirectory(stateDir);
             cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
             long got = 0;
+            byte[] downloaded;
             using (var sha = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
             {
                 await using (var file = new FileStream(package, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
@@ -299,8 +316,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                         got += plain.Length + TeamMoveParts.Overhead;
                         if (gauge.Due()) cloud.Progress(rec.MoveId, "downloading", got, storedBytes, $"part {n} of {parts}");
                     }
-                var hash = Convert.ToHexString(sha.GetHashAndReset()).ToLowerInvariant();
-                if (!string.Equals(hash, manifestHash, StringComparison.OrdinalIgnoreCase))
+                downloaded = sha.GetHashAndReset();
+                if (!string.Equals(Convert.ToHexString(downloaded), manifestHash, StringComparison.OrdinalIgnoreCase))
                     throw new MoveRefusal("hash_mismatch", "the downloaded package is not the one the source made");
             }
             cloud.Progress(rec.MoveId, "downloading", storedBytes, storedBytes, $"part {parts} of {parts}");
@@ -328,11 +345,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 throw new MoveRefusal(TeamDependencyCheck.MissingCode, TeamDependencyCheck.MissingText(dependencies));
             var teamUid = preview.Team!.Uid;
             // Recorded before the import runs: a stop in the middle still finds the team to remove.
-            rec = rec with { Team = name, Uid = teamUid };
+            // The package's code is worked out here, while this computer still has the key it made.
+            var held = SecretsKeyOf(rec.MoveId);
+            rec = rec with { Team = name, Uid = teamUid, CheckCode = PackageCodeOf(rec.MoveId, package, downloaded, held) };
             Save(rec);
             // Checked just above: the import does not ask again. It writes the team's "Ready on this computer" checklist.
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
-            var held = SecretsKeyOf(rec.MoveId);
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
             var result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);
@@ -372,6 +390,24 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             DropSecretsKey(rec.MoveId);
             lock (_lock) _running.Remove(rec.MoveId);
         }
+    }
+
+    /// <summary>
+    /// The code of the package as it arrived: from the hash of the bytes this computer downloaded and the key it made itself, never from a
+    /// hash or key the cloud passed on. Null when there is nothing to compare it with: a package without a nonce comes from an older
+    /// computer, which shows no code. (A package with secrets in it and no key here is refused by the import, and a failed move keeps no code.)
+    /// </summary>
+    private static string? PackageCodeOf(string moveId, string package, byte[] downloaded, SecretRecipient? key) =>
+        !HasNonce(package) ? null
+            : TeamMoveCheck.PackageCode(moveId, key is null ? [] : Convert.FromBase64String(key.PublicKey), downloaded);
+
+    /// <summary>Whether the package's manifest carries its random nonce. The import has read the manifest already, so it is one that can be read.</summary>
+    private static bool HasNonce(string package)
+    {
+        using var zip = System.IO.Compression.ZipFile.OpenRead(package);
+        using var stream = zip.GetEntry(TeamPackage.ManifestEntry)?.Open();
+        return stream is not null && JsonNode.Parse(stream) is JsonObject manifest && manifest["nonce"] is JsonValue v && v.TryGetValue<string>(out var nonce)
+            && Convert.TryFromBase64String(nonce, new byte[nonce.Length], out var bytes) && bytes == TeamPackage.NonceBytes;
     }
 
     private async Task<byte[]> FetchPartAsync(string moveId, int n, int parts, byte[] key, CancellationToken ct)
@@ -428,15 +464,19 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// </summary>
     public MoveNotes? NotesOf(string teamUid, long teamId) =>
         WithLines(teamUid, teamId).OrderByDescending(r => r.At ?? DateTimeOffset.MinValue).FirstOrDefault() is { } rec
-            ? new MoveNotes(rec.From ?? UnknownComputer, rec.Lines) : null;
+            ? new MoveNotes(rec.From ?? UnknownComputer, rec.Lines, rec.CheckCode) : null;
 
-    /// <summary>Clears those lines for good, in every move that brought this team here (an older move's do not come up instead). Safe to repeat.</summary>
-    public void DismissNotes(string teamUid, long teamId)
+    /// <summary>
+    /// Clears the lines and the package's code for good, in every move that brought this team here (an older move's do not come up instead).
+    /// With <paramref name="keepCode"/> the lines only. Safe to repeat.
+    /// </summary>
+    public void DismissNotes(string teamUid, long teamId, bool keepCode = false)
     {
         lock (_lock)
-            foreach (var rec in WithLines(teamUid, teamId)) Save(rec with { Lines = [] });
+            foreach (var rec in WithLines(teamUid, teamId)) Save(rec with { Lines = [], CheckCode = keepCode ? rec.CheckCode : null });
     }
 
+    /// <summary>The active moves that brought this team here and still have something to show: lines, or only the package's code.</summary>
     private List<Record> WithLines(string teamUid, long teamId)
     {
         var found = new List<Record>();
@@ -451,7 +491,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Record? rec;
             try { rec = Load(id); }
             catch (Exception e) when (e is not OutOfMemoryException) { continue; }
-            if (rec is { State: Active, Lines.Count: > 0 } && rec.TeamId == teamId && Guid.TryParse(rec.Uid, out var g) && g == uid) found.Add(rec);
+            if (rec is { State: Active } && (rec.Lines.Count > 0 || rec.CheckCode is not null) && rec.TeamId == teamId && Guid.TryParse(rec.Uid, out var g) && g == uid) found.Add(rec);
         }
         return found;
     }
