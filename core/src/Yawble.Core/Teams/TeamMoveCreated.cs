@@ -210,12 +210,26 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 var kind = AliasKind(row.Type);
                 if (kind is not null) c.Exec(tx, "DELETE FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i;", ("$t", team), ("$k", kind), ("$i", row.RowId));
                 if (used && LinkTable(row.Type) is { } link) c.Exec(tx, $"DELETE FROM {link.Table} WHERE {link.Column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
+                // An entry that stays (another team uses it) keeps none of the rules or the policy the move wrote for the moved team.
+                if (used)
+                    foreach (var (ruleTable, column) in RuleTables(row.Type))
+                        c.Exec(tx, $"DELETE FROM {ruleTable} WHERE {column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
             }
             if (!used) c.Exec(tx, $"DELETE FROM {table} WHERE id = $i;", ("$i", row.RowId));
             DropRecord(c, tx, row);
             return used ? Outcome.Kept : Outcome.Removed;
         });
     }
+
+    /// <summary>The tables that hold a team's rules, choices and send policy for an entry of this type.</summary>
+    private static (string Table, string Column)[] RuleTables(string type) => type switch
+    {
+        TeamLinks.Api or TeamLinks.Website => [("api_choices", "api_id"), ("api_rules", "api_id")],
+        TeamLinks.Email => [("email_send_policies", "email_id")],
+        TeamLinks.Mcp => [("mcp_choices", "server_id"), ("mcp_rules", "server_id")],
+        TeamLinks.Cli => [("integration_choices", "integration_id"), ("integration_rules", "integration_id")],
+        _ => [],
+    };
 
     private static void DropRecord(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row) =>
         c.Exec(tx, "DELETE FROM move_created WHERE id = $i;", ("$i", row.Id));

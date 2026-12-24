@@ -31,7 +31,7 @@ public sealed record LinkUnbound(string Key, string Type, string Name, string Co
 public sealed record LinkCreateResult(
     IReadOnlyList<LinkMade> Created, IReadOnlyList<LinkMade> Reused, IReadOnlyList<LinkRenamed> Renamed, IReadOnlyList<LinkNotCreated> NotCreated,
     IReadOnlyList<LinkMissing> Missing, IReadOnlyList<LinkUnbound> Unbound, IReadOnlyList<string> NeedsReconnect, IReadOnlyList<string> SecretsDropped,
-    IReadOnlyDictionary<string, long> Ids);
+    IReadOnlyDictionary<string, long> Ids, IReadOnlyList<LinkRules> Rules);
 
 /// <summary>
 /// Makes the Connections and integrations of a package's <c>setup.json</c> on this computer. An entry that <see cref="TeamLinkMatch"/> calls
@@ -41,7 +41,7 @@ public sealed record LinkCreateResult(
 /// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. The connection Test that follows the secrets in
 /// the design is not run here: it belongs to the move wiring.
 /// </summary>
-public sealed class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null)
+public sealed class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null, IntegrationService? integrations = null)
 {
     private const int MaxNameTries = 200;
 
@@ -113,8 +113,19 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         }
         checkpoint?.Invoke("rows");
 
+        // The rules and the send policy, for the moved team only, under the entry's name here; after every row, before the secrets.
+        var rules = new List<LinkRules>();
+        foreach (var e in req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection && e.NotCreated is null))
+        {
+            var madeNow = created.FirstOrDefault(m => m.Key == e.Key);
+            var made = madeNow ?? reused.FirstOrDefault(m => m.Key == e.Key);
+            if (made is null || (e.Rules.Count == 0 && e.SendPolicy is null && !e.StrictRulesLeftOut && e.RulesLeftOut == 0)) continue;
+            rules.Add(TeamLinkRules.Write(integrations, req.TeamId, e, made.Id, made.Name, madeNow is not null));
+        }
+        checkpoint?.Invoke("rules");
+
         var (missing, dropped, reconnect) = WriteSecrets(req, madeConnections, checkpoint);
-        return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids);
+        return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules);
     }
 
     // ------------------------------------------------------------------ the checks before any row is made

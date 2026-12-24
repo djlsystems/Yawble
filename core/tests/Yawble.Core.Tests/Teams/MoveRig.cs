@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
+using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
@@ -25,6 +26,7 @@ internal sealed class MoveRig : IAsyncDisposable
     public BusEngine SourceEngine = null!, TargetEngine = null!;
     public ConnectionService TargetConnections = null!;
     public TeamLinkCreate Create = null!;
+    public IntegrationService TargetIntegrations = null!;
     public TeamMoveCreated Created = null!;
     public long SourceTeam, TargetTeam;
 
@@ -36,13 +38,15 @@ internal sealed class MoveRig : IAsyncDisposable
         r.TargetEngine = new BusEngine(new BusStore(r.TargetDb.ConnectionString) { AppDataRoot = r.Dir }, new ScriptedRunner(), new BusOptions { IdleOffer = false });
         r.TargetTeam = await r.TargetEngine.CreateTeamAsync("Moved", ct: ct);
         r.TargetConnections = new ConnectionService(r.TargetStore, r.TargetDb.ConnectionString);
-        r.Create = new TeamLinkCreate(r.TargetDb.ConnectionString, r.TargetConnections);
+        r.TargetIntegrations = new IntegrationService(r.TargetDb.ConnectionString, r.TargetEngine, connections: r.TargetConnections);
+        r.Create = new TeamLinkCreate(r.TargetDb.ConnectionString, r.TargetConnections, integrations: r.TargetIntegrations);
         r.Created = new TeamMoveCreated(r.TargetDb.ConnectionString, r.TargetConnections);
         return r;
     }
 
     public async ValueTask DisposeAsync()
     {
+        await TargetIntegrations.DisposeAsync();
         await SourceEngine.DisposeAsync();
         await TargetEngine.DisposeAsync();
         SourceDb.Dispose();

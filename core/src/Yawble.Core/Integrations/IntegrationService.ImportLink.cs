@@ -51,26 +51,29 @@ public sealed partial class IntegrationService
     /// pattern must be one of its operations, the team must be offered it, a credential row is refused). Creates nothing but the rule; a refusal
     /// is an ArgumentException with the reason. Answers the call, for the audit entry.
     /// </summary>
-    public (string Method, JsonObject Params) RuleFromImport(string type, long id, long teamId, string pattern)
+    public (string Method, JsonObject Params) RuleFromImport(string type, long id, long teamId, string pattern, string decision = Decisions.Allow)
     {
-        var call = RuleCallOf(type, id, teamId, pattern);
+        var call = RuleCallOf(type, id, teamId, pattern, decision);
         if (call.Params["name"] is null) throw new ArgumentException($"the {type} is not on this computer any more");
         var name = call.Params["name"]!.GetValue<string>();
         if (Scalar("SELECT count(*) FROM teams WHERE id = $t;", ("$t", teamId)) == 0) throw new ArgumentException($"no team {teamId}");
         switch (type)
         {
-            case "cli": SaveRule(name, teamId, pattern, "allow"); break;
-            case "mcp": McpSaveRule(name, teamId, pattern, "allow"); break;
+            case "cli": SaveRule(name, teamId, pattern, decision); break;
+            case "mcp": McpSaveRule(name, teamId, pattern, decision); break;
             default:
                 Discover.CheckApiTeamOffered(name, teamId);
-                Discover.SaveApiChoices(name, teamId, [new RowChoice(pattern, RowStates.Allow)]);
+                Discover.SaveApiChoices(name, teamId, [new RowChoice(pattern, RowStates.FromDecision(decision))]);
                 break;
         }
         return call;
     }
 
-    /// <summary>The call a person would have made to add this rule (for the audit entry of a rule that was refused too).</summary>
-    public (string Method, JsonObject Params) RuleCallOf(string type, long id, long teamId, string pattern)
+    /// <summary>
+    /// The call a person would have made to add this rule (for the audit entry of a rule that was refused too). <paramref name="decision"/> is allow,
+    /// ask or deny; allow when left out.
+    /// </summary>
+    public (string Method, JsonObject Params) RuleCallOf(string type, long id, long teamId, string pattern, string decision = Decisions.Allow)
     {
         var (_, table, extra) = LinkTarget(type);
         var parameters = new JsonObject { ["teamId"] = teamId };
@@ -80,16 +83,56 @@ public sealed partial class IntegrationService
             case "cli":
             case "mcp":
                 parameters["pattern"] = pattern;
-                parameters["decision"] = "allow";
+                parameters["decision"] = decision;
                 return (type == "cli" ? "integrations.saveRule" : "integrations.mcpSaveRule", parameters);
             case "api":
             case "website":
                 parameters["kind"] = "api";
-                parameters["choices"] = new JsonArray(new JsonObject { ["path"] = pattern, ["state"] = RowStates.Allow });
+                parameters["choices"] = new JsonArray(new JsonObject { ["path"] = pattern, ["state"] = RowStates.FromDecision(decision) });
                 return ("integrations.saveChecklist", parameters);
             default:
                 throw new ArgumentException($"a {type} has no rules");
         }
+    }
+
+    /// <summary>
+    /// The checks <see cref="RuleFromImport"/> makes, and nothing written: why this rule would be refused for the entry with row <paramref name="id"/>,
+    /// or null. A CLI's and an MCP server's pattern passes the checks of a save by hand; an API's or website's must be one of its actions here and not
+    /// a sign-in action.
+    /// </summary>
+    public string? RuleProblem(string type, long id, string pattern, string decision)
+    {
+        if (!Decisions.All.Contains(decision)) return "decision is allow, ask or deny";
+        var (_, table, extra) = LinkTarget(type);
+        if (NameOfLinkTarget(table, extra, id) is not { } name) return $"the {type} is not on this computer any more";
+        return type switch
+        {
+            "cli" => CliRules.Problem(pattern, decision),
+            "mcp" => CliRules.Problem(pattern),
+            "api" or "website" => Discover.ApiRuleProblem(name, pattern),
+            _ => $"a {type} has no rules",
+        };
+    }
+
+    /// <summary>The rows for every team (no team) that the CLI, MCP server, API or website with row <paramref name="id"/> has here: pattern and decision.</summary>
+    public IReadOnlyList<(string Pattern, string Decision)> AllTeamsRules(string type, long id)
+    {
+        var (table, column) = type switch
+        {
+            "cli" => ("integration_rules", "integration_id"),
+            "mcp" => ("mcp_rules", "server_id"),
+            "api" or "website" => ("api_rules", "api_id"),
+            _ => throw new ArgumentException($"a {type} has no rules"),
+        };
+        using var c = Open();
+        return c.Query($"SELECT pattern, decision FROM {table} WHERE {column} = $i AND team_id IS NULL ORDER BY id;", r => (r.GetString(0), r.GetString(1)), ("$i", id));
+    }
+
+    /// <summary>The checks of a send policy as <see cref="SetSendPolicy"/> makes them, and nothing written; the reason it would be refused, or null.</summary>
+    public string? SendPolicyProblem(string name, long teamId, JsonObject? policy)
+    {
+        try { CheckSendPolicy(name, teamId, policy); return null; }
+        catch (ArgumentException e) { return e.Message; }
     }
 
     // ---- the checks of a save by hand, for an entry a move creates (nothing is saved, started or called)
