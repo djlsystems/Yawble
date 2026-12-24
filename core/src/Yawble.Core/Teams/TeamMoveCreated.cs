@@ -20,6 +20,19 @@ public sealed record MoveKept(string Type, string Name, string Why);
 /// <summary>What <see cref="TeamMoveCreated.Rollback"/> did, by name only.</summary>
 public sealed record MoveRollback(IReadOnlyList<string> Removed, IReadOnlyList<MoveKept> Kept);
 
+/// <summary>What the guarded Remove did: the entries it removed, and those it kept with <see cref="TeamMoveCreated.KeptChanged"/> or <see cref="TeamMoveCreated.KeptUsed"/>.</summary>
+public sealed record MoveRemoveResult(IReadOnlyList<string> Removed, IReadOnlyList<MoveKept> Kept);
+
+/// <summary>One entry of the confirmation for Remove: what it is, whether it holds a secret, what of this team names it, and whether it would be kept and why.</summary>
+/// <param name="Keep">Null: removed. <see cref="TeamMoveCreated.KeptChanged"/> or <see cref="TeamMoveCreated.KeptUsed"/>: kept. <see cref="TeamMoveCreated.KeptGone"/>: not here any more.</param>
+public sealed record MoveRemoveItem(string Type, string Name, bool HoldsSecret, IReadOnlyList<string> Scripts, IReadOnlyList<string> Watches, IReadOnlyList<string> Programs, string? Keep);
+
+/// <summary>A refused Remove, with the code the window gets (<c>remove_expired</c>).</summary>
+public sealed class MoveRemoveRefused(string code, string message) : Exception(message)
+{
+    public string Code { get; } = code;
+}
+
 /// <summary>
 /// What a move made, and how to take it back. Each Connection, API, website, mailbox, MCP server and CLI entry a move creates has a
 /// <c>move_created</c> row, written in the same transaction as the entry. Rollback removes the entries in reverse, each only when no other team
@@ -173,6 +186,144 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             }
         }
         return new MoveRollback(removed, kept);
+    }
+
+    // ------------------------------------------------------------------ the guarded Remove, after the move is Active
+
+    /// <summary>How long after a move reached Active the person may still remove what it made.</summary>
+    public static readonly TimeSpan RemoveWindow = TimeSpan.FromDays(14);
+
+    /// <summary>Kept because the entry is not what the move made any more (its row, fingerprint or an all-teams rule differs).</summary>
+    public const string KeptChanged = "changed";
+
+    /// <summary>Kept because another team, or every team, or another entry uses it.</summary>
+    public const string KeptUsed = "used";
+
+    private bool Expired(DateTimeOffset activeAt) => _clock.GetUtcNow() - activeAt > RemoveWindow;
+
+    /// <summary>
+    /// Removes what a move made, after it is Active: each recorded entry, in reverse order (so an API that is kept keeps its Connection too), only when
+    /// ALL of these hold, checked in the transaction that deletes it, whose first statement writes: its row is the one the move made (a Connection's
+    /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged; no all-teams rule or choice was added to it; no other
+    /// team, no all-teams switch and no other entry uses it. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
+    /// secrets after the commit. Unlike <see cref="Rollback"/> it leaves the alias rows alone: the triggers of the alias table set an alias whose entry
+    /// went to removed, so a script never falls to another entry of the old name. The record rows of the move are dropped afterwards.
+    /// </summary>
+    /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>: more than 14 days after <paramref name="activeAt"/>.</exception>
+    public MoveRemoveResult Remove(string moveId, long teamId, DateTimeOffset activeAt)
+    {
+        if (Expired(activeAt)) throw new MoveRemoveRefused("remove_expired", "what the move made can only be removed within 14 days of the move");
+        var removed = new List<string>();
+        var kept = new List<MoveKept>();
+        IReadOnlyList<MoveCreatedRow> rows;
+        using (var c = Db.Open(connectionString)) rows = ReadRows(c, null, moveId);
+        foreach (var row in rows.Reverse())
+        {
+            string? why = null;
+            var done = false;
+            if (row.Type == TeamLinks.Connection)
+                done = connections.RemoveIf(row.RowId, tx =>
+                {
+                    why = Verdict(tx.Connection!, tx, row, teamId);
+                    return why is null;
+                });
+            else
+            {
+                using var c = Db.Open(connectionString);
+                done = c.InTransaction(tx =>
+                {
+                    // The write lock first: nothing can start using the row between the checks and the delete.
+                    if (c.Exec(tx, $"UPDATE {TableOf(row.Type)} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0) return false;
+                    why = Verdict(c, tx, row, teamId);
+                    if (why is not null) return false;
+                    c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
+                    return true;
+                });
+            }
+            if (done) removed.Add(row.Name);
+            else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
+        }
+        Drop(moveId);
+        return new MoveRemoveResult(removed, kept);
+    }
+
+    /// <summary>The first of the four conditions that does not hold for the row, as <see cref="KeptChanged"/> or <see cref="KeptUsed"/>; null when all hold.</summary>
+    private static string? Verdict(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long team)
+    {
+        if (row.Type == TeamLinks.Connection && row.RowUid is { } uid)
+        {
+            var now = c.Query(tx, "SELECT uid FROM connections WHERE id = $i;", r => r.IsDBNull(0) ? null : (byte[])r[0], ("$i", row.RowId)).FirstOrDefault();
+            if (now is null || !now.AsSpan().SequenceEqual(uid)) return KeptChanged;
+        }
+        if (Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) != row.Fingerprint) return KeptChanged;
+        foreach (var (table, column) in RuleTables(row.Type).Where(t => t.Table != "email_send_policies"))
+            if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE {column} = $i AND team_id IS NULL;", ("$i", row.RowId)) > 0) return KeptChanged;
+        return Used(c, tx, row, team) ? KeptUsed : null;
+    }
+
+    /// <summary>The entry is not here any more; nothing to remove.</summary>
+    public const string KeptGone = "gone";
+
+    /// <summary>
+    /// What <see cref="Remove"/> would do, for the confirmation, and nothing changed: each entry (newest first, as Remove goes), whether it holds a secret,
+    /// which scripts, watches and programs of the team name it, and whether it would be kept and why. Runs the same checks and the same order in a
+    /// transaction that is rolled back, so a Connection an API keeps is shown as kept. <paramref name="scriptTexts"/>: the team's scripts by name with
+    /// their code, to find those that name an entry (null: scripts are not listed).
+    /// </summary>
+    public IReadOnlyList<MoveRemoveItem> Preview(string moveId, long teamId, Func<long, IEnumerable<(string Script, string Code)>>? scriptTexts = null)
+    {
+        IReadOnlyList<MoveCreatedRow> rows;
+        using (var c = Db.Open(connectionString)) rows = ReadRows(c, null, moveId);
+        var scripts = scriptTexts?.Invoke(teamId).ToList() ?? [];
+        var items = new List<MoveRemoveItem>();
+        using (var c = Db.Open(connectionString))
+        using (var tx = c.BeginTransaction())
+        {
+            foreach (var row in rows.Reverse())
+            {
+                string? keep;
+                if (c.Exec(tx, $"UPDATE {TableOf(row.Type)} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0) keep = KeptGone;
+                else
+                {
+                    keep = Verdict(c, tx, row, teamId);
+                    if (keep is null) c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
+                }
+                var watches = c.Query(tx, "SELECT name FROM watches WHERE team_id = $t AND integration = $n COLLATE NOCASE ORDER BY name;", r => r.GetString(0), ("$t", teamId), ("$n", row.Name));
+                var programs = row.Type == TeamLinks.Connection
+                    ? c.Query(tx, """
+                        SELECT DISTINCT t.name FROM host_tasks t, json_each(t.env_from_connections) b
+                        WHERE t.team_id = $t AND CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $i ORDER BY t.name;
+                        """, r => r.GetString(0), ("$t", teamId), ("$i", row.RowId.ToString(CultureInfo.InvariantCulture)))
+                    : [];
+                var named = scripts.Where(s => Names(s.Code, row.Name)).Select(s => s.Script).Order(StringComparer.OrdinalIgnoreCase).ToList();
+                items.Add(new MoveRemoveItem(row.Type, row.Name, false, named, watches, programs, keep));
+            }
+            // nothing was changed: the transaction is never committed
+        }
+        // whether a Connection holds a secret is read from the credential store, outside the transaction
+        return [.. items.Select(i => i.Type == TeamLinks.Connection && rows.FirstOrDefault(r => r.Type == i.Type && r.Name == i.Name) is { } r && HoldsSecret(r.RowId) ? i with { HoldsSecret = true } : i)];
+    }
+
+    private bool HoldsSecret(long connectionId) => connections.Get(connectionId) is { } v && v.Fields.Any(f => f.Secret && f.Set);
+
+    /// <summary>Whether script code names the entry: its name in quotes, plain or after an <c>api:</c> or <c>email:</c> prefix, any case.</summary>
+    private static bool Names(string code, string name) =>
+        new[] { "\"", "'", "`" }.Any(q => code.Contains(q + name + q, StringComparison.OrdinalIgnoreCase)
+            || code.Contains(q + "api:" + name + q, StringComparison.OrdinalIgnoreCase) || code.Contains(q + "email:" + name + q, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Drops the record rows of a move (its notes were dismissed, or Remove has run). Answers how many rows went.</summary>
+    public int Drop(string moveId)
+    {
+        using var c = Db.Open(connectionString);
+        return c.Exec("DELETE FROM move_created WHERE move_id = $m;", ("$m", moveId));
+    }
+
+    /// <summary>Drops the record rows of a move that reached Active more than 14 days before <paramref name="activeAt"/> says; true when it did.</summary>
+    public bool DropIfExpired(string moveId, DateTimeOffset activeAt)
+    {
+        if (!Expired(activeAt)) return false;
+        Drop(moveId);
+        return true;
     }
 
     private enum Outcome { Removed, Kept, Gone }
