@@ -1211,7 +1211,7 @@ export interface ToolCatalogEntry {
   name: string; displayName: string; publisher: string; wingetId: string; scope: 'user' | 'machine'; program: string; command: string;
 }
 /**
- * How the person answers a tool ask: install it (winget on Windows, pkexec on Linux; the window on this computer only),
+ * How the person answers a tool ask: install it (winget on Windows, pkexec on Linux; the window or a full viewer, never a Visitor),
  * check again after installing it themselves (Linux and macOS; a remote view may too), or not now.
  */
 export type ToolAskChoice = 'install' | 'checkAgain' | 'notNow';
@@ -2726,7 +2726,7 @@ export type ScriptRunParams = { id: number; teamId?: TeamUid };
 /** scripts.run / scripts.debugStart: whether it started, its run, and why not (or why it waits). */
 export interface ScriptRunStart { started: boolean; runId: Ident | null; reason: string | null }
 
-/** Settings > Scripts: whether a script's tell may go to another team; how many script runs go at once (1 to 16). */
+/** Settings > Scripts: whether a script's tell may go to another team; how many script runs go at once (1 to 32, 8 by default). */
 export interface ScriptAppSettings { tellOtherTeams: boolean; runLimit: number }
 
 /** A Manager's open proposal: a new script (kind 'new'), or that a script that exists (scriptId) be enabled on its team. */

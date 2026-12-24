@@ -1677,7 +1677,7 @@ when none is found, or with the version it found when that is older. Where the a
   nothing until the script is saved once.
 - **One run at a time** per team that uses the script. A trigger that fires while that team's run goes is recorded as skipped; a folder trigger's
   changes are kept and run as one run when the going run ends. By default 8 scripts run at once, apart from the
-  agents' run limit; **Script runs at once** in Settings > Scripts sets another number (the field takes 1 to 16). A run over the
+  agents' run limit; **Script runs at once** in Settings > Scripts sets another number (the field takes 1 to 32). A run over the
   number waits its turn. A change applies at once: a higher number starts waiting runs, a lower one lets the runs
   going finish. A run that a tell started also holds one of the computer's run slots while it goes, as an agent's run
   does: the status line's **Run slots** counts it, and the tray, the folded sidebar's badge and the question before
@@ -2014,7 +2014,7 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 | Skills | Skills and which roles and teams they are offered to |
 | Guardrails | The global policy and the global run limit, including the built-in certificate-check (OCSP and CRL) hosts every run reaches over plain http, read-only (see Network approvals) |
 | Integrations | CLIs, APIs, MCP servers, Connections, programs agents may run |
-| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (8 by default, 1 to 16 in the field): how many script runs go at the same time |
+| Scripts | **Scripts may tell other teams** (on by default): off, a script's tell to another team is refused. **Script runs at once** (8 by default, 1 to 32): how many script runs go at the same time |
 | Cloud Link | Pairing and remote access; see [Cloud Link](cloud-link.md) |
 | Health | The doctor |
 | Companion | `yawble-companion`: the line to add it to Claude Code, paired programs |
@@ -2038,7 +2038,7 @@ decides, when the window passes (a time or seconds), or never in this run.
 | --- | --- | --- |
 | Runs at once (`app.maxConcurrentAgents`) | 8 | 1 to 64; a value the person already set stays |
 | Heavy work at once (`app.heavyWorkAtOnce`) | up to 16 | the most the setting may take; the default is still 1 |
-| Script runs at once | 8 | 1 to 16 in the field (Settings > Scripts) |
+| Script runs at once | 8 | 1 to 32 (Settings > Scripts) |
 | A script's restarts after the app closed | 6 | then it fails |
 | Bus writes per member | 200 a minute, 600 in 10 minutes | reads are never counted |
 | Waiting network requests per member | 10 | a place frees when the person answers |

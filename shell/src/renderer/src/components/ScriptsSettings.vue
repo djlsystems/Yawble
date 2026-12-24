@@ -9,7 +9,7 @@ import InfoTip from './InfoTip.vue';
 import { scriptsTips } from '../settingsTips';
 
 // Settings > Scripts: what applies to every script. "Scripts may tell other teams" (on by default): off, a tell that
-// names another team is refused. "Script runs at once" (4 by default, 1 to 16): a run over the number waits its turn.
+// names another team is refused. "Script runs at once" (8 by default, 1 to 32): a run over the number waits its turn.
 // A Visitor sees them but cannot change them.
 const props = defineProps<{ api?: YawbleApi }>();
 const api = resolveApi(props.api);
@@ -18,7 +18,7 @@ const rpc = scriptsSettingsApi(api);
 /** The settings as the core answers them (scripts.appSettings): runLimit is how many script runs go at once. */
 type Settings = ScriptsAppSettings & { runLimit?: number };
 const RUN_LIMIT_MIN = 1;
-const RUN_LIMIT_MAX = 16;
+const RUN_LIMIT_MAX = 32;
 
 const settings = ref<Settings | null>(null);
 const error = ref<string | null>(null);

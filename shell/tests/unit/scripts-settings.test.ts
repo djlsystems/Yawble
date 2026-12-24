@@ -83,7 +83,7 @@ describe('Settings > Scripts', () => {
     const box = w.get('[data-test=scripts-run-limit]');
     expect((box.element as HTMLInputElement).value).toBe('4');
     expect(box.attributes('min')).toBe('1');
-    expect(box.attributes('max')).toBe('16');
+    expect(box.attributes('max')).toBe('32');
     expect(w.text()).toContain('Script runs at once');
     expect(w.text()).toContain('A run over the number waits its turn');
     await box.setValue('9');
@@ -97,15 +97,30 @@ describe('Settings > Scripts', () => {
     expect(f.of('scripts.setAppSettings')).toHaveLength(1);
   });
 
-  it('a number outside 1 to 16 is not sent, says why, and the box goes back', async () => {
+  it('32, the most the core takes, is saved', async () => {
+    const f = fakeApi({
+      'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: 8 }),
+      'scripts.setAppSettings': (p) => ({ tellOtherTeams: true, runLimit: p.runLimit }),
+    });
+    const w = mount(ScriptsSettings, { props: { api: f.api } });
+    await flushPromises();
+    const box = w.get('[data-test=scripts-run-limit]');
+    await box.setValue('32');
+    await flushPromises();
+    expect(f.of('scripts.setAppSettings').map((c) => c.params)).toEqual([{ runLimit: 32 }]);
+    expect((box.element as HTMLInputElement).value).toBe('32');
+    expect(w.find('[data-test=settings-scripts-error]').exists()).toBe(false);
+  });
+
+  it('a number outside 1 to 32 is not sent, says why, and the box goes back', async () => {
     const f = fakeApi({ 'scripts.appSettings': () => ({ tellOtherTeams: true, runLimit: 4 }) });
     const w = mount(ScriptsSettings, { props: { api: f.api } });
     await flushPromises();
     const box = w.get('[data-test=scripts-run-limit]');
-    for (const bad of ['0', '17', '2.5', '']) {
+    for (const bad of ['0', '33', '2.5', '']) {
       await box.setValue(bad);
       await flushPromises();
-      expect(w.get('[data-test=settings-scripts-error]').text()).toContain('a whole number from 1 to 16');
+      expect(w.get('[data-test=settings-scripts-error]').text()).toBe('Script runs at once is a whole number from 1 to 32.');
       expect((box.element as HTMLInputElement).value).toBe('4');
     }
     expect(f.of('scripts.setAppSettings')).toHaveLength(0);

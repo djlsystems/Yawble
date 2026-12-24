@@ -3,7 +3,7 @@
 
 export const generalTips = {
   updatesAuto:
-    'Yawble looks for a newer version when it starts and every 6 hours. A new version is downloaded and checked to be really from Yawble, ' +
+    'Yawble looks for a newer version about a minute after it starts and every 6 hours. A new version is downloaded and checked to be really from Yawble, ' +
     'but nothing changes until you choose Restart to update. For example, turn this off on a computer where you choose when to update, and use Check now instead.',
   updatesAutoRestart:
     'When a new version is downloaded and checked, Yawble restarts to install it by itself, but only at a quiet moment: no agent working, nobody else with Yawble open, ' +
@@ -189,8 +189,10 @@ export const systemTips = {
     "The version of the sandbox library the core isolates runs with, and of its native part on this computer. " +
     'For example, give both numbers when you report that runs do not start.',
   requestContract:
-    'The version of the request format the core sends the sandbox to start a run, and whether optional usage reports (telemetry) are sent. ' +
-    'For example, "1.0.0 · optional telemetry off" means no usage data leaves this computer.',
+    'The version of the request format the core sends the sandbox to start a run, and whether the sandbox\'s optional usage reports (telemetry) are on. ' +
+    'For example, "1.0.0 · optional telemetry off" means format 1.0.0 with those optional reports off. Off does not stop everything: on Windows the sandbox ' +
+    'still sends Microsoft four diagnostic events about each run, such as its outcome and duration, never command lines, file paths or program output. ' +
+    'On Linux and macOS it sends none.',
   schema:
     "The changes (migrations) the core has made to the layout of Yawble's database, by name. " +
     'For example, after an update a new name at the end shows the update changed the database.',

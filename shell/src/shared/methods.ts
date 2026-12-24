@@ -184,8 +184,8 @@ export interface LinkDevices {
   revokedKeys: LinkRevokedAdminKey[];
   /** The key stores are full (7): cloud approvals are stopped on this computer. */
   storesFull: boolean;
-  /** "Approvals from Yawble Cloud": on by default once a key is usable. */
-  cloudApprovals: boolean;
+  /** "Approvals from Yawble Cloud" on or off. Absent from a core that keeps no admin keys: read as null, and the section is hidden. */
+  cloudApprovals: boolean | null;
   /** When admin.keys last arrived (UTC ISO), or null. */
   keysAt: string | null;
   attachOffer: LinkAttachOffer | null;
