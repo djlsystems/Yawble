@@ -223,6 +223,13 @@ public sealed class ImportContext
     /// <summary>Who the restored folder and action allows are recorded as added by.</summary>
     public string CarriedBy { get; init; } = "import";
 
+    /// <summary>
+    /// True for a move that creates the team's Connections and integrations (set by the move's wiring): a host program arrives with no carried approval
+    /// and no pin, so it asks before it runs until the person allows it again, and its bindings keep the key of the Connection they read in the package
+    /// (<see cref="TeamProgramBindings.BindThroughIds"/> binds them through the id map of the creation, never by name). False: a file and a move as today.
+    /// </summary>
+    public bool Creating { get; init; }
+
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
@@ -1303,8 +1310,8 @@ public static class TeamPackageImport
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
             var newTeamId = sourceTeamId + offsets["teams"];
             // A Connection's row number in the file is another Connection here, or none: the programs' bindings arrive open (see TeamProgramBindings).
-            var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid);
-            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working);
+            var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid, keepKeys: ctx.Creating);
+            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working, applyPrograms: !ctx.Creating);
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
