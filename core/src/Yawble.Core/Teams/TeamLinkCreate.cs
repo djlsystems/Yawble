@@ -124,13 +124,37 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         {
             var madeNow = created.FirstOrDefault(m => m.Key == e.Key);
             var made = madeNow ?? reused.FirstOrDefault(m => m.Key == e.Key);
-            if (made is null || (e.Rules.Count == 0 && e.SendPolicy is null && !e.StrictRulesLeftOut && e.RulesLeftOut == 0)) continue;
-            rules.Add(TeamLinkRules.Write(integrations, req.TeamId, e, made.Id, made.Name, madeNow is not null));
+            if (made is null) continue;
+            var packageHasRules = e.Rules.Count > 0 || e.SendPolicy is not null || e.StrictRulesLeftOut || e.RulesLeftOut > 0;
+            // A reused entry is always joined: the package having no rule for it does not stop the all-teams rows already here from being copied for the team.
+            if (!packageHasRules && (madeNow is not null || e.Type == TeamLinks.Email)) continue;
+            if (integrations is null && madeNow is null && e.Type != TeamLinks.Email) CheckNoAllTeamsRows(e, made);
+            var written = TeamLinkRules.Write(integrations, req.TeamId, e, made.Id, made.Name, madeNow is not null);
+            if (packageHasRules || written.Copied > 0 || written.Written > 0 || written.NotCarried.Count > 0 || written.Stricter.Count > 0 || written.EveryActionAsks || written.PolicyNotWritten is not null)
+                rules.Add(written);
         }
         checkpoint?.Invoke("rules");
 
         var (missing, dropped, reconnect) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
         return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules);
+    }
+
+    /// <summary>
+    /// Without an <see cref="IntegrationService"/> the all-teams rows of a reused entry cannot be joined for the team, and an all-teams allow or ask
+    /// would then cover calls the team's own rows never decided: the move stops, as for an ask that could not be written.
+    /// </summary>
+    private void CheckNoAllTeamsRows(SetupEntry e, LinkMade made)
+    {
+        var (table, column) = e.Type switch
+        {
+            TeamLinks.Cli => ("integration_rules", "integration_id"),
+            TeamLinks.Mcp => ("mcp_rules", "server_id"),
+            _ => ("api_rules", "api_id"),
+        };
+        using var c = Db.Open(connectionString);
+        var row = c.Query($"SELECT pattern, decision FROM {table} WHERE {column} = $i AND team_id IS NULL AND decision IN ('allow', 'ask') ORDER BY id LIMIT 1;",
+            r => (Pattern: r.GetString(0), Decision: r.GetString(1)), ("$i", made.Id)).FirstOrDefault();
+        if (row.Pattern is not null) throw new LinkRuleWriteFailed(made.Name, row.Pattern, row.Decision, "the rules cannot be written here");
     }
 
     // ------------------------------------------------------------------ the checks before any row is made
