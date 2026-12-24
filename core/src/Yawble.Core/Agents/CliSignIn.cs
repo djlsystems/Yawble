@@ -41,7 +41,8 @@ public sealed record CliSignIn(
     DateTimeOffset? RefusedAt = null,                 // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
     string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
     string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
-    string? SignInNote = null);                       // grok-unified only: what to know before signing in; null when nothing
+    string? SignInNote = null,                        // grok-unified only: what to know before signing in; null when nothing
+    bool NeedsPermission = false);                    // Copilot on macOS only: signed in, but the person must first let Yawble read it
 
 public static class SignInStatus
 {
@@ -246,9 +247,19 @@ public static class SignInCatalog
     /// </summary>
     public static CliSignIn Copilot(DetectionHost h) =>
         Credentials.CopilotSignInSystems.IsOn(h.Os)
-            ? Copilot(CopilotReaderOn(h.Os).Find())
+            ? Copilot(CopilotReaderOn(h.Os))
             : new CliSignIn(SignInStatus.Pending,
                 "GitHub Copilot keeps its sign-in in the system keychain, which agents cannot use on this OS.", [], new Dictionary<string, string>());
+
+    /// <summary>What <paramref name="reader"/> finds, and whether the person must permit it first. The person is never asked here.</summary>
+    internal static CliSignIn Copilot(Credentials.ICopilotSignInReader reader)
+    {
+        var entry = reader.Find();
+        var signIn = Copilot(entry);
+        return entry.Found && reader.NeedsPermission(entry.Where)
+            ? signIn with { Status = SignInStatus.NotSignedIn, Detail = Credentials.CopilotTokenRead.PermissionText, NeedsPermission = true }
+            : signIn;
+    }
 
     /// <summary>What the Agents dialog says of <paramref name="entry"/>.</summary>
     internal static CliSignIn Copilot(Credentials.CopilotSignInEntry entry)
