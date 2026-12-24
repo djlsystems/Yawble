@@ -230,6 +230,22 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task TheNamesATeamMoveChanged_AreReadByEveryoneWhoReadsTheIntegrations()
+    {
+        await using var fx = new Fixture();
+        foreach (var method in new[] { "integrations.list", "integrations.aliases" })
+        {
+            Assert.Equal(RemoteAccess.Kind.Reads, RemoteAccess.Kinds[method]);
+            foreach (var access in new[] { "full", "read" })
+            {
+                Assert.Null(RemoteAccess.Refusal(method, null, access));
+                Assert.Null((await fx.CallAsync("v3", 1, method, [], access))["error"]);
+            }
+        }
+        Assert.Equal(4, fx.Calls.Count);
+    }
+
+    [Fact]
     public void ThePermissionToReadCopilotsSignIn_IsTheComputersWindowsOnly_AtAnyAccess()
     {
         const string method = "agents.allowSignInRead";

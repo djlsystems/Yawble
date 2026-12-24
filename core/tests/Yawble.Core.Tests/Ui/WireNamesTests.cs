@@ -105,6 +105,7 @@ public class WireNamesTests
 
     [Theory]
     [InlineData("integrations.list", true)]
+    [InlineData("integrations.aliases", true)]
     [InlineData("tasks.runs", true)]
     [InlineData("triggers.list", true)]
     [InlineData("scripts.list", true)]
