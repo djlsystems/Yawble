@@ -502,7 +502,10 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
                 }
                 catch (SqliteException) { values.Clear(); }
             }
-            var stillSecret = e.Env.Where(v => v.Secret).Select(v => v.Key).ToList();
+            // A secret variable's value is a field of the server's Connection (McpEnvFor reads it there): it is missing at the server only when
+            // the move made no Connection for the server, or that Connection has no field of that name. A field the Connection has without a value is listed there.
+            var connection = e.Connection is { } ck && madeConnections.TryGetValue(ck, out var own) ? own.Entry : null;
+            var stillSecret = e.Env.Where(v => v.Secret && connection?.Fields.Any(f => string.Equals(f.Key, v.Key, StringComparison.Ordinal)) != true).Select(v => v.Key).ToList();
             var stillOpen = e.Env.Where(v => v.Open && !v.Secret && !values.ContainsKey(v.Key)).Select(v => v.Key).ToList();
             if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(e.Key, made.Name, stillSecret, stillOpen));
         }

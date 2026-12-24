@@ -340,7 +340,9 @@ public static class TeamLinkSetup
         {
             var name = Str(e, "name");
             if (name.Length == 0 || HasHiddenCharacters(name)) continue;
-            var secret = (e["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b) || TeamLinkClean.SecretName(name);
+            // Only a variable the row flags as secret is one (its value is a field of the server's Connection); a plain one whose name looks secret
+            // goes through KeepValue: open, non-secret, its value carried as mcpEnv.
+            var secret = e["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b;
             if (secret) { env.Add(new SetupField(name, name, true, null, false)); continue; }
             var (value, open) = KeepValue(name, Str(e, "value"));
             if (open) dropped.Add(new SetupDropped(SecretItem.McpEnvKind, row.Name, name));

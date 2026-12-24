@@ -341,6 +341,64 @@ public class TeamLinkCreateTests
         Assert.Equal(0, r.TargetCount("SELECT count(*) FROM mcp_server_teams"));
     }
 
+    [Fact]
+    public async Task ASecretVariableWhoseConnectionComesAlong_IsNotMissingAtTheServer_WithSecretsNothingIsMissing_WithoutThemItIsListedOnceAtTheConnection()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var secrets = r.SrcConn("files secrets", "secret", MoveRig.FieldsJson(("API_TOKEN", true, null)));
+        r.SrcMcp("files", "npx", "[]", env: "[{\"name\":\"API_TOKEN\",\"secret\":true},{\"name\":\"OTHER_KEY\",\"secret\":true}]", connection: secrets);
+
+        var without = r.Apply();
+        // API_TOKEN is a field of the Connection: listed there, once. OTHER_KEY has no field in any Connection: listed at the server.
+        Assert.Equal(["files secrets"], without.Missing.Where(m => m.SecretFields.Contains("API_TOKEN")).Select(m => m.Name));
+        Assert.Equal(["OTHER_KEY"], Assert.Single(without.Missing, m => m.Name == "files").SecretFields);
+    }
+
+    [Fact]
+    public async Task WithSecrets_TheValueOfASecretVariable_IsFoundWhereTheServerReadsIt_AndNothingIsMissing()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var secrets = r.SrcConn("files secrets", "secret", MoveRig.FieldsJson(("API_TOKEN", true, null)));
+        r.SrcMcp("files", "npx", "[]", env: "[{\"name\":\"API_TOKEN\",\"secret\":true}]", connection: secrets);
+
+        var result = r.Apply([new(SecretItem.ConnectionKind, "files secrets", "API_TOKEN", "files-value-0009")]);
+
+        Assert.Empty(result.Missing);
+        var mcp = result.Created.Single(c => c.Type == TeamLinks.Mcp);
+        var connectionId = r.TargetCount("SELECT connection_id FROM mcp_servers WHERE id = $i", ("$i", mcp.Id));
+        Assert.Equal("files-value-0009", r.TargetConnections.Secrets(connectionId)["API_TOKEN"]);   // what McpEnvFor reads
+    }
+
+    [Fact]
+    public async Task APlainVariableWhoseNameLooksSecret_IsOpenAndNotSecret_CarriedAsMcpEnv_AndItsValueIsWrittenBack()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcMcp("files", "npx", "[]", env: "[{\"name\":\"AUTH_TOKEN\",\"value\":\"plain-value-1\",\"secret\":false},{\"name\":\"REGION\",\"value\":\"eu\",\"secret\":false}]");
+        using (var c = new SqliteConnection(r.SourceDb.ConnectionString))
+        {
+            c.Open();
+            Assert.Contains(new SetupDropped(SecretItem.McpEnvKind, "files", "AUTH_TOKEN"), TeamLinkSetup.Collect(c, r.SourceTeam).Dropped);
+        }
+        var entry = r.Request().Setup.Entries.Single(e => e.Type == TeamLinks.Mcp);
+        var token = entry.Env.Single(v => v.Key == "AUTH_TOKEN");
+        Assert.False(token.Secret);
+        Assert.True(token.Open);
+
+        var result = r.Apply([new(SecretItem.McpEnvKind, "files", "AUTH_TOKEN", "plain-value-1")]);
+        Assert.Empty(result.Missing);
+        var env = JsonNode.Parse(ReadEnv(r, result.Created.Single(c => c.Type == TeamLinks.Mcp).Id))!.AsArray();
+        Assert.Equal("plain-value-1", env.Single(v => v!["name"]!.GetValue<string>() == "AUTH_TOKEN")!["value"]!.GetValue<string>());
+        Assert.False(env.Single(v => v!["name"]!.GetValue<string>() == "AUTH_TOKEN")!["secret"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task AVariableTheRowFlagsAsSecret_StaysSecret_WhateverItsName()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcMcp("files", "npx", "[]", env: "[{\"name\":\"REGION\",\"value\":\"\",\"secret\":true}]");
+        Assert.True(r.Request().Setup.Entries.Single(e => e.Type == TeamLinks.Mcp).Env.Single().Secret);
+    }
+
     private static string ReadEnv(MoveRig r, long id)
     {
         using var c = new SqliteConnection(r.TargetDb.ConnectionString);
