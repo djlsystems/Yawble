@@ -100,7 +100,7 @@ public class TeamCreatingImportTests : IDisposable
         var tasks = TargetTasks;
         Assert.NotNull(tasks.Task(moved.TeamId, "build"));
         Assert.Null(tasks.Approval(tasks.Task(moved.TeamId, "build")!.Id));
-        Assert.Contains(moved.Needs, n => n.StartsWith("build is off until you allow it", StringComparison.Ordinal));
+        Assert.Contains(moved.Needs, n => n.StartsWith("build asks before each run until you allow it always", StringComparison.Ordinal));
 
         // today's behaviour, unchanged: a file import carries the approval as a pin, and says nothing about it being off
         using var other = new TempDb();
@@ -112,7 +112,7 @@ public class TeamCreatingImportTests : IDisposable
         });
         var fileTasks = new HostTaskStore(other.ConnectionString, TimeProvider.System);
         Assert.NotNull(fileTasks.Approval(fileTasks.Task(imported.TeamId, "build")!.Id));
-        Assert.DoesNotContain(imported.Needs, n => n.Contains("is off until you allow it", StringComparison.Ordinal));
+        Assert.DoesNotContain(imported.Needs, n => n.Contains("asks before each run until you allow it always", StringComparison.Ordinal));
     }
 
     [Fact]
