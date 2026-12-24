@@ -324,6 +324,42 @@ public class CopilotOnEachSystemTests
         Assert.Empty(kit.Backend.Requests);
     }
 
+    /// <summary>A keyring that cannot be used, and the reader's sentence for it.</summary>
+    private static (FakeSecretService Keyring, string Why) KeyringProblem(string problem)
+    {
+        var signedIn = new FakeSecretService().Add("/1", "https://github.com:alice", FakeSecrets.CopilotToken, locked: problem == "locked");
+        switch (problem)
+        {
+            case "locked": return (signedIn, LinuxCopilotSignInReader.LockedText);
+            case "no keyring": signedIn.Fault = SecretServiceFault.NoService; return (signedIn, LinuxCopilotSignInReader.NoServiceText);
+            case "no libsecret": signedIn.Fault = SecretServiceFault.NoLibrary; return (signedIn, LinuxCopilotSignInReader.NoLibraryText);
+            case "silent": signedIn.Silent = true; return (signedIn, LinuxCopilotSignInReader.NoAnswerText);
+            default: throw new ArgumentOutOfRangeException(nameof(problem));
+        }
+    }
+
+    private static Computer OnLinux(FakeSecretService keyring)
+    {
+        var reader = new LinuxCopilotSignInReader(keyring, "/home/alice/.copilot", _ => null, TimeSpan.FromMilliseconds(200));
+        SignInCatalog.CopilotReader = reader;
+        return new Computer(TargetOs.Linux, on: true, reader);
+    }
+
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("no keyring")]
+    [InlineData("no libsecret")]
+    [InlineData("silent")]
+    public async Task OnLinuxWithAKeyringProblem_TheImportCheckTheReadyListAndHealth_GiveTheReadersSentence(string problem)
+    {
+        var (keyring, why) = KeyringProblem(problem);
+        var computer = OnLinux(keyring);
+        Assert.Equal(new AgentChoice("copilot", false, why), await ReadinessAsync(computer));
+        Assert.Equal((DoctorStatus.Warn, "ready: claude; copilot: " + why[..^1]), await HealthAsync(computer));
+        Assert.Equal(why[..^1] + " (Ada uses it)", ImportCheck(computer));
+        Assert.Equal(("Ada cannot run: the copilot CLI's sign-in cannot be used here", why), ReadyList(computer));
+    }
+
     // ------------------------------------------------------------------ switched off
 
     [Fact]
@@ -386,5 +422,32 @@ public class CopilotOnEachSystemTests
         Assert.Equal(("Ada cannot run: the copilot CLI is not signed in", "sign in to the copilot CLI"), Now());
         signIn = signIn with { Status = SignInStatus.SignedIn };
         Assert.Null(Now());
+    }
+
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("no keyring")]
+    [InlineData("no libsecret")]
+    [InlineData("silent")]
+    public async Task AReadyItemOfAKeyringProblem_ChangesBackOnceTheKeyringIsOpen(string problem)
+    {
+        using var db = new TempDb();
+        await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false });
+        await bus.StartAsync(Ct);
+        var team = await bus.CreateTeamAsync("Alpha", ct: Ct);
+        var (keyring, why) = KeyringProblem(problem);
+        (string, string)? Now(FakeSecretService on)
+        {
+            bus.ReadyChecklist.Probe = Probe(OnLinux(on));
+            return bus.ReadyChecklist.Read(team).SingleOrDefault() is { } i ? (i.Fails, i.Fix) : null;
+        }
+
+        bus.ReadyChecklist.Write(team, TeamReadyChecklist.Items(AdaNeedsCopilot, Probe(OnLinux(keyring)), team, envToSet: []));
+        Assert.Equal(("Ada cannot run: the copilot CLI's sign-in cannot be used here", why), Now(keyring));
+        // Open, with no sign-in of Copilot in it: now signing in is what helps.
+        Assert.Equal(("Ada cannot run: the copilot CLI is not signed in", "sign in to the copilot CLI"), Now(new FakeSecretService()));
+        // Closed again, and open with the sign-in in it.
+        Assert.Equal(("Ada cannot run: the copilot CLI's sign-in cannot be used here", why), Now(keyring));
+        Assert.Null(Now(new FakeSecretService().Add("/1", "https://github.com:alice", FakeSecrets.CopilotToken)));
     }
 }
