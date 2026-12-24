@@ -198,7 +198,7 @@ const units = (offerSeconds: boolean): TimeUnit[] => (offerSeconds ? ['seconds',
         </div>
         <div class="prow">
           <label class="plabel" for="gp-heavy"><span class="ptitle">Heavy work at once <InfoTip :text="guardrailsTips.heavyWork" label="Heavy work at once" test="tip-guardrails-heavy-work" /></span>
-            <span class="hint">how many agents may run a full test suite, a full build or an image build at the same time (1-8); the others wait their turn</span></label>
+            <span class="hint">how many agents may run a full test suite, a full build or an image build at the same time (1-16); the others wait their turn</span></label>
           <div class="pctl"><input id="gp-heavy" v-model="f.heavyWorkAtOnce" class="num" inputmode="numeric" data-test="global-heavyWorkAtOnce" /></div>
         </div>
         <div v-if="hasRunMemory" class="prow" data-test="global-runMemory-row">
