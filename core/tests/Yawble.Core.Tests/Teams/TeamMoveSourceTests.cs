@@ -608,6 +608,32 @@ public class TeamMoveSourceTests : IDisposable
         Assert.False(on.Apply(new JsonObject { ["teamMoves"] = false }).AllowTeamMoves);
     }
 
+    [Theory]
+    // before: Team moves, confirmed words; the change; after: Team moves, confirmed words
+    [InlineData(true, 0, """{"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true,"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true}""", true, 0)] // an older window: it did not show the words
+    [InlineData(false, 0, """{"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false,"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMovesLinks":false}""", true, 0)]
+    [InlineData(true, 1, """{"yawbleAgent":false}""", true, 1)]
+    [InlineData(true, 1, """{"teamMoves":true}""", true, 1)]
+    [InlineData(true, 0, """{"teamMovesLinks":"true"}""", true, 0)]
+    [InlineData(true, 0, """{"teamMovesLinks":1}""", true, 0)]
+    [InlineData(false, 1, """{"teamMoves":true}""", true, 0)] // a file someone edited: words without the switch count for nothing
+    public void TheWordsOfTheSwitch_AreConfirmedOnlyByAWindowThatNamesThem_AndForgottenWhenItIsTurnedOff(bool moves, int words, string change, bool movesAfter, int wordsAfter)
+    {
+        var after = new LinkSettings("https://site.test/", "i", "s", null, null, null, AllowTeamMoves: moves, TeamMovesWords: words)
+            .Apply(JsonNode.Parse(change)!.AsObject());
+        Assert.Equal((movesAfter, wordsAfter), (after.AllowTeamMoves, after.TeamMovesWords));
+        Assert.Equal(movesAfter && wordsAfter == 1, after.AllowsJson()["teamMovesLinks"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public void TheHello_SaysNothingYetAboutTheConfirmedWords() =>
+        Assert.DoesNotContain("teamMovesLinks", CloudLink.Hello(teamMoves: true).ToJsonString());
+
     [Fact]
     public async Task Link_OnConnect_AsksTheCloud_AndLeavesAMoveItStillKnowsAlone()
     {

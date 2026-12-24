@@ -407,7 +407,7 @@ public sealed class LinkAgentAccessTests : IDisposable
         Assert.True(settings.AllowsJson()["yawbleAgent"]!.GetValue<bool>());
         var off = settings.Apply(new JsonObject { ["yawbleAgent"] = false, ["backups"] = true });
         Assert.False(off.AllowYawbleAgent);
-        Assert.Equal(new JsonObject { ["yawbleAgent"] = false, ["teamMoves"] = false }.ToJsonString(), off.AllowsJson().ToJsonString());
+        Assert.Equal(new JsonObject { ["yawbleAgent"] = false, ["teamMoves"] = false, ["teamMovesLinks"] = false }.ToJsonString(), off.AllowsJson().ToJsonString());
         Assert.False(off.Apply(new JsonObject { ["logs"] = true }).AllowYawbleAgent);
         Assert.False(off.Apply(new JsonObject { ["yawbleAgent"] = "yes" }).AllowYawbleAgent);
     }
