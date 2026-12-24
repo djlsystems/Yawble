@@ -76,6 +76,8 @@ public class TeamImportCreatingTests : IDisposable
         }
     }
 
+    private readonly List<string> _log = [];
+
     private async Task<Computer> Start(string name, bool team)
     {
         var db = new TempDb();
@@ -84,7 +86,7 @@ public class TeamImportCreatingTests : IDisposable
         var conns = new ConnectionService(creds, db.ConnectionString);
         var root = Directory.CreateDirectory(Path.Combine(_dir, name)).FullName;
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
-            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault })
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = line => { lock (_log) _log.Add(line); } })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);
         engine.UseSecretStores(vault, conns);
@@ -175,6 +177,33 @@ public class TeamImportCreatingTests : IDisposable
     }
 
     [Fact]
+    public async Task ASetupJsonTakenOutWithTheManifestsSetup_IsRefusedAsSettingsChanged_AndASecretThatWasHereIsUntouched()
+    {
+        var source = await Source();
+        var target = await Target();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key);
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update)) zip.GetEntry("setup.json")!.Delete();
+        Rewrite(file, "manifest.json", t =>
+        {
+            var m = System.Text.Json.Nodes.JsonNode.Parse(t)!.AsObject();
+            Assert.True(m.Remove("setup"));
+            return m.ToJsonString();
+        });
+        var teams = target.Count("SELECT count(*) FROM teams");
+        var oldId = target.Count("SELECT id FROM connections WHERE name = 'Twilio'");
+
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportCreatingAsync(file, "Moved", MoveId, Opens(key), null, Ct));
+
+        Assert.Equal("settings_changed", refused.Code);
+        Assert.Equal(teams, target.Count("SELECT count(*) FROM teams"));
+        Assert.Equal(0, target.Count("SELECT count(*) FROM apis"));
+        Assert.Equal(0, target.Count("SELECT count(*) FROM move_created"));
+        Assert.Equal(1, target.Count("SELECT count(*) FROM connections"));
+        Assert.Equal(OldToken, target.Connections.Secrets(oldId)["token"]);
+    }
+
+    [Fact]
     public async Task SecretsWithABareListAndASetupJson_AreRefused_WithoutSecretsNoHashIsChecked()
     {
         var source = await Source();
@@ -210,6 +239,31 @@ public class TeamImportCreatingTests : IDisposable
         Assert.NotEqual(0, madeTeam);
         Assert.NotNull(madeUid);
         Assert.Equal(1, target.Count($"SELECT count(*) FROM teams WHERE id = {madeTeam}"));   // the team is there for the caller to take back
+    }
+
+    [Fact]
+    public async Task TheTeamIsToldRightAfterTheImport_BeforeTheChecklistStep_SoAFailureThereStillFindsTheTeam()
+    {
+        var source = await Source();
+        var target = await Target();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key);
+        target.Engine.DependencyProbe = new FakeDependencyProbe();   // the checklist step writes its table
+        long madeTeam = 0;
+        var checklistFailedBeforeTheCall = true;
+
+        // The call itself takes the checklist's table away: that step can only fail after the call was made.
+        var result = await target.Engine.ImportCreatingAsync(file, "Moved", MoveId, Opens(key), (id, _) =>
+        {
+            madeTeam = id;
+            lock (_log) checklistFailedBeforeTheCall = _log.Any(l => l.Contains("checklist was not written", StringComparison.Ordinal));
+            target.Sql("DROP TABLE team_ready_items");
+        }, Ct);
+
+        Assert.NotEqual(0, madeTeam);
+        Assert.False(checklistFailedBeforeTheCall);
+        lock (_log) Assert.Contains(_log, l => l.Contains("checklist was not written", StringComparison.Ordinal));   // the step did fail, after the call
+        Assert.Equal(madeTeam, result.Import.TeamId);
     }
 
     [Fact]

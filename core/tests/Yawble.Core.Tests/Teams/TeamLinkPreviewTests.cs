@@ -82,6 +82,17 @@ public class TeamLinkPreviewTests
     }
 
     [Fact]
+    public async Task AnEntryThatDidNotFitIntoThePackage_IsNotCreatedWithItsOwnKind()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        var req = r.Request();
+        req = req with { Setup = new SetupData(req.Setup.Entries, [new SetupSkipped("Old CRM", "more than 200 entries", TeamLinks.Api), new SetupSkipped("Legacy", "w")]) };
+        var preview = r.Create.Preview(req);
+        Assert.Contains(preview.NotCreated, i => i is { Name: "Old CRM", Kind: TeamLinks.Api });
+        Assert.Contains(preview.NotCreated, i => i is { Name: "Legacy", Kind: TeamLinks.Connection });
+    }
+
+    [Fact]
     public async Task ALongCommand_IsCutAt300_WithWhereCut_AndTheEntryIsStillCreatedInFull()
     {
         await using var r = await MoveRig.Start(Ct);

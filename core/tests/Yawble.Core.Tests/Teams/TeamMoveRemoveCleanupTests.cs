@@ -67,6 +67,41 @@ public class TeamMoveRemoveCleanupTests
         Assert.Equal(0, r.TargetIntegrations.PendingCount(r.TargetTeam));
     }
 
+    private sealed class ThrowsOnce(IMoveRemovalCleanup inner) : IMoveRemovalCleanup
+    {
+        public int Calls;
+        public object? Deleting(Microsoft.Data.Sqlite.SqliteConnection c, Microsoft.Data.Sqlite.SqliteTransaction tx, string type, long id) => inner.Deleting(c, tx, type, id);
+
+        public void Deleted(object? state)
+        {
+            Calls++;
+            inner.Deleted(state);
+            if (Calls == 1) throw new InvalidOperationException("secret-value-in-the-message");
+        }
+    }
+
+    [Fact]
+    public async Task ACleanupThatThrowsAfterTheCommit_StillCountsTheEntryAsRemoved_LogsItsNameAndTypeOnly_AndTheNextEntriesAreHandled()
+    {
+        await using var r = await Package(Ct);
+        r.Apply();
+        var cleanup = new ThrowsOnce(r.TargetIntegrations);
+        var lines = new List<string>();
+        var created = new TeamMoveCreated(r.TargetDb.ConnectionString, r.TargetConnections, cleanup: cleanup, log: lines.Add);
+        var recorded = created.Rows(MoveRig.MoveId).Count;
+
+        var result = created.Remove(MoveRig.MoveId, r.TargetTeam, DateTimeOffset.UtcNow);
+
+        Assert.Empty(result.Kept);
+        Assert.Equal(recorded, result.Removed.Count);   // the one whose cleanup threw is in the list
+        Assert.True(cleanup.Calls >= 2);                // and the entries after it were handled
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM move_created"));
+        var line = Assert.Single(lines);
+        Assert.Contains(nameof(InvalidOperationException), line);
+        Assert.DoesNotContain("secret-value-in-the-message", line);
+        Assert.Contains(result.Removed, name => line.Contains(name, StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task AKeptEntrysAsk_Stays_AndTheOtherIsCancelled()
     {

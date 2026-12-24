@@ -52,7 +52,7 @@ public interface IMoveRemovalCleanup
 /// (and nothing of this computer's other settings) uses it; the check and the delete are one transaction. Nothing here starts, probes or calls
 /// anything, and no secret value is read or written outside <see cref="ConnectionService"/>. Names only in every result.
 /// </summary>
-public sealed class TeamMoveCreated(string connectionString, ConnectionService connections, TimeProvider? clock = null, IMoveRemovalCleanup? cleanup = null)
+public sealed class TeamMoveCreated(string connectionString, ConnectionService connections, TimeProvider? clock = null, IMoveRemovalCleanup? cleanup = null, Action<string>? log = null)
 {
     public const string UsedByOtherTeam = "used by another team: kept";
 
@@ -256,8 +256,13 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                     return true;
                 });
             }
-            if (done) cleanup?.Deleted(state);
-            if (done) removed.Add(row.Name);
+            if (done)
+            {
+                // The entry is gone and counts as removed, whatever the cleanup after the commit does.
+                try { cleanup?.Deleted(state); }
+                catch (Exception e) { log?.Invoke($"remove {row.Type} {row.Name}: the cleanup after the delete failed ({e.GetType().Name})"); }
+                removed.Add(row.Name);
+            }
             else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
         }
         Drop(moveId);

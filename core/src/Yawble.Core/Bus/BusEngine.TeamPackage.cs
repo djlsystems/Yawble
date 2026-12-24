@@ -369,12 +369,13 @@ public sealed partial class BusEngine
             setup = TeamPackageImport.SetupOfFile(file);
             links = TeamPackageImport.LinksOfFile(file).Entries;
             // Before any row is written: the secrets are sealed to the settings the package holds now.
-            if (secrets is { WithoutSecrets: false } && setup is not null && TeamPackageImport.HasSealedSecrets(file))
+            // Also when the package names no setup: a file whose setup was taken out must not get its secrets restored by name.
+            if (secrets is { WithoutSecrets: false } && TeamPackageImport.HasSealedSecrets(file))
             {
                 switch (TeamPackageImport.CheckBinding(file, secrets))
                 {
                     case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
-                    case HashCheck.HashMissing: throw new BusRefusal("package_incomplete", "The package is incomplete: its secrets are not tied to its settings. Nothing was changed.");
+                    case HashCheck.HashMissing when setup is not null: throw new BusRefusal("package_incomplete", "The package is incomplete: its secrets are not tied to its settings. Nothing was changed.");
                 }
             }
         }
@@ -383,10 +384,11 @@ public sealed partial class BusEngine
 
         var needs = await Task.Run(() => CheckArrival(file, true, ImportLinking.None), ct);
         var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating);
+        // Told before the notes and the checklist, so a failure in them also finds the team to take back.
+        teamMade?.Invoke(imported.TeamId, TeamUidOf(imported.TeamId));
         await ForgetOlderMoveNotesAsync(imported);
         var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
-        teamMade?.Invoke(imported.TeamId, TeamUidOf(imported.TeamId));
         if (setup is null || creating is null) return new CreatingImportResult(imported, null, null);
 
         var creator = LinkCreator ?? new TeamLinkCreate(_store.ConnectionString, _linkConnections ?? throw new BusRefusal("secrets_unavailable", "This computer has no Connections to create."), _store.Clock, Integrations);

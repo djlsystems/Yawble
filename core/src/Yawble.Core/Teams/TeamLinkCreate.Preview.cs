@@ -53,7 +53,7 @@ public sealed partial class TeamLinkCreate
         foreach (var m in matches) matchOf.TryAdd(m.Entry.Key, m);
         var made = new Dictionary<string, SetupEntry>(StringComparer.Ordinal);   // the Connections this move would make, by key
 
-        var skipped = req.Setup.Skipped.Select(s => new LinkPreviewEntry("", "", s.Name, LinkPreviewState.NotCreated, null, s.Why, false, false, "none", "", false)).ToList();
+        var skipped = req.Setup.Skipped.Select(s => new LinkPreviewEntry("", s.Type, s.Name, LinkPreviewState.NotCreated, null, s.Why, false, false, "none", "", false)).ToList();
         foreach (var e in req.Setup.Entries.Where(e => e.Type == TeamLinks.Connection).Concat(req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection)))
         {
             if (e.NotCreated is not null) { entries.Add(Not(e, e.NotCreated)); continue; }
