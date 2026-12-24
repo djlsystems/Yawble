@@ -28,6 +28,9 @@ public sealed partial class TeamMoveSource
     /// <summary>How long a confirmed key is kept for a move that is not under way here.</summary>
     public static readonly TimeSpan ConfirmedKeyLife = TimeSpan.FromHours(24);
 
+    /// <summary>How far in the future a key check's time may lie (the clock was corrected a little). Further, the check has run out.</summary>
+    public static readonly TimeSpan ClockSlack = TimeSpan.FromMinutes(5);
+
     private const string KeyCheckFiles = ".keycheck";
 
     private const string NotConfirmedText = "Secrets cannot be sent until the new computer's key code is compared in this computer's Yawble window. "
@@ -68,8 +71,12 @@ public sealed partial class TeamMoveSource
         }
         var now = Clock.GetUtcNow();
         foreach (var check in _keyChecks.Values.ToList())
-            if (check.Confirmed ? now - check.At >= ConfirmedKeyLife && !(Load(check.MoveId) is { } move && Open(move.State)) : now - check.At >= KeyCheckWait)
-                DropKeyCheck(check.MoveId);
+        {
+            var age = now - check.At;
+            // A time further in the future means the clock was set back: how old the check is can no longer be told.
+            var over = age < -ClockSlack || age >= (check.Confirmed ? ConfirmedKeyLife : KeyCheckWait);
+            if (over && !(check.Confirmed && Load(check.MoveId) is { } move && Open(move.State))) DropKeyCheck(check.MoveId);
+        }
         return _keyChecks;
     }
 
@@ -193,6 +200,10 @@ public sealed partial class TeamMoveSource
         }
         cloud.KeyAnswered(moveId, same);
     }
+
+    /// <summary>What a repeated export with a key that is not the confirmed one is refused with, once the export has started. Under the lock.</summary>
+    private string AnotherKeyText(string moveId) => "Another key for the secrets was refused. "
+        + (KeyChecks().TryGetValue(moveId, out var held) && held.Confirmed ? "The move goes on with the confirmed key." : "The move goes on as it was started.");
 
     /// <summary>
     /// Refuses a step of a move whose team is not the one of its key check (<c>key_changed</c>), and, when the step is about secrets,

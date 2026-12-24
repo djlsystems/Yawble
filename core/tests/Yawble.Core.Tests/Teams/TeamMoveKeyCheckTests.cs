@@ -48,11 +48,17 @@ public class TeamMoveKeyCheckTests : IDisposable
         public bool RefuseTransfer { get; set; }
         public MoveUploaded? Told { get; private set; }
 
-        public Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct)
+        /// <summary>Set: the upload waits here until it is completed.</summary>
+        public TaskCompletionSource? HoldTransfer { get; set; }
+        public TaskCompletionSource Transferring { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct)
         {
             Transfers.Add(moveId);
             if (RefuseTransfer) throw new MoveRefusal("too_large", "the cloud refused");
-            return Task.FromResult<IReadOnlyList<int>>([.. Enumerable.Range(1, parts)]);
+            Transferring.TrySetResult();
+            if (HoldTransfer is { } hold) await hold.Task.WaitAsync(ct);
+            return [.. Enumerable.Range(1, parts)];
         }
 
         public Task PutPartAsync(string moveId, int n, byte[] stored, CancellationToken ct) => Task.CompletedTask;
@@ -228,6 +234,54 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
         Assert.Equal("ok", await rig.Export(K1));
         Assert.Equal("key_not_confirmed", await rig.Export(K2));
+    }
+
+    [Fact]
+    public async Task AnotherKey_WhileTheExportRunsAndAfterItIsUploaded_IsRefused_AndTheMoveGoesOn()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        rig.Cloud.HoldTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.Equal("ok", await rig.Export(K1));
+        await rig.Cloud.Transferring.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+
+        const string text = "Another key for the secrets was refused. The move goes on with the confirmed key.";
+        async Task Refuse(string state, int lines)
+        {
+            Assert.Equal(state, rig.Source.StateOf(MoveId));
+            var key = await File.ReadAllTextAsync(Assert.Single(rig.KeyFiles()), Ct);
+            var refused = await Assert.ThrowsAsync<MoveRefusal>(() => rig.Source.ExportAsync(MoveId, Ct, K2));
+            Assert.Equal(("key_not_confirmed", text), (refused.Code, refused.Message));
+            Assert.Equal(state, rig.Source.StateOf(MoveId));
+            Assert.Equal(key, await File.ReadAllTextAsync(Assert.Single(rig.KeyFiles()), Ct));
+            var audit = rig.Engine.Audit!.Recent(50);
+            Assert.DoesNotContain(audit, r => r.Method == "teams.moveFailed" || r.Outcome.Contains("Nothing was sent"));
+            Assert.Equal(Enumerable.Repeat("move to Birch: " + text, lines), audit.Where(r => r.Method == "teams.moveKeyRefused").Select(r => r.Outcome));
+        }
+        await Refuse(TeamMoveSource.Uploading, 1);
+
+        rig.Cloud.HoldTransfer.SetResult();
+        await rig.Source.WaitAsync(MoveId);
+        Assert.NotNull(rig.Cloud.Told);
+        await Refuse(TeamMoveSource.Uploaded, 2);
+        Assert.Single(rig.Cloud.Transfers);
+        Assert.Equal([(MoveId, true)], rig.Cloud.Answers);
+        Assert.Equal("ok", await rig.Export(K1));
+    }
+
+    [Fact]
+    public async Task AKeyThatComesOnceAMoveWithoutSecretsIsUploaded_IsRefused_AndNoConfirmedKeyIsClaimed()
+    {
+        var rig = await NewRig();
+        await rig.Freeze(secrets: false);
+        Assert.Equal("ok", await rig.Export(null));
+        await rig.Source.WaitAsync(MoveId);
+        var refused = await Assert.ThrowsAsync<MoveRefusal>(() => rig.Source.ExportAsync(MoveId, Ct, K1));
+        Assert.Equal(("key_not_confirmed", "Another key for the secrets was refused. The move goes on as it was started."), (refused.Code, refused.Message));
+        Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
+        Assert.DoesNotContain(rig.Engine.Audit!.Recent(50), r => r.Method == "teams.moveFailed");
     }
 
     [Fact]
@@ -464,6 +518,48 @@ public class TeamMoveKeyCheckTests : IDisposable
         rig.Clock.Now += TimeSpan.FromHours(24);
         await rig.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
         Assert.Equal(MoveId + ".keycheck", Path.GetFileName(Assert.Single(rig.KeyFiles())));
+    }
+
+    [Fact]
+    public async Task AClockSetBack_EndsAnUnansweredCheck_AndAConfirmedKeyWhoseMoveIsNotOpen()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        var code = await rig.CodeShown();
+        await rig.Check(K1, "confirmed0123456");
+        await rig.Same("confirmed0123456");
+
+        // Set back by 5 minutes: nothing changes.
+        rig.Clock.Now -= TimeSpan.FromMinutes(5);
+        Assert.Equal(code, await rig.CodeShown());
+        Assert.Equal("key_changed", await rig.Check(K2));
+        Assert.Equal("key_changed", await rig.Check(K2, "confirmed0123456"));
+        Assert.Equal(2, rig.KeyFiles().Length);
+
+        // By more: both have run out, and the person compares again.
+        rig.Clock.Now -= TimeSpan.FromSeconds(1);
+        Assert.Empty(await rig.Source.PendingKeyChecksAsync(Ct));
+        Assert.Empty(rig.KeyFiles());
+        Assert.Equal("not_found", Refused(() => rig.Source.AnswerKeyCheck(MoveId, true, code)).Code);
+        Assert.Equal("key_not_confirmed", await rig.Begin(secrets: true));
+        Assert.Equal("ok", await rig.Check(K2));
+        Assert.Equal("ok", await rig.Check(K2, "confirmed0123456"));
+        Assert.Equal(2, (await rig.Source.PendingKeyChecksAsync(Ct)).Count);
+    }
+
+    [Fact]
+    public async Task AClockSetBack_KeepsTheConfirmedKeyOfAnOpenMove_AlsoAfterARestart()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        rig.Clock.Now -= TimeSpan.FromDays(400);
+        Assert.Equal("ok", await rig.Begin(secrets: true));
+        rig.Restart();
+        Assert.Equal("ok", await rig.Export(K1));
+        await rig.Source.WaitAsync(MoveId);
+        Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
     }
 
     [Theory]

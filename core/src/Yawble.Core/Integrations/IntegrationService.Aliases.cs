@@ -63,6 +63,29 @@ public sealed partial class IntegrationService
     }
 
     /// <summary>
+    /// integrations.aliases { teamId? }: the names a move changed, of one team or of every team, by team, then alias, then kind:
+    /// <c>{teamId, team, kind: "api"|"email", alias, name, removed}</c>. name is the entry's present one and is left out when the entry was removed.
+    /// </summary>
+    private JsonArray AliasList(long? teamId)
+    {
+        using var c = Open();
+        return new JsonArray([.. c.Query("""
+            SELECT t.id, t.name, l.kind, l.alias, CASE WHEN l.removed = 1 THEN NULL WHEN l.kind = 'email' THEN e.name ELSE a.name END
+            FROM integration_aliases l JOIN teams t ON t.id = l.team_id
+            LEFT JOIN apis a ON l.kind = 'api' AND a.id = l.target_id
+            LEFT JOIN email_integrations e ON l.kind = 'email' AND e.id = l.target_id
+            WHERE $t IS NULL OR l.team_id = $t
+            ORDER BY t.name COLLATE NOCASE, t.id, l.alias, l.kind;
+            """, r =>
+            {
+                var row = new JsonObject { ["teamId"] = r.GetInt64(0), ["team"] = r.GetString(1), ["kind"] = r.GetString(2), ["alias"] = r.GetString(3) };
+                if (!r.IsDBNull(4)) row["name"] = r.GetString(4);
+                row["removed"] = r.IsDBNull(4);
+                return (JsonNode?)row;
+            }, ("$t", teamId))]);
+    }
+
+    /// <summary>
     /// integrations.aliasRemove { name, teamId }: the team's scripts read the name as any other again. The person's at this computer's
     /// window only. A name that is both a mailbox's and an API's alias: the one a script reads, the mailbox's; "api:name" names the API's.
     /// No such alias: nothing to do.

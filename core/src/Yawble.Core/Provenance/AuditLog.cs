@@ -125,6 +125,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "tasks.testRuns",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
         "integrations.emailPolicy",
+        // The names a team move changed (integrations.aliasRemove is audited).
+        "integrations.aliases",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
         "agents.resolveModel", "agents.checkForUpdates",
         // The built-in agents that are not offered, with the words to show (agentProfiles.changeBase is audited).

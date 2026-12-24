@@ -204,6 +204,51 @@ public partial class ScriptCallTests
     }
 
     [Fact]
+    public async Task Aliases_ListsEveryTeamsOrOnes_WithTheEntrysPresentName_AndNoneForARemovedOne()
+    {
+        await using var a = await AliasRig.Make(alias: false);
+        async Task<JsonArray> List(JsonObject? p = null) => (JsonArray)(await a.R.Rpc("integrations.aliases", p))!;
+        async Task<string[]> Rows(JsonObject? p = null) =>
+            [.. (await List(p)).Select(x => $"{x!["team"]} {x["kind"]}:{x["alias"]} > {(x.AsObject().ContainsKey("name") ? x["name"] : "none")} {x["removed"]}")];
+        Assert.Equal("[]", (await List()).ToJsonString());
+
+        // Written out of order: Beta's before Alpha's, the API's before the mailbox's.
+        a.Sql($"INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ({a.R.Beta}, 'Texts', 'api', {a.Twilio2}, 0, '{At}');");
+        a.Alias("Twilio", "email", a.Mailbox("Twilio mail"));
+        a.Alias("Twilio", "api", a.Twilio2);
+        a.Alias("fax", "api", a.Other);
+        string[] alpha = ["Alpha api:fax > Twilio false", "Alpha api:Twilio > Twilio 2 false", "Alpha email:Twilio > Twilio mail false"];
+        string[] every = [.. alpha, "Beta api:Texts > Twilio 2 false"];
+        Assert.Equal(every, await Rows());
+        Assert.Equal(alpha, await Rows(new JsonObject { ["teamId"] = a.R.Alpha }));
+        Assert.Equal("[]", (await List(new JsonObject { ["teamId"] = 987654 })).ToJsonString());
+
+        // Renamed again by hand: its present name. Removed: no name, though another entry has the alias as its name.
+        a.Sql($"UPDATE apis SET name = 'Texting' WHERE id = {a.Twilio2};");
+        await a.R.Rpc("integrations.emailRemove", new JsonObject { ["name"] = "Twilio mail" });
+        Assert.Equal(["Alpha api:fax > Twilio false", "Alpha api:Twilio > Texting false", "Alpha email:Twilio > none true", "Beta api:Texts > Texting false"], await Rows());
+
+        // As a screen gets it: the team by its uid.
+        var answer = await List();
+        Yawble.Core.Ui.Routes.Wire.Of("integrations.aliases", await Yawble.Core.Ui.Routes.Wire.ReadAsync(a.R.Engine, Ct), answer);
+        var uid = (await a.R.Engine.TeamKeysAsync(Ct)).Single(k => k.Name == "Alpha").Uid;
+        Assert.Equal($$"""{"teamId":"{{uid}}","team":"Alpha","kind":"api","alias":"Twilio","name":"Texting","removed":false}""", answer[1]!.ToJsonString());
+        Assert.Equal($$"""{"teamId":"{{uid}}","team":"Alpha","kind":"email","alias":"Twilio","removed":true}""", answer[2]!.ToJsonString());
+        TestContext.Current.TestOutputHelper?.WriteLine(answer.ToJsonString());
+
+        // The window takes back exactly the row it shows, by its kind and alias.
+        async Task Remove(string name)
+        {
+            using (Actor.Use(Actor.Window)) await a.R.Rpc("integrations.aliasRemove", new JsonObject { ["name"] = name, ["teamId"] = a.R.Alpha });
+        }
+        await Remove("api:Twilio");
+        Assert.Equal(["Alpha api:fax > Twilio false", "Alpha email:Twilio > none true", "Beta api:Texts > Texting false"], await Rows());
+        a.Alias("Twilio", "api", a.Twilio2);
+        await Remove("email:Twilio");
+        Assert.Equal(["Alpha api:fax > Twilio false", "Alpha api:Twilio > Texting false", "Beta api:Texts > Texting false"], await Rows());
+    }
+
+    [Fact]
     public async Task Alias_AWatchRunsItsCli_WhateverIsCalledTheSame_AndSaysARemovedEntryWasRemoved()
     {
         await using var a = await AliasRig.Make();

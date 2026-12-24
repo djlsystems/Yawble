@@ -143,6 +143,77 @@ public sealed class IntegrationActionAllowTests : IAsyncLifetime
         Assert.Equal(0, _r.Count("integrations.saveChecklist"));
     }
 
+    /// <summary>Alpha's scripts say "Twilio" for "Twilio 2" (the rig's sms, renamed by a move); another "Twilio" with the same actions is on for all teams.</summary>
+    private async Task RenamedByAMove()
+    {
+        const string at = "2026-12-01T00:00:00Z";
+        ScriptTestKit.Execute(_r.F.Db, "UPDATE apis SET name = 'Twilio 2' WHERE name = 'sms';");
+        await _r.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "Twilio", ["baseUrl"] = ActionAllowRig.Host, ["docsUrl"] = ActionAllowRig.Host + "/openapi.json" }, Ct);
+        await _r.Svc.DispatchAsync("integrations.discover", new JsonObject { ["name"] = "Twilio", ["kind"] = "api" }, Ct);
+        await Yawble.Core.Tests.Bus.Wait.UntilAsync(async () => (await _r.Svc.DispatchAsync("integrations.discoverStatus", new JsonObject { ["name"] = "Twilio", ["kind"] = "api" }, Ct))!["state"]!.GetValue<string>() != "running", "the spec was read");
+        await _r.Svc.DispatchAsync("integrations.apiEnable", new JsonObject { ["name"] = "Twilio", ["all"] = true }, Ct);
+        ScriptTestKit.Execute(_r.F.Db, $"INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) SELECT {_r.Alpha}, 'Twilio', 'api', id, 0, '{at}' FROM apis WHERE name = 'Twilio 2';");
+        // A mailbox's alias of the same name: a script's name without a kind reads it first, this tool never.
+        ScriptTestKit.Execute(_r.F.Db, $"INSERT INTO email_integrations (name, enabled_all, created_at, updated_at) VALUES ('Twilio mail', 1, '{at}', '{at}');");
+        ScriptTestKit.Execute(_r.F.Db, $"INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) SELECT {_r.Alpha}, 'Twilio', 'email', id, 0, '{at}' FROM email_integrations;");
+    }
+
+    private string[] RulesOfAll()
+    {
+        using var c = Yawble.Core.Storage.Db.Open(_r.F.Db.ConnectionString);
+        return [.. Yawble.Core.Storage.DbCommands.Query(c, "SELECT a.name || ' ' || coalesce(r.team_id, 'all') || ' ' || r.pattern || ' ' || r.decision FROM api_rules r JOIN apis a ON a.id = r.api_id ORDER BY r.id;", r => r.GetString(0))];
+    }
+
+    [Fact]
+    public async Task ANameAMoveChanged_IsTheRenamedApi_InTheQuestionTheRuleAndTheAnswer()
+    {
+        await RenamedByAMove();
+        // One turn: asked again in a later one, the same question would count as the yes.
+        var turn = _r.Tools();
+        var shown = "";
+        foreach (var name in new[] { " api:twilio", "Twilio" })
+        {
+            shown = await Ok(Allow(integration: name), turn);
+            Assert.StartsWith("NOT DONE", shown);
+            Assert.Contains("Allow the action CreateMessage of the API Twilio 2 for team Alpha: POST /messages", shown);
+        }
+        Assert.Empty(RulesOfAll());
+        var done = await Ok(With(Allow(integration: "Twilio"), "confirm", Token(shown)));
+        Assert.Contains("allowed Twilio 2's CreateMessage (POST /messages) for Alpha: one team rule.", done);
+        Assert.Equal([$"Twilio 2 {_r.Alpha} CreateMessage allow"], RulesOfAll());
+        Assert.StartsWith("already allowed: Twilio 2's CreateMessage", await Ok(Allow(integration: "Twilio 2")));
+
+        // Beta has no alias: its "Twilio" is the API of that name.
+        shown = await Ok(Allow(team: "Beta", integration: "Twilio"));
+        Assert.Contains("of the API Twilio for team Beta", shown);
+        Assert.Contains("allowed Twilio's CreateMessage", await Ok(With(Allow(team: "Beta", integration: "Twilio"), "confirm", Token(shown))));
+        Assert.Equal([$"Twilio 2 {_r.Alpha} CreateMessage allow", $"Twilio {_r.Beta} CreateMessage allow"], RulesOfAll());
+    }
+
+    [Fact]
+    public async Task ANameOfARemovedApi_IsRefused_AndAnotherOfThatNameIsNotTaken_AlsoAfterTheQuestion()
+    {
+        await RenamedByAMove();
+        var token = Token(await Ok(Allow(integration: "Twilio")));
+        await _r.Svc.DispatchAsync("integrations.apiRemove", new JsonObject { ["name"] = "Twilio 2" }, Ct);
+        Assert.Contains("'Twilio' was removed", await Refused(With(Allow(integration: "Twilio"), "confirm", token)));
+        Assert.Contains("'Twilio' was removed", await Refused(Allow(integration: "api:Twilio")));
+        Assert.Empty(RulesOfAll());
+        Assert.Equal(0, _r.Count("integrations.saveChecklist"));
+    }
+
+    [Fact]
+    public async Task AMailboxsAliasAlone_ChangesNothing()
+    {
+        await RenamedByAMove();
+        ScriptTestKit.Execute(_r.F.Db, "DELETE FROM integration_aliases WHERE kind = 'api';");
+        var turn = _r.Tools();
+        Assert.Contains("of the API Twilio for team Alpha", await Ok(Allow(integration: "Twilio"), turn));
+        ScriptTestKit.Execute(_r.F.Db, "DELETE FROM email_integrations;"); // the mailbox's alias is now a removed one
+        Assert.Contains("of the API Twilio for team Alpha", await Ok(Allow(integration: "Twilio"), turn));
+        Assert.Contains("no API named 'email:Twilio'", await Refused(Allow(integration: "email:Twilio")));
+    }
+
     [Fact]
     public async Task AlreadyAllowed_IsAnsweredWithoutAYes()
     {
