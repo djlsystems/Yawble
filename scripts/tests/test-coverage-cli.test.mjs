@@ -338,7 +338,7 @@ test('e2eSelection: only spec files changed runs just those specs, relative to s
 
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-test('e2eSelection: shell app code, config, build or an e2e helper never runs every spec: skip, the specs run at release', () => {
+test('e2eSelection: shell app code, config, build or an e2e helper never runs every spec: skip, the specs run only with -Only e2e or a full run', () => {
   const cases = [
     ['shell app code changed', ['shell/src/main/a.ts', 'shell/src/renderer/A.vue']],
     ['shell configuration, build or other file changed', [
@@ -355,18 +355,18 @@ test('e2eSelection: shell app code, config, build or an e2e helper never runs ev
       const s = e2eSelection([{ status: 'M', path: p }]);
       assert.equal(s.mode, 'skip', p);
       assert.deepEqual(s.specs, [], p);
-      assert.deepEqual(s.why, [`${reason}: ${p}; the e2e specs run at release (or -Only e2e)`], p);
+      assert.deepEqual(s.why, [`${reason}: ${p}; the e2e specs run only with -Only e2e or a full run`], p);
     }
   }
 });
 
-test('e2eSelection: a changed spec beside shell app code still runs just that spec, and says the rest runs at release', () => {
+test('e2eSelection: a changed spec beside shell app code still runs just that spec, and says the rest runs only with -Only e2e or a full run', () => {
   for (const p of ['shell/src/main/a.ts', 'shell/package.json', 'shell/tests/e2e/settle.ts']) {
     const s = e2eSelection([{ status: 'M', path: 'shell/tests/e2e/a.spec.ts' }, { status: 'M', path: p }]);
     assert.equal(s.mode, 'specs', p);
     assert.deepEqual(s.specs, ['tests/e2e/a.spec.ts'], p);
     assert.equal(s.why[0], 'the changed e2e spec files: 1 spec(s)', p);
-    assert.match(s.why.join(), new RegExp(`${esc(p)}; the e2e specs run at release`), p);
+    assert.match(s.why.join(), new RegExp(`${esc(p)}; the e2e specs run only with -Only e2e or a full run`), p);
   }
 });
 
@@ -377,10 +377,10 @@ test('e2eSelection: a deleted spec has nothing to run; a renamed spec runs under
   const ren = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]);
   assert.equal(ren.mode, 'specs');
   assert.deepEqual(ren.specs, ['tests/e2e/new.spec.ts']);
-  // A spec renamed into a helper is a helper change (skip, at release); a helper renamed into a spec runs that spec.
+  // A spec renamed into a helper is a helper change (skip); a helper renamed into a spec runs that spec.
   const toHelper = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.ts', oldPath: 'shell/tests/e2e/old.spec.ts' }]);
   assert.equal(toHelper.mode, 'skip');
-  assert.match(toHelper.why.join(), /e2e helper, fixture or seed changed: shell\/tests\/e2e\/new\.ts; the e2e specs run at release/);
+  assert.match(toHelper.why.join(), /e2e helper, fixture or seed changed: shell\/tests\/e2e\/new\.ts; the e2e specs run only with -Only e2e or a full run/);
   const toSpec = e2eSelection([{ status: 'R', path: 'shell/tests/e2e/new.spec.ts', oldPath: 'shell/tests/e2e/old.ts' }]);
   assert.equal(toSpec.mode, 'specs');
   assert.deepEqual(toSpec.specs, ['tests/e2e/new.spec.ts']);

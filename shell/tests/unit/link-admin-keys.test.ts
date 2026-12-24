@@ -10,7 +10,7 @@ import type { LinkDevices } from '../../src/shared/methods';
 
 // Org Admin browser keys in the window: the keys that may approve, Trust an admin key, Revoked admin keys with Trust
 // again, the notices, Approvals from Yawble Cloud, the attach notice and the "Also waiting" line of the approval dialog.
-// The fake core answers every link.* call with the whole link.devices answer, like the real one.
+// The fake core answers every link.* call with the whole link.devices answer, as a core that keeps admin keys would.
 
 const K1 = '1'.repeat(64);
 const K2 = '2'.repeat(64);
@@ -18,8 +18,9 @@ const K3 = '3'.repeat(64);
 const K4 = '4'.repeat(64);
 const coded = (code: string, message: string) => Object.assign(new Error(message), { code });
 
+/** The answer of a core that keeps admin keys: it carries cloudApprovals. */
 function base(over: Partial<LinkDevices> = {}): LinkDevices {
-  return { ...devicesOf({}), ...over };
+  return { ...devicesOf({}), cloudApprovals: true, ...over };
 }
 
 function fake(initial: LinkDevices, status: object = { state: 'connected', instanceId: 'i1', url: 'https://cloud.example/' }) {
@@ -78,9 +79,70 @@ const bob = { admin: 'Bob Admin', deviceName: 'Bob Phone', fingerprint: 'B0B0-B1
 beforeEach(() => { laterKids.value = new Set(); reviewKid.value = null; allowKid.value = null; document.body.innerHTML = ''; });
 
 describe('devicesOf: an older core', () => {
-  it('reads every new field as empty, off or null, and cloud approvals as on', () => {
+  it('reads every new field as empty, off or null, and cloud approvals as null, not as on', () => {
     const d = devicesOf({ signing: 'warn' });
-    expect(d).toMatchObject({ adminKeys: [], offeredKeys: [], revokedKeys: [], storesFull: false, cloudApprovals: true, keysAt: null, attachOffer: null, notices: [] });
+    expect(d).toMatchObject({ adminKeys: [], offeredKeys: [], revokedKeys: [], storesFull: false, cloudApprovals: null, keysAt: null, attachOffer: null, notices: [] });
+  });
+
+  it('keeps cloud approvals true and false apart from a field that is not a boolean', () => {
+    expect(devicesOf({ cloudApprovals: true }).cloudApprovals).toBe(true);
+    expect(devicesOf({ cloudApprovals: false }).cloudApprovals).toBe(false);
+    expect(devicesOf({ cloudApprovals: 'yes' }).cloudApprovals).toBeNull();
+    expect(devicesOf({ cloudApprovals: null }).cloudApprovals).toBeNull();
+  });
+});
+
+describe('The section shows only when the core carries cloudApprovals', () => {
+  const PARTS = ['link-admin-head', 'link-cloud-approvals', 'link-keys-at', 'link-admin-none', 'link-admin-keys', 'link-trust-open', 'link-revoked-keys', 'link-stores-full'];
+  const full: Partial<LinkDevices> = {
+    adminKeys: [{ kid: K1, ...alice, via: 'attach', since: '2026-12-10T10:00:00Z' }],
+    offeredKeys: [{ kid: K3, ...bob }],
+    revokedKeys: [{ kid: K2, ...bob, revokedBy: 'Alice Admin', revokedAt: '2026-12-12T09:00:00Z', listed: true }],
+    storesFull: true,
+  };
+  /** A core whose link.devices answer is exactly this; the push carries the next one. */
+  function answers(answer: object) {
+    const listeners = new Set<(e: CoreEvent) => void>();
+    const api = {
+      call: async (method: string) => (method === 'link.devices' ? structuredClone(answer) : {}),
+      onEvent: (l: (e: CoreEvent) => void) => { listeners.add(l); return () => listeners.delete(l); },
+    } as unknown as YawbleApi;
+    return { api, push: (data: object) => { for (const l of listeners) l({ event: 'link.devicesChanged', data }); } };
+  }
+
+  it('hidden, all of it, when the field is absent; the browsers and the signing mode stay', async () => {
+    const people = [{ user: 'ana@example.com', access: 'full', devices: [] }];
+    for (const answer of [{ signing: 'warn', people }, { signing: 'warn', people, ...full }]) {
+      const w = mount(LinkDevicesSection, { props: { api: answers(answer).api } });
+      await flushPromises();
+      for (const part of PARTS) expect(w.find(`[data-test=${part}]`).exists(), part).toBe(false);
+      expect(w.text()).not.toContain('Approvals from Yawble Cloud');
+      expect(w.find('[data-test=link-signing]').exists()).toBe(true);
+      expect(w.findAll('[data-test=link-person]')).toHaveLength(1);
+    }
+  });
+
+  it.each([true, false])('shown when it is %s, with the box as the core says', async (on) => {
+    const w = mount(LinkDevicesSection, { props: { api: answers({ signing: 'warn', cloudApprovals: on, ...full }).api } });
+    await flushPromises();
+    for (const part of PARTS.filter((p) => p !== 'link-admin-none')) expect(w.find(`[data-test=${part}]`).exists(), part).toBe(true);
+    expect((w.get('[data-test=link-cloud-approvals]').element as HTMLInputElement).checked).toBe(on);
+  });
+
+  it('follows the push: it appears, and it goes with its open dialog', async () => {
+    const f = answers({ signing: 'warn' });
+    const w = mount(LinkDevicesSection, { props: { api: f.api }, attachTo: document.body });
+    await flushPromises();
+    expect(w.find('[data-test=link-admin-head]').exists()).toBe(false);
+    f.push({ signing: 'warn', cloudApprovals: false, ...full });
+    await flushPromises();
+    await w.get('[data-test=link-trust-open]').trigger('click');
+    expect(document.querySelector('[data-test=link-trust-dialog]')).not.toBeNull();
+    f.push({ signing: 'warn' });
+    await flushPromises();
+    expect(w.find('[data-test=link-admin-head]').exists()).toBe(false);
+    expect(document.querySelector('[data-test=link-trust-dialog]')).toBeNull();
+    w.unmount();
   });
 });
 
@@ -267,7 +329,7 @@ describe('Revoked admin keys: Trust again', () => {
 });
 
 describe('Approvals from Yawble Cloud, the stores notice and the key list time', () => {
-  it('on by default; the box sends link.setCloudApprovals', async () => {
+  it('the box sends link.setCloudApprovals', async () => {
     const f = fake(base());
     const w = mount(LinkDevicesSection, { props: { api: f.api } });
     await flushPromises();

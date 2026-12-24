@@ -547,17 +547,17 @@ try {
     Check 'e2e specs, one not on disk: the others run' ($r.Ran -eq 'core,e2e,lint' -and $r.Out -match 'args e2e:package.json\s*\r?\n' -and $r.Out -match 'a changed e2e spec is not on disk: tests/e2e/not-on-disk\.spec\.ts') 'True'
     Check 'e2e specs, one not on disk: selection.json lists what ran' (@((Get-LastSelectionJson).e2e.specs) -join ',') 'package.json'
 
-    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'skip'; specs = @(); why = @('shell app code changed: shell/src/a.ts; the e2e specs run at release (or -Only e2e)') } })
+    Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'skip'; specs = @(); why = @('shell app code changed: shell/src/a.ts; the e2e specs run only with -Only e2e or a full run') } })
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'e2e skip for shell app code: skipped, the reason says the specs run at release' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  shell app code changed: shell/src/a\.ts; the e2e specs run at release \(or -Only e2e\)' -and $r.Out -match 'e2e: skipped') 'True'
+    Check 'e2e skip for shell app code: skipped, the reason says the specs run only with -Only e2e or a full run' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  shell app code changed: shell/src/a\.ts; the e2e specs run only with -Only e2e or a full run' -and $r.Out -match 'e2e: skipped') 'True'
 
     Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'all'; specs = @(); why = @('shell app code changed: shell/src/a.ts') } })
     $r = Invoke-TestPs1 @('-Changed')
-    Check "an old selection's e2e all: skipped under -Changed" ($r.Ran -eq 'core,lint' -and $r.Out -match "e2e skip  the selection's e2e mode 'all' is not run under -Changed; the e2e specs run at release") 'True'
+    Check "an old selection's e2e all: skipped under -Changed" ($r.Ran -eq 'core,lint' -and $r.Out -match "e2e skip  the selection's e2e mode 'all' is not run under -Changed; the e2e specs run only with -Only e2e or a full run") 'True'
 
     Set-FakeSelection $e2eBase
     $r = Invoke-TestPs1 @('-Changed')
-    Check 'no e2e part in the selection: skipped, the specs run at release' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  the selection has no e2e part; the e2e specs run at release') 'True'
+    Check 'no e2e part in the selection: skipped, the specs run only with -Only e2e or a full run' ($r.Ran -eq 'core,lint' -and $r.Out -match 'e2e skip  the selection has no e2e part; the e2e specs run only with -Only e2e or a full run') 'True'
     Set-FakeSelection ($e2eBase + @{ e2e = @{ mode = 'maybe'; specs = @('package.json'); why = @() } })
     $r = Invoke-TestPs1 @('-Changed')
     Check 'an unknown e2e mode: skipped' ($r.Ran -eq 'core,lint' -and $r.Out -notmatch 'args e2e:') 'True'

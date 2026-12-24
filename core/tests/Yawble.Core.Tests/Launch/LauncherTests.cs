@@ -557,7 +557,7 @@ public class LauncherTests
 
     private const string OnThisBuild =
         "although this PC has build 26200.9278 and the sandbox lists Windows 11 25H2 build 26200.9278 or later. Run Windows Update, then try again; " +
-        "Doctor (Settings) shows the sandbox's own check.";
+        "the Health tab in Settings shows the sandbox's own check.";
 
     private const string Baseline =
         "this host does not support the baseline Process Security Environment contract version, so the BaseContainer backend cannot be provided";

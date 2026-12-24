@@ -224,7 +224,7 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
     }
 
     /// <summary>
-    /// A row's count or ratio (0083): a count from 1 to 20, or one per 1-10 busy members of another role on the same list
+    /// A row's count or ratio (0083): a count from 1 to 40, or one per 1-10 busy members of another role on the same list
     /// (its spelling on the list); never both, and a ratio has both its role and its number. None: no setting.
     /// </summary>
     private static HireListRow CheckBalance(HireListRow r, IReadOnlyList<HireListRow> list)

@@ -258,7 +258,8 @@ the first 8 bytes of that hash in uppercase hex, in four groups: `A1B2-C3D4-E5F6
    below): the key is enrolled at once and the browser's next `device.status` reads `enrolled`, with no second
    `device.enroll`.
 
-An Org Admin can also approve the request from Yawble Cloud: see "Approvals from Yawble Cloud" below.
+Once the app keeps Org Admin browser keys, an Org Admin can also approve the request from Yawble Cloud; this version
+does not yet: see "Approvals from Yawble Cloud" below.
 
 `device.enroll` and `device.status` are open to every viewer, with any access and unsigned, in every mode; the site's
 own session cannot call them.
@@ -433,21 +434,21 @@ The window reads and changes all of this; every one of these is refused from the
   now", above) and answers the same. An id that is not waiting (unknown, answered, or past its 10 minutes) fails with
   `not_found`; a missing `id` or an `approve` that is not a boolean with `bad_params`.
 - The push `link.devicesChanged` carries the same answer to the window on every change. It is never sent to the site.
-- The answer also carries the Org Admin browser keys, each list empty and each flag at its default when the computer
-  keeps none: `adminKeys` (`{kid, admin, deviceName, fingerprint, via, grantedBy, since}`, `via` being `attach`,
-  `window` or `granted`), `offeredKeys` (`{kid, admin, deviceName, fingerprint}`), `revokedKeys` (`{kid, admin,
-  deviceName, fingerprint, revokedBy, revokedAt, listed}`), `storesFull`, `cloudApprovals` (default on), `keysAt`,
-  `attachOffer` (`{kid, admin, email, fingerprint}` or null) and `notices`. A pending request has `waitingCloud` while
-  it also waits in Yawble Cloud, and a denied one `deniedBy` (`window` or `cloud`). The calls that change them are in
-  "Approvals from Yawble Cloud" below.
+- An app that keeps Org Admin browser keys also carries them in the answer; this version keeps none and leaves these
+  fields out, and the window reads a missing list as empty: `adminKeys` (`{kid, admin, deviceName, fingerprint, via,
+  grantedBy, since}`, `via` being `attach`, `window` or `granted`), `offeredKeys` (`{kid, admin, deviceName,
+  fingerprint}`), `revokedKeys` (`{kid, admin, deviceName, fingerprint, revokedBy, revokedAt, listed}`),
+  `storesFull`, `cloudApprovals` (true or false), `keysAt`, `attachOffer` (`{kid, admin, email, fingerprint}` or null)
+  and `notices`. A pending request has `waitingCloud` while it also waits in Yawble Cloud, and a
+  denied one `deniedBy` (`window` or `cloud`). The calls that change them are in "Approvals from Yawble Cloud" below.
 
 ### Approvals from Yawble Cloud
 
 This version of the app does not keep Org Admin browser keys yet. Each call listed at the end of this section answers
 `unavailable` ("this computer does not keep Org Admin browser keys yet"), and `link.devices` carries none of the extra
-fields below. The window shows the **Approvals from Yawble Cloud** heading with "No admin browser can approve browsers
-on this computer." and its switch, and approves browsers itself as described above. What follows is what the window is
-built to show once the app keeps those keys.
+fields below. The window therefore hides the whole **Approvals from Yawble Cloud** section, its heading and switch
+included, and approves browsers itself as described above. The section appears by itself once `link.devices` carries
+`cloudApprovals`, true or false. What follows is what the window is built to show then.
 
 An Org Admin can approve a browser's request from Yawble Cloud as well as in the window. The computer accepts a
 cloud approval only when it is signed by an Org Admin's browser key that this computer trusts, so the site alone
