@@ -74,11 +74,25 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
             if (e.NotCreated is not null) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, e.NotCreated)); continue; }
             if (HiddenWhy(e) is { } hidden) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, hidden)); continue; }
 
-            if (matchOf.TryGetValue(e.Key, out var match) && match.Candidates.FirstOrDefault(c => c.Match == TeamLinkMatch.Same) is { } same)
+            // A match counts only for an entry of its own type: a key is the same text for a Connection of the manifest and an API of the setup.
+            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e) is { } same)
             {
+                if (e.Type != TeamLinks.Connection)
+                {
+                    // linked to the moved team only; under another name here, the team's scripts reach it by the old one (an alias row, in the same transaction)
+                    if (LinkReused(e, same, req.TeamId) is not { } hereName)
+                    {
+                        notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, "it is here, but it could not be linked to this team"));
+                        continue;
+                    }
+                    ids[e.Key] = same.Id;
+                    reused.Add(new LinkMade(e.Key, e.Type, hereName, same.Id));
+                    if (TeamMoveCreated.AliasKind(e.Type) is not null && !string.Equals(hereName, e.Name, StringComparison.OrdinalIgnoreCase))
+                        renamed.Add(new LinkRenamed(e.Key, e.Type, e.Name, hereName));
+                    continue;
+                }
                 ids[e.Key] = same.Id;
                 reused.Add(new LinkMade(e.Key, e.Type, same.Name, same.Id));
-                if (e.Type != TeamLinks.Connection) LinkTeam(e.Type, same.Id, req.TeamId);   // linked to the moved team only
                 continue;
             }
 
@@ -374,22 +388,43 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         return text;
     }
 
-    private bool LinkTeam(string type, long id, long teamId)
+    /// <summary>The candidate that is <c>same</c>; with several, the one called what the package calls it comes first (the candidates are already in a fixed order).</summary>
+    private static LinkCandidateMatch? SameOf(LinkMatchResult match, SetupEntry e)
     {
-        var link = type switch
+        var sames = match.Candidates.Where(c => c.Match == TeamLinkMatch.Same).ToList();
+        return sames.FirstOrDefault(c => string.Equals(c.Name, e.Name, StringComparison.OrdinalIgnoreCase)) ?? sames.FirstOrDefault();
+    }
+
+    /// <summary>
+    /// Links a reused API, website or mailbox to the moved team, and gives the team an alias row when the entry has another name here than the package
+    /// gave it, in one transaction. Returns the entry's name here, or null when it could not be written. A CLI and an MCP server are never linked by
+    /// the move: they are not touched and keep their name.
+    /// </summary>
+    private string? LinkReused(SetupEntry e, LinkCandidateMatch same, long teamId)
+    {
+        var (table, link) = e.Type switch
         {
-            TeamLinks.Api or TeamLinks.Website => "INSERT OR IGNORE INTO api_teams (api_id, team_id) VALUES ($i, $t);",
-            TeamLinks.Email => "INSERT OR IGNORE INTO email_integration_teams (email_id, team_id) VALUES ($i, $t);",
-            _ => null,   // a CLI and an MCP server are never linked by the move
+            TeamLinks.Api or TeamLinks.Website => ("apis", "INSERT OR IGNORE INTO api_teams (api_id, team_id) VALUES ($i, $t);"),
+            TeamLinks.Email => ("email_integrations", "INSERT OR IGNORE INTO email_integration_teams (email_id, team_id) VALUES ($i, $t);"),
+            _ => (null, null),   // a CLI and an MCP server are never linked by the move
         };
-        if (link is null) return false;
+        if (table is null || link is null) return same.Name;
         try
         {
             using var c = Db.Open(connectionString);
-            c.Exec(link, ("$i", id), ("$t", teamId));
-            return true;
+            using var tx = c.BeginTransaction();
+            var here = c.Query(tx, $"SELECT name FROM {table} WHERE id = $i;", r => r.GetString(0), ("$i", same.Id)).FirstOrDefault();
+            if (here is null) return null;
+            c.Exec(tx, link, ("$i", same.Id), ("$t", teamId));
+            if (!string.Equals(here, e.Name, StringComparison.OrdinalIgnoreCase) && TeamMoveCreated.AliasKind(e.Type) is { } kind)
+                c.Exec(tx, """
+                    INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
+                    ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0;
+                    """, ("$t", teamId), ("$a", e.Name), ("$k", kind), ("$i", same.Id), ("$now", Now()));
+            tx.Commit();
+            return here;
         }
-        catch (SqliteException) { return false; }
+        catch (SqliteException) { return null; }
     }
 
     // ------------------------------------------------------------------ the secrets

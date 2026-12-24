@@ -404,4 +404,117 @@ public class TeamLinkCreateTests
         foreach (var value in new[] { TokenValue, PasswordValue, Sid }) Assert.DoesNotContain(value, text);
         Assert.DoesNotContain(TokenValue, string.Join("|", r.Created.Rows(MoveRig.MoveId).Select(x => x.Fingerprint + x.Name)));
     }
+
+    // ---- a reused entry under another name here
+
+    [Fact]
+    public async Task AReusedApi_UnderAnotherNameHere_GetsAnAliasRow_AtTheReusedId_AndIsListedAsRenamedAndReused()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcApi("Twilio", "https://api.twilio.com");
+        var reusedId = MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Twilio Prod', 'https://api.twilio.com', 'http', {MoveRig.At})");
+        // an all-teams entry of the old name beside it, at another address: not the same service
+        var other = MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, enabled_all, created_at, updated_at) VALUES ('Twilio', 'https://elsewhere.example.com', 'http', 1, {MoveRig.At})");
+
+        var result = r.Apply();
+        Assert.Empty(result.NotCreated);
+        Assert.Empty(result.Created);
+        var reused = Assert.Single(result.Reused);
+        Assert.Equal(("Twilio Prod", reusedId), (reused.Name, reused.Id));
+        var renamed = Assert.Single(result.Renamed);
+        Assert.Equal(("Twilio", "Twilio Prod"), (renamed.Name, renamed.As));
+        Assert.Equal(reusedId, r.TargetCount("SELECT target_id FROM integration_aliases WHERE team_id = $t AND alias = 'Twilio' AND kind = 'api' AND removed = 0", ("$t", r.TargetTeam)));
+        Assert.NotEqual(other, reusedId);
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM integration_aliases"));
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM api_teams WHERE api_id = $i AND team_id = $t", ("$i", reusedId), ("$t", r.TargetTeam)));
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM api_teams WHERE api_id = $i", ("$i", other)));
+    }
+
+    [Fact]
+    public async Task AReusedMailbox_UnderAnotherNameHere_GetsAnAliasRow_OfKindEmail()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcMailbox("Notes", r.SrcConn("Notes mail", "email", MoveRig.MailFields()));
+        var conn = r.Conn(r.TargetDb, "Notes mail", "email", MoveRig.MailFields());
+        var here = MoveRig.Sql(r.TargetDb, $"INSERT INTO email_integrations (name, connection_id, created_at, updated_at) VALUES ('Notes box', {conn}, {MoveRig.At})");
+        var result = r.Apply();
+        Assert.Equal("Notes box", Assert.Single(result.Reused, x => x.Type == TeamLinks.Email).Name);
+        Assert.Equal("Notes", Assert.Single(result.Renamed).Name);
+        Assert.Equal(here, r.TargetCount("SELECT target_id FROM integration_aliases WHERE team_id = $t AND alias = 'Notes' AND kind = 'email'", ("$t", r.TargetTeam)));
+    }
+
+    [Fact]
+    public async Task WhenSeveralAreSame_TheOneWithThePackagesNameIsTaken_AndNoAliasIsNeeded()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcApi("Twilio", "https://api.twilio.com");
+        MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Aaa Twilio', 'https://api.twilio.com', 'http', {MoveRig.At})");
+        var right = MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Twilio', 'https://api.twilio.com', 'http', {MoveRig.At})");
+        var result = r.Apply();
+        var reused = Assert.Single(result.Reused);
+        Assert.Equal(("Twilio", right), (reused.Name, reused.Id));
+        Assert.Empty(result.Renamed);
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM integration_aliases"));
+    }
+
+    [Fact]
+    public async Task AReusedEntryThatCouldNotBeLinked_IsReportedByName_NotListedAsReused_AndNoAliasRemains()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcApi("Twilio", "https://api.twilio.com");
+        MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Twilio Prod', 'https://api.twilio.com', 'http', {MoveRig.At})");
+        MoveRig.Sql(r.TargetDb, "CREATE TRIGGER refuse_link BEFORE INSERT ON api_teams BEGIN SELECT RAISE(ABORT, 'no'); END");
+        var result = r.Apply();
+        Assert.Empty(result.Reused);
+        Assert.Empty(result.Renamed);
+        Assert.Empty(result.Ids);
+        Assert.Equal("Twilio", Assert.Single(result.NotCreated).Name);
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM integration_aliases"));
+    }
+
+    [Fact]
+    public async Task AMatchOfAnotherType_IsNotUsed_ACreatedApiIsMadeAsItsOwn_AndNothingIsLinked()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        // the package: key K is a Connection in links (it matches the Connection here) and an API in setup.json
+        var sourceConn = r.SrcConn("Gmail", "email", MoveRig.MailFields());
+        r.SrcMailbox("Gmail box", sourceConn);   // a Connection is in the package only when something uses it
+        var request = r.Request();
+        var link = Assert.Single(request.Links, l => l.Type == TeamLinks.Connection);
+        Assert.Equal("connection:" + sourceConn, link.Key);
+        var hereConn = r.Conn(r.TargetDb, "Gmail here", "email", MoveRig.MailFields());
+        // an API of the same number here, which a match by key alone would link the team to
+        var apiHere = MoveRig.Sql(r.TargetDb, $"INSERT INTO apis (name, base_url, kind, created_at, updated_at) VALUES ('Billing here', 'https://elsewhere.example.com', 'http', {MoveRig.At})");
+        Assert.Equal(hereConn, apiHere);
+        var entry = new SetupEntry(link.Key, TeamLinks.Api, "Billing", null) { BaseUrl = "https://billing.example.com" };
+        // sanity: the Connection really is the same here, so the old code would have reused its id for the API
+        Assert.Equal(TeamLinkMatch.Same, Assert.Single(TeamLinkMatch.Match(request.Links, TeamLinks.Candidates(Yawble.Core.Storage.Db.Open(r.TargetDb.ConnectionString))), m => m.Entry.Key == link.Key).Candidates[0].Match);
+
+        var result = r.Create.Apply(request with { Setup = new SetupData([entry], []) });
+        Assert.Empty(result.Reused);
+        Assert.Equal("Billing", Assert.Single(result.Created).Name);
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM api_teams WHERE api_id = $i", ("$i", apiHere)));
+    }
+
+    [Fact]
+    public async Task ASecretSentForAReusedConnection_IsNotWritten_TheStoredOneIsUnchanged_AndItIsReportedAsDropped()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcMailbox("Gmail box", r.SrcConn("Gmail", "email", MoveRig.MailFields()));
+        // the same mailbox settings and account here, with a secret of its own
+        var fields = new List<Yawble.Core.Connections.ConnectionField>
+        {
+            new("address", "address", false, "me@example.com"), new("imapHost", "imapHost", false, "imap.example.com"), new("imapPort", "imapPort", false, "993"),
+            new("smtpHost", "smtpHost", false, "smtp.example.com"), new("smtpPort", "smtpPort", false, "465"), new("user", "user", false, "me@example.com"),
+            new("password", "password", true, null),
+        };
+        var here = r.TargetConnections.Save(null, "Gmail", fields, new Dictionary<string, string> { ["password"] = "stored-value-0009" }, "email").Id;
+
+        var result = r.Apply([new(SecretItem.ConnectionKind, "Gmail", "password", "sent-value-0010")]);
+        Assert.Equal(here, Assert.Single(result.Reused, x => x.Type == TeamLinks.Connection).Id);
+        Assert.DoesNotContain(result.Created, x => x.Type == TeamLinks.Connection);
+        Assert.Equal("stored-value-0009", r.TargetConnections.Secrets(here)["password"]);
+        Assert.Single(result.SecretsDropped);
+        Assert.DoesNotContain("sent-value-0010", System.Text.Json.JsonSerializer.Serialize(result));
+    }
 }
