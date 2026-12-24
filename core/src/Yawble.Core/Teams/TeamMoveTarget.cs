@@ -55,7 +55,11 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     // The one-time key pair of each move that carries secrets, by move id: in memory only, never written to disk or logged. A key is
     // dropped when its move ends (the import ends, finishes, fails or is cancelled), and a restart of the process loses them all.
-    private readonly Dictionary<string, (SecretRecipient Key, DateTimeOffset At)> _secretKeys = [];
+    // Source and Team are the names the cloud sent, for showing beside the key's code only.
+    private readonly Dictionary<string, (SecretRecipient Key, DateTimeOffset At, string? Source, string? Team)> _secretKeys = [];
+
+    /// <summary>How many moves may hold a secrets key here at a time; one more drops the oldest, whose move then carries no secrets.</summary>
+    public const int MaxSecretsKeys = 8;
 
     /// <summary>How long a move's secrets key is kept when its move never reaches the import.</summary>
     public TimeSpan SecretsKeyLife { get; set; } = TimeSpan.FromHours(6);
@@ -65,17 +69,45 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     private void DropSecretsKey(string moveId) { lock (_lock) _secretKeys.Remove(moveId); }
 
-    /// <summary>A new key pair for the move, kept in memory; the older ones that outlived <see cref="SecretsKeyLife"/> are dropped.</summary>
-    private SecretRecipient NewSecretsKey(string moveId)
+    /// <summary>
+    /// The move's key pair, made at the first call for its id and the same one after that, so its code does not change while the person
+    /// compares it. Kept in memory; the ones that outlived <see cref="SecretsKeyLife"/> are dropped, and the oldest over <see cref="MaxSecretsKeys"/>.
+    /// </summary>
+    private SecretRecipient SecretsKeyFor(string moveId, string? sourceName, string? teamName)
     {
-        var key = SecretSeal.NewRecipient();
         lock (_lock)
         {
             var now = DateTimeOffset.UtcNow;
             foreach (var old in _secretKeys.Where(k => now - k.Value.At > SecretsKeyLife).Select(k => k.Key).ToList()) _secretKeys.Remove(old);
-            _secretKeys[moveId] = (key, now);
+            if (_secretKeys.TryGetValue(moveId, out var held))
+            {
+                _secretKeys[moveId] = held with { Source = held.Source ?? sourceName, Team = held.Team ?? teamName };
+                return held.Key;
+            }
+            while (_secretKeys.Count >= MaxSecretsKeys) _secretKeys.Remove(_secretKeys.MinBy(k => k.Value.At).Key);
+            var key = SecretSeal.NewRecipient();
+            _secretKeys[moveId] = (key, now, sourceName, teamName);
+            return key;
         }
-        return key;
+    }
+
+    /// <summary>
+    /// The codes of the keys this computer holds, oldest first, for its window to show while the person compares them:
+    /// <c>{moveId, source, team, code}</c>. A move whose import has begun is past the comparison and is left out.
+    /// </summary>
+    public IReadOnlyList<JsonObject> PendingKeyCodes()
+    {
+        lock (_lock)
+        {
+            var now = DateTimeOffset.UtcNow;
+            return [.. _secretKeys.Where(k => now - k.Value.At <= SecretsKeyLife && Load(k.Key) is null).OrderBy(k => k.Value.At).Select(k => new JsonObject
+            {
+                ["moveId"] = k.Key,
+                ["source"] = TeamMoveCheck.DisplayName(k.Value.Source, UnknownComputer),
+                ["team"] = TeamMoveCheck.DisplayName(k.Value.Team, "a team"),
+                ["code"] = TeamMoveCheck.KeyCode(k.Key, Convert.FromBase64String(k.Value.Key.PublicKey)),
+            })];
+        }
     }
 
     private SecretRecipient? SecretsKeyOf(string moveId)
@@ -176,18 +208,20 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// here), the secrets key (with <paramref name="includeSecrets"/>), and dependencies: this computer's check of
     /// <paramref name="needs"/> (the source preview's needs, with the repositories it will carry, <paramref name="repoNames"/>),
     /// or null when the message brought no needs. It runs before the source pauses anything; "Check again" is this preview asked again.
+    /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false,
-        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null)
+        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null)
     {
-        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets).ConfigureAwait(false);
+        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName).ConfigureAwait(false);
         answer["dependencies"] = needs is null ? null
             : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
         return answer;
     }
 
-    private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets)
+    private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets,
+        string? sourceName, string? teamName)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
@@ -204,7 +238,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
         if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
-            answer["secretsKey"] = NewSecretsKey(moveId).PublicKey;
+            answer["secretsKey"] = SecretsKeyFor(moveId, sourceName, teamName).PublicKey;
         return answer;
     }
 

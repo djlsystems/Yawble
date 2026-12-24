@@ -259,6 +259,26 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct);
             return new JsonObject { ["ok"] = true };
         });
+        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code }, on the new one
+        // { moveId, source, team, code }. The code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
+        routes.Read("teams.moveKeyPending", async (_, ct) =>
+        {
+            AtTheWindow();
+            var rows = new JsonArray();
+            foreach (var row in bus.MovesOut is { } outgoing ? await outgoing.PendingKeyChecksAsync(ct) : []) rows.Add((JsonNode)row);
+            foreach (var row in bus.MovesIn?.PendingKeyCodes() ?? []) rows.Add((JsonNode)row);
+            return rows;
+        });
+        // { moveId, same, code } -> { ok: true }, on the old computer: code is the one the window showed. Refused: not_found (the check has ended),
+        // key_changed (not the code of this move's key; nothing was changed).
+        routes.Change("teams.moveKeyAnswer", (p, _) =>
+        {
+            AtTheWindow();
+            var (moveId, same, code) = (p.Str("moveId"), p.Bool("same"), p.Str("code"));
+            try { (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerKeyCheck(moveId, same, code); }
+            catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+        });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
         // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
         // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.
@@ -274,6 +294,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
+    }
+
+    /// <summary>Refuses every caller but the person at this computer's window: a viewer, the Concierge and a companion client are not at the computer.</summary>
+    private static void AtTheWindow()
+    {
+        if (Provenance.Actor.Current?.Via != Provenance.Actor.App) throw new RpcException("forbidden", Link.RemoteAccess.MoveWindowOnlyRefusal);
     }
 
     /// <summary>The call's <c>links</c> as the choices of an import; none sent is an import that links nothing and lists what is left for later.</summary>

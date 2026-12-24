@@ -147,17 +147,22 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// teams.moveBegin: starts the drain and answers "draining" or "frozen" (the cloud asks again until frozen). A repeat
     /// answers the recorded state. One open move per team. <paramref name="options"/> is what the export carries, as exportStart
     /// takes it (null: essentials); its home files are checked before the team is paused (<c>bad_parts</c>). A repeat keeps
-    /// the options the first begin recorded.
+    /// the options the first begin recorded. With <paramref name="secrets"/> (the cloud's word that secrets come along) it is
+    /// refused before anything is paused, unless the person confirmed the new computer's key (<c>key_not_confirmed</c>); so is
+    /// another team than the one of the move's key check (<c>key_changed</c>).
     /// </summary>
-    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null)
+    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null,
+        bool secrets = false)
     {
         CheckId(moveId);
         var existing = Load(moveId);
         if (existing is not null && !Open(existing.State))
             throw new MoveRefusal("not_legal", $"this move is {existing.State} on this computer");
+        if (!Guid.TryParse(teamUid, out var uid) && (existing is null || !Guid.TryParse(existing.Uid, out uid)))
+            throw new MoveRefusal("bad_request", "the team uid is not valid");
+        RequireConfirmedKey(moveId, uid, secrets);
         if (existing is null)
         {
-            if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
             var found = await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false)
                 ?? throw new MoveRefusal("not_found", "this computer holds no team with that uid");
             if (OpenMoveOf(found.Id) is { } other)
@@ -189,24 +194,32 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// <summary>
     /// teams.moveExport: accepts at once and exports and uploads in the background; its end is the sealed package (state
     /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
-    /// after it ended uploaded, is accepted again and starts nothing.
+    /// after it ended uploaded, is accepted again and starts nothing. A <paramref name="secretsKey"/> that is not the one the
+    /// person confirmed for this move is refused (<c>key_not_confirmed</c>) before the state changes and before anything is sealed.
     /// </summary>
     public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null)
     {
         CheckId(moveId);
         // With the target's key the team's secrets are sealed to it into the package; with none, no secret leaves this computer.
         ExportSecrets? secrets = null;
+        byte[]? key = null;
         if (secretsKey is not null)
         {
+            key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
             secrets = new ExportSecrets(null, secretsKey, moveId);
-            try { secrets.Check(); }
-            catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
         }
         var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
         lock (_lock)
         {
-            if (_running.ContainsKey(moveId) || rec.State is Uploaded) return Task.FromResult(true);
-            if (rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
+            var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
+            if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
+            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            catch (MoveRefusal e)
+            {
+                MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " refused: " + e.Message);
+                throw;
+            }
+            if (again) return Task.FromResult(true);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
             rec = SetState(rec, Exporting);
@@ -273,6 +286,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var why = e is MoveRefusal or BusRefusal ? e.Message : "the move stopped on this computer: " + e.Message;
             await RestoreAsync(rec).ConfigureAwait(false);
             SetState(rec, Failed);
+            DropKeyCheck(rec.MoveId);
             MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " failed: " + why);
             cloud.Progress(rec.MoveId, "failed", 0, 0, why);
         }
@@ -338,6 +352,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             await RestoreAsync(rec).ConfigureAwait(false);
             SetState(rec, Restored);
         }
+        DropKeyCheck(moveId);
         DeletePackage(moveId);
         return Restored;
     }
@@ -355,6 +370,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
         SetState(rec, Moved);
+        DropKeyCheck(moveId);
         MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
         DeletePackage(moveId);
         return Moved;
@@ -364,6 +380,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     public async Task RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
     {
         if (!Directory.Exists(stateDir)) return;
+        // Drops the key checks a restart or their time ended.
+        lock (_lock) KeyChecks();
         foreach (var f in Directory.EnumerateFiles(stateDir, "*.json").ToList())
         {
             var id = Path.GetFileNameWithoutExtension(f);
