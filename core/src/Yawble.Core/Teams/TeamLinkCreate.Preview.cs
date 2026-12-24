@@ -44,83 +44,10 @@ public sealed partial class TeamLinkCreate
     /// </summary>
     public LinkPreview Preview(LinkCreateRequest req)
     {
-        var entries = new List<LinkPreviewEntry>();
-        var reserved = new List<(string Type, string Name)>();
-        IReadOnlyList<LinkMatchResult> matches;
-        using var c = Db.Open(connectionString);
-        matches = TeamLinkMatch.Match(req.Links, TeamLinks.Candidates(c));
-        var matchOf = new Dictionary<string, LinkMatchResult>(StringComparer.Ordinal);
-        foreach (var m in matches) matchOf.TryAdd(m.Entry.Key, m);
-        var made = new Dictionary<string, SetupEntry>(StringComparer.Ordinal);   // the Connections this move would make, by key
-
-        var skipped = req.Setup.Skipped.Select(s => new LinkPreviewEntry("", s.Type, s.Name, LinkPreviewState.NotCreated, null, s.Why, false, false, "none", "", false)).ToList();
-        foreach (var e in req.Setup.Entries.Where(e => e.Type == TeamLinks.Connection).Concat(req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection)))
-        {
-            if (e.NotCreated is not null) { entries.Add(Not(e, e.NotCreated)); continue; }
-            if (HiddenWhy(e) is { } hidden) { entries.Add(Not(e, hidden)); continue; }
-
-            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e) is { } same)
-            {
-                var renamedHere = e.Type != TeamLinks.Connection && TeamMoveCreated.AliasKind(e.Type) is not null && !string.Equals(same.Name, e.Name, StringComparison.OrdinalIgnoreCase);
-                entries.Add(Of(e, LinkPreviewState.Reuse, renamedHere ? same.Name : null, null));
-                continue;
-            }
-
-            try
-            {
-                CheckEntry(e);
-                string name;
-                var reusedCli = false;
-                if (e.Type == TeamLinks.Cli)
-                {
-                    name = CheckCliName(e);
-                    // A CLI is found by its command name: a row of that name is the same program, never a second one under another name.
-                    if (c.Query("SELECT name FROM integrations WHERE name = $n;", r => r.GetString(0), ("$n", name)).FirstOrDefault() is { } have) { name = have; reusedCli = true; }
-                }
-                else name = e.Name;
-                if (!reusedCli) name = FreeName(c, e.Type, name, SuffixOf(e.Type), reserved);
-                if (reusedCli) { entries.Add(Of(e, LinkPreviewState.Reuse, null, null)); continue; }
-                reserved.Add((e.Type, name));
-                if (e.Type == TeamLinks.Connection) made[e.Key] = e;
-                entries.Add(Of(e, LinkPreviewState.Create, string.Equals(name, e.Name, StringComparison.OrdinalIgnoreCase) ? null : name, null));
-            }
-            catch (CreateFailure ex) { entries.Add(Not(e, ex.Message)); }
-        }
-
-        // what a created entry needs (only an entry this move makes is ever given a secret), and which Connections an integration of the package uses
-        var byKey = req.Setup.Entries.ToDictionary(e => e.Key, StringComparer.Ordinal);
-        var used = new HashSet<string>(req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection && e.Connection is not null).Select(e => e.Connection!), StringComparer.Ordinal);
-        var done = new List<LinkPreviewEntry>();
-        foreach (var p in entries)
-        {
-            var e = byKey.GetValueOrDefault(p.Key);
-            if (e is null || p.State == LinkPreviewState.NotCreated) { done.Add(p); continue; }
-            var connection = e.Connection is { } ck && made.TryGetValue(ck, out var own) && ConnectionFits(e.Type, own.ConnectionKind ?? "secret") ? own : null;
-            var (needs, auth) = Needs(e, p.State == LinkPreviewState.Create, connection);
-            var (where, cut) = Where(e, connection);
-            done.Add(p with
-            {
-                Off = e.Type is TeamLinks.Mcp or TeamLinks.Cli, NeedsSecret = needs, Auth = auth,
-                Where = needs ? where : "", WhereCut = needs && cut,
-            });
-        }
-        done.InsertRange(0, skipped.Count == 0 ? [] : skipped);
-
-        bool Listed(LinkPreviewEntry p) => p.Type != TeamLinks.Connection || !used.Contains(p.Key);
-        var listed = done.Where(Listed).ToList();
-        LinkPreviewItem Item(LinkPreviewEntry p) => new(p.Name, p.Type);
-        return new LinkPreview(done,
-            [.. listed.Where(p => p.State == LinkPreviewState.Create).Select(Item)],
-            [.. listed.Where(p => p.State == LinkPreviewState.Reuse).Select(Item)],
-            [.. listed.Where(p => p.NeedsSecret).Select(p => new LinkPreviewItem(p.Name, p.Type, p.Where, p.WhereCut))],
-            [.. listed.Where(p => p.Off).Select(Item)],
-            [.. listed.Where(p => p.State == LinkPreviewState.NotCreated).Select(p => new LinkPreviewItem(p.Name, p.Type, Why: p.Why))],
-            [.. listed.Where(p => p.As is not null).Select(p => new LinkPreviewItem(p.Name, p.Type, As: p.As))]);
+        // The two halves one after the other, through the text that crosses the cloud, so the preview is what the halves say together.
+        var plan = PlanJson(PlanItems(req.Setup, req.Links)).ToJsonString();
+        return PreviewFromPlan(plan) ?? new LinkPreview([], [], [], [], [], [], []);
     }
-
-    private static LinkPreviewEntry Not(SetupEntry e, string why) => new(e.Key, e.Type, e.Name, LinkPreviewState.NotCreated, null, why, false, false, "none", "", false);
-
-    private static LinkPreviewEntry Of(SetupEntry e, string state, string? asName, string? why) => new(e.Key, e.Type, e.Name, state, asName, why, false, false, "none", "", false);
 
     /// <summary>The first free name for an entry of this type, by the rule of <see cref="MakeEntry"/>: the entry's own name, then the suffix of its kind.</summary>
     private static string FreeName(SqliteConnection c, string type, string first, Func<string, int, string> suffix, IReadOnlyCollection<(string Type, string Name)> reserved)

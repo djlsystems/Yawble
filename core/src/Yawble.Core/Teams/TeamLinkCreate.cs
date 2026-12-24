@@ -79,7 +79,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             if (HiddenWhy(e) is { } hidden) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, hidden)); continue; }
 
             // A match counts only for an entry of its own type: a key is the same text for a Connection of the manifest and an API of the setup.
-            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e) is { } same)
+            if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e.Name) is { } same)
             {
                 if (e.Type != TeamLinks.Connection)
                 {
@@ -465,10 +465,10 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     }
 
     /// <summary>The candidate that is <c>same</c>; with several, the one called what the package calls it comes first (the candidates are already in a fixed order).</summary>
-    private static LinkCandidateMatch? SameOf(LinkMatchResult match, SetupEntry e)
+    private static LinkCandidateMatch? SameOf(LinkMatchResult match, string name)
     {
         var sames = match.Candidates.Where(c => c.Match == TeamLinkMatch.Same).ToList();
-        return sames.FirstOrDefault(c => string.Equals(c.Name, e.Name, StringComparison.OrdinalIgnoreCase)) ?? sames.FirstOrDefault();
+        return sames.FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) ?? sames.FirstOrDefault();
     }
 
     /// <summary>
