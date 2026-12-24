@@ -112,6 +112,7 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
         foreach (var i in items)
         {
             if (i.Kind == SecretItem.TeamEnvKind) envItems.Add(i);
+            else if (i.Kind == SecretItem.McpEnvKind) Again(i, "an MCP server's variable is only written by a move that creates the server");   // nothing is written here
             else rest.Add(i);
         }
         RestoreEnv(teamId, envItems, Done, Again);

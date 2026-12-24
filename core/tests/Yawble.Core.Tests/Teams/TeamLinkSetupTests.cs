@@ -203,7 +203,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
         var file = Collect();
         var text = Encoding.UTF8.GetString(file.Bytes);
         Assert.DoesNotContain(Sid, text);
-        Assert.Equal([new SetupDropped("Twilio", "account_sid")], file.Dropped);
+        Assert.Equal([new SetupDropped(SecretItem.ConnectionKind, "Twilio", "account_sid")], file.Dropped);
 
         var twilio = Named(TeamLinkSetup.Read(file.Bytes), "Twilio");
         var sid = twilio.Fields.Single(f => f.Key == "account_sid");

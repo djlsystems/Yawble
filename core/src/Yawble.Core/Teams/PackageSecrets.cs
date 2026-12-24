@@ -65,9 +65,11 @@ public sealed record PackagedSecrets(string Entry, IReadOnlyList<(string Kind, s
 {
     /// <summary>
     /// Set instead of a ready <see cref="Entry"/> when the payload binds the package's hashes: the export writes <c>setup.json</c> and
-    /// <c>manifest.json</c> first, hashes those exact bytes, then calls this to seal last (the manifest holds no hash of the sealed entry).
+    /// <c>manifest.json</c> first, hashes those exact bytes, then calls this to seal last (the manifest holds no hash of the sealed entry). The second
+    /// argument is the non-secret values the setup's cleaning dropped (a Connection's field, an MCP server's variable), read by the export from the same
+    /// database: they join the secrets in the sealed payload. Answers null when there is nothing to seal.
     /// </summary>
-    public Func<SealHashes, string>? SealWith { get; init; }
+    public Func<SealHashes, IReadOnlyList<SecretItem>, string?>? SealWith { get; init; }
 }
 
 /// <summary>What importing a package did with its secrets, by name only.</summary>

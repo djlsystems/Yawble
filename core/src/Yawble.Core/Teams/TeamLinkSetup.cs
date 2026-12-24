@@ -70,8 +70,12 @@ public sealed record SetupData(IReadOnlyList<SetupEntry> Entries, IReadOnlyList<
     public static readonly SetupData Empty = new([], []);
 }
 
-/// <summary>A non-secret Connection field whose value the cleaning dropped, by name only (the value is read again when it is to be sealed).</summary>
-public sealed record SetupDropped(string Connection, string Field);
+/// <summary>
+/// A non-secret value the cleaning dropped, by name only (the value is read again when it is to be sealed). <paramref name="Kind"/> is
+/// <see cref="SecretItem.ConnectionKind"/> (<paramref name="Name"/> is a Connection, <paramref name="Field"/> its field) or
+/// <see cref="SecretItem.McpEnvKind"/> (an MCP server and its variable): the two may share a name.
+/// </summary>
+public sealed record SetupDropped(string Kind, string Name, string Field);
 
 /// <summary>What <see cref="TeamLinkSetup.Collect"/> made: the exact bytes of <c>setup.json</c>, how many entries it lists, and the dropped values by name.</summary>
 public sealed record SetupFile(byte[] Bytes, int Entries, IReadOnlyList<SetupDropped> Dropped);
@@ -165,6 +169,26 @@ public static class TeamLinkSetup
     }
 
     /// <summary>
+    /// The values of the fields <see cref="SetupFile.Dropped"/> names, read from the database again, as items to seal with the secrets: a Connection's
+    /// field as kind <see cref="SecretItem.ConnectionKind"/>, an MCP server's variable as <see cref="SecretItem.McpEnvKind"/> (the server's name, the
+    /// variable's name). A value that is empty or no longer there is left out. Only for a move that creates; the values are never written to a file.
+    /// </summary>
+    public static IReadOnlyList<SecretItem> DroppedItems(SqliteConnection c, IReadOnlyList<SetupDropped> dropped)
+    {
+        var items = new List<SecretItem>();
+        foreach (var d in dropped)
+        {
+            var sql = d.Kind == SecretItem.McpEnvKind ? "SELECT env FROM mcp_servers WHERE name = $n;" : "SELECT fields FROM connections WHERE name = $n;";
+            var json = c.Query(sql, r => r.GetString(0), ("$n", d.Name)).FirstOrDefault();
+            if (json is null) continue;
+            var keyName = d.Kind == SecretItem.McpEnvKind ? "name" : "key";
+            var value = ParseArray(json).OfType<JsonObject>().FirstOrDefault(f => Str(f, keyName) == d.Field) is { } field ? Str(field, "value") : "";
+            if (value.Length > 0) items.Add(new SecretItem(d.Kind, d.Name, d.Field, value));
+        }
+        return items;
+    }
+
+    /// <summary>
     /// An API, website or mailbox that a move renamed on this computer is written under the name this team's scripts call it by (its alias), so
     /// the computer that receives it creates it under that name and, when the name is taken there, aliases it again by its own rule. With two
     /// aliases for one entry the first is written and the other is named as not carried.
@@ -255,7 +279,7 @@ public static class TeamLinkSetup
             if (fkey.Length == 0 || HasHiddenCharacters(fkey)) continue;
             if (secret) { fields.Add(new SetupField(fkey, label, true, null, false)); continue; }
             var (value, open) = KeepValue(fkey, Str(f, "value"));
-            if (open) dropped.Add(new SetupDropped(row.Name, fkey));
+            if (open) dropped.Add(new SetupDropped(SecretItem.ConnectionKind, row.Name, fkey));
             fields.Add(new SetupField(fkey, label, false, value, open));
         }
         var o = Header(key, TeamLinks.Connection, name, why, hidden, CleanNote(row.Note, hidden));
@@ -319,7 +343,7 @@ public static class TeamLinkSetup
             var secret = (e["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b) || TeamLinkClean.SecretName(name);
             if (secret) { env.Add(new SetupField(name, name, true, null, false)); continue; }
             var (value, open) = KeepValue(name, Str(e, "value"));
-            if (open) dropped.Add(new SetupDropped(row.Name, name));
+            if (open) dropped.Add(new SetupDropped(SecretItem.McpEnvKind, row.Name, name));
             env.Add(new SetupField(name, name, false, value, open));
         }
         o["env"] = FieldsJson(env);

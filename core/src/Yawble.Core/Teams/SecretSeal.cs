@@ -21,6 +21,12 @@ public sealed record SecretItem(
     public const string ConnectionKind = "connection";
     public const string IntegrationTokenKind = "integrationToken";
 
+    /// <summary>
+    /// A non-secret variable of an MCP server whose value the cleaning dropped from <c>setup.json</c>; carried only in a move that creates, with the
+    /// server's name in <see cref="Name"/> and the variable's name in <see cref="Ref"/>. Today's restore lists it to set again and writes nothing.
+    /// </summary>
+    public const string McpEnvKind = "mcpEnv";
+
     /// <summary>The item as the audit and the "set again" lists name it: never the value.</summary>
     public string Label => Ref.Length == 0 ? Name : Name + "/" + Ref;
 

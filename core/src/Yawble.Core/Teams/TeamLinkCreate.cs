@@ -51,6 +51,9 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
 
     private sealed record ConnectionMade(long Id, string Name, SetupEntry Entry);
 
+    /// <summary>An MCP server this move made (never a reused one): its dropped variables are written into it, and what still has no value is listed.</summary>
+    private sealed record McpMade(long Id, string Name, SetupEntry Entry);
+
     /// <param name="checkpoint">Called after each entry is committed ("row:name") and after each Connection's secrets are written ("secret:name"); a test stops the run from there.</param>
     public LinkCreateResult Apply(LinkCreateRequest req, Action<string>? checkpoint = null)
     {
@@ -61,6 +64,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         var unbound = new List<LinkUnbound>();
         var ids = new Dictionary<string, long>(StringComparer.Ordinal);
         var madeConnections = new Dictionary<string, ConnectionMade>(StringComparer.Ordinal);
+        var madeMcp = new List<McpMade>();
 
         IReadOnlyList<LinkMatchResult> matches;
         using (var c = Db.Open(connectionString)) matches = TeamLinkMatch.Match(req.Links, TeamLinks.Candidates(c));
@@ -102,6 +106,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
                 ids[e.Key] = id;
                 if (wasReused) { reused.Add(new LinkMade(e.Key, e.Type, name, id)); continue; }
                 created.Add(new LinkMade(e.Key, e.Type, name, id));
+                if (e.Type == TeamLinks.Mcp) madeMcp.Add(new McpMade(id, name, e));
                 if (!string.Equals(name, e.Name, StringComparison.OrdinalIgnoreCase)) renamed.Add(new LinkRenamed(e.Key, e.Type, e.Name, name));
             }
             catch (Exception ex) when (ex is CreateFailure or ArgumentException or SqliteException)
@@ -124,7 +129,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
         }
         checkpoint?.Invoke("rules");
 
-        var (missing, dropped, reconnect) = WriteSecrets(req, madeConnections, checkpoint);
+        var (missing, dropped, reconnect) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
         return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules);
     }
 
@@ -441,7 +446,7 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
     // ------------------------------------------------------------------ the secrets
 
     private (List<LinkMissing> Missing, List<string> Dropped, List<string> NeedsReconnect) WriteSecrets(LinkCreateRequest req, Dictionary<string, ConnectionMade> madeConnections,
-        Action<string>? checkpoint)
+        List<McpMade> madeMcp, Action<string>? checkpoint)
     {
         var missing = new List<LinkMissing>();
         var reconnect = new List<string>();
@@ -478,6 +483,28 @@ public sealed class TeamLinkCreate(string connectionString, ConnectionService co
             var stillSecret = secretKeys.Where(k => !secrets.ContainsKey(k)).ToList();
             var stillOpen = openKeys.Where(k => !values.ContainsKey(k)).ToList();
             if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(key, made.Name, stillSecret, stillOpen));
+        }
+        // The variables of the MCP servers this move made: a value the cleaning dropped is written into the row (never into a reused server); a variable
+        // that still has no value, secret or not, is listed as missing.
+        foreach (var made in madeMcp.Where(m => m.Entry.Transport != "http"))
+        {
+            var e = made.Entry;
+            var mine = items.Where(i => i.Kind == SecretItem.McpEnvKind && string.Equals(i.Name, e.Name, StringComparison.OrdinalIgnoreCase) && i.Value.Length > 0).ToList();
+            var values = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var i in mine.Where(i => e.Env.Any(v => v.Open && !v.Secret && v.Key == i.Ref))) { values[i.Ref] = i.Value; used.Add(i); }
+            if (values.Count > 0)
+            {
+                try
+                {
+                    var env = IntegrationService.McpEnvText(e.Env.Select(v => (v.Key, v.Secret ? null : values.TryGetValue(v.Key, out var x) ? x : v.Open ? "" : v.Value ?? "", v.Secret)));
+                    using var c = Db.Open(connectionString);
+                    c.Exec("UPDATE mcp_servers SET env = $e WHERE id = $i;", ("$e", env), ("$i", made.Id));
+                }
+                catch (SqliteException) { values.Clear(); }
+            }
+            var stillSecret = e.Env.Where(v => v.Secret).Select(v => v.Key).ToList();
+            var stillOpen = e.Env.Where(v => v.Open && !v.Secret && !values.ContainsKey(v.Key)).Select(v => v.Key).ToList();
+            if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(e.Key, made.Name, stillSecret, stillOpen));
         }
         // A secret for a Connection that was neither made nor reused is dropped; so is one for a reused Connection (it is never written) or a sign-in.
         var dropped = items.Where(i => !used.Contains(i)).Select(i => i.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
