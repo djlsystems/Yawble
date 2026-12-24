@@ -48,7 +48,10 @@ export function wrongBuildLabel(cliId: string): string {
 export function agentAvailability(cli: DetectedCli): { ready: boolean; unavailableReason: string | null } {
   const unavailableReason = !cli.found ? 'Not installed'
     : cli.wrongAgent ? 'Wrong CLI version'
-    : cli.signIn?.status !== 'signed-in' ? 'Not signed in' : null;
+    : cli.signIn?.status === 'signed-in' ? null
+    : cli.signIn?.status === 'pending' ? 'Cannot be used on this system yet'
+    : needsSignInPermission(cli) ? 'Needs your permission'
+    : cli.signIn?.reason === 'expired' ? 'Sign-in expired' : 'Not signed in';
   return { ready: unavailableReason === null, unavailableReason };
 }
 
