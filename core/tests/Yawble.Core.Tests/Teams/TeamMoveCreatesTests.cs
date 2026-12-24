@@ -366,6 +366,90 @@ public partial class TeamMoveCreatesTests : IDisposable
         using var _ = JsonDocument.Parse(answer.ToJsonString());
     }
 
+    // ------------------------------------------------------------------ the export
+
+    /// <summary>The target makes its key (or the test gives one of its own, to open the package) and the person confirms it on the source; the key.</summary>
+    private static async Task<string> ConfirmedKey(Move m, string? own = null)
+    {
+        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, "Birch", Ct);
+        m.Out.AnswerKeyCheck(MoveId, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
+        return key;
+    }
+
+    /// <summary>The source's half, through the message the cloud sends, up to the upload.</summary>
+    private static async Task Send(Move m, bool secrets, bool links = true, string? ownKey = null)
+    {
+        var key = secrets ? await ConfirmedKey(m, ownKey) : null;
+        await Freeze(m);
+        var answer = await m.ToSource("teams.moveExport", ("secretsKey", key), ("links", links));
+        Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
+        await m.Out.WaitAsync(MoveId);
+        Assert.Equal("uploaded", m.Out.StateOf(MoveId));
+    }
+
+    private static byte[] PackageBytes(Move m)
+    {
+        using var all = new MemoryStream();
+        var told = m.Cloud.Told!;
+        for (var n = 1; n <= told.Parts; n++) all.Write(TeamMoveParts.Open(Convert.FromBase64String(told.ContentKey), MoveId, n, told.Parts, m.Cloud.Parts[n]));
+        return all.ToArray();
+    }
+
+    private static (List<string> Entries, JsonObject Manifest) Read(byte[] package)
+    {
+        using var zip = new System.IO.Compression.ZipArchive(new MemoryStream(package));
+        using var s = zip.GetEntry("manifest.json")!.Open();
+        return ([.. zip.Entries.Select(e => e.FullName)], JsonNode.Parse(s)!.AsObject());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task TheExport_CarriesTheSettingsAndTiesTheSecretsToThem_OnlyWithLinks(bool links, bool secrets)
+    {
+        var m = await NewMove();
+        var own = SecretSeal.NewRecipient();
+        await Send(m, secrets, links, own.PublicKey);
+
+        var bytes = PackageBytes(m);
+        var (entries, manifest) = Read(bytes);
+        Assert.Equal(links, entries.Contains("setup.json"));
+        Assert.Equal(links, manifest.ContainsKey("setup"));
+        Assert.Equal(secrets, entries.Contains("secrets.sealed"));
+        var carried = manifest["secrets"]!.AsArray().Where(s => s!["carried"]!.GetValue<bool>()).Select(s => s!["name"]!.GetValue<string>()).Order(StringComparer.Ordinal).ToList();
+        // A sign-in goes along as it always did, and never when the new computer makes the Connection.
+        Assert.Equal(!secrets ? [] : links ? ["DB_PASSWORD", "Gmail", "Twilio account"] : new[] { "Calendar account", "DB_PASSWORD", "Gmail", "Twilio account" }, carried);
+        if (secrets)
+        {
+            var file = Path.Combine(_dir, "sent.zip");
+            File.WriteAllBytes(file, bytes);
+            Assert.Equal(links ? HashCheck.Equal : HashCheck.HashMissing, TeamPackageImport.CheckBinding(file, new ImportSecrets(null, false, own.PrivateKey, MoveId)));
+        }
+
+        // The recorded options are the person's choices only.
+        var record = JsonNode.Parse(File.ReadAllText(Path.Combine(m.Source.Root, "data", "moves", MoveId + ".json")))!.AsObject();
+        Assert.Equal("essentials", record["profile"]!.GetValue<string>());
+        Assert.Empty(record["parts"]!.AsArray());
+        Assert.False(m.Out.OptionsOfMove(MoveId)!.WithSetup);
+        AssertNoValue(Encoding.UTF8.GetString(bytes), manifest.ToJsonString(), m.Source.AllLog, string.Join("\n", m.LinkLog));
+    }
+
+    [Fact]
+    public async Task WithLinks_AKeyThePersonDidNotConfirm_IsRefused_AndNothingIsSealed()
+    {
+        var m = await NewMove();
+        await ConfirmedKey(m);
+        await Freeze(m);
+        var answer = await m.ToSource("teams.moveExport", ("secretsKey", SecretSeal.NewRecipient().PublicKey), ("links", true));
+        Assert.Equal("key_not_confirmed", answer["reason"]!.GetValue<string>());
+        Assert.Equal("moving:frozen", m.Out.StateOf(MoveId));
+        Assert.Empty(m.Cloud.Parts);
+        Assert.Null(m.Cloud.Told);
+    }
+
     [Fact]
     public async Task APreviewThatCannotReadTheRowsHere_LeavesLinksOut_AndAnswersTheRest()
     {

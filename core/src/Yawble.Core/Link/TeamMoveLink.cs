@@ -113,7 +113,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     break;
                 case ExportType:
                     // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it when the person confirmed it, without it none go.
-                    answer["accepted"] = await source.ExportAsync(moveId, ct, Text(message, "secretsKey"));
+                    answer["accepted"] = await source.ExportAsync(moveId, ct, Text(message, "secretsKey"), links);
                     break;
                 case CancelType:
                     var reason = message["reason"]?.GetValue<string>() ?? "";

@@ -228,9 +228,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
     /// after it ended uploaded, is accepted again and starts nothing. A <paramref name="secretsKey"/> that is not the one the
     /// person confirmed for this move is refused (<c>key_not_confirmed</c>) before the state changes and before anything is sealed;
-    /// in a repeat too, and the running or uploaded export goes on as it was.
+    /// in a repeat too, and the running or uploaded export goes on as it was. With <paramref name="links"/> (the move creates Connections)
+    /// the package also carries their settings, the secrets are sealed tied to these, and no sign-in goes along; without it the package is the
+    /// one a move always made. The key rule is the same for both.
     /// </summary>
-    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null)
+    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null, bool links = false)
     {
         CheckId(moveId);
         // With the target's key the team's secrets are sealed to it into the package; with none, no secret leaves this computer.
@@ -239,7 +241,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (secretsKey is not null)
         {
             key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
-            secrets = new ExportSecrets(null, secretsKey, moveId);
+            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = links, LeaveOutSignIns = links };
         }
         lock (_lock)
         {
@@ -266,7 +268,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             _running[moveId] = run;
             rec = SetState(rec, Exporting);
             var r = rec;
-            run.Task = Task.Run(() => RunAsync(r, run, secrets, key), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(r, run, secrets, key, links), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -280,7 +282,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     }
 
     /// <param name="secretsKey">The bytes of the key this computer was given for the secrets, for the package's code; null: no secrets come along.</param>
-    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets, byte[]? secretsKey)
+    /// <param name="links">The package carries the settings of the team's Connections and integrations too. The recorded options do not say so: they are the person's choices.</param>
+    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets, byte[]? secretsKey, bool links)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -288,7 +291,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             var package = PackageOf(rec.MoveId);
             cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
-            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options, secrets).ConfigureAwait(false);
+            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options with { WithSetup = links }, secrets).ConfigureAwait(false);
             // The export reports through the engine's own progress; this move reports only its start and end of the export.
             cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
             ct.ThrowIfCancellationRequested();
