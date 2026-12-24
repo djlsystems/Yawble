@@ -31,6 +31,9 @@ public interface IGatewayCredentials
     /// <summary>The person's own Copilot CLI token from the OS credential store, read now; null when there is none.</summary>
     string? CopilotHostToken() => null;
 
+    /// <summary>The same read, with the reason when there is no token and one is known.</summary>
+    CopilotTokenRead CopilotHostSignIn() => CopilotTokenRead.Of(CopilotHostToken());
+
     /// <summary>The person's own Codex sign-in on this computer (renewed through the host's codex near expiry); null when none.</summary>
     Task<CodexHostToken?> CodexHostTokenAsync(CancellationToken ct) => Task.FromResult<CodexHostToken?>(null);
 
@@ -81,7 +84,10 @@ public sealed class GatewayCredentials(CredentialService credentials, GrokHome g
 
     public Task<bool> RenewCodexHostAsync() => codexHost?.RefreshAsync(force: true) ?? Task.FromResult(false);
 
-    public string? CopilotHostToken() => (copilotToken ?? Agents.SignInCatalog.CopilotToken)();
+    public string? CopilotHostToken() => CopilotHostSignIn().Token;
+
+    public CopilotTokenRead CopilotHostSignIn() =>
+        copilotToken is null ? Agents.SignInCatalog.CopilotReader.Read() : CopilotTokenRead.Of(copilotToken());
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 

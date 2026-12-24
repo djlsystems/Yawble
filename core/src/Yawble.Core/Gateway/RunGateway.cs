@@ -370,10 +370,11 @@ public sealed partial class RunGateway : IAsyncDisposable
         if (_spec.CopilotFromHost && vhost.Equals(Vhosts.Copilot, StringComparison.OrdinalIgnoreCase))
         {
             // The person's own Copilot token, read from the OS credential store now (Copilot CLI keeps it there).
-            var token = credentials.CopilotHostToken();
-            return token is null
-                ? new(null, null, "GitHub Copilot is not signed in on this computer: run 'copilot' in your own terminal and sign in with /login", "none")
-                : new("Authorization", "Bearer " + token, null, "bearer (host Copilot sign-in)");
+            var copilot = credentials.CopilotHostSignIn();
+            return copilot.Token is null
+                ? new(null, null, copilot.Problem
+                    ?? "GitHub Copilot is not signed in on this computer: run 'copilot' in your own terminal and sign in with /login", "none")
+                : new("Authorization", "Bearer " + copilot.Token, null, "bearer (host Copilot sign-in)");
         }
         if (vhost.Equals(Vhosts.Model, StringComparison.OrdinalIgnoreCase))
         {
