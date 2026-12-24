@@ -65,6 +65,21 @@ public static class ScriptChecks
             ("$n", n), ("$api", api ? 1 : 0), ("$mailbox", mailbox ? 1 : 0)) > 0;
     }
 
+    /// <summary>
+    /// <see cref="IntegrationExists(string, string)"/> as the scripts of <paramref name="team"/> (by its name) read the name: a name a team
+    /// move changed is there while its entry is, and not once that was removed, whatever else has the name.
+    /// </summary>
+    public static bool IntegrationExists(string connectionString, string team, string name)
+    {
+        long? teamId;
+        using (var c = Storage.Db.Open(connectionString))
+            teamId = c.Query("SELECT id, name FROM teams;", r => (Id: r.GetInt64(0), Name: r.GetString(1)))
+                .Where(t => Bus.TeamNames.Same(t.Name, team)).Select(t => (long?)t.Id).FirstOrDefault();
+        if (teamId is not { } id) return IntegrationExists(connectionString, name);
+        var read = Integrations.IntegrationService.ScriptNameFor(connectionString, id, name);
+        return !read.Removed && IntegrationExists(connectionString, read.Name);
+    }
+
     /// <summary>Every integration a script may name, by name: the web APIs and websites (kind "api") and the mailboxes (kind "email").</summary>
     public static IReadOnlyList<(string Name, string Kind)> IntegrationNames(string connectionString)
     {

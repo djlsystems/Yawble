@@ -176,6 +176,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 "integrations.saveChecklist" => SaveChecklist(p),
                 "integrations.openLogin" => OpenLogin(Str(p, "name")),
                 "integrations.setupNote" => SetupNoteSet(p),
+                AliasRemoveMethod => AliasRemove(Str(p, "name"), OptLong(p, "teamId") ?? throw new RpcException("bad_params", "which team?")),
                 _ => throw new RpcException("unknown_method", $"no method named '{method}'"),
             };
         }

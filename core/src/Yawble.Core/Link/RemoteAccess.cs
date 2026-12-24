@@ -396,11 +396,12 @@ public static class RemoteAccess
     /// <summary>
     /// The calls of a team move that are the person's at the computer itself: refused over the Cloud Link at any access, a read among
     /// them, and so not on the allow list. The cloud says who a viewer is, so a cloud that was taken over could otherwise
-    /// confirm its own key; and a code seen through the cloud proves nothing.
+    /// confirm its own key; and a code seen through the cloud proves nothing. It could also take away the name a moved team's scripts
+    /// use for a renamed integration, so that they no longer find it, or find another.
     /// </summary>
     public static readonly IReadOnlySet<string> MoveWindowOnly = new HashSet<string>(StringComparer.Ordinal)
     {
-        "teams.moveKeyPending", "teams.moveKeyAnswer",
+        "teams.moveKeyPending", "teams.moveKeyAnswer", "integrations.aliasRemove",
     };
 
     /// <summary>What a cloud viewer reads for one of those calls.</summary>

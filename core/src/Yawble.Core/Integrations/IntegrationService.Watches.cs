@@ -97,7 +97,9 @@ public sealed partial class IntegrationService
         var row = EnabledFor(w.TeamId).FirstOrDefault(r => string.Equals(r.Name, w.Integration, StringComparison.OrdinalIgnoreCase));
         if (row is null)
         {
-            RecordWatch(w.Id, "skipped", $"{w.Integration} is no longer enabled for the team", w.Seen);
+            // A watch runs a CLI, and a move never renames one: an API's or mailbox's alias of the same name says only why there is none.
+            var alias = ScriptNameFor(w.TeamId, w.Integration);
+            RecordWatch(w.Id, "skipped", alias.Removed ? alias.RemovedText : $"{w.Integration} is no longer enabled for the team", w.Seen);
             return 0;
         }
         var (decision, _) = CliRules.Decide(w.Args, CliCatalog.Of(row.Name) ?? CliCatalog.Generic(row.Name), Rules(row.Id, w.TeamId), Rules(row.Id, null));
