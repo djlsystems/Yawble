@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import { agentChoicesOf } from '../agentOptions';
 import type { AgentProfileRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { modelOptions } from '../modelOptions';
@@ -36,8 +37,17 @@ async function modelFor(cli: string, model: string): Promise<string> {
   } catch { return ''; }
 }
 
+// An agent that has the person choose (chooseAgent): the offered agents to pick from, none chosen beforehand. A custom
+// agent's base is always a built-in, so only built-ins are listed for it.
+const chooses = computed(() => !!found.value?.chooseAgent);
+const customAgent = computed(() => props.profiles.some((p) => p.custom && p.name === props.agent));
+const choices = computed(() => agentChoicesOf(props.profiles, rows.value).filter((c) =>
+  !rows.value.some((r) => r.cli === c.id) && !(customAgent.value && props.profiles.some((p) => p.custom && p.name === c.id))));
+const chosen = ref('');
+watch(() => props.agent, () => { chosen.value = ''; });
+
 async function onSwitch() {
-  const to = found.value?.switchTo.cli;
+  const to = chooses.value ? chosen.value : found.value?.switchTo.cli;
   if (!to || busy.value || props.disabled || readOnly.value) return;
   const agent = props.agent;
   busy.value = true;
@@ -51,7 +61,13 @@ async function onSwitch() {
 <template>
   <div v-if="found" class="not-offered" role="note" data-test="not-offered">
     <span data-test="not-offered-notice">{{ found.notice }}</span>
-    <button v-if="!readOnly" type="button" data-test="not-offered-switch" :disabled="busy || disabled" :aria-busy="busy" @click="onSwitch">
+    <select v-if="chooses && !readOnly" v-model="chosen" aria-label="Agent to switch to" data-test="not-offered-choose" :disabled="busy || disabled">
+      <option value="">Choose an agent</option>
+      <option v-for="c in choices" :key="c.id" :value="c.id">{{ c.label }}</option>
+    </select>
+    <button v-if="chooses && !readOnly" type="button" data-test="not-offered-switch" :disabled="busy || disabled || !chosen" :aria-busy="busy" @click="onSwitch">
+      <BusyLabel :busy="busy" text="Switching…">Switch</BusyLabel></button>
+    <button v-else-if="!readOnly" type="button" data-test="not-offered-switch" :disabled="busy || disabled" :aria-busy="busy" @click="onSwitch">
       <BusyLabel :busy="busy" text="Switching…">Switch to {{ found.switchTo.name }}</BusyLabel></button>
   </div>
 </template>
@@ -60,6 +76,6 @@ async function onSwitch() {
 /* Its own line in a wrapping row and the full width of a column, whichever the screen is. */
 .not-offered { flex: none; width: 100%; box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 4px 8px; font-size: 12px; overflow-wrap: anywhere;
   color: var(--warn-ink); background: var(--warn-soft); border: 1px solid var(--warn-line); border-radius: 6px; }
-.not-offered button { flex: none; max-width: 100%; }
-@media (max-width: 759.98px) { .not-offered button { min-height: 44px; } }
+.not-offered button, .not-offered select { flex: none; max-width: 100%; }
+@media (max-width: 759.98px) { .not-offered button, .not-offered select { min-height: 44px; } }
 </style>

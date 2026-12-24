@@ -28,7 +28,7 @@ public class NotOfferedWhereOfferedTests
     private static readonly IReadOnlyList<AgentChoice> Everything =
     [
         new("claude", true, "installed and signed in"), new("grok", true, "installed and signed in"),
-        new("grok-unified", true, "installed and signed in"),
+        new("grok-unified", true, "installed and signed in"), new("antigravity", true, "installed and signed in"),
     ];
 
     private static async Task<(string Text, bool Error)> Tool(RunContext run, string tool, object args)
@@ -49,6 +49,7 @@ public class NotOfferedWhereOfferedTests
         using var db = new TempDb();
         var store = new AgentProfileStore(db.ConnectionString, new AgentChangeLog(db.ConnectionString));
         NotOfferedAgentTests.OnTheHidden(db, store, "Mine");
+        NotOfferedAgentTests.OnTheHidden(db, store, "My Agy", "antigravity");
         var done = new TaskCompletionSource();
         var runner = new ScriptedRunner();
         runner.On("Alpha/Manager", async (run, _) =>
@@ -77,13 +78,17 @@ public class NotOfferedWhereOfferedTests
         {
             var offer = await run.HiringOfferAsync(Ct);
             Assert.Equal(["claude", "grok"], offer.Agents.Select(a => a.Cli).Order());
-            Assert.DoesNotContain(await run.HiringAsync(Ct), a => a.Cli is "grok-unified" or "Mine");
+            Assert.DoesNotContain(await run.HiringAsync(Ct), a => a.Cli is "grok-unified" or "Mine" or "antigravity" or "My Agy");
 
-            foreach (var asked in new[] { "grok-unified", "Mine" })
+            foreach (var (asked, notice) in new[]
+                     {
+                         ("grok-unified", AgentClis.GrokUnifiedNotice), ("Mine", AgentClis.GrokUnifiedNotice),
+                         (" Antigravity ", "Yawble does not support Antigravity."), ("my agy", "Yawble does not support Antigravity."),
+                     })
             {
                 var refused = await Tool(run, "hire", new { name = "Developer Dana", cli = asked, job = "Developer: x" });
                 Assert.True(refused.Error);
-                Assert.Contains(AgentClis.NotOfferedNotice, refused.Text);
+                Assert.Contains(notice, refused.Text);
             }
             var ok = await Tool(run, "hire", new { name = "Developer Dana", cli = "grok", job = "Developer: x" });
             Assert.False(ok.Error, ok.Text);

@@ -50,7 +50,6 @@ public static class UsageLimitPolicy
     {
         "claude" => TimeSpan.FromHours(5),       // the plan's five-hour session window
         "codex" => TimeSpan.FromHours(5),        // the primary window (x-codex-primary-window-minutes 300)
-        "antigravity" => TimeSpan.FromHours(5),  // the quota refresh window
         "copilot" => TimeSpan.FromHours(1),
         "grok" or "grok-unified" => TimeSpan.FromHours(2),
         "yawble-agent" => TimeSpan.FromHours(1),

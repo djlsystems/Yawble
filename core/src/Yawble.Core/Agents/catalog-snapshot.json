@@ -3,7 +3,6 @@
   "version": 0,
   "generatedAt": "2026-12-15T00:00:00Z",
   "agents": [
-    { "id": "antigravity", "name": "Antigravity", "billing": "api" },
     { "id": "claude", "name": "Claude Code", "billing": "subscription" },
     { "id": "codex", "name": "Codex", "billing": "api" },
     { "id": "copilot", "name": "GitHub Copilot", "billing": "subscription" },
@@ -28,10 +27,6 @@
     { "agent": "grok-unified", "id": "grok-4.6" },
     { "agent": "grok-unified", "id": "grok-4.5" },
     { "agent": "copilot", "id": "mai-code-2-flash" },
-    { "agent": "antigravity", "id": "gemini-4-carbon-medium" },
-    { "agent": "antigravity", "id": "gemini-4-neon-medium" },
-    { "agent": "antigravity", "id": "gemini-3.8-flash-medium" },
-    { "agent": "antigravity", "id": "gemini-3.1-pro-high" },
     { "agent": "yawble-agent", "id": "gpt-5.4-mini" }
   ]
 }

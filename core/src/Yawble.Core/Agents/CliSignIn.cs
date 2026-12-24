@@ -48,7 +48,7 @@ public static class SignInStatus
     public const string SignedIn = "signed-in";
     public const string NotSignedIn = "not-signed-in";
 
-    /// <summary>The sandbox has no way to use this sign-in (Copilot and Antigravity off Windows: the system keychain). Runs refuse with Detail.</summary>
+    /// <summary>The sandbox has no way to use this sign-in (Copilot off Windows: the system keychain). Runs refuse with Detail.</summary>
     public const string Pending = "pending";
 }
 
@@ -100,7 +100,7 @@ public static class SignInCatalog
                    + "Manager, which agents cannot use";
         return Make([new CliSignInFile(file, ClaudeCredentialsAccess, h.Fs.FileExists(file), "Claude Code's sign-in (.credentials.json)")],
             new Dictionary<string, string> { [ClaudeStoreVariable] = dir },
-            "claude", how, gatewayHeld: true);
+            "claude", how);
     }
 
     /// <summary>
@@ -128,7 +128,7 @@ public static class SignInCatalog
         var env = new Dictionary<string, string> { [GrokAuthVariable] = file };
         var state = present ? Credentials.GrokHome.Inspect(GrokAuthText(h, file), now) : Credentials.GrokAuthState.Missing;
         if (state == Credentials.GrokAuthState.Usable)
-            return Make([entry], env, "grok", "", gatewayHeld: true);
+            return Make([entry], env, "grok", "");
         var cursorOnly = state == Credentials.GrokAuthState.NoToken && present && Credentials.GrokHome.HoldsCursorEntry(GrokAuthText(h, file));
         var why = state switch
         {
@@ -230,7 +230,7 @@ public static class SignInCatalog
         var dir = h.FromVar("CODEX_HOME") ?? h.Combine(h.Home, ".codex");
         var file = h.Combine(dir, "auth.json");
         return Make([new CliSignInFile(file, SignInAccess.CopyIn, h.Fs.FileExists(file), "Codex's sign-in (auth.json)")],
-            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)", gatewayHeld: true);
+            new Dictionary<string, string>(), "codex", "run 'codex' in your own terminal and sign in (codex login)");
     }
 
     /// <summary>The Credential Manager targets of GitHub Copilot CLI's own sign-in: one per GitHub account.</summary>
@@ -254,7 +254,7 @@ public static class SignInCatalog
         var target = Store.Targets(CopilotTargetFilter).FirstOrDefault(t => t.EndsWith(CopilotTargetSuffix, StringComparison.OrdinalIgnoreCase));
         return Make([new CliSignInFile(target ?? "https://github.com:<account>" + CopilotTargetSuffix, SignInAccess.HostStore, target is not null,
                 "GitHub Copilot's sign-in (Windows Credential Manager)")],
-            new Dictionary<string, string>(), "copilot", how, gatewayHeld: true, renews: false);
+            new Dictionary<string, string>(), "copilot", how, renews: false);
     }
 
     /// <summary>Copilot CLI's own token from the OS credential store, read now (the gateway, per request); null when none.</summary>
@@ -262,32 +262,6 @@ public static class SignInCatalog
     {
         var target = Store.Targets(CopilotTargetFilter).FirstOrDefault(t => t.EndsWith(CopilotTargetSuffix, StringComparison.OrdinalIgnoreCase));
         return target is null ? null : Store.Read(target) is { Length: > 0 } token ? token : null;
-    }
-
-    public const string AntigravityPending =
-        "Antigravity keeps its sign-in in the system keychain, which agents cannot use on this OS.";
-
-    /// <summary>Antigravity CLI's own sign-in in Windows Credential Manager (go-keyring: service "gemini", user "antigravity").</summary>
-    public const string AntigravityTarget = "gemini:antigravity";
-
-    /// <summary>
-    /// Antigravity (agy): its sign-in is in Windows Credential Manager, which the sandbox cannot read. When the
-    /// store is denied, agy falls back to a file, ~/.gemini/antigravity-cli/antigravity-oauth-token, in the same JSON form
-    /// (agy's auth.NewCLITokenStorage). The launcher reads the entry on the host at each launch and
-    /// writes it there, in the member's own home; agy refreshes the access token itself (Google's refresh tokens do not
-    /// rotate, so nothing is copied back).
-    /// The gateway cannot hold this sign-in as it does the others: signed in with a Google account, agy talks to Google's
-    /// Code Assist and Vertex hosts over TLS by CONNECT (the gateway sees host names only), its documented endpoint
-    /// override (GOOGLE_GEMINI_BASE_URL) applies only to the Gemini API-key provider, and it reads its sign-in only from
-    /// the OS keyring or this file, so a placeholder there would be sent to Google as it is.
-    /// </summary>
-    public static CliSignIn Antigravity(DetectionHost h)
-    {
-        if (h.Os != TargetOs.Windows)
-            return new CliSignIn(SignInStatus.Pending, AntigravityPending, [], new Dictionary<string, string>());
-        var present = Store.Targets(AntigravityTarget).Any(t => string.Equals(t, AntigravityTarget, StringComparison.OrdinalIgnoreCase));
-        return Make([new CliSignInFile(AntigravityTarget, SignInAccess.HostStore, present, "Antigravity's sign-in (Windows Credential Manager)")],
-            new Dictionary<string, string>(), "antigravity", "run 'agy' in your own terminal and sign in");
     }
 
     /// <summary>
@@ -310,24 +284,14 @@ public static class SignInCatalog
         };
     }
 
-    /// <param name="gatewayHeld">The gateway holds this sign-in (Claude, Grok, Codex, GitHub Copilot): agents never see it.</param>
+    /// <summary>The state of a sign-in the gateway holds (Claude, Grok, Codex, GitHub Copilot): agents never see it.</summary>
     /// <param name="renews">Whether the text says the person's own CLI renews the sign-in (left out for GitHub Copilot).</param>
-    internal static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool gatewayHeld = false,
-        bool renews = true)
+    internal static CliSignIn Make(IReadOnlyList<CliSignInFile> files, IReadOnlyDictionary<string, string> env, string cli, string how, bool renews = true)
     {
         var missing = files.Where(f => !f.Present).ToList();
-        if (missing.Count == 0 && gatewayHeld)
-            return new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in "
-                + $"through the app's gateway, which adds it to each model request: agents never see it" + (renews ? $", and your own {cli} renews it." : "."), files, env);
         return missing.Count == 0
-            ? new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in, "
-                + string.Join(", ", files.Select(f => f.Access switch
-                {
-                    SignInAccess.ReadOnly => "read-only",
-                    SignInAccess.CopyIn => "as a copy for each run (a refreshed sign-in is copied back)",
-                    SignInAccess.HostStore => "which the app reads at each launch and writes into the agent's own folder, where the agent can read it",
-                    _ => "read-write",
-                })) + ".", files, env)
+            ? new CliSignIn(SignInStatus.SignedIn, $"Signed in on this computer ({string.Join(", ", files.Select(f => f.Path))}). Agents use this sign-in "
+                + $"through the app's gateway, which adds it to each model request: agents never see it" + (renews ? $", and your own {cli} renews it." : "."), files, env)
             : new CliSignIn(SignInStatus.NotSignedIn, $"Not signed in: {string.Join(", ", missing.Select(f => f.Path))} is missing. To sign in, {how}, then reopen this dialog.", files, env);
     }
 }

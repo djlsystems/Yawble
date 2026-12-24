@@ -16,6 +16,9 @@ namespace Yawble.Core.Tests.Credentials;
 /// </summary>
 public sealed class FakeKeychain : IHostCredentialReader
 {
+    /// <summary>The entry Antigravity's own sign-in has in Windows Credential Manager: the app never asks for it.</summary>
+    public const string AntigravityTarget = "gemini:antigravity";
+
     private readonly Dictionary<string, string> _items = new(StringComparer.Ordinal);
 
     public List<string> Checks { get; } = [];

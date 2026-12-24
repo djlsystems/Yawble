@@ -108,6 +108,7 @@ public sealed class AgentTestSessions(
                 throw new RpcException("bad_params", $"{resolved.Name} is based on {resolved.Cli.Id()}, not {cliId}");
             if (resolved.Custom) custom = resolved;
         }
+        if (cli.RunRefusal() is { } doesNotRun) throw new RpcException("not_offered", doesNotRun);
         if (cli == AgentCli.YawbleAgent && YawbleAgentNotReady?.Invoke() is { } notReady) throw new RpcException("unavailable", notReady);
         var channel = Channel(cliId);
         // One session per CLI (its folders _agent-test/members/<cli>): the CLI is reserved before anything is awaited,

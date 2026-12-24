@@ -180,6 +180,23 @@ public class CoreServicesTests
         Assert.NotNull(await core.ConciergeRoute("backlog.list", null, Ct));
     }
 
+    /// <summary>The copy an earlier Antigravity run left is gone, and said so, before the launcher is made (whose first line comes after).</summary>
+    [Fact]
+    public async Task ALeftoverAntigravitySignInCopy_IsRemovedAtStart_BeforeThereIsALauncher()
+    {
+        string? file = null;
+        await using var composed = await Composed.StartAsync(seed: (dataDir, _) =>
+        {
+            file = Path.Combine(Path.GetDirectoryName(dataDir)!, "teams", "a-removed-team", "members", "gone", "home", ".gemini", "antigravity-cli", "antigravity-oauth-token");
+            Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+            File.WriteAllText(file, "FAKE-start-copy");
+        });
+        Assert.False(File.Exists(file));
+        var lines = composed.Lines.ToList();
+        var removed = lines.FindIndex(l => l.StartsWith("launch: removed Antigravity's leftover copy", StringComparison.Ordinal));
+        Assert.InRange(removed, 0, lines.FindIndex(l => l.StartsWith("launch: the sandbox launcher is off:", StringComparison.Ordinal)) - 1);
+    }
+
     /// <summary>
     /// Yawble Agent runs on Yawble Cloud only: an own endpoint and key an older app kept in the credential store, and its
     /// device-code sign-in's token and site, are removed when the core starts, audited and logged by entry name only (never

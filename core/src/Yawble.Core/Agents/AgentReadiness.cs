@@ -23,14 +23,13 @@ public static class AgentReadiness
 
     public static AgentChoice Of(string id, DetectedCli? d)
     {
+        if (AgentClis.RunRefusal(id) is { } doesNotRun) return new AgentChoice(id, false, doesNotRun);
         if (d is null) return new AgentChoice(id, false, "this app does not support it on this computer");
         // Installing the CLI would not help: the agent does not run on this system, and the reason says so.
         if (d.NotOnThisSystemReason is { } notHere) return new AgentChoice(id, false, notHere);
         if (!d.Found) return new AgentChoice(id, false, "not installed on this computer");
         // The other build of the same command is installed (Grok 1.0.x for the unified agent): its runs stop before they start.
         if (d.WrongAgent is { Length: > 0 } wrong) return new AgentChoice(id, false, wrong);
-        // Antigravity (agy): its own command tool cannot run in an app container (exebox calls CreateDesktop), so
-        // the preset denies it and gives it run_shell (yawble-bridge --shell) instead.
         return d.SignIn switch
         {
             null => new AgentChoice(id, false, "the app does not know how to use its sign-in"),

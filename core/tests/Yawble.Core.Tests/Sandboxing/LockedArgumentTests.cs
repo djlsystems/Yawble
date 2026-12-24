@@ -79,10 +79,6 @@ public class LockedArgumentTests
         { AgentCli.Grok, ["--model=grok-4"] },
         { AgentCli.Grok, ["--session-id=s"] },
         { AgentCli.Grok, ["--"] },
-        { AgentCli.Antigravity, ["--prompt=x"] },
-        { AgentCli.Antigravity, ["--settings={}"] },
-        { AgentCli.Antigravity, ["-mgemini"] },
-        { AgentCli.Antigravity, ["--"] },
         // Yawble Agent: approvals, the bus, the output form, the prompt, the session and the model.
         { AgentCli.YawbleAgent, ["--yolo"] },
         { AgentCli.YawbleAgent, ["--mcp-config", "other.json"] },
@@ -153,7 +149,6 @@ public class LockedArgumentTests
     [InlineData(AgentCli.Claude, "--add-dir")]
     [InlineData(AgentCli.Grok, "--max-turns")]
     [InlineData(AgentCli.Copilot, "--log-level")]
-    [InlineData(AgentCli.Antigravity, "--model-config")]
     public void No_before_list_can_end_in_a_bare_flag_because_it_could_swallow_the_apps_next_locked_argument(AgentCli cli, string flag)
     {
         // e.g. Claude interactive: ["--append-system-prompt"] then the app's "--strict-mcp-config" would become its value.

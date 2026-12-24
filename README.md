@@ -83,7 +83,6 @@ Yawble Agent, which the app can install and update for you.
 | Codex | Yes | Yes | Yes | Outside the sandbox |
 | Grok Build (xAI) | Yes | Yes | Yes | Outside the sandbox |
 | GitHub Copilot | Yes | No | No | Outside the sandbox |
-| Antigravity | Yes | No | No | Copied into the sandbox, where the agent can read it; removed when the run ends |
 | Yawble Agent | Yes | Yes | Yes | No sign-in of its own: it uses this computer's link to Yawble Cloud, kept outside the sandbox |
 
 - **Grok Build (xAI)** needs Grok CLI 1.0.x, installed with xAI's own installer. Grok 2.x is not supported yet.

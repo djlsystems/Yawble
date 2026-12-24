@@ -37,7 +37,7 @@ public static class AgentResolvers
     /// itself still finds them. With no resolver, the offered built-in ids.
     /// </summary>
     public static IReadOnlyList<string> OfferedNames(this IAgentResolver? resolver) =>
-        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase))];
+        resolver is null ? AgentClis.OfferedIds : [.. resolver.Names().Where(n => !AgentClis.NotOffered.Contains(n, StringComparer.OrdinalIgnoreCase) && resolver.RunRefusal(n) is null)];
 
     /// <summary>Whether a name (a built-in's id or a custom agent's name) runs a CLI that is offered; a name that does not resolve counts as offered.</summary>
     public static bool RunsOfferedCli(this IAgentResolver? resolver, string? name)
@@ -56,6 +56,9 @@ public static class AgentResolvers
         var id = (name ?? "").Trim();
         return resolver?.Find(id) is { Custom: true } found ? found.Cli.Id() : id;
     }
+
+    /// <summary>Why nothing runs on a name (<see cref="AgentClis.RunRefusal(string?)"/>), a custom agent by its base. Null when it runs, or does not resolve.</summary>
+    public static string? RunRefusal(this IAgentResolver? resolver, string? name) => AgentClis.RunRefusal(resolver.CliIdOf(name));
 
     /// <summary>
     /// For a name that runs a CLI that is not offered: the agent's name (a built-in's id) and who uses it with the notice

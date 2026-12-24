@@ -432,6 +432,11 @@ public sealed class DoctorService(
                 status = DoctorStatus.Fail;
                 parts.Add($"{t.Name}/{m.Name} has been in one run for {Age(m.Running)}, longer than the watchdog allows");
             }
+            foreach (var use in t.AgentsThatDoNotRun)
+            {
+                status = DoctorStatus.Worst(status, DoctorStatus.Warn);
+                parts.Add($"{t.Name}: {use}");
+            }
             if (t.UnattendedDeliverables > 0)
             {
                 status = DoctorStatus.Worst(status, DoctorStatus.Warn);

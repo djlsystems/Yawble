@@ -44,7 +44,6 @@ public class AgentProfileTests
     [InlineData(AgentCli.Claude, "--dangerously-skip-permissions")]
     [InlineData(AgentCli.Grok, "--always-approve")]
     [InlineData(AgentCli.Codex, "--dangerously-bypass-approvals-and-sandbox")]
-    [InlineData(AgentCli.Antigravity, "--settings")]
     [InlineData(AgentCli.YawbleAgent, "--mcp-config")]
     [InlineData(AgentCli.YawbleAgent, "--yolo")]
     [InlineData(AgentCli.Claude, "--model")]

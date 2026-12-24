@@ -26,11 +26,6 @@ public class RealSandboxMoreClisTests(ITestOutputHelper output)
     // A prompt that needs the CLI's shell tool (Grok's tools failed with "workspace session not found" in the sandbox).
     [InlineData("grok", "Use your shell tool to run the command: echo yawble-tool-ok . Then reply with only the command's output.", "yawble-tool-ok")]
     [InlineData("codex", "Use your shell tool to run the command: echo yawble-tool-ok . Then reply with only the command's output.", "yawble-tool-ok")]
-    // Antigravity 1.5.2: its own command tool cannot run in an app container (exebox calls CreateDesktop), so it is
-    // denied and commands go through the shell MCP server (yawble-bridge --shell).
-    // "[exit code 0]" is written only by run_shell, so the model cannot answer from the prompt alone.
-    [InlineData("antigravity", "Run the command: echo yawble-tool-ok . Then reply with the tool's complete output, verbatim.", "[exit code 0]")]
-    [InlineData("antigravity", "Without running any command, use your file tools: create the file note.txt containing yawble-file-ok, then read it back and reply with only its content.", "yawble-file-ok")]
     public async Task TheCliAnswersAHeadlessPromptAsAMember(string id, string prompt, string expected)
     {
         if (Environment.GetEnvironmentVariable("YAWBLE_REAL_SIGNIN_PROMPT") != "1")

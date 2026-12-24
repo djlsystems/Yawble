@@ -130,7 +130,7 @@ public class GrokUnifiedTests
         Assert.Equal("1.0.100", unified.Version);
         Assert.Equal(GrokDetector.Legacy, unified.Variant);
         Assert.NotNull(unified.WrongAgent);
-        Assert.Contains(AgentClis.NotOfferedNotice, unified.WrongAgent);
+        Assert.Contains(AgentClis.GrokUnifiedNotice, unified.WrongAgent);
         Assert.Contains(unified.WrongAgent, unified.Problems);
     }
 
