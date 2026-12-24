@@ -16,8 +16,11 @@ public static class AgentReadiness
         // Copilot's token can be present yet rejected by GitHub: check it, so the Manager does not hire a CLI that fails.
         var copilot = choices.FindIndex(c => c.Cli == AgentClis.Copilot && c.Ready);
         if (copilot >= 0 && detected.FirstOrDefault(d => d.CliId == AgentClis.Copilot)?.SignIn?.Files.FirstOrDefault() is { } entry
-            && SignInCatalog.Store.Read(entry.Path) is { Length: > 0 } token && await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
+            && SignInCatalog.CopilotReader.Read(entry.Path).Token is { } token && await Credentials.CopilotSignInCheck.IsRejectedAsync(token, ct))
+        {
+            SignInCatalog.CopilotReader.Forget();
             choices[copilot] = new AgentChoice(AgentClis.Copilot, false, Credentials.CopilotSignInCheck.Expired);
+        }
         return choices;
     }
 

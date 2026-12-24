@@ -397,7 +397,7 @@ internal sealed class GatewayFixture : IAsyncDisposable
 
     public static async Task<GatewayFixture> StartAsync(bool allowPrivateConnect = false, IReadOnlySet<int>? connectPorts = null, GrokKeeperOptions? keeper = null,
         ClaudeHostSession? claudeHost = null, Func<string?>? copilotToken = null, CodexHostSession? codexHost = null, bool realLoopback = false,
-        bool realSandbox = false)
+        bool realSandbox = false, bool copilotFromReader = false)
     {
         // A real sandbox (the tests gated on RealSandbox.SkipUnlessAvailable) reaches the gateway over slirp4netns, i.e. on
         // a real 127.0.0.1 port: an in-memory listener's port is bound by nothing, so the sandbox's connection was refused
@@ -415,7 +415,9 @@ internal sealed class GatewayFixture : IAsyncDisposable
             [Vhosts.Model] = f.Upstream.BaseUri, [Vhosts.Grok] = f.Upstream.BaseUri, [Vhosts.Xai] = f.Upstream.BaseUri,
             [Vhosts.Copilot] = f.Upstream.BaseUri, [Vhosts.Codex] = f.Upstream.BaseUri,
         };
-        f.Host = new GatewayHost(new GatewayCredentials(f.Credentials, f.GrokHome, f.Keeper, f.Clock, claudeHost, copilotToken ?? (() => null), codexHost), f.Log, f.Tokens, new GatewayHostOptions
+        // copilotFromReader: as in the app, through SignInCatalog.CopilotReader (the calling test puts a fake there first).
+        var copilot = copilotFromReader ? null : copilotToken ?? (() => null);
+        f.Host = new GatewayHost(new GatewayCredentials(f.Credentials, f.GrokHome, f.Keeper, f.Clock, claudeHost, copilot, codexHost), f.Log, f.Tokens, new GatewayHostOptions
         {
             Upstreams = upstreams,
             AllowPrivateConnectTargets = allowPrivateConnect,

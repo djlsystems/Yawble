@@ -31,6 +31,12 @@ public interface IDependencyProbe
     /// <summary>Whether an agent CLI is signed in here.</summary>
     bool CliSignedIn(string cli);
 
+    /// <summary>
+    /// Why the sign-in of an agent CLI installed here cannot be used, when signing in would not help (this system is not
+    /// supported, the person must first let Yawble read it, or its keyring is locked, missing or silent): one plain text. Null otherwise.
+    /// </summary>
+    string? CliSignInUnusable(string cli) => null;
+
     /// <summary>Whether a Connection of that name exists here for the team.</summary>
     bool ConnectionExists(long teamId, string name);
 
@@ -286,6 +292,9 @@ public sealed class DependencyProbe(
     public bool CliInstalled(string cli) => detectedCli?.Invoke(cli) is { Found: true };
 
     public bool CliSignedIn(string cli) => detectedCli?.Invoke(cli) is { Found: true, SignIn.Status: SignInStatus.SignedIn };
+
+    public string? CliSignInUnusable(string cli) =>
+        detectedCli?.Invoke(cli) is { Found: true, SignIn: { } s } && (s.Status == SignInStatus.Pending || s.NeedsPermission || s.StoreProblem) ? s.Detail : null;
 
     public bool ConnectionExists(long teamId, string name) => connectionExists?.Invoke(teamId, name) ?? false;
 

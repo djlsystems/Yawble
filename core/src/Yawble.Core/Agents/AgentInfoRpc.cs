@@ -40,6 +40,9 @@ namespace Yawble.Core.Agents;
 /// <item><c>agents.signIn</c> {cli: "grok-unified"} -> {opened: true, command}: a terminal window running the installed grok's `login` against the
 /// person's own Grok home (it sets <see cref="GrokSignIn.ChooserVariable"/>, though grok 2.0.25 showed its sign-in menu without it). Any other cli: bad_params; not installed or the wrong build, or no terminal: unavailable
 /// (the message holds the command to run). The app's window only.</item>
+/// <item><c>agents.allowSignInRead</c> {cli: "copilot"} -> {result: allowed|denied|noAnswer|notFound|busy|notNeeded}: macOS asks the person, on
+/// this computer's screen, whether Yawble may read Copilot's own sign-in (<see cref="Credentials.ICopilotSignInPermission"/>). Answers within
+/// <see cref="AllowSignInReadLimit"/>; a later answer still counts. notNeeded where nothing is ever asked. Any other cli: bad_params. The app's window only.</item>
 /// <item><c>agents.update</c> {cli}: yawble-agent only, in the core: {updated, version, path} (updated false: already the newest).</item>
 /// <item><c>agents.runRecords</c> {team?, member?, limit?} -> runs, newest first: agent, model, modelSource, cliVersion, argv[], startedAt, endedAt (UTC).</item>
 /// </list>
@@ -63,12 +66,43 @@ public sealed class AgentInfoRpc(
 
     public static bool Handles(string method) => method is "agents.commandLine" or "agents.models" or "agents.defaultModels"
         or "agents.setDefaultModel" or "agents.resolveModel" or "agents.versionStatus" or "agents.checkForUpdates" or "agents.install"
-        or "agents.update" or "agents.runRecords" or "agents.signIn";
+        or "agents.update" or "agents.runRecords" or "agents.signIn" or "agents.allowSignInRead";
 
     /// <summary>What a cloud viewer reads for agents.signIn: the terminal opens on the computer itself.</summary>
     public const string SignInWindowOnly = "Signing in opens a terminal on the computer itself: do it in the Yawble window there";
 
-    /// <summary>The OS whose terminal the sign-in opens (this computer's; a test sets another).</summary>
+    /// <summary>How long agents.allowSignInRead waits for the person.</summary>
+    public static readonly TimeSpan AllowSignInReadLimit = TimeSpan.FromSeconds(120);
+
+    /// <summary>That limit; a test sets a shorter one.</summary>
+    internal TimeSpan PermissionLimit { get; set; } = AllowSignInReadLimit;
+
+    /// <summary>The only caller of the read that may ask the person: every other one uses the silent read.</summary>
+    private async Task<JsonNode?> AllowSignInReadAsync(JsonObject? p, CancellationToken ct)
+    {
+        if (Actor.Current is not { Via: Actor.App, ReadOnly: false })
+            throw new RpcException("forbidden", Actor.Current is { Via: Actor.Cloud } ? Link.RemoteAccess.AllowSignInReadRefusal
+                : "permission to read a sign-in is given by the person, in the app's window on this computer");
+        if (p?["cli"] is not JsonValue v || !v.TryGetValue<string>(out var asked) || asked != AgentClis.Copilot)
+            throw new RpcException("bad_params", "cli must be \"copilot\": only GitHub Copilot's sign-in needs this permission");
+        var result = SignInCatalog.CopilotReader is Credentials.ICopilotSignInPermission permission
+            ? await permission.AskAsync(PermissionLimit, ct)
+            : Credentials.CopilotPermission.NotNeeded;
+        return new JsonObject
+        {
+            ["result"] = result switch
+            {
+                Credentials.CopilotPermission.Allowed => "allowed",
+                Credentials.CopilotPermission.Denied => "denied",
+                Credentials.CopilotPermission.NotFound => "notFound",
+                Credentials.CopilotPermission.Busy => "busy",
+                Credentials.CopilotPermission.NotNeeded => "notNeeded",
+                _ => "noAnswer",
+            },
+        };
+    }
+
+    /// <summary>The OS whose terminal the sign-in, an install or an update opens (this computer's; a test sets another).</summary>
     public TargetOs TerminalOs { get; set; } = TargetOsExtensions.Host;
 
     /// <summary>Finds a terminal program on the PATH (Linux); a test sets a fake.</summary>
@@ -260,6 +294,8 @@ public sealed class AgentInfoRpc(
                     }
                     catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
                 }
+                if (cli == AgentCli.Copilot && TerminalOs != TargetOs.Windows)
+                    throw new RpcException("unavailable", CopilotDetector.PosixUpdateRefusal(exe, found.InstallKind));
                 var command = UpdateCommands.For(cli, exe) ?? throw new RpcException("unavailable", $"the app does not know an update command for {cli.Id()}");
                 try { terminal.Open($"Update {cli.Id()}", command); }
                 catch (Exception e) when (e is PlatformNotSupportedException or System.ComponentModel.Win32Exception)
@@ -289,6 +325,8 @@ public sealed class AgentInfoRpc(
                     }
                     catch (YawbleAgentInstallException e) { throw new RpcException("unavailable", e.Message); }
                 }
+                if (cli == AgentCli.Copilot && TerminalOs != TargetOs.Windows)
+                    throw new RpcException("unavailable", CopilotDetector.PosixInstallRefusal);
                 var command = InstallCommands.For(cli)
                     ?? throw new RpcException("unavailable", $"{cli.Id()} has no install command; install it from its maker's site");
                 try { terminal.Open($"Install {cli.Id()}", command); }
@@ -300,6 +338,8 @@ public sealed class AgentInfoRpc(
             }
             case "agents.signIn":
                 return await SignInAsync(p, ct);
+            case "agents.allowSignInRead":
+                return await AllowSignInReadAsync(p, ct);
             case "agents.update":
             {
                 if (!Link.RemoteAccess.Permits(Actor.Current))
