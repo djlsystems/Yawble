@@ -29,6 +29,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RECORD_NAME, assertStageRuntime, writeRecord } from './dotnet-runtime.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repo = path.resolve(here, '..');
@@ -68,6 +69,17 @@ if (notaryKey) {
 const notaryArgs = () => (notaryKey ? ['--key', notaryKey.key, '--key-id', notaryKey.keyId, '--issuer', notaryKey.issuer] : ['--keychain-profile', process.env.YAWBLE_NOTARY_PROFILE]);
 const exe = os === 'win' ? '.exe' : '';
 const stage = path.join(here, 'stage', rid);
+// The Native AOT programs (the runtime is compiled in): staged file and project folder, for the .NET runtime check.
+const nativePrograms = [
+  { name: 'yawble-bridge', file: path.join(stage, 'bin', `yawble-bridge${exe}`), project: path.join(repo, 'bridge', 'src', 'Yawble.Bridge') },
+  { name: 'yawble-grok-auth', file: path.join(stage, 'bin', `yawble-grok-auth${exe}`), project: path.join(repo, 'bridge', 'src', 'Yawble.GrokAuth') },
+  { name: 'yawble-guardcheck', file: path.join(stage, 'bin', `yawble-guardcheck${exe}`), project: path.join(repo, 'bridge', 'src', 'Yawble.GuardCheck') },
+  { name: 'yawble-run', file: path.join(stage, 'bin', `yawble-run${exe}`), project: path.join(repo, 'bridge', 'src', 'Yawble.Run') },
+  { name: 'yawble-companion', file: path.join(stage, 'bin', `yawble-companion${exe}`), project: path.join(repo, 'core', 'tools', 'Yawble.Companion') },
+  ...(os === 'win' || os === 'osx'
+    ? [{ name: 'dotnet (the dotnet wrapper)', file: path.join(stage, 'bin', 'dotnet-shim', `dotnet${exe}`), project: path.join(repo, 'bridge', 'src', 'Yawble.DotnetShim') }]
+    : []),
+];
 const out = path.join(repo, 'artifacts', 'installers', rid);
 // The build's version (scripts/build-version.mjs): it names the installers and is stamped into what they install, the
 // .NET files (Properties' file and product version) and the Electron app (app.getVersion(), yawble.exe's Properties),
@@ -126,6 +138,8 @@ if (!skipStage) {
   publish('core/tools/Yawble.Companion', 'bin');
   // Windows and macOS: the dotnet wrapper, first on the sandbox's PATH (builds in one MSBuild process; SandboxRequestCompiler.DotnetShimFolder).
   if (os === 'win' || os === 'osx') publish('bridge/src/Yawble.DotnetShim', path.join('bin', 'dotnet-shim'));
+  // What each Native AOT program was built with (its restored NativeAOT runtime pack), kept beside the stage, not in it.
+  writeRecord(path.join(stage, RECORD_NAME), rid, nativePrograms);
   // Native AOT leaves .dbg/.dSYM symbol files next to the binaries; they do not ship.
   for (const dir of [path.join(stage, 'bin'), path.join(stage, 'bin', 'dotnet-shim')].filter((d) => existsSync(d))) {
     for (const f of readdirSync(dir)) {
@@ -165,6 +179,8 @@ rmSync(path.join(stage, 'toolchain'), { recursive: true, force: true }); // a st
     throw new Error(`the staged core says ${said}, this build is ${buildVersion}${skipStage ? ': stage again (without --skip-stage)' : ''}`);
   }
 }
+// The runtime in the core (self-contained) and in every Native AOT program is at least the minimum, whichever SDK built it.
+assertStageRuntime({ stage, programs: nativePrograms });
 // Signed in place, so electron-builder copies signed files; those its maker signed (the .NET runtime, the sandbox) stay so.
 if (signing) signing.signFiles(signing.signableFiles(stage));
 
