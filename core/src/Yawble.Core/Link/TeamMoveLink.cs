@@ -151,14 +151,18 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
-                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null))
+                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null,
+                                 NameOf(message)))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
+                    // name: the team's name here, sent only when the person chose another one. One that cannot be read is not passed over: the team would come under its old name.
+                    var name = NameOf(message);
+                    if (name is null && message["name"] is not null) throw new MoveRefusal("bad_request", "the name for the moved team cannot be read");
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links);
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
@@ -179,6 +183,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     }
 
     private static string? Text(JsonObject message, string field) => message[field] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>The message's name for the team on the new computer; null when it has none, or one that is no text or no valid Unicode.</summary>
+    private static string? NameOf(JsonObject message)
+    {
+        try { return Text(message, "name"); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     private static bool Flag(JsonObject message, string field) => message[field] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
 

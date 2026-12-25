@@ -301,8 +301,9 @@ public sealed partial class BusEngine
     }
 
     /// <summary>What importing the package at <paramref name="file"/> would do; nothing is changed. <paramref name="newName"/> is the name chosen in the name step.</summary>
-    public Task<ImportPreview> ImportPreviewAsync(string file, string? newName, CancellationToken ct = default, string? newKey = null, bool asCopy = false) =>
-        WithGate(() => TeamPackageImport.Preview(file, _store.ConnectionString, newName, BranchPartRefusalOf, newKey, asCopy), ct);
+    /// <param name="moving">The import of a move: a taken name or key blocks it (<see cref="ImportContext.Moving"/>).</param>
+    public Task<ImportPreview> ImportPreviewAsync(string file, string? newName, CancellationToken ct = default, string? newKey = null, bool asCopy = false, bool moving = false) =>
+        WithGate(() => TeamPackageImport.Preview(file, _store.ConnectionString, newName, BranchPartRefusalOf, newKey, asCopy, moving), ct);
 
     /// <summary>
     /// Imports the package: the team lands paused, under <paramref name="newName"/> when one is given. Refused while the preview
@@ -310,7 +311,7 @@ public sealed partial class BusEngine
     /// computer is missing what the team needs (<see cref="TeamDependencyCheck.MissingCode"/>) unless
     /// <paramref name="goAheadAnyway"/>. Afterwards the team's "Ready on this computer" checklist is written.
     /// </summary>
-    /// <param name="byMove">The cloud move whose own import this is; null: the person's. The other open moves learn that the team is not theirs.</param>
+    /// <param name="byMove">The cloud move whose own import this is; null: the person's. The other open moves learn that the team is not theirs. A move's import is refused when the name or key is taken here (<see cref="ImportContext.Moving"/>).</param>
     /// <param name="teamMade">As in <see cref="ImportCreatingAsync"/>.</param>
     public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
         string? byMove = null, Action<long, Guid?>? teamMade = null) =>
@@ -467,6 +468,7 @@ public sealed partial class BusEngine
                 Cancel = ct,
                 Secrets = secrets,
                 Creating = creating is not null,
+                Moving = byMove is not null,
                 RestoreSecrets = creating is not null && secrets is not null
                     // A move that creates restores only the team's variables here; a Connection's secret and an MCP variable are written by the creation,
                     // into the entries it made, and never by name into a Connection that was here before.
