@@ -682,8 +682,8 @@ public class TeamLinkSetupTests : IAsyncDisposable
     public void APathParameter_ReadFromAChangedPackage_GoesThroughTheSameRule_AndTheEntryIsStillCreated()
     {
         var long101 = new string('x', 101);
-        var auth = JsonNode.Parse($$"""
-            {"type":"basic","chosen":true,"pathParams":{"Good":"username","a/b":"x","{x}":"y","":"x","Num":5,"Obj":{"a":1},"Nul":null,"Hid\u202Eden":"x","HidField":"a\u200Bb","{{long101}}":"x","LongField":"{{long101}}"}}
+        var auth = JsonNode.Parse($$$"""
+            {"type":"basic","chosen":true,"pathParams":{"Good":"username","a/b":"x","{x}":"y","":"x","Num":5,"Obj":{"a":1},"Nul":null,"Hid\u202Eden":"x","HidField":"a\u200Bb","{{{long101}}}":"x","LongField":"{{{long101}}}"}}
             """)!.AsObject();
         var entry = Assert.Single(TeamLinkSetup.Read(Crafted(Entry("api:1", "api", "Changed", ("baseUrl", "https://changed.example.com"), ("auth", auth)))).Entries);
         Assert.Null(entry.NotCreated);

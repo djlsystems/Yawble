@@ -421,11 +421,18 @@ public static class TeamLinkSetup
         var o = new JsonObject();
         foreach (var (k, v) in auth)
         {
-            if (v is JsonValue value && value.TryGetValue<string>(out var s))
+            if (k == IntegrationService.PathParamsKey)
+            {
+                if (v is JsonObject pp) { if (CleanPathParams(pp, hidden) is { } kept) o[k] = kept; }
+                else if (v is not null) hidden.Add("label");
+            }
+            else if (v is JsonValue value && value.TryGetValue<string>(out var s))
             {
                 var one = new HashSet<string>(StringComparer.Ordinal);
                 var clean = s.Contains("://") ? TeamLinkClean.Url(s, one, "address") : TeamLinkClean.Text(s, one, "label");
-                if (one.Count > 0 || clean != s || HasHiddenCharacters(s) || TeamLinkClean.SecretName(k)) { hidden.Add("label"); continue; }
+                // The sign-in addresses of an OAuth 2 description ("tokenUrl" is an address, not a token) are named like a secret but hold only a cleaned address.
+                var address = k is "authorizeUrl" or "tokenUrl" or "openIdConnectUrl" && s.Contains("://");
+                if (one.Count > 0 || clean != s || HasHiddenCharacters(s) || (!address && TeamLinkClean.SecretName(k))) { hidden.Add("label"); continue; }
                 o[k] = s;
             }
             else if (v is JsonArray list && list.All(n => n is JsonValue x && x.TryGetValue<string>(out _)))
@@ -433,10 +440,6 @@ public static class TeamLinkSetup
                 var keep = list.Select(n => n!.GetValue<string>()).Where(s => !HasHiddenCharacters(s) && TeamLinkClean.Text(s, new HashSet<string>(), "label") == s).ToList();
                 if (keep.Count != list.Count) hidden.Add("label");
                 o[k] = new JsonArray(keep.Select(s => (JsonNode?)s).ToArray());
-            }
-            else if (k == IntegrationService.PathParamsKey && v is JsonObject pp)
-            {
-                if (CleanPathParams(pp, hidden) is { } kept) o[k] = kept;
             }
             else if (k == "scopes" && v is JsonObject scopes)
             {
