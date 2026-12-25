@@ -185,7 +185,7 @@ After a move the team's page on the new computer has two boxes.
 - a sign-in to do again,
 - an MCP server, CLI or program that is off, with **Allow** for this team.
 
-An item goes by itself when it is done.
+An item goes by itself when it is done. A field that is not a secret and was empty on the old computer is not asked for.
 
 **Move notes** (a folded line such as "2 things to know about this move from <computer>") hold what you only need to
 know: what was not created and why, what was renamed, an entry made without its Connection, an MCP server or CLI that was
