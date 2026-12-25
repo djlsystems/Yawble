@@ -285,7 +285,12 @@ public class TeamMoveCreatedTests
     {
         await using var r = await Package(Ct);
         r.Apply();
-        MoveRig.Sql(r.TargetDb, "UPDATE apis SET status = 'ok', title = 'Twilio API', spec_url = 'https://s.example.com', connection_id = NULL, discover_runs = 3, updated_at = 'later' WHERE name = 'Twilio'");
+        MoveRig.Sql(r.TargetDb, "UPDATE apis SET status = 'ok', title = 'Twilio API', spec_url = 'https://s.example.com', discover_runs = 3, updated_at = 'later' WHERE name = 'Twilio'");
+        Same(r, TeamLinks.Api, "Twilio");
+        var connection = r.TargetCount("SELECT connection_id FROM apis WHERE name = 'Twilio'");
+        MoveRig.Sql(r.TargetDb, "UPDATE apis SET connection_id = NULL WHERE name = 'Twilio'");
+        Differs(r, TeamLinks.Api, "Twilio");   // the person took its Connection away
+        MoveRig.Sql(r.TargetDb, "UPDATE apis SET connection_id = $c WHERE name = 'Twilio'", ("$c", connection));
         Same(r, TeamLinks.Api, "Twilio");
         MoveRig.Sql(r.TargetDb, "UPDATE apis SET docs_url = 'https://docs.example.com' WHERE name = 'Twilio'");
         Differs(r, TeamLinks.Api, "Twilio");

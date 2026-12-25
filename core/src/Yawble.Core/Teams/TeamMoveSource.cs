@@ -284,7 +284,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (secretsKey is not null)
         {
             key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
-            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = links, LeaveOutSignIns = links };
+            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = true, LeaveOutSignIns = links };
         }
         lock (_lock)
         {
@@ -293,7 +293,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
-            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key, links); }
             catch (MoveRefusal e) when (again)
             {
                 // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".

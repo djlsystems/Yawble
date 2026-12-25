@@ -108,8 +108,12 @@ public sealed class ConnectionService
     /// <param name="kind">'secret' (the default for a new one), 'oauth' (a browser sign-in), 'website' (a login kept in the app window's own session; no secret here)
     /// or 'email' (a mailbox over IMAP and SMTP, Email/EmailConnection.cs); null on an edit keeps the kind it has.</param>
     /// <param name="keepStatus">New secret values normally reset the status to untested; a refreshed sign-in keeps it.</param>
+    /// <param name="takeOver">
+    /// True only for the person's own save and a completed sign-in: the move's mark on the row is cleared in the same transaction. Every other
+    /// save (a token refresh, the move's own secret write, a restore) keeps it, so a caller that forgets this stays on the safe side.
+    /// </param>
     public ConnectionView Save(long? id, string name, IReadOnlyList<ConnectionField> fields, IReadOnlyDictionary<string, string> secrets,
-        string? kind = null, bool keepStatus = false)
+        string? kind = null, bool keepStatus = false, bool takeOver = false)
     {
         if (kind is not (null or "secret" or "oauth" or "website" or "email")) throw new ArgumentException($"unknown connection kind '{kind}'");
         name = name.Trim();
@@ -160,6 +164,7 @@ public sealed class ConnectionService
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
                 c.Exec(tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
                     ("$n", name), ("$f", storedJson), ("$kind", kind), ("$t", now), ("$i", id));
+                if (takeOver) c.Exec(tx, "UPDATE connections SET made_by_move = NULL WHERE id = $i;", ("$i", id));
                 if (newSecrets.Count > 0 && !keepStatus)
                     c.Exec(tx, "UPDATE connections SET status = 'untested', status_reason = NULL, tested_at = NULL WHERE id = $i;", ("$i", id));
             }
@@ -195,8 +200,9 @@ public sealed class ConnectionService
     /// caller's transaction has committed; the caller raises <see cref="Changed"/> after its commit.
     /// </summary>
     /// <returns>The new row's id and uid, or null when a Connection of that name is already here (the unique name refused the insert).</returns>
-    public (long Id, byte[] Uid)? CreateForMove(SqliteTransaction tx, string name, string kind, IReadOnlyList<ConnectionField> fields)
+    public (long Id, byte[] Uid)? CreateForMove(SqliteTransaction tx, string moveId, string name, string kind, IReadOnlyList<ConnectionField> fields)
     {
+        if (string.IsNullOrWhiteSpace(moveId)) throw new ArgumentException("a move id is needed", nameof(moveId));
         if (kind is not ("secret" or "oauth" or "website" or "email")) throw new ArgumentException($"unknown connection kind '{kind}'");
         name = name.Trim();
         if (name.Length == 0) throw new ArgumentException("a connection needs a name");
@@ -213,8 +219,8 @@ public sealed class ConnectionService
         var uid = ConnectionUids.Bytes(ConnectionUids.New(now));
         try
         {
-            c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, status_reason, created_at, updated_at, uid) VALUES ($n, $k, $kind, $f, $s, $r, $t, $t, $u);",
-                ("$n", name), ("$kind", kind), ("$k", Guid.NewGuid().ToString("N")), ("$f", stored.ToJsonString()),
+            c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, status_reason, created_at, updated_at, uid, made_by_move) VALUES ($n, $k, $kind, $f, $s, $r, $t, $t, $u, $m);",
+                ("$n", name), ("$kind", kind), ("$m", moveId), ("$k", Guid.NewGuid().ToString("N")), ("$f", stored.ToJsonString()),
                 ("$s", kind == "oauth" ? "needs_reconnect" : "untested"), ("$r", kind == "oauth" ? "sign in again on this computer" : null),
                 ("$t", now.ToString("O")), ("$u", uid));
         }
@@ -258,6 +264,16 @@ public sealed class ConnectionService
         }
         Changed?.Invoke();
         return true;
+    }
+
+    /// <summary>
+    /// True when a team move made this Connection and the person has not taken it over (their own save or a completed sign-in). Read from the
+    /// row, never from the record of what a move made. It is not part of <see cref="ConnectionView"/>: it never reaches the page or a package.
+    /// </summary>
+    public bool MadeByMove(long id)
+    {
+        using var c = Open();
+        return c.Scalar("SELECT made_by_move FROM connections WHERE id = $i;", ("$i", id)) is string { Length: > 0 };
     }
 
     public IReadOnlyList<ConnectionView> List() => Rows().Select(View).ToList();
@@ -353,12 +369,16 @@ public sealed class ConnectionService
     {
         foreach (var f in fields.Where(f => f.Secret))
         {
-            try { _store.Delete(Key(storeKey, f.Key)); }
+            try
+            {
+                _store.Delete(Key(storeKey, f.Key));
+                // Only a delete that succeeded is forgotten: a key left in the store stays in the ledger, so Health still finds it.
+                try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
+            }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 try { _log($"connections: the stored value of field '{f.Key}' of connection '{connectionName}' could not be deleted ({e.GetType().Name})"); } catch (Exception) { }
             }
-            try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
         }
     }
 

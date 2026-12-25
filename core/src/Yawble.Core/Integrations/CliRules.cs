@@ -9,7 +9,11 @@ public static class Decisions
 }
 
 /// <summary>A rule: an argument pattern and what happens. Layer: floor, team, global, preset or default.</summary>
-public sealed record CliRule(string Pattern, string Decision, string Layer, long? Id = null);
+public sealed record CliRule(string Pattern, string Decision, string Layer, long? Id = null)
+{
+    /// <summary>An ask or deny a team move wrote for the team, and nobody changed since.</summary>
+    public bool Moved { get; init; }
+}
 
 /// <summary>A known CLI: how to find and check it, what is never allowed, and its preset.</summary>
 /// <param name="Floors">Never run, whatever any rule says: commands that reveal or change the sign-in.</param>
@@ -45,16 +49,32 @@ public static class CliRules
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
         {
-            // a shape with <commit> is never matched as text (a line holding "<commit>" itself must not hit it): see CommitRules.
-            // A read-only passthrough line ("Always allow this exact line") matches only the very same words, never a longer or reworded line.
-            var best = layer.Where(r => !CommitRules.IsCommitPattern(r.Pattern) && Matches(r.Pattern, line)
-                                        && (!CommitRules.IsReadOnlyPattern(r.Pattern) || CommitRules.SameWords(r.Pattern, args)))
+            var best = layer.Where(r => MatchesCall(r.Pattern, args, line))
                 .OrderByDescending(r => r.Pattern.Count(c => c != '*'))
                 .ThenBy(r => r.Decision switch { Decisions.Deny => 0, Decisions.Ask => 1, _ => 2 })
                 .FirstOrDefault();
             if (best is not null) return (best.Decision, best);
         }
         return (Decisions.Ask, null);
+    }
+
+    /// <summary>
+    /// Whether a rule's pattern matches a call as text (<paramref name="line"/>: its words joined). A shape with &lt;commit&gt; never does (a line
+    /// holding "&lt;commit&gt;" itself must not hit it): see <see cref="CommitRules"/>. A read-only passthrough line ("Always allow this exact line")
+    /// matches only the very same words, never a longer or reworded line.
+    /// </summary>
+    private static bool MatchesCall(string pattern, IReadOnlyList<string> args, string line) =>
+        !CommitRules.IsCommitPattern(pattern) && Matches(pattern, line) && (!CommitRules.IsReadOnlyPattern(pattern) || CommitRules.SameWords(pattern, args));
+
+    /// <summary>
+    /// Whether an ask or deny that a team move wrote for the team is about this call, whichever rule decided it: then no commit rule for all teams
+    /// may let it run. A shape with &lt;commit&gt; counts when its words match, whatever the commit.
+    /// </summary>
+    public static bool HeldByMove(IReadOnlyList<CliRule> team, IReadOnlyList<string> args)
+    {
+        var line = Join(args);
+        return team.Any(r => r.Moved && r.Decision != Decisions.Allow
+            && (CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null : MatchesCall(r.Pattern, args, line)));
     }
 
     /// <summary>

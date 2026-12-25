@@ -353,8 +353,6 @@ public static class TeamPackage
                     secrets.Add(new JsonObject { ["name"] = name, ["kind"] = kind, ["ref"] = field, ["carried"] = true });
                 // The settings a move that creates needs: written when the caller asks, listed in the manifest, hashed into the sealed payload.
                 setup = options.WithSetup ? TeamLinkSetup.Collect(c, teamId) : null;
-                if (packagedSecrets?.SealWith is not null && setup is null)
-                    throw new InvalidOperationException("A payload that binds the package's hashes needs the setup entry (ExportOptions.WithSetup).");
                 if (setup is not null)
                 {
                     var setupEntry = zip.CreateEntry(TeamLinkSetup.EntryName, CompressionLevel.Optimal);
@@ -416,8 +414,8 @@ public static class TeamPackage
                 // Sealed last: the manifest holds no hash of the sealed entry, so the hashes of the two entries before it can go inside.
                 if (packagedSecrets?.SealWith is { } sealWith)
                 {
-                    // The values the cleaning dropped from the setup go in with the secrets (a move that creates only: this is the only path that binds hashes).
-                    var sealedText = sealWith(SealHashes.Of(setup!.Bytes, manifestBytes), TeamLinkSetup.DroppedItems(c, setup.Dropped));
+                    // The values the cleaning dropped from the setup go in with the secrets (a move that creates only). A package without setup binds the word that stands for it.
+                    var sealedText = sealWith(SealHashes.Of(setup?.Bytes, manifestBytes), setup is null ? [] : TeamLinkSetup.DroppedItems(c, setup.Dropped));
                     if (sealedText is not null)
                     {
                         var sealedEntry = zip.CreateEntry(SecretsEntry, CompressionLevel.Optimal);

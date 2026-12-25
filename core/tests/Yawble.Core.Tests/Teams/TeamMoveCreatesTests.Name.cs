@@ -244,6 +244,75 @@ public partial class TeamMoveCreatesTests
         Assert.Equal((1, 0, 0, 0, 0), Here(m));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoName_ATakenName_GetsTheFreeOneSuggested_AsWithAnOlderCloud(bool links)
+    {
+        var m = await NewMove();
+        var key = KeyOfAlpha(m);
+        await TeamHere(m, "Alpha", "OTHERS");
+        await Send(m, secrets: false, links);
+
+        var ready = await ReceiveAs(m, links, null);
+
+        Assert.True(ready.Ok, string.Join(", ", ready.Failed) + "\n" + m.Target.AllLog);
+        var team = m.Target.Count("SELECT id FROM teams WHERE name = 'Alpha (2)'");
+        using var c = Db.Open(m.Target.Db.ConnectionString);
+        Assert.Equal(key, c.ScalarString("SELECT key FROM teams WHERE id = $t;", ("$t", team)));
+        Assert.Equal(2, m.Target.Count("SELECT count(*) FROM teams"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NoName_ATakenKey_GivesTheTeamANewKey_AsWithAnOlderCloud(bool links)
+    {
+        var m = await NewMove();
+        var key = KeyOfAlpha(m);
+        await TeamHere(m, "Quiet corner", key);
+        await Send(m, secrets: false, links);
+
+        var ready = await ReceiveAs(m, links, null);
+
+        Assert.True(ready.Ok, string.Join(", ", ready.Failed) + "\n" + m.Target.AllLog);
+        using var c = Db.Open(m.Target.Db.ConnectionString);
+        var mine = c.ScalarString("SELECT key FROM teams WHERE name = 'Alpha';")!;
+        Assert.NotEqual(key, mine, StringComparer.OrdinalIgnoreCase);
+        Assert.Equal(key, c.ScalarString("SELECT key FROM teams WHERE name = 'Quiet corner';"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ThePresentName_WhenFree_MovesAsIfNoNameWasSent(bool links)
+    {
+        var m = await NewMove();
+        var key = KeyOfAlpha(m);
+        await Send(m, secrets: false, links);
+
+        var ready = await ReceiveAs(m, links, "Alpha");
+
+        Assert.True(ready.Ok, string.Join(", ", ready.Failed) + "\n" + m.Target.AllLog);
+        using var c = Db.Open(m.Target.Db.ConnectionString);
+        Assert.Equal(key, c.ScalarString("SELECT key FROM teams WHERE name = 'Alpha';"));
+        Assert.Equal("Alpha", RecordOf(m)["team"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task ThePresentName_WhenTaken_IsNameTaken_AndNoOtherNameIsMade()
+    {
+        var m = await NewMove();
+        await TeamHere(m, "Alpha", "OTHERS");
+        await Send(m, secrets: false);
+
+        var ready = await ReceiveAs(m, true, "Alpha");
+
+        Assert.False(ready.Ok);
+        Assert.Equal("name_taken", ready.Reason);
+        Assert.Equal(["Alpha"], (await m.Target.Engine.TeamsAsync(Ct)).Select(t => t.Name));
+    }
+
     [Fact]
     public async Task AChosenName_IsOnTheReadyList_AndWhatTheMoveMadeCanBeRemoved()
     {

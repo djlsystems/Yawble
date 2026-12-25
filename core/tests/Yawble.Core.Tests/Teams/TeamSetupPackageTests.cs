@@ -241,8 +241,19 @@ public class TeamSetupPackageTests : IDisposable
         // One changed byte in either entry. (The letter case of a hex digit in a number inside the JSON is a byte too.)
         var setupChanged = Rewrite(file, "setup.json", b => { var c = (byte[])b.Clone(); c[^2] ^= 0x01; return c; });
         Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(setupChanged, open));
-        var manifestChanged = Rewrite(file, "manifest.json", b => { var c = (byte[])b.Clone(); c[b.Length / 2] ^= 0x01; return c; });
-        Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(manifestChanged, open));
+        // A flipped bit can land on a quote or a bracket and break the JSON itself (the manifest is then not readable at all): try several places.
+        var manifestDifferent = 0;
+        foreach (var at in new[] { 2, 3, 4, 5, 6 })
+        {
+            var manifestChanged = Rewrite(file, "manifest.json", b => { var c = (byte[])b.Clone(); c[b.Length * at / 8] ^= 0x01; return c; });
+            try
+            {
+                Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(manifestChanged, open));
+                manifestDifferent++;
+            }
+            catch (PackageRefusal) { /* not readable */ }
+        }
+        Assert.True(manifestDifferent > 0, "no changed byte of the manifest was compared");
         // Re-written with the same bytes: equal again (the hash is over the uncompressed bytes, not the zip's own form).
         Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(Rewrite(file, "setup.json", b => b), open));
         // A wrong passphrase is the same refusal as for any open.
@@ -263,12 +274,18 @@ public class TeamSetupPackageTests : IDisposable
     }
 
     [Fact]
-    public async Task ABindingWithoutSetup_IsRefused_NotWrittenAsAnEntryWithNothingToBind()
+    public async Task ABindingWithoutSetup_SealsTheWordNone_InPlaceOfTheSetupHash()
     {
         await Start();
-        var e = await Assert.ThrowsAsync<BusRefusal>(() => Export("nobind.yawble-team", ExportOptions.Essentials, new ExportSecrets(Pass) { BindsHashes = true }));
-        Assert.Equal("export_failed", e.Code);
-        Assert.False(File.Exists(Path.Combine(_dir, "nobind.yawble-team")));
+        var file = await Export("nobind.yawble-team", ExportOptions.Essentials, new ExportSecrets(Pass) { BindsHashes = true });
+        Assert.Null(Bytes(file, "setup.json"));
+        var payload = SecretSeal.OpenPayloadWithPassphrase(Encoding.UTF8.GetString(Bytes(file, "secrets.sealed")!), Pass);
+        Assert.Equal("none", payload.Hashes!.SetupSha256);
+        Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(file, new ImportSecrets(Pass)));
+        // The word is equal only for a package that holds no setup.json.
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            using (var w = zip.CreateEntry("setup.json").Open()) w.Write("{}"u8);
+        Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(file, new ImportSecrets(Pass)));
     }
 
     // ---- the flag that leaves OAuth sign-ins out
