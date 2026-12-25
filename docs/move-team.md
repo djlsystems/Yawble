@@ -196,6 +196,11 @@ compare.
 
 - The new computer makes a one-time key for the move. Each computer shows a code of 20 letters and digits in four groups
   of five: the old computer shows the code of the key it was given, the new computer shows the code of the key it made.
+- The code is made from the move, the key and the **kind** of the move: whether it creates Connections and integrations
+  on the new computer, or creates nothing. The kind is part of what you confirm. If the cloud tells the two computers
+  different kinds, the two codes differ and you answer **Not the same**. If the kind changes after the key was shown,
+  on either computer, the move is refused with "The kind of this move changed after its key code was compared" before
+  anything is sealed, sent or written (`move_changed`). Cancel the move and start it again.
 - Compare the two codes in the Yawble windows of the two computers themselves, not through the cloud. A notice at the top
   of the window shows it, on any page. The cloud's dialog shows no code and says that it waits for you.
 - On the old computer, choose **Same** or **Not the same**. The new computer only shows its code. If the new computer
@@ -221,16 +226,34 @@ and never saves it.
 - After the secrets are written, the move tests the Connections that got all their secrets and that start no program. It
   tests for at most 60 seconds in all. A test that fails or is unclear is a line in the move notes. It never fails the
   move.
-- The new computer refuses a package whose settings were changed after the secrets were sealed: the move fails with "The
-  settings changed on the way; nothing was changed." The secrets are sealed with a hash of the settings, so changed
-  settings cannot receive them. It does not prove who sealed them, which is why you compare the package code.
+- Every move with secrets, whatever its kind, seals the secrets with a hash of the settings (`setup.json`; a package
+  without one seals the word `none` in its place), and the new computer compares it before it writes the first row, not
+  even a variable. A package whose settings were changed after the secrets were sealed fails with "The settings changed
+  on the way; nothing was changed." (`settings_changed`): changed settings cannot receive the secrets. A `setup.json`
+  added to or taken out of the package counts as a change. The hash does not prove who sealed the secrets, which is why
+  you compare the package code.
+- A package whose secrets carry no hash comes from an older Yawble on the old computer, which does not tie them to
+  the package. The move fails with "The old computer's Yawble is older and does not tie its secrets to the package, so
+  they cannot be trusted. Nothing was changed. Update Yawble there, or move the team without Include secrets."
+  (`secrets_not_tied`), also when the move creates nothing.
+- When the new computer no longer holds the key, or cannot open the secrets with it (it was restarted, 6 hours passed),
+  the move is refused before anything is written. Nothing is restored without the check.
 - A secret that cannot be put in place is counted as one to set again.
 
-**A move that creates nothing** (an older or unconfirmed computer, or an older cloud) works as before. A Connection's
-secret and an integration's sign-in token go into the Connection of the same name on the new computer. A value that
-Connection already has there is **replaced** by the moved one, for every team that uses the Connection. The old value is
-not kept, so a move cancelled or failed after that does not bring it back. When the new computer has no Connection of
-that name, the move does not make one: its secret is one to set again.
+**A move that creates nothing** (an older or unconfirmed computer, or an older cloud) brings the secrets by name only,
+and only into **your own** Connections. A Connection's secret and an integration's sign-in token go into the Connection
+of the same name on the new computer, when you made that Connection or have taken it over. A value that Connection
+already has there is **replaced** by the moved one, for every team that uses the Connection. The old value is not kept,
+so a move cancelled or failed after that does not bring it back. When the new computer has no Connection of that name,
+the move does not make one: its secret is one to set again.
+
+A Connection that a move made, and that you have not taken over, gets no secret by name from any move. This holds
+whether or not the move that made it can still be removed: its notes may be dismissed or 14 days over, and the Connection
+stays marked. Its secrets are listed in **Ready on this computer** to set again, with the reason. You take a Connection
+over by saving it yourself (a change, or **Save** with nothing changed) or by signing in to it again. A token refresh,
+a test and the move's own write of its secret do not take it over. The mark is on the Connection on this computer only:
+it is never shown in the window and never put in a package. A file import and a copy keep their rule: a copy never
+overwrites a value the Connection already has.
 
 **The package code.** The settings and the team's data travel in a package. The cloud holds the package's key in memory
 while the move runs, and holds the encrypted package. A cloud that someone has taken over could change the package on
@@ -308,6 +331,8 @@ A move that fails before **Moved** is put back the same way as a cancel. It ends
 - The transfer was interrupted, so the move was stopped and the team stays on the source computer.
 - The key code was not compared in 10 minutes, or it changed.
 - The settings changed on the way; nothing was changed.
+- The kind of this move changed after its key code was compared.
+- The old computer's Yawble does not tie its secrets to the package.
 
 What it means for you:
 
