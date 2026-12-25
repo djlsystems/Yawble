@@ -163,6 +163,105 @@ public class TeamMoveRemoveTests
         Assert.Equal(1, r.TargetCount("SELECT count(*) FROM api_teams WHERE team_id = $t", ("$t", other)));
     }
 
+    // ---- an entry that a second move reused and that waits for the person's Allow
+
+    /// <summary>
+    /// The first move makes gh and an MCP server with its Connection; a second move (another team) reuses both. Neither is linked to that team. With
+    /// <paramref name="rules"/> it has a deny rule for each; with <paramref name="ready"/> its open Ready items. The first team has its own of both.
+    /// </summary>
+    private static async Task<(MoveRig Rig, long Second)> TwoMoves(bool rules, bool ready)
+    {
+        var r = await MoveRig.Start(Ct);
+        var key = r.SrcConn("Key", "secret", MoveRig.FieldsJson(("account", false, "alpha"), ("TOKEN", true, null)));   // with a known account the server is the same one for both moves
+        var files = r.SrcMcp("files", "npx", "[\"-y\",\"x\"]", env: "[{\"name\":\"TOKEN\",\"value\":null,\"secret\":true}]", connection: key);
+        var gh = r.SrcCli("gh");
+        if (rules)
+        {
+            r.Source("INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, 'repo delete *', 'deny', '2026-01-01')", ("$i", gh), ("$t", r.SourceTeam));
+            r.Source("INSERT INTO mcp_rules (server_id, team_id, pattern, decision, created_at) VALUES ($i, $t, '*delete*', 'deny', '2026-01-01')", ("$i", files), ("$t", r.SourceTeam));
+        }
+        var checklist = new TeamReadyChecklist(r.TargetDb.ConnectionString);
+        var request = r.Request([new(SecretItem.ConnectionKind, "Key", "TOKEN", TokenValue)]);
+        var first = r.Create.Apply(request);
+        Assert.Equal(["Key", "files", "gh"], first.Created.Select(m => m.Name).Order(StringComparer.Ordinal));
+        checklist.WriteMoveItems(r.TargetTeam, request.Setup, first, _ => { });
+
+        var second = await r.TargetEngine.CreateTeamAsync("Second", ct: Ct);
+        request = r.Request(moveId: "move-test-0002") with { TeamId = second };
+        var reused = r.Create.Apply(request);
+        Assert.Equal(["files", "gh"], reused.Reused.Where(m => m.Type != TeamLinks.Connection).Select(m => m.Name).Order(StringComparer.Ordinal));
+        if (ready) Assert.Equal(2, checklist.WriteMoveItems(second, request.Setup, reused, _ => { }).Count(i => i.Kind == TeamReadyChecklist.NotLinked));
+        Assert.Equal(0, r.TargetCount("SELECT (SELECT count(*) FROM integration_teams) + (SELECT count(*) FROM mcp_server_teams)"));
+        return (r, second);
+    }
+
+    private static long DeniesOf(MoveRig r, long team) => r.TargetCount(
+        "SELECT (SELECT count(*) FROM integration_rules WHERE team_id = $t AND decision = 'deny') + (SELECT count(*) FROM mcp_rules WHERE team_id = $t AND decision = 'deny')", ("$t", team));
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task WhatASecondMoveReused_IsKeptByRemove_AndThePreviewSaysSo_UntilThatTeamIsDeleted(bool rules, bool ready)
+    {
+        var (r, second) = await TwoMoves(rules, ready);
+        await using var _ = r;
+        var preview = r.Created.Preview(MoveRig.MoveId, r.TargetTeam);
+        Assert.All(preview, i => Assert.Equal(TeamMoveCreated.KeptUsed, i.Keep));
+
+        var result = Remove(r);
+        Assert.Empty(result.Removed);
+        Assert.Equal(["Key", "files", "gh"], result.Kept.Select(k => k.Name).Order(StringComparer.Ordinal));
+        Assert.All(result.Kept, k => Assert.Equal(TeamMoveCreated.KeptUsed, k.Why));
+        Assert.Equal(rules ? 2 : 0, DeniesOf(r, second));
+        Assert.Equal(TokenValue, r.TargetConnections.Secrets(r.TargetCount("SELECT id FROM connections WHERE name = 'Key'"))["TOKEN"]);
+
+        r.TargetIntegrations.ForgetTeam(second, "Second");
+        MoveRig.Sql(r.TargetDb, "DELETE FROM teams WHERE id = $t", ("$t", second));
+        Assert.All(r.Created.Preview(MoveRig.MoveId, r.TargetTeam), i => Assert.Null(i.Keep));   // the first team's own rules and items are no use
+        Assert.Equal(3, Remove(r).Removed.Count);
+        Assert.Empty(r.TargetStore.Keys);
+    }
+
+    [Theory]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task WhatASecondMoveReused_IsKeptByARollback_WithThatTeamsRules(bool rules, bool ready, bool teamGoneFirst)
+    {
+        var (r, second) = await TwoMoves(rules, ready);
+        await using var _ = r;
+        if (teamGoneFirst) MoveRig.Sql(r.TargetDb, "DELETE FROM teams WHERE id = $t", ("$t", r.TargetTeam));
+        var rollback = r.Created.Rollback(MoveRig.MoveId, teamGoneFirst ? null : r.TargetTeam);
+        Assert.Empty(rollback.Removed);
+        Assert.Equal(["Key", "files", "gh"], rollback.Kept.Select(k => k.Name).Order(StringComparer.Ordinal));
+        Assert.Equal(rules ? 2 : 0, DeniesOf(r, second));
+        Assert.Equal(0, DeniesOf(r, r.TargetTeam));
+        Assert.NotEmpty(r.TargetStore.Keys);
+    }
+
+    [Fact]
+    public async Task WithNothingOfTheSecondTeam_TheFirstTeamsOwnRulesAndItems_DoNotKeepWhatItsMoveMade()
+    {
+        var (r, _) = await TwoMoves(rules: false, ready: false);
+        await using var __ = r;
+        MoveRig.Sql(r.TargetDb, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) SELECT id, $t, 'pr *', 'deny', '2026-01-01' FROM integrations", ("$t", r.TargetTeam));
+        Assert.Empty(Remove(r).Kept);
+    }
+
+    [Fact]
+    public async Task AMailboxWithAnotherTeamsSendPolicy_AndAnApiWithAnotherTeamsRule_AreKeptAsUsed()
+    {
+        await using var r = await Package(Ct);
+        var made = r.Apply();
+        var other = await r.TargetEngine.CreateTeamAsync("Other", ct: Ct);
+        MoveRig.Sql(r.TargetDb, "INSERT INTO api_rules (api_id, team_id, pattern, decision, created_at) VALUES ($i, $t, 'GET /Messages', 'deny', '2026-01-01')", ("$i", made.Created.Single(c => c.Type == TeamLinks.Api).Id), ("$t", other));
+        r.TargetIntegrations.SetSendPolicy("Gmail", other, new JsonObject { ["mode"] = "ask", ["recipients"] = new JsonArray() });
+        var result = Remove(r);
+        Assert.All(new[] { TeamLinks.Api, TeamLinks.Email }, t => Assert.Equal(TeamMoveCreated.KeptUsed, Assert.Single(result.Kept, k => k.Type == t).Why));
+        Assert.Contains("gh", result.Removed);
+    }
+
     [Fact]
     public async Task AConnectionThatAnotherTeamStartsUsingBetweenTheCheckAndTheDelete_IsKept_SecretIncluded()
     {

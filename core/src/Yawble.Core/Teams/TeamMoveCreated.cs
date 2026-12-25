@@ -436,7 +436,10 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     private static void DropRecord(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row) =>
         c.Exec(tx, "DELETE FROM move_created WHERE id = $i;", ("$i", row.Id));
 
-    /// <summary>Whether anything other than the moved team uses the entry (see <see cref="Rollback"/>).</summary>
+    /// <summary>
+    /// Whether anything other than the moved team uses the entry, or waits for it: the one check of <see cref="Rollback"/>, <see cref="Remove"/> and
+    /// <see cref="Preview"/>. A Connection is used by each entry that has it, so the one behind an entry that is kept is kept too.
+    /// </summary>
     internal static bool Used(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long? own)
     {
         if (row.Type == TeamLinks.Connection)
@@ -450,8 +453,13 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         }
         var table = TableOf(row.Type);
         if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE id = $i AND enabled_all = 1;", ("$i", row.RowId)) > 0) return true;
-        var link = LinkTable(row.Type)!.Value;
-        return c.ScalarLong(tx, $"SELECT count(*) FROM {link.Table} WHERE {link.Column} = $i AND ($own IS NULL OR team_id <> $own);", ("$i", row.RowId), ("$own", own)) > 0;
+        // Another team's link, rule, choice or send policy. An MCP server or CLI that another move reused has no link until the person allows it: that
+        // team's rules, or its open Ready item, are all that says it waits for the entry.
+        foreach (var (of, column) in RuleTables(row.Type).Append(LinkTable(row.Type)!.Value))
+            if (c.ScalarLong(tx, $"SELECT count(*) FROM {of} WHERE {column} = $i AND team_id IS NOT NULL AND ($own IS NULL OR team_id <> $own);", ("$i", row.RowId), ("$own", own)) > 0) return true;
+        // Such an item is done only by a link or the all-teams switch, which count above, so a stored one is an open one.
+        return c.ScalarLong(tx, "SELECT count(*) FROM team_ready_items WHERE kind = $k AND subject = $s AND ($own IS NULL OR team_id <> $own);",
+            ("$k", TeamReadyChecklist.NotLinked), ("$s", TeamReadyChecklist.NotLinkedSubject(row.Type, row.RowId)), ("$own", own)) > 0;
     }
 
     internal static string TableOf(string type) => type switch

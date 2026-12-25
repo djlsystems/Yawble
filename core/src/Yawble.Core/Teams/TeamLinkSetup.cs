@@ -49,6 +49,13 @@ public sealed record SetupEntry(string Key, string Type, string Name, string? No
     public string? AuthType { get; init; }
     public string? AuthHeader { get; init; }
     public IReadOnlyList<SetupField> Env { get; init; } = [];
+    // API, website and mailbox
+    private readonly IReadOnlyList<string>? _calls;
+    /// <summary>
+    /// The names that lead the team's scripts to this entry on the old computer; empty when another entry has every name it could be called by. An
+    /// entry that says nothing (an older package) is called by its name.
+    /// </summary>
+    public IReadOnlyList<string> Calls { get => _calls ?? [Name]; init => _calls = value; }
     // Mailbox
     public SetupSendPolicy? SendPolicy { get; init; }
     // API, website, MCP server, CLI: the team's effective rules
@@ -64,9 +71,15 @@ public sealed record SetupEntry(string Key, string Type, string Name, string? No
 /// <summary>An entry that did not fit (beyond the entry limit, or the file's size), by name, reason and kind (<c>connection</c> when the file names none or an unknown one).</summary>
 public sealed record SetupSkipped(string Name, string Why, string Type = TeamLinks.Connection);
 
+/// <summary>A name the team's scripts are refused by on the old computer, because the entry it stood for is gone; <paramref name="Kind"/> is <c>api</c> or <c>email</c>.</summary>
+public sealed record SetupRefusedName(string Kind, string Name);
+
 /// <summary>What <c>setup.json</c> holds, read back.</summary>
 public sealed record SetupData(IReadOnlyList<SetupEntry> Entries, IReadOnlyList<SetupSkipped> Skipped)
 {
+    /// <summary>The names that lead to no entry and must not fall to another one of that name.</summary>
+    public IReadOnlyList<SetupRefusedName> Refused { get; init; } = [];
+
     public static readonly SetupData Empty = new([], []);
 }
 
@@ -99,7 +112,7 @@ public static class TeamLinkSetup
     public const int Version = 1;
 
     public const int MaxEntries = 200, MaxActions = 2000, MaxEntryBytes = 1024 * 1024, MaxFileBytes = 8 * 1024 * 1024;
-    public const int MaxFields = 50, MaxArgs = 500, MaxRules = 2000, MaxName = 100, MaxPattern = 200, MaxNote = 500, MaxText = 2000, MaxSkipped = 200;
+    public const int MaxFields = 50, MaxArgs = 500, MaxRules = 2000, MaxName = 100, MaxPattern = 200, MaxNote = 500, MaxText = 2000, MaxSkipped = 200, MaxCalls = 50, MaxRefused = 200;
     public const int MaxRecipients = IntegrationService.MaxAllowedRecipients;
 
     public const string HiddenCharactersWhy = "its text holds hidden characters; add it by hand";
@@ -150,16 +163,22 @@ public static class TeamLinkSetup
         var skipped = new List<SetupSkipped>();
         var entries = new List<JsonObject>();
         var total = 0;
+        var aliases = AliasRows(c, teamId);
+        var packed = new HashSet<(string Kind, long Id)>();
         foreach (var link in TeamLinks.Collect(c, teamId))
         {
             var id = TeamLinks.IdOf(link.Key);
             if (entries.Count >= MaxEntries) { Skip(skipped, link.Name, "more than " + MaxEntries + " entries", link.Type); continue; }
             var entry = Build(c, teamId, link.Type, id, link.Key, dropped);
-            if (entry is null) entry = Stub(link.Key, link.Type, link.Name, "it is no longer here");
-            else UnderAlias(c, teamId, link.Type, id, entry, skipped);
+            if (entry is null) entry = Stub(link.Key, link.Type, link.Name, "it is no longer here", new JsonArray());
+            else if (TeamMoveCreated.AliasKind(link.Type) is { } kind)
+            {
+                WithCalls(c, aliases, kind, link.Type, id, entry, skipped);
+                packed.Add((kind, id));
+            }
             var size = Encoding.UTF8.GetByteCount(entry.ToJsonString());
-            if (size > MaxEntryBytes) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "it is larger than 1 MiB");
-            else if (total + size > MaxFileBytes - 64 * 1024) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "the file would be larger than 8 MiB");
+            if (size > MaxEntryBytes) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "it is larger than 1 MiB", entry["calls"]);
+            else if (total + size > MaxFileBytes - 64 * 1024) entry = Stub(link.Key, link.Type, entry["name"]?.GetValue<string>() ?? link.Name, "the file would be larger than 8 MiB", entry["calls"]);
             total += Encoding.UTF8.GetByteCount(entry.ToJsonString());
             entries.Add(entry);
         }
@@ -169,6 +188,9 @@ public static class TeamLinkSetup
             ["entries"] = new JsonArray(entries.Select(e => (JsonNode?)e).ToArray()),
             ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["why"] = s.Why, ["type"] = s.Type }).ToArray()),
         };
+        // A name whose entry was removed, or is not one the team can use, is refused here: the new computer must refuse it too.
+        var refused = aliases.Where(a => (a.Removed || a.Target is not { } t || !packed.Contains((a.Kind, t))) && CanCarry(a.Alias)).Take(MaxRefused).ToList();
+        if (refused.Count > 0) root["refused"] = new JsonArray(refused.Select(a => (JsonNode?)new JsonObject { ["kind"] = a.Kind, ["name"] = a.Alias }).ToArray());
         return new SetupFile(Encoding.UTF8.GetBytes(root.ToJsonString()), entries.Count, dropped)
         {
             Names = [.. entries.Where(e => e["notCreated"] is null).Select(e => e["name"]?.GetValue<string>() ?? "")],
@@ -195,36 +217,66 @@ public static class TeamLinkSetup
         return items;
     }
 
+    private sealed record AliasOf(string Alias, string Kind, long? Target, bool Removed);
+
+    private static List<AliasOf> AliasRows(SqliteConnection c, long teamId) => !Has(c, "integration_aliases") ? []
+        : [.. c.Query("SELECT alias, kind, target_id, removed FROM integration_aliases WHERE team_id = $t ORDER BY id;",
+            r => new AliasOf(r.GetString(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetInt64(2), r.GetInt64(3) == 1), ("$t", teamId))];
+
     /// <summary>
-    /// An API, website or mailbox that a move renamed on this computer is written under the name this team's scripts call it by (its alias), so
-    /// the computer that receives it creates it under that name and, when the name is taken there, aliases it again by its own rule. With two
-    /// aliases for one entry the first is written and the other is named as not carried.
+    /// Writes under which name an API, website or mailbox is created, and in <c>calls</c> every name that leads this team's scripts to it: its aliases,
+    /// and its own name unless an alias has that name for something else (an alias wins). A mailbox's own name is not listed either when an API's alias
+    /// has it: a script that writes the name without a kind gets the API.
+    /// It is created under its first alias, the name it had before a move changed it. An alias that is only its own name with a number is a name another
+    /// computer gave it: then its own name stays.
     /// </summary>
-    private static void UnderAlias(SqliteConnection c, long teamId, string type, long id, JsonObject entry, List<SetupSkipped> skipped)
+    private static void WithCalls(SqliteConnection c, List<AliasOf> rows, string kind, string type, long id, JsonObject entry, List<SetupSkipped> skipped)
     {
-        var kind = type switch { TeamLinks.Api or TeamLinks.Website => "api", TeamLinks.Email => "email", _ => null };
-        if (kind is null || !Has(c, "integration_aliases")) return;
-        var aliases = c.Query("SELECT alias FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i AND removed = 0 ORDER BY id;",
-            r => r.GetString(0), ("$t", teamId), ("$k", kind), ("$i", id));
-        if (aliases.Count == 0) return;
-        var hidden = new HashSet<string>(StringComparer.Ordinal);
-        if (HasHiddenCharacters(aliases[0]) || ShowsNothing(aliases[0])) entry["notCreated"] ??= HiddenCharactersWhy;
-        entry["name"] = CleanName(aliases[0], hidden);
-        if (hidden.Count > 0)
+        var own = c.Query($"SELECT name FROM {(kind == "email" ? "email_integrations" : "apis")} WHERE id = $i;", r => r.GetString(0), ("$i", id)).FirstOrDefault() ?? "";
+        var aliases = rows.Where(r => r.Kind == kind && !r.Removed && r.Target == id).Select(r => r.Alias).ToList();
+        var covered = rows.Any(r => NameKey(r.Alias) == NameKey(own) && (r.Kind == kind ? r.Removed || r.Target != id : kind == "email"));
+
+        if (aliases.FirstOrDefault(a => covered || !TeamLinkCreate.IsNumbered(type, own, a)) is { } name)
         {
-            var all = (entry["hidden"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Concat(hidden).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
-            entry["hidden"] = new JsonArray(all.Select(h => (JsonNode?)h).ToArray());
+            var hidden = new HashSet<string>(StringComparer.Ordinal);
+            if (HasHiddenCharacters(name) || ShowsNothing(name)) entry["notCreated"] ??= HiddenCharactersWhy;
+            entry["name"] = CleanName(name, hidden);
+            if (hidden.Count > 0)
+            {
+                var all = (entry["hidden"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Concat(hidden).Where(h => h.Length > 0).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+                entry["hidden"] = new JsonArray(all.Select(h => (JsonNode?)h).ToArray());
+            }
         }
-        foreach (var other in aliases.Skip(1)) Skip(skipped, other, "a second name for \"" + entry["name"] + "\" is not carried", type);
+
+        var names = (covered ? aliases : aliases.Append(own)).DistinctBy(NameKey).ToList();
+        var calls = names.Where(CanCarry).Take(MaxCalls).ToList();
+        entry["calls"] = new JsonArray(calls.Select(n => (JsonNode?)n).ToArray());
+        if (entry["notCreated"] is not null) return;
+        foreach (var lost in aliases.Where(a => !calls.Contains(a, StringComparer.Ordinal) && NameKey(CleanName(a, new HashSet<string>())) != NameKey(entry["name"]!.GetValue<string>())))
+            Skip(skipped, lost, "scripts cannot call \"" + entry["name"] + "\" by this name there", type);
     }
+
+    /// <summary>A name as the alias table compares it: upper and lower case are the same for the letters A to Z only.</summary>
+    internal static string NameKey(string name) => string.Create(name.Length, name, static (to, from) =>
+    {
+        for (var i = 0; i < to.Length; i++) to[i] = char.IsAsciiLetterUpper(from[i]) ? (char)(from[i] | 0x20) : from[i];
+    });
+
+    /// <summary>Whether a name of the scripts can go into the file as it is: it can be seen, it is not too long, and the cleaning leaves it as it was.</summary>
+    private static bool CanCarry(string name) => name.Length <= MaxName && name.Trim() == name && !ShowsNothing(name) && PlainText(name);
 
     private static void Skip(List<SetupSkipped> list, string name, string why, string type = TeamLinks.Connection)
     {
         if (list.Count < MaxSkipped) list.Add(new SetupSkipped(TeamLinkClean.Cut(TeamLinkClean.Text(name, new HashSet<string>(), "label"), MaxName), why, Types.Contains(type) ? type : TeamLinks.Connection));
     }
 
-    private static JsonObject Stub(string key, string type, string name, string why) =>
-        new() { ["key"] = key, ["type"] = type, ["name"] = name, ["notCreated"] = why };
+    /// <summary>An entry that is not created. It keeps its <paramref name="calls"/>: without them it would count as called by its name, which may be another entry's.</summary>
+    private static JsonObject Stub(string key, string type, string name, string why, JsonNode? calls)
+    {
+        var o = new JsonObject { ["key"] = key, ["type"] = type, ["name"] = name, ["notCreated"] = why };
+        if (calls is not null && TeamMoveCreated.AliasKind(type) is not null) o["calls"] = calls.DeepClone();
+        return o;
+    }
 
     private static JsonObject? Build(SqliteConnection c, long teamId, string type, long id, string key, List<SetupDropped> dropped) => type switch
     {
@@ -583,7 +635,7 @@ public static class TeamLinkSetup
     /// <summary>
     /// Reads <c>setup.json</c> as it came in the package (untrusted). A file over 8 MiB, that is not JSON or is not the expected shape, is refused
     /// with <see cref="SetupRefusal"/>. An entry over a limit, with an unknown kind or with hidden characters is read as "not created" with its
-    /// reason, never dropped silently. Nothing is created here.
+    /// reason, never dropped silently. A name of the scripts that two entries of a kind claim is the first one's. Nothing is created here.
     /// </summary>
     public static SetupData Read(byte[] bytes)
     {
@@ -597,6 +649,7 @@ public static class TeamLinkSetup
         var entries = new List<SetupEntry>();
         var skipped = new List<SetupSkipped>();
         var keys = new HashSet<string>(StringComparer.Ordinal);
+        var claimed = new HashSet<(string Kind, string Name)>();   // the names of the scripts that already lead to an entry
         foreach (var node in list)
         {
             var name = node is JsonObject n0 ? Str(n0, "name") : "";
@@ -606,14 +659,28 @@ public static class TeamLinkSetup
             var type = Str(o, "type");
             if (!keys.Add(key) || key.Length == 0) { Skip(skipped, name, "its key is missing or used twice"); continue; }
             if (Encoding.UTF8.GetByteCount(o.ToJsonString()) > MaxEntryBytes) { entries.Add(new SetupEntry(key, type, CleanedForShow(name), "it is larger than 1 MiB")); continue; }
-            entries.Add(ReadEntry(o, key, type, name, keys));
+            var entry = ReadEntry(o, key, type, name, keys);
+            entries.Add(TeamMoveCreated.AliasKind(type) is { } kind ? entry with { Calls = ReadCalls(o, entry.Name, kind, claimed) } : entry);
         }
         if (root["skipped"] is JsonArray more)
             foreach (var s in more.OfType<JsonObject>().Take(MaxSkipped)) Skip(skipped, Str(s, "name"), Str(s, "why"), Str(s, "type"));
         // A Connection a later entry points at must be in the file.
         var present = entries.Where(e => e.Type == TeamLinks.Connection).Select(e => e.Key).ToHashSet(StringComparer.Ordinal);
         entries = [.. entries.Select(e => e.Connection is not null && !present.Contains(e.Connection) ? e with { Connection = null } : e)];
-        return new SetupData(entries, skipped);
+        var refused = (root["refused"] as JsonArray ?? []).OfType<JsonObject>().Select(r => new SetupRefusedName(Str(r, "kind"), Str(r, "name")))
+            .Where(r => r.Kind is "api" or "email" && CanCarry(r.Name) && claimed.Add((r.Kind, NameKey(r.Name)))).Take(MaxRefused).ToList();
+        return new SetupData(entries, skipped) { Refused = refused };
+    }
+
+    /// <summary>
+    /// The names that lead the scripts to an entry, each one no entry before it has. A package without <c>calls</c> is an older one: the entry's name.
+    /// What is no list, or no clean name, is left out: the entry is then called by fewer names, never by another entry's.
+    /// </summary>
+    private static List<string> ReadCalls(JsonObject o, string name, string kind, HashSet<(string Kind, string Name)> claimed)
+    {
+        var names = !o.ContainsKey("calls") ? [name]
+            : (o["calls"] as JsonArray ?? []).Select(n => n is JsonValue v && v.TryGetValue<string>(out var s) ? s : "").Where(CanCarry).Take(MaxCalls);
+        return [.. names.Where(n => claimed.Add((kind, NameKey(n))))];
     }
 
     private static string CleanedForShow(string name) => TeamLinkClean.Cut(TeamLinkClean.Text(name, new HashSet<string>(), "label"), MaxName);

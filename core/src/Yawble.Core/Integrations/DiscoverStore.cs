@@ -80,13 +80,24 @@ public sealed partial class DiscoverStore(string connectionString, TimeProvider 
         return r.Read() ? new DiscoveryRow(r.GetString(0), r.StringOrNull(1), r.StringOrNull(2), (int)r.GetInt64(3), (int)r.GetInt64(4), r.GetInt64(5) == 1, r.StringOrNull(6), r.StringOrNull(7)) : null;
     }
 
-    public IReadOnlyList<(long Id, long? TeamId, string Pattern, string Decision)> Rules(long integrationId)
+    /// <summary>The rules of a CLI; <c>Moved</c>: an ask or deny a team move wrote for the team (0126).</summary>
+    public IReadOnlyList<(long Id, long? TeamId, string Pattern, string Decision, bool Moved)> Rules(long integrationId)
     {
         using var c = Open();
-        return c.Query("SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;",
-            r => (r.GetInt64(0), r.LongOrNull(1), r.GetString(2), r.GetString(3)),
+        return c.Query("SELECT id, team_id, pattern, decision, moved IS NOT NULL FROM integration_rules WHERE integration_id = $i ORDER BY id;",
+            r => (r.GetInt64(0), r.LongOrNull(1), r.GetString(2), r.GetString(3), r.GetInt64(4) == 1),
             ("$i", integrationId));
     }
+
+    /// <summary>
+    /// The mark a rule about to be written takes over from the row it replaces: 1 when a move wrote that row for the same scope and pattern with the
+    /// same decision (saving a rule as it was changes nothing), else null. Read before the old row is deleted, in the same transaction.
+    /// </summary>
+    internal static long? MovedMark(SqliteConnection c, SqliteTransaction tx, long integrationId, long? teamId, string pattern, string decision, string? legacy = null) =>
+        c.ScalarLong(tx, """
+            SELECT count(*) FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND moved IS NOT NULL AND decision = $d
+                AND (pattern = $p COLLATE NOCASE OR pattern = $l COLLATE NOCASE);
+            """, ("$i", integrationId), ("$t", teamId), ("$d", decision), ("$p", pattern), ("$l", legacy ?? pattern)) > 0 ? 1 : null;
 
     public bool TeamExists(long teamId)
     {
@@ -224,12 +235,13 @@ public sealed partial class DiscoverStore(string connectionString, TimeProvider 
     {
         var pattern = PatternOf(path);
         var old = Choices(c, tx, integrationId).FirstOrDefault(ch => ch.TeamId == teamId && ch.Path == path);
+        var moved = MovedMark(c, tx, integrationId, teamId, pattern, decision, path + "*");
         if (old?.RuleId is { } oldRule) c.Exec(tx, "DELETE FROM integration_rules WHERE id = $id;", ("$id", oldRule));
         c.Exec(tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND (pattern = $p COLLATE NOCASE OR pattern = $legacy COLLATE NOCASE);",
             ("$i", integrationId), ("$t", teamId), ("$p", pattern), ("$legacy", path + "*"));
         var ruleId = c.ScalarLong(tx,
-            "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now) RETURNING id;",
-            ("$i", integrationId), ("$t", teamId), ("$p", pattern), ("$d", decision), ("$now", now));
+            "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at, moved) VALUES ($i, $t, $p, $d, $now, $m) RETURNING id;",
+            ("$i", integrationId), ("$t", teamId), ("$p", pattern), ("$d", decision), ("$now", now), ("$m", moved));
         c.Exec(tx, "DELETE FROM integration_choices WHERE integration_id = $i AND team_id IS $t AND path = $p;", ("$i", integrationId), ("$t", teamId), ("$p", path));
         c.Exec(tx, "INSERT INTO integration_choices (integration_id, team_id, path, decision, rule_id, chosen_at, note) VALUES ($i, $t, $p, $d, $r, $now, $n);",
             ("$i", integrationId), ("$t", teamId), ("$p", path), ("$d", decision), ("$r", ruleId), ("$now", now), ("$n", note));

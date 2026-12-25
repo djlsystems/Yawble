@@ -139,15 +139,17 @@ For each entry the move does one of these:
   joined to a Connection that was already there.
 - **Renamed.** Names are unique on a computer. When a name is taken, the new entry gets a free name: a Connection or a
   mailbox "Twilio (2)", an API or a website "Twilio 2", an MCP server "Twilio-2". A CLI is never renamed: one with the
-  same command name is reused. The team's scripts go on working under the old name: for that team, the old name now
-  reads the new entry. See [Names in scripts](connections-and-integrations.md#names-in-scripts-after-a-move). Instructions
+  same command name is reused. The team's scripts go on working: each name that led them to an entry on the old computer
+  leads them to the same entry here, also after a move back, when two entries had the same name. See [Names in scripts](connections-and-integrations.md#names-in-scripts-after-a-move). Instructions
   that name the old entry must be changed to say the new name: the dialog lists each one when the move is done.
 - **Left off until you allow it.** An MCP server and a CLI are made but not turned on for the team, and a program of the
   team arrives asking before each run. Each is listed in **Ready on this computer** with its exact command and an
   **Allow** button. An MCP server or CLI that was already here and is on for all teams is on for the moved team too.
 - **Not created.** An entry that fails its check is listed with the reason, and the move goes on. Examples: its address
   is not an http or https address, its text holds hidden characters, or part of its address was a secret and was taken
-  out. Add such an entry by hand.
+  out. Add such an entry by hand. When another API, website or mailbox on the new computer already has its name, the
+  team's scripts are refused that name, so that they never use the other entry by mistake. The move notes say so. **Stop
+  doing this** on the Integrations page ends it.
 
 Also:
 
@@ -159,7 +161,9 @@ Also:
   computer made ask or refuse is never allowed here without asking, and what the new computer's rules for all teams
   refuse stays refused. Where rules overlap only in part, the result can be stricter than it was. Each rule that was not
   carried or became stricter is named in the move notes. When a strict rule could not come along, every action of that
-  entry asks until you check the rules. No rule for all teams is written or changed.
+  entry asks until you check the rules. No rule for all teams is written or changed. An "Always allow, any commit" rule for
+  every team does not loosen a CLI rule that the move wrote for this team as ask or refuse. That holds until you change the
+  team's rule, or choose "Always allow, any commit" for this team. Saving the rule again as it was changes nothing.
 - **A mailbox's send policy** comes along for this team in the same way.
 
 A move that creates nothing (a computer has not confirmed or is older, or the cloud is older) brings none of this.
@@ -285,6 +289,9 @@ computer's own window and only while something can still be removed.
   takes it there. Or remove it by hand if you want it gone sooner. An entry that is gone drops off the list.
 - Before it removes anything, it reads the list again. When the list changed since you opened it, nothing is removed and
   the new list is shown.
+- Another team uses an entry also when it only has rules, choices or a send policy for it, or an open item for it in
+  **Ready on this computer**. So an MCP server or CLI that a second moved team waits for is kept, with its Connection and
+  that team's rules.
 - What the move **reused** is not touched. A Connection that you made later, when you typed a secret for an MCP server, is
   yours and stays.
 - After the 14 days the button is gone and the entries are ordinary entries. Remove them on the Integrations and
@@ -314,7 +321,7 @@ sending, deletes the package and puts the team back as it was before the move. T
 unpacking and removes the copy it had made. The move ends as **Cancelled: the team stays where it was**.
 
 On the new computer the entries the move made are taken back too: Connections, mailboxes, APIs, websites, MCP servers and
-CLIs, and their secrets. An entry is kept when another team uses it or it is turned on for all teams. The audit says
+CLIs, and their secrets. An entry is kept when another team uses it or waits for it, or it is turned on for all teams. The audit says
 what was removed and what was kept. An entry that was reused is not touched, and its rules for this team go with the team.
 The old computer deletes nothing.
 
