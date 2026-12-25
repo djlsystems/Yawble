@@ -291,7 +291,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             var package = PackageOf(rec.MoveId);
             cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
-            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options with { WithSetup = links }, secrets).ConfigureAwait(false);
+            var exported = await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options with { WithSetup = links }, secrets).ConfigureAwait(false);
+            if (exported.Settings.Count > 0) MoveAudit.Record(engine, rec.TeamName, "teams.moveSettingsPacked", TeamMoveNotes.PackedText(rec.Target, exported.Settings));
             // The export reports through the engine's own progress; this move reports only its start and end of the export.
             cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
             ct.ThrowIfCancellationRequested();

@@ -531,7 +531,7 @@ public sealed class CoreServices : IAsyncDisposable
         static string? Text(System.Text.Json.Nodes.JsonNode? node) =>
             node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         _issuedKeys = new Yawble.Core.Credentials.FileIssuedKeyLedger(_dataDir);
-        Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, ledger: _issuedKeys);
+        Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, log: line => _log(line), ledger: _issuedKeys);
         BindConnectionsToBackups();
         Integrations = OwnAsync(new Yawble.Core.Integrations.IntegrationService(_database, Bus,
             connections: Connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),

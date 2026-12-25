@@ -117,7 +117,11 @@ public sealed class PackageHooks
 }
 
 /// <summary>What an export wrote.</summary>
-public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos);
+public sealed record ExportResult(string Path, long Bytes, string TeamKey, string TeamName, int Tables, int Files, int Repos)
+{
+    /// <summary>The names of the Connections and integrations whose settings the package holds (<see cref="ExportOptions.WithSetup"/>); empty for every other export.</summary>
+    public IReadOnlyList<string> Settings { get; init; } = [];
+}
 
 /// <summary>
 /// Export team: one file (a zip) holding a team's rows, its documents and homes, its transcripts and one git bundle per
@@ -176,6 +180,7 @@ public static class TeamPackage
             var excluded = new JsonArray();
             var leftOut = new JsonArray();
             var repoList = new JsonArray();
+            SetupFile? setup = null;
 
             using (var stream = new FileStream(partial, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
@@ -347,7 +352,7 @@ public static class TeamPackage
                 foreach (var (kind, name, field) in sealedNames.Where(n => n.Kind != SecretItem.TeamEnvKind).OrderBy(n => n.Name, StringComparer.Ordinal).ThenBy(n => n.Ref, StringComparer.Ordinal))
                     secrets.Add(new JsonObject { ["name"] = name, ["kind"] = kind, ["ref"] = field, ["carried"] = true });
                 // The settings a move that creates needs: written when the caller asks, listed in the manifest, hashed into the sealed payload.
-                SetupFile? setup = options.WithSetup ? TeamLinkSetup.Collect(c, teamId) : null;
+                setup = options.WithSetup ? TeamLinkSetup.Collect(c, teamId) : null;
                 if (packagedSecrets?.SealWith is not null && setup is null)
                     throw new InvalidOperationException("A payload that binds the package's hashes needs the setup entry (ExportOptions.WithSetup).");
                 if (setup is not null)
@@ -424,7 +429,7 @@ public static class TeamPackage
 
             ct.ThrowIfCancellationRequested();
             File.Move(partial, destFile, overwrite: true);
-            return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count);
+            return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count) { Settings = setup?.Names ?? [] };
         }
         catch
         {

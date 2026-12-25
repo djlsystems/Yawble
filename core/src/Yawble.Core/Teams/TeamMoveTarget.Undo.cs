@@ -28,6 +28,12 @@ public sealed partial class TeamMoveTarget
         {
             var held = rec.Uid is not null && Guid.TryParse(rec.Uid, out var uid) ? await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) : null;
             if (held is null || (again && !await StillOursAsync(rec, held.Value.Id).ConfigureAwait(false))) own = null;
+            else if (rec.TeamId is { } made && made != held.Value.Id)
+            {
+                // The person deleted the team this move made and brought the same team here in another way: that one is theirs.
+                log?.Invoke($"move {rec.MoveId}: {held.Value.Name} is not the team this move made here: it was kept");
+                own = null;
+            }
             else
             {
                 own = held.Value.Id;
@@ -49,6 +55,7 @@ public sealed partial class TeamMoveTarget
                 var back = await Task.Run(() => created.Rollback(rec.MoveId, own)).ConfigureAwait(false);
                 if (back.Removed.Count > 0) log?.Invoke($"move {rec.MoveId}: removed what it had created: {string.Join(", ", back.Removed)}");
                 foreach (var kept in back.Kept) log?.Invoke($"move {rec.MoveId}: {kept.Type} {kept.Name}: {kept.Why}");
+                if (TeamMoveNotes.AuditText(back.Removed, back.Kept) is { } line) MoveAudit.Record(engine, name, "teams.moveTakenBack", line);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {

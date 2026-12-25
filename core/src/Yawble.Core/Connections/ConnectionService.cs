@@ -43,6 +43,7 @@ public sealed class ConnectionService
     private readonly string _cs;
     private readonly TimeProvider _clock;
     private readonly Lock _gate = new();
+    private readonly Action<string> _log;
 
     /// <summary>Connections that could not be loaded at start (a store error, unreadable fields): never sent until saved again.</summary>
     private readonly HashSet<long> _broken = [];
@@ -64,6 +65,7 @@ public sealed class ConnectionService
         _cs = connectionString;
         _clock = clock ?? TimeProvider.System;
         log ??= line => Console.Error.WriteLine(line);
+        _log = log;
         foreach (var r in Rows())
         {
             // One connection that cannot be loaded is skipped (it has no scrubber entry, so it is never sent): the core still starts.
@@ -235,26 +237,22 @@ public sealed class ConnectionService
     {
         lock (_gate)
         {
-            string storeKey, fieldsJson;
+            string storeKey, fieldsJson, name;
             using (var c = Open())
             using (var tx = c.BeginTransaction())
             {
                 if (c.Exec(tx, "UPDATE connections SET id = id WHERE id = $i;", ("$i", id)) == 0) return false;
                 if (!check(tx)) return false;
-                var row = c.Query(tx, "SELECT store_key, fields FROM connections WHERE id = $i;", r => (r.GetString(0), r.GetString(1)), ("$i", id));
+                var row = c.Query(tx, "SELECT store_key, fields, name FROM connections WHERE id = $i;", r => (r.GetString(0), r.GetString(1), r.GetString(2)), ("$i", id));
                 if (row.Count == 0) return false;
-                (storeKey, fieldsJson) = row[0];
+                (storeKey, fieldsJson, name) = row[0];
                 c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }
             List<ConnectionField> fields;
             try { fields = Fields(fieldsJson); }
             catch (Exception e) when (IsLoadFailure(e)) { fields = []; }
-            foreach (var f in fields.Where(f => f.Secret))
-            {
-                _store.Delete(Key(storeKey, f.Key));
-                _ledger?.Forget(Key(storeKey, f.Key));
-            }
+            DeleteSecrets(name, storeKey, fields);
             SecretScrubber.Forget(this, id);
             _broken.Remove(id);
         }
@@ -339,16 +337,29 @@ public sealed class ConnectionService
             List<ConnectionField> fields;
             try { fields = Fields(row.Value.FieldsJson); }
             catch (Exception e) when (IsLoadFailure(e)) { fields = []; } // unreadable fields: nothing to find in the store by them
-            foreach (var f in fields.Where(f => f.Secret))
-            {
-                _store.Delete(Key(row.Value.StoreKey, f.Key));
-                _ledger?.Forget(Key(row.Value.StoreKey, f.Key));
-            }
+            DeleteSecrets(row.Value.Name, row.Value.StoreKey, fields);
             SecretScrubber.Forget(this, id);
             _broken.Remove(id);
         }
         Changed?.Invoke();
         return true;
+    }
+
+    /// <summary>
+    /// Deletes each secret field of a removed Connection on its own: a store that fails on one field is logged by the Connection's name and the field's
+    /// name (never a value or the exception's message) and the other fields are still deleted.
+    /// </summary>
+    private void DeleteSecrets(string connectionName, string storeKey, IEnumerable<ConnectionField> fields)
+    {
+        foreach (var f in fields.Where(f => f.Secret))
+        {
+            try { _store.Delete(Key(storeKey, f.Key)); }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                try { _log($"connections: the stored value of field '{f.Key}' of connection '{connectionName}' could not be deleted ({e.GetType().Name})"); } catch (Exception) { }
+            }
+            try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
+        }
     }
 
     /// <summary>

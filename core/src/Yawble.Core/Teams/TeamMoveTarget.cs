@@ -14,6 +14,9 @@ public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList
 {
     /// <summary>A failure the cloud has a sentence of its own for (<c>settings_changed</c>); null for every other one, and when it is ready.</summary>
     public string? Reason { get; init; }
+
+    /// <summary>The team's Connections and integrations, by name, when the move created them; null for every other move, which says nothing about them.</summary>
+    public MoveLinkLists? Links { get; init; }
 }
 
 /// <summary>The cloud as the target of a move sees it: the parts to download and the progress and result it pushes. Tests give it a fake.</summary>
@@ -388,14 +391,21 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
             ImportResult result;
-            var creates = false;
+            MoveLinkLists? lists = null;
+            (int Carried, int SetAgain)? counts = null;
             if (links)
             {
                 // The team's id is on record before the first Connection is made, so whatever stops this from here on finds the team to take back.
                 var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, (id, _) => { rec = rec with { TeamId = id }; Save(rec); }, ct).ConfigureAwait(false);
-                creates = made.Links is not null;
+                if (made.Links is { } entries)
+                {
+                    lists = made.Lists;
+                    if (secrets is not null) counts = MoveLinkLists.Count(made.Import.Secrets, entries);
+                    var tested = await TestMadeAsync(rec.MoveId, entries, ct).ConfigureAwait(false);
+                    result = tested.Count == 0 ? made.Import : made.Import with { Needs = [.. tested, .. made.Import.Needs] };
+                }
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
-                result = creates || secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
+                else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
             }
             else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);
@@ -415,9 +425,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
             SetState(rec, Staged);
-            // The import counts the team's variables only when the secrets of the Connections went to the creation: no count is better than one that is too low.
-            var counted = secrets is not null && !creates;
-            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counted ? result.Secrets.Restored.Count : null, counted ? result.Secrets.SetAgain.Count : null));
+            // The import of a move that creates counts the team's variables only: the rest went to the creation, which has its own count.
+            if (secrets is not null) counts ??= (result.Secrets.Restored.Count, result.Secrets.SetAgain.Count);
+            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counts?.Carried, counts?.SetAgain) { Links = lists });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -520,8 +530,15 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             moves = ActiveMovesOf(teamUid, teamId);
             foreach (var rec in moves.Where(HasNotes)) Save(rec with { Lines = [], CheckCode = keepCode ? rec.CheckCode : null });
             foreach (var rec in MovesOf(teamUid, teamId, r => r.TeamLeft)) Save(rec with { TeamId = null, TeamLeft = false });
+            // An open move that is not running now: its own team is gone, or this one could not have been imported. Without a uid its undo deletes no team.
+            foreach (var rec in MovesOf(teamUid, teamId, r => Open(r.State) && !_running.ContainsKey(r.MoveId)))
+            {
+                Save(rec with { TeamId = null, Uid = null });
+                log?.Invoke($"move {rec.MoveId}: {rec.Team ?? "the team"} was brought here again in another way: it is kept when this move is taken back");
+            }
         }
-        if (!keepCode) DropCreated(moves.Select(r => r.MoveId));
+        if (!keepCode)
+            lock (_removing) DropCreated(moves.Select(r => r.MoveId));
     }
 
     private static bool HasNotes(Record rec) => rec.Lines.Count > 0 || rec.CheckCode is not null;

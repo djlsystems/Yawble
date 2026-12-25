@@ -17,6 +17,12 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     /// <summary>The capability: this computer shows both codes of a move, the key's before it and the package's after it.</summary>
     public const string CheckCap = "teamMovesCheck";
 
+    /// <summary>
+    /// The capability: a move may create the team's Connections and integrations here, listed only when the owner confirmed the words that say so. The
+    /// hello's field of the same name says "confirmed" or "unconfirmed" while Team moves is on.
+    /// </summary>
+    public const string LinksCap = "teamMovesLinks";
+
     public const string BeginType = "teams.moveBegin";
     public const string ExportType = "teams.moveExport";
     public const string CancelType = "teams.moveCancel";

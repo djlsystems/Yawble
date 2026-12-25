@@ -17,11 +17,25 @@ public sealed record MoveCreatedRow(long Id, string MoveId, string Type, long Ro
 /// <summary>An entry the rollback did not remove, by name and reason.</summary>
 public sealed record MoveKept(string Type, string Name, string Why);
 
+/// <summary>An entry that was removed.</summary>
+public sealed record MoveRemoved(string Type, string Name);
+
 /// <summary>What <see cref="TeamMoveCreated.Rollback"/> did, by name only.</summary>
 public sealed record MoveRollback(IReadOnlyList<string> Removed, IReadOnlyList<MoveKept> Kept);
 
 /// <summary>What the guarded Remove did: the entries it removed, and those it kept with <see cref="TeamMoveCreated.KeptChanged"/> or <see cref="TeamMoveCreated.KeptUsed"/>.</summary>
-public sealed record MoveRemoveResult(IReadOnlyList<string> Removed, IReadOnlyList<MoveKept> Kept);
+public sealed record MoveRemoveResult(IReadOnlyList<string> Removed, IReadOnlyList<MoveKept> Kept)
+{
+    /// <summary><see cref="Removed"/> with the kind of each: an API and an MCP server may share a name.</summary>
+    public IReadOnlyList<MoveRemoved> Entries { get; init; } = [];
+
+    /// <summary>As <c>teams.moveRemoveCreated</c> answers it.</summary>
+    public JsonObject ToJson() => new()
+    {
+        ["removed"] = new JsonArray([.. Entries.Select(e => (JsonNode?)new JsonObject { ["kind"] = e.Type, ["name"] = e.Name })]),
+        ["kept"] = new JsonArray([.. Kept.Select(k => (JsonNode?)new JsonObject { ["kind"] = k.Type, ["name"] = k.Name, ["why"] = k.Why })]),
+    };
+}
 
 /// <summary>One entry of the confirmation for Remove: what it is, whether it holds a secret, what of this team names it, and whether it would be kept and why.</summary>
 /// <param name="Keep">Null: removed. <see cref="TeamMoveCreated.KeptChanged"/> or <see cref="TeamMoveCreated.KeptUsed"/>: kept. <see cref="TeamMoveCreated.KeptGone"/>: not here any more.</param>
@@ -212,6 +226,9 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// <summary>Kept because another team, or every team, or another entry uses it.</summary>
     public const string KeptUsed = "used";
 
+    /// <summary>Whether what a move that became active at <paramref name="activeAt"/> made can still be removed.</summary>
+    public bool CanRemove(DateTimeOffset activeAt) => !Expired(activeAt);
+
     private bool Expired(DateTimeOffset activeAt) => _clock.GetUtcNow() - activeAt > RemoveWindow;
 
     /// <summary>
@@ -226,7 +243,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     public MoveRemoveResult Remove(string moveId, long teamId, DateTimeOffset activeAt)
     {
         if (Expired(activeAt)) throw new MoveRemoveRefused("remove_expired", "what the move made can only be removed within 14 days of the move");
-        var removed = new List<string>();
+        var removed = new List<MoveRemoved>();
         var kept = new List<MoveKept>();
         IReadOnlyList<MoveCreatedRow> rows;
         using (var c = Db.Open(connectionString)) rows = ReadRows(c, null, moveId);
@@ -261,12 +278,12 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 // The entry is gone and counts as removed, whatever the cleanup after the commit does.
                 try { cleanup?.Deleted(state); }
                 catch (Exception e) { log?.Invoke($"remove {row.Type} {row.Name}: the cleanup after the delete failed ({e.GetType().Name})"); }
-                removed.Add(row.Name);
+                removed.Add(new MoveRemoved(row.Type, row.Name));
             }
             else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
         }
         Drop(moveId);
-        return new MoveRemoveResult(removed, kept);
+        return new MoveRemoveResult([.. removed.Select(r => r.Name)], kept) { Entries = removed };
     }
 
     /// <summary>The first of the four conditions that does not hold for the row, as <see cref="KeptChanged"/> or <see cref="KeptUsed"/>; null when all hold.</summary>

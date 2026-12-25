@@ -71,6 +71,12 @@ public sealed partial class TeamLinkCreate
             views.Add(new LinkEntryView(item.Name, e.Type, named is null ? null : CleanText(named.Name, MaxWireName), auth, where, cut, allowed));
             if (views.Count >= MaxWireEntries) break;
         }
+        // The entries the package left out come last, in the same 200: nothing is made of them, so no sign-in and no address.
+        foreach (var s in setup.Skipped)
+        {
+            if (views.Count >= MaxWireEntries) break;
+            views.Add(new LinkEntryView(CleanText(s.Name, MaxWireName), s.Type, null, "none", "", false, null));
+        }
         var plan = PlanJson(items);
         var bytes = plan.Count > MaxPlanItems ? long.MaxValue : Encoding.UTF8.GetByteCount(plan.ToJsonString());
         return new LinkSourceHalf(views, plan.Count > MaxPlanItems || bytes > MaxPlanBytes ? null : plan);
@@ -87,7 +93,7 @@ public sealed partial class TeamLinkCreate
     private static SetupEntry? ConnectionEntryOf(SetupEntry e, Dictionary<string, SetupEntry> byKey) =>
         e.Connection is { } ck && byKey.TryGetValue(ck, out var own) && own.Type == TeamLinks.Connection && own.NotCreated is null && ConnectionFits(e.Type, own.ConnectionKind ?? "secret") ? own : null;
 
-    private static string CleanText(string? text, int max) => TeamLinkClean.Cut(TeamLinkClean.Text(text, new HashSet<string>(StringComparer.Ordinal), "label"), max);
+    internal static string CleanText(string? text, int max) => TeamLinkClean.Cut(TeamLinkClean.Text(text, new HashSet<string>(StringComparer.Ordinal), "label"), max);
 
     private static List<PlanItem> PlanItems(SetupData setup, IReadOnlyList<LinkEntryData> links)
     {
@@ -185,7 +191,10 @@ public sealed partial class TeamLinkCreate
             {
                 if (items.Count >= MaxPlanItems) break;
                 if (el.ValueKind != JsonValueKind.Object) continue;
-                var item = ReadItem(el);
+                PlanItem? item;
+                // A text with a lone surrogate escape parses, but reading it throws: the item is left out, the others stay.
+                try { item = ReadItem(el); }
+                catch (InvalidOperationException) { continue; }
                 if (item is null || (item.Key.Length > 0 && !keys.Add(item.Key))) continue;
                 items.Add(item);
             }
@@ -263,6 +272,7 @@ public sealed partial class TeamLinkCreate
         var matchOf = new Dictionary<string, LinkMatchResult>(StringComparer.Ordinal);
         foreach (var m in matches) matchOf.TryAdd(m.Entry.Key, m);
         var made = new Dictionary<string, PlanItem>(StringComparer.Ordinal);   // the Connections this move would make, by key
+        var onForAll = new HashSet<string>(StringComparer.Ordinal);   // the reused MCP servers and CLIs that are on for all teams here: nothing waits for an Allow
 
         var skipped = items.Where(i => i.Key.Length == 0).Select(i => new LinkPreviewEntry("", i.Type, i.Name, LinkPreviewState.NotCreated, null, i.NotCreated, false, false, "none", "", false)).ToList();
         var real = items.Where(i => i.Key.Length > 0).ToList();
@@ -274,6 +284,7 @@ public sealed partial class TeamLinkCreate
             {
                 var renamedHere = e.Type != TeamLinks.Connection && TeamMoveCreated.AliasKind(e.Type) is not null && !string.Equals(same.Name, e.Name, StringComparison.OrdinalIgnoreCase);
                 entries.Add(Of(e, LinkPreviewState.Reuse, renamedHere ? same.Name : null));
+                if (IsOnForAll(c, e.Type, same.Id)) onForAll.Add(e.Key);
                 continue;
             }
 
@@ -286,7 +297,12 @@ public sealed partial class TeamLinkCreate
                 {
                     name = e.CliName ?? e.Name;
                     // A CLI is found by its command name: a row of that name is the same program, never a second one under another name.
-                    if (c.Query("SELECT name FROM integrations WHERE name = $n;", r => r.GetString(0), ("$n", name)).FirstOrDefault() is { } have) { name = have; reusedCli = true; }
+                    if (c.Query("SELECT id, name FROM integrations WHERE name = $n;", r => (Id: r.GetInt64(0), Name: r.GetString(1)), ("$n", name)).FirstOrDefault() is { Name: not null } have)
+                    {
+                        name = have.Name;
+                        reusedCli = true;
+                        if (IsOnForAll(c, e.Type, have.Id)) onForAll.Add(e.Key);
+                    }
                 }
                 else name = e.Name;
                 if (!reusedCli) name = FreeName(c, e.Type, name, SuffixOf(e.Type), reserved);
@@ -310,11 +326,12 @@ public sealed partial class TeamLinkCreate
             // A Connection that is reused or not created gives its integration no sign-in to type: only one this move makes counts.
             var connection = e.ConnectionKey is { } ck && made.TryGetValue(ck, out var own) && ConnectionFits(e.Type, own.ConnectionKind) ? own : null;
             var created = p.State == LinkPreviewState.Create;
-            var auth = !created ? "none" : connection is not null ? connection.Auth : e.Auth;
+            // A Connection that needs nothing leaves what the entry needs itself: an MCP server's own variables.
+            var auth = !created ? "none" : connection is { Auth: not "none" } ? connection.Auth : e.Auth;
             var needs = auth != "none";
             done.Add(p with
             {
-                Off = e.Type is TeamLinks.Mcp or TeamLinks.Cli, NeedsSecret = needs, Auth = auth,
+                Off = e.Type is TeamLinks.Mcp or TeamLinks.Cli && !onForAll.Contains(e.Key), NeedsSecret = needs, Auth = auth,
                 Where = needs ? e.Where : "", WhereCut = needs && e.WhereCut,
             });
         }

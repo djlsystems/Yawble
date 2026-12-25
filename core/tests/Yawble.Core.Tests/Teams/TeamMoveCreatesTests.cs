@@ -12,6 +12,7 @@ using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
+using Yawble.Core.Tests.Integrations;
 
 namespace Yawble.Core.Tests.Teams;
 
@@ -48,6 +49,8 @@ public partial class TeamMoveCreatesTests : IDisposable
         public required ConnectionService Connections { get; init; }
         public required IntegrationService Integrations { get; init; }
         public required BusEngine Engine { get; init; }
+        public required FakeMail Mail { get; init; }
+        public required FakeHttp Http { get; init; }
         public required System.Collections.Concurrent.ConcurrentQueue<string> Log { get; init; }
 
         public TeamMoveCreated Created => field ??= new TeamMoveCreated(Db.ConnectionString, Connections, cleanup: Integrations, log: Log.Enqueue);
@@ -79,9 +82,11 @@ public partial class TeamMoveCreatesTests : IDisposable
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = log.Enqueue })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);
-        var integrations = new IntegrationService(db.ConnectionString, engine, connections: connections);
+        FakeMail mail = new();
+        FakeHttp http = new();
+        var integrations = new IntegrationService(db.ConnectionString, engine, connections: connections, httpHandler: () => http, apiCallHandler: () => http, mail: mail);
         engine.Integrations = integrations;
-        var pc = new Pc { Root = root, Db = db, Vault = vault, Connections = connections, Integrations = integrations, Engine = engine, Log = log };
+        var pc = new Pc { Root = root, Db = db, Vault = vault, Connections = connections, Integrations = integrations, Engine = engine, Log = log, Mail = mail, Http = http };
         engine.UseSecretStores(vault, connections, (id, _) =>
         {
             pc.Tested.Add(connections.List().Single(c => c.Id == id).Name);

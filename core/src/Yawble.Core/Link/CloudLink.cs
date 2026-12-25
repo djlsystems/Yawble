@@ -188,6 +188,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         get { lock (_lock) return _settings?.TeamMovesLinks ?? false; }
     }
 
+    /// <summary>Whether the hello offers team moves, and whether as ones that may create: the switch and its confirmation as they are at one moment.</summary>
+    private (bool Moves, bool Links) TeamMovesOffered()
+    {
+        lock (_lock) return TeamMoves is null || _settings is not { AllowTeamMoves: true } s ? (false, false) : (true, s.TeamMovesLinks);
+    }
+
     /// <summary>The source side of a team move (set by the host); null: the hello does not list teamMoves.</summary>
     public TeamMoveLink? TeamMoves { get; set; }
 
@@ -647,18 +653,19 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
 
     /// <summary>link.setAllows { yawbleAgent, teamMoves, teamMovesLinks }: the allowances, and the confirmation of Team moves' present words; other keys are ignored.</summary>
     /// <remarks>Turned off, yawble-agent's access is dropped at once; either way the hello goes again so the site learns
-    /// whether this computer takes the access.</remarks>
+    /// whether this computer takes the access. So it does when Team moves or its confirmation changes.</remarks>
     public void SetAllows(JsonObject? changes)
     {
-        bool agentWas, agentNow, movesWas, movesNow;
+        bool agentWas, agentNow;
+        (bool Moves, bool Links) movesWas, movesNow;
         lock (_lock)
         {
             if (_settings is null) throw new RpcException("bad_state", "this computer is not attached to a cloud site");
             agentWas = _settings.AllowYawbleAgent;
-            movesWas = _settings.AllowTeamMoves;
+            movesWas = (_settings.AllowTeamMoves, _settings.TeamMovesLinks);
             _settings = _settings.Apply(changes);
             agentNow = _settings.AllowYawbleAgent;
-            movesNow = _settings.AllowTeamMoves;
+            movesNow = (_settings.AllowTeamMoves, _settings.TeamMovesLinks);
             SaveFile();
         }
         if (agentWas != agentNow) AgentAccess?.SetAllowed(agentNow);
@@ -1010,9 +1017,22 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             // the site has not acknowledged go again.
             // yawble-agent's access learns the socket is open first, so the site's answer to the hello finds it ready.
             if (AgentAccess is { } access && AccessLink(s) is { } accessLink) access.LinkConnected(accessLink, Send);
-            Task SayHello() => Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }, deviceList: true, teamMoves: TeamMoves is not null && AllowsTeamMoves));
-            await SayHello().ConfigureAwait(false);
+            // One hello at a time, made only when it is its turn: the last one the site gets is never older than an earlier one.
+            var helloLock = new SemaphoreSlim(1, 1);
+            async Task SayHello()
+            {
+                await helloLock.WaitAsync(ct).ConfigureAwait(false);
+                try
+                {
+                    var (moves, links) = TeamMovesOffered();
+                    await Send(Hello(Actions.Trust.PinnedKid, Actions.PolicyVersion(), AgentAccess is { Allowed: true }, TeamKeys is not null, PolicyLink is { Enabled: true }, deviceList: true,
+                        teamMoves: moves, teamMovesLinks: links)).ConfigureAwait(false);
+                }
+                finally { helloLock.Release(); }
+            }
+            // Offered before the first one goes: a setting changed while it is on its way is told too.
             Volatile.Write(ref _helloAgain, SayHello);
+            await SayHello().ConfigureAwait(false);
             Volatile.Write(ref _sendNow, Send);
             if (TeamMoves is { } moves) _ = Task.Run(() => moves.ConnectedAsync(Send, ct), ct);
             if (ChatDeletions is { } deletions) _ = Task.Run(() => deletions.FlushAsync(ct), ct);
@@ -1151,20 +1171,27 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
     /// action.result.ack). The site shows a computer without them as "update Yawble to appear here". With "actions" go
     /// actionKid (the org key it pinned, null before the first) and policy ({ version } of the computer policy applied,
     /// null when none). "agentAccess" (<paramref name="agentAccess"/>, while the yawble-agent allowance is on) that it takes
-    /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended).
+    /// yawble-agent's access on the link (agent.access, agent.access.renew, agent.access.ended). With "teamMoves" (<paramref name="teamMoves"/>, while the
+    /// allowance is on) goes the field "teamMovesLinks": "confirmed" or "unconfirmed", whether the owner agreed that a move may create Connections and
+    /// integrations here; the capability of that name is listed only when it is confirmed.
     /// </summary>
-    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false, bool deviceList = false, bool teamMoves = false) => new()
+    internal static JsonObject Hello(string? actionKid = null, int? policyVersion = null, bool agentAccess = false, bool teamKeys = false, bool policy2 = false, bool deviceList = false, bool teamMoves = false, bool teamMovesLinks = false)
     {
-        ["type"] = "hello",
-        ["name"] = Environment.MachineName,
-        ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
-        ["version"] = CoreInfo.Version,
-        ["caps"] = Caps(agentAccess, teamKeys, policy2, deviceList, teamMoves),
-        ["actionKid"] = actionKid,
-        ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
-    };
+        var hello = new JsonObject
+        {
+            ["type"] = "hello",
+            ["name"] = Environment.MachineName,
+            ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
+            ["version"] = CoreInfo.Version,
+            ["caps"] = Caps(agentAccess, teamKeys, policy2, deviceList, teamMoves, teamMovesLinks),
+            ["actionKid"] = actionKid,
+            ["policy"] = policyVersion is { } v ? new JsonObject { ["version"] = v } : null,
+        };
+        if (teamMoves) hello[TeamMoveLink.LinksCap] = teamMovesLinks ? "confirmed" : "unconfirmed";
+        return hello;
+    }
 
-    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves = false)
+    private static JsonArray Caps(bool agentAccess, bool teamKeys, bool policy2, bool deviceList, bool teamMoves, bool teamMovesLinks)
     {
         var caps = new JsonArray(AccessCap, SummaryCap, LogsTailCap, ActionsCap, KillSwitchCap, KillHoldCap);
         if (deviceList) caps.Add(DeviceListLink.Cap);
@@ -1175,6 +1202,7 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         {
             caps.Add(TeamMoveLink.Cap);
             caps.Add(TeamMoveLink.CheckCap);
+            if (teamMovesLinks) caps.Add(TeamMoveLink.LinksCap);
         }
         return caps;
     }

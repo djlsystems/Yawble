@@ -743,9 +743,87 @@ public class TeamMoveSourceTests : IDisposable
         Assert.Equal(movesAfter && wordsAfter == 1, after.AllowsJson()["teamMovesLinks"]!.GetValue<bool>());
     }
 
+    /// <summary>What a hello says about team moves: its two capabilities and the field.</summary>
+    private static string OfMoves(JsonObject hello)
+    {
+        var caps = hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+        return $"{(caps.Contains("teamMoves") ? "on" : "off")}, {(caps.Contains("teamMovesLinks") ? "cap" : "no cap")}, {hello["teamMovesLinks"]?.GetValue<string>() ?? "no field"}";
+    }
+
+    [Theory]
+    [InlineData(false, false, "off, no cap, no field")]
+    [InlineData(false, true, "off, no cap, no field")]
+    [InlineData(true, false, "on, no cap, unconfirmed")]
+    [InlineData(true, true, "on, cap, confirmed")]
+    public void TheHello_SaysWhetherAMoveMayCreate_OnlyWhileTeamMovesIsOn(bool moves, bool links, string expected) =>
+        Assert.Equal(expected, OfMoves(CloudLink.Hello(teamMoves: moves, teamMovesLinks: links)));
+
+    /// <summary>A connected link on settings from an older version: Team moves off.</summary>
+    private async Task<(CloudLink Link, Yawble.Core.Tests.Link.SiteSocket Site)> Linked(bool withMoves = true, bool on = false, Func<JsonObject, Task>? onTheWay = null)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_dir, "link-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        await File.WriteAllTextAsync(Path.Combine(dir, "cloud-link.json"),
+            $$"""{"url":"https://site.test/","instanceId":"i1","secret":"s","instanceName":"Desk","allowTeamMoves":{{(on ? "true" : "false")}}}""", Ct);
+        var site = new Yawble.Core.Tests.Link.SiteSocket { OnTheWay = onTheWay };
+        var link = new CloudLink(dir, (_, _, _) => Task.FromResult<JsonNode?>(null), new Yawble.Core.Ui.AppEvents())
+        {
+            OpenSocket = (_, _) => Task.FromResult<System.Net.WebSockets.WebSocket>(site),
+            Wait = (_, ct) => Task.Delay(Timeout.Infinite, ct),
+        };
+        if (withMoves) link.TeamMoves = new TeamMoveLink((await NewSource()).Source, () => link.AllowsTeamMoves, null, null, () => link.AllowsTeamMovesLinks);
+        link.Start();
+        return (link, site);
+    }
+
     [Fact]
-    public void TheHello_SaysNothingYetAboutTheConfirmedWords() =>
-        Assert.DoesNotContain("teamMovesLinks", CloudLink.Hello(teamMoves: true).ToJsonString());
+    public async Task EachChangeOfTheSwitchOrItsConfirmation_ReachesTheCloud_OnTheOpenConnection()
+    {
+        var (link, site) = await Linked();
+        await using var _ = link;
+        async Task<string> Next() => OfMoves(await site.NextAsync("hello"));
+        Assert.Equal("off, no cap, no field", await Next());
+
+        link.SetAllows(new JsonObject { ["teamMoves"] = true });
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });
+        Assert.Equal("on, cap, confirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });   // no change: no hello, so the next one is of the change after it
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = false });
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = true, ["teamMovesLinks"] = true });
+        Assert.Equal("on, cap, confirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = false });
+        Assert.Equal("off, no cap, no field", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = true });   // on again: the words are to be confirmed again
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+    }
+
+    [Fact]
+    public async Task AChangeWhileTheFirstHelloIsOnItsWay_IsToldAfterIt()
+    {
+        var going = new TaskCompletionSource();
+        var arrive = new TaskCompletionSource();
+        var (link, site) = await Linked(on: true, onTheWay: m =>
+        {
+            if ((string?)m["type"] != "hello") return Task.CompletedTask;
+            going.TrySetResult();
+            return arrive.Task;
+        });
+        await using var _ = link;
+        await going.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });
+        arrive.SetResult();
+        Assert.Equal("on, no cap, unconfirmed", OfMoves(await site.NextAsync("hello")));
+        Assert.Equal("on, cap, confirmed", OfMoves(await site.NextAsync("hello")));
+    }
+
+    [Fact]
+    public async Task AComputerThatTakesNoMoves_OffersNone_WhateverTheSwitchSays()
+    {
+        var (link, site) = await Linked(withMoves: false, on: true);
+        await using var _ = link;
+        Assert.Equal("off, no cap, no field", OfMoves(await site.NextAsync("hello")));
+    }
 
     [Fact]
     public async Task Link_OnConnect_AsksTheCloud_AndLeavesAMoveItStillKnowsAlone()
