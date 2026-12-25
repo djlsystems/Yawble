@@ -232,7 +232,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         if (kind == EmailConnection.Kind && open.Count == 0) CheckMailboxFields(e);
         var (id, name, _) = MakeEntry(req, e, Suffix, WithoutValue(e.Fields), (c, tx, n) =>
         {
-            var made = connections.CreateForMove(tx, n, kind, fields);
+            var made = connections.CreateForMove(tx, req.MoveId, n, kind, fields);
             return made is null ? null : (made.Value.Id, made.Value.Uid);
         });
         madeConnections[e.Key] = new ConnectionMade(id, name, e);

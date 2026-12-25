@@ -316,7 +316,7 @@ public sealed partial class IntegrationService
         // another app or another provider: the tokens it gave are of no use, and the grant is gone with them
         if (changed) fields.RemoveAll(f => f.Key is "access_token" or "refresh_token" or "expires_at" or "granted_scopes");
 
-        Conns.Save(view.Id, name, fields, secrets, keepStatus: true);
+        Conns.Save(view.Id, name, fields, secrets, keepStatus: true, takeOver: true);
         if (changed) Conns.MarkStatus(view.Id, "needs_reconnect", OAuthChanged);
         return ConnectionJson(Conns.Get(view.Id)!);
     }

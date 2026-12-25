@@ -129,7 +129,7 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
         try
         {
             if (existingConnectionId is { } id && conns.Get(id) is { } view)
-                return conns.Save(id, view.Name, fields, secrets, kind: "oauth").Id;
+                return conns.Save(id, view.Name, fields, secrets, kind: "oauth", takeOver: true).Id;
             var baseName = connectionName.Trim();
             var taken = conns.List().Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var pick = baseName;

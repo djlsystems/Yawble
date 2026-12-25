@@ -93,7 +93,7 @@ public sealed partial class IntegrationService
             json["reused"] = true;
             return json;
         }
-        return ConnectionJson(Conns.Save(OptLong(p, "id"), Str(p, "name"), fields, secrets));
+        return ConnectionJson(Conns.Save(OptLong(p, "id"), Str(p, "name"), fields, secrets, takeOver: true));
     }
 
     private JsonNode ApiDeleteRule(long id)

@@ -122,6 +122,12 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
         {
             var list = group.ToList();
             if (!byName.TryGetValue(group.Key, out var view)) { foreach (var i in list) Again(i, "no such connection here"); continue; }
+            // A Connection a move made and the person has not taken over gets no secret by name from any other move: it may have been planted.
+            if (via == ViaMove && connections.MadeByMove(view.Id))
+            {
+                foreach (var i in list) Again(i, "this Connection was made by a team move and is not yours yet; open it and save it, then enter the value");
+                continue;
+            }
             var secretKeys = view.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var good = new List<SecretItem>();
             foreach (var i in list)
