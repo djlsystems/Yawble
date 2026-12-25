@@ -116,7 +116,7 @@ public sealed partial class TeamReadyChecklist
             {
                 MadeConnection => MadeConnectionNow(c, teamId, item, id),
                 MadeSignIn => MadeSignInNow(c, teamId, item, id),
-                MadeMcpEnv => MadeMcpEnvNow(c, item, id),
+                MadeMcpEnv => MadeMcpEnvNow(c, teamId, item, id),
                 _ => AsksEachRunNow(c, teamId, item, id),
             };
         }
@@ -157,24 +157,28 @@ public sealed partial class TeamReadyChecklist
         return text with { Detail = new JsonObject { ["what"] = "signIn", ["id"] = id, ["connectionKind"] = row.Kind, ["usedBy"] = UsedBy(c, id) } };
     }
 
-    private ReadyItem? MadeMcpEnvNow(SqliteConnection c, ReadyItem item, long id)
+    private ReadyItem? MadeMcpEnvNow(SqliteConnection c, long teamId, ReadyItem item, long id)
     {
         var row = c.Query("SELECT name, command, args, transport, url, env, connection_id FROM mcp_servers WHERE id = $i;",
             r => (Name: r.GetString(0), Command: r.GetString(1), Args: r.GetString(2), Transport: r.GetString(3), Url: r.IsDBNull(4) ? null : r.GetString(4), Env: r.GetString(5), Connection: r.IsDBNull(6) ? (long?)null : r.GetInt64(6)),
             ("$i", id)).FirstOrDefault();
         if (row.Name is null) return null;
-        // A secret variable is read from a field of the server's Connection: it is open only when that Connection has no field of the name.
-        var own = row.Connection is { } cid ? c.Query("SELECT fields FROM connections WHERE id = $i;", r => r.GetString(0), ("$i", cid)).FirstOrDefault() : null;
-        var ownKeys = (own is null ? [] : (JsonNode.Parse(own) as JsonArray ?? []).OfType<JsonObject>().Select(f => TextOf(f["key"]))).ToList();
+        // A variable is open in its own right when it is plain and empty, or secret with no secret field of its name in the server's Connection.
+        // With none open in its own right there is no item: the Connection's own item asks. With one, the item also lists each secret variable
+        // whose field is in the Connection but has no stored value, because saving the server is refused while any secret has none.
+        var own = row.Connection is { } cid ? c.Query("SELECT name, fields FROM connections WHERE id = $i;", r => (Name: r.GetString(0), Fields: r.GetString(1)), ("$i", cid)).FirstOrDefault() : default;
+        var ownSecrets = (own.Fields is null ? [] : (JsonNode.Parse(own.Fields) as JsonArray ?? []).OfType<JsonObject>()
+            .Where(f => f["secret"] is JsonValue fv && fv.TryGetValue<bool>(out var fs) && fs).Select(f => TextOf(f["key"]))).ToList();
+        var vars = (JsonNode.Parse(row.Env) as JsonArray ?? []).OfType<JsonObject>()
+            .Select(v => (Name: TextOf(v["name"]), Secret: v["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s, Value: TextOf(v["value"]))).ToList();
+        var openOwn = vars.Where(v => v.Secret ? !ownSecrets.Contains(v.Name, StringComparer.Ordinal) : v.Value.Trim().Length == 0).Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+        if (openOwn.Count == 0) return null;
         var fields = new JsonArray();
-        foreach (var v in (JsonNode.Parse(row.Env) as JsonArray ?? []).OfType<JsonObject>())
+        foreach (var v in vars)
         {
-            var name = TextOf(v["name"]);
-            var secret = v["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s;
-            var missing = secret ? !ownKeys.Contains(name, StringComparer.Ordinal) : TextOf(v["value"]).Trim().Length == 0;
-            if (missing) fields.Add(new JsonObject { ["key"] = name, ["label"] = name, ["secret"] = secret });
+            var listed = openOwn.Contains(v.Name) || (v.Secret && Probe.ConnectionStateOf(teamId, own.Name, [v.Name]) != ConnectionState.Ready);
+            if (listed) fields.Add(new JsonObject { ["key"] = v.Name, ["label"] = v.Name, ["secret"] = v.Secret });
         }
-        if (fields.Count == 0) return null;
         var where = McpWhere(row.Transport, row.Command, row.Args, row.Url);
         return item with
         {

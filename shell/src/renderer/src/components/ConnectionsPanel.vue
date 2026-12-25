@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { Connection, EmailIntegration, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { Connection, EmailIntegration, IntegrationAlias, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import AliasLine from './AliasLine.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { ConnectionDialog } from '../lazy';
@@ -18,8 +19,8 @@ import { dayClock } from '../time';
  * Connections: the sign-ins (API keys and tokens) that APIs share, kept on this computer. Values are shown masked, never in full.
  * A remote view shows them only while "Credentials, connections and sign-ins" is allowed for the Cloud Link; otherwise one line says where to turn it on.
  */
-const props = defineProps<{ api?: YawbleApi; teams?: TeamSummary[] }>();
-const emit = defineEmits<{ (e: 'count', n: number): void }>();
+const props = defineProps<{ api?: YawbleApi; teams?: TeamSummary[]; aliases?: IntegrationAlias[] }>();
+const emit = defineEmits<{ (e: 'count', n: number): void; (e: 'aliases-changed'): void }>();
 const api = resolveApi(props.api);
 const remote = computed(() => readOnly.value);
 
@@ -51,7 +52,12 @@ async function load() {
     if (list.value.some((c) => c.kind === 'email')) await loadEmails();
   }
   catch (e) { error.value = errorText(e); }
-  finally { loaded.value = true; }
+  finally {
+    // a removed or renamed mailbox changes which names the lines read: the page reads them again (the first read is the page's own)
+    const again = loaded.value;
+    loaded.value = true;
+    if (again) emit('aliases-changed');
+  }
 }
 
 // ---- An email account's mailbox, turned on per team: the built-in Email integration scripts on that team read
@@ -60,6 +66,11 @@ async function loadEmails() {
   try { emails.value = await api.call('integrations.emailList', {}); } catch { emails.value = []; }
 }
 const mailboxOf = (c: Connection) => emails.value.find((e) => e.connectionId === c.id) ?? null;
+/** The names teams' scripts read as this Connection's mailbox (the removed ones have their own place on the page). */
+const aliasesOfMailbox = (c: Connection) => {
+  const m = mailboxOf(c);
+  return m ? (props.aliases ?? []).filter((x) => x.kind === 'email' && !x.removed && x.name === m.name) : [];
+};
 const mailboxOn = (c: Connection, teamId: TeamUid) => { const m = mailboxOf(c); return !!m && (m.enabledAll || m.teamIds.includes(teamId)); };
 async function setMailboxTeam(c: Connection, teamId: TeamUid, on: boolean) {
   if (!begin(c.id, 'mailbox')) return;
@@ -181,6 +192,7 @@ onBeforeUnmount(() => off?.());
                 :data-test="`connection-mailbox-${c.id}-team-${t.id}`" @change="setMailboxTeam(c, t.id, ($event.target as HTMLInputElement).checked)" /> {{ t.name }}</label>
               <span class="muted" :data-test="`connection-mailbox-${c.id}-send-hint`">Who a team may send to: the team's settings, Integrations.</span>
             </div>
+            <AliasLine v-for="x in aliasesOfMailbox(c)" :key="`${x.teamId}|${x.alias}`" :api="api" :row="x" @changed="emit('aliases-changed')" />
             <div class="small" data-test="connection-usedby">
               <template v-if="c.usedBy.length">Used by {{ c.usedBy.join(', ') }}</template>
               <span v-else-if="!taskUses(c).length" class="muted">not used yet</span>

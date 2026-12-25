@@ -11,7 +11,7 @@ namespace Yawble.Core.Tests.Teams;
 /// or command read from the row), the lines to know (the move notes), the one audit line, and a failure in any of it that never fails the move.
 /// Two real engines and databases.
 /// </summary>
-public class TeamMoveReadyTests
+public partial class TeamMoveReadyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 

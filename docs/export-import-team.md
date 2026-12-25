@@ -290,6 +290,8 @@ not named under **Will be linked** beside the Import button.
 - Your choices stay while you change the name or the key. Another file starts afresh.
 - Linking makes no new Connection or integration, starts no program and calls no address. It is the same as offering the
   integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself.
+- **A file import never creates a Connection or an integration.** Only [Move team](move-team.md), between two computers
+  that confirmed the Team moves words, makes them.
 - When a link cannot be made, the team is imported all the same and [Ready on this computer](#ready-on-this-computer)
   lists it with the reason.
 - The text in the rows comes from the file and is shown as plain text. A file someone sent you can say anything, so check
@@ -301,7 +303,9 @@ The dialog says so, and it chooses nothing for you: check that each one is the s
 ### Programs that read a Connection
 
 A program of the team can read a secret from a Connection. After an import or a move such a program has **no Connection**
-until you link it, also when a Connection here has the same name or number: it could be another one.
+until you link it, also when a Connection here has the same name or number: it could be another one. There are two
+exceptions: a move that creates, and a copy whose original is here (below). In a move that creates, a program gets the
+Connection that the move made or reused for it, and no other.
 
 - Until then the program does not run. **Programs agents may run** says why, in place of the Connection.
 - Link it in [Connect this team](#connect-this-team), in [Ready on this computer](#ready-on-this-computer), or in the
@@ -309,7 +313,7 @@ until you link it, also when a Connection here has the same name or number: it c
 - A program that reads two Connections is linked to one at a time, and runs when it has both.
 - Linking changes the program, so if it had **Always allow** you are asked about it again.
 
-**A copy whose original is here** is the exception. Its program keeps its Connection when the original's program of the
+**A copy whose original is here** is the other exception. Its program keeps its Connection when the original's program of the
 same name still runs exactly the same thing with the same Connection: the same program, arguments and commands for each
 system, repository, folders, parameters, watched files and variables. Any difference, and it has no Connection until you
 link it. A program that keeps its Connection asks you at its first run, even if the original had **Always allow**, because
@@ -339,7 +343,26 @@ is not listed. The team can work while items are open.
   that before the import, then **Check again**. The item goes when its base is changed or no member of the team uses it.
 - Any other custom agent on this computer is checked by the CLI it is based on: that CLI is what must be installed and
   signed in.
-- A move asks nothing on the way, so everything it could not find ready here is listed as left for later.
+- A move asks nothing on the way about these links, so everything it could not find ready here is listed as left for
+  later. (A move with **Include secrets** does ask you to compare a key code: see [Move team](move-team.md#secrets).)
+- After a move that creates Connections and integrations, the box also holds what the move left to you. It is only on
+  the computer's own window that you can act on it:
+  - **A value to type.** A Connection that was made without its secret, or an MCP server that lacks a variable, has a
+    field for each value still empty, with the address or command the value will go to above it. A secret field hides what
+    you type. Choose **Save**. The value goes into that entry, as when you save it on the Integrations page. It is
+    never shown again, logged or kept. A field you leave empty is not sent. A refusal shows under the fields. An MCP
+    server's secret values are saved together, so **Save** stays off until every secret field is filled (a line names
+    those still empty). The fields of an MCP server can include a secret that its Connection also still lacks. A
+    Connection that this makes, or that gets a further secret field from it, stays here after **Remove**.
+  - **A sign-in.** A sign-in that does not move is listed. An MCP server's sign-in has a **Sign in** button.
+  - **Allow.** An MCP server, a CLI or a program that the move left off shows its exact command and an **Allow** button.
+    **Allow** turns it on for this team only. Just before it does, the window reads the list again: when the address or
+    command is no longer the one you saw, it allows nothing and shows the new one. A program takes the two steps of
+    **Always allow**, which shows what the approval covers.
+  - A viewer through the Cloud Link gets a field or **Allow** only where it may make the same change on the Integrations
+    or Programs page. Otherwise the item is text with what to do.
+  - What is **not** made by a move or **not carried** is in the move notes, not in this box. See
+    [What a move brings](move-team.md#what-a-move-brings).
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
   it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
   you link it here.

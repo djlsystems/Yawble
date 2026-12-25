@@ -97,7 +97,8 @@ public class TeamMoveRemoveTests
         Assert.Equal(TokenValue, r.TargetConnections.Secrets(r.TargetCount("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
         Assert.Equal(1, Count(r, "apis"));
         Assert.Equal(0, Count(r, "mcp_servers") + Count(r, "integrations") + Count(r, "email_integrations"));
-        Assert.Equal(0, Count(r, "move_created"));
+        Assert.Equal(["Twilio", "Twilio"], r.Created.Rows(MoveRig.MoveId).Select(x => x.Name));   // the records of the two that were kept stay; the others went with their entries
+        Assert.Equal(2, Count(r, "move_created"));
     }
 
     [Fact]
@@ -183,7 +184,7 @@ public class TeamMoveRemoveTests
         var done = await remove.WaitAsync(TimeSpan.FromSeconds(15), Ct);
         Assert.Equal(("Key", TeamMoveCreated.KeptUsed), (Assert.Single(done.Kept).Name, Assert.Single(done.Kept).Why));
         Assert.Equal("key-value-0013", r.TargetConnections.Secrets(keyId)["token"]);
-        Assert.Equal(0, Count(r, "move_created"));
+        Assert.Equal(1, Count(r, "move_created"));   // the record of the kept Connection stays; the API went by other means and its record with the Remove
     }
 
     [Fact]
@@ -261,6 +262,25 @@ public class TeamMoveRemoveTests
         var second = Remove(r);
         Assert.Empty(second.Removed);
         Assert.Empty(second.Kept);
+        Assert.Equal(0, Count(r, "move_created"));   // the one that was gone lost its record too
+    }
+
+    [Fact]
+    public async Task ARecordOfAKeptEntryStays_SoASecondRemoveKeepsItAgain_UntilItCanGo()
+    {
+        await using var r = await Package(Ct);
+        r.Apply(Secrets());
+        var other = await r.TargetEngine.CreateTeamAsync("Other", ct: Ct);
+        MoveRig.Sql(r.TargetDb, "INSERT INTO api_teams (api_id, team_id) SELECT id, $t FROM apis WHERE name = 'Twilio'", ("$t", other));
+        var first = Remove(r);
+        var second = Remove(r);
+        Assert.Empty(second.Removed);
+        Assert.Equal(first.Kept.Select(k => (k.Type, k.Name, k.Why)), second.Kept.Select(k => (k.Type, k.Name, k.Why)));
+        Assert.Equal(2, Count(r, "move_created"));
+        MoveRig.Sql(r.TargetDb, "DELETE FROM api_teams WHERE team_id = $t", ("$t", other));   // the other team stops using it
+        var third = Remove(r);
+        Assert.Equal(["Twilio", "Twilio"], third.Removed);
+        Assert.Equal(0, Count(r, "move_created"));
     }
 
     // ---- a field or variable that came without a value and is typed here
