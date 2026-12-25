@@ -152,7 +152,7 @@ public class TeamMoveTargetTests : IDisposable
         Assert.IsType<JsonArray>(asSource["repoNames"]);
         var asTarget = await targetLink.HandleAsync(new JsonObject
         {
-            ["type"] = "teams.movePreview", ["id"] = "2", ["teamUid"] = s.Uid, ["role"] = "target",
+            ["type"] = "teams.movePreview", ["id"] = "2", ["moveId"] = MoveId, ["teamUid"] = s.Uid, ["role"] = "target",
             ["needs"] = asSource["needs"]!.DeepClone(), ["repoNames"] = asSource["repoNames"]!.DeepClone(),
         }, Ct);
         Assert.True(asTarget["ok"]!.GetValue<bool>());
@@ -168,11 +168,11 @@ public class TeamMoveTargetTests : IDisposable
 
         // Check again: the preview asked again sees what was installed since.
         foreach (var cli in ClisOf(s)) { probe.InstalledClis.Add(cli); probe.SignedInClis.Add(cli); }
-        var again = await s.Move.PreviewAsync(s.Uid, null, Ct, needs: TeamNeeds.Parse(asSource["needs"]!.ToJsonString()), repoNames: ["main"]);
+        var again = await s.Move.PreviewAsync(s.Uid, null, Ct, MoveId, needs: TeamNeeds.Parse(asSource["needs"]!.ToJsonString()), repoNames: ["main"]);
         Assert.True(again["dependencies"]!["ready"]!.GetValue<bool>());
 
         // A cloud that relays no needs gets no check.
-        Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct))["dependencies"]);
+        Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct, MoveId))["dependencies"]);
     }
 
     [Fact]

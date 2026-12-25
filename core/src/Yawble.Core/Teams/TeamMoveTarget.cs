@@ -290,7 +290,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed
     /// here), the secrets key (with <paramref name="includeSecrets"/>), and dependencies: this computer's check of
     /// <paramref name="needs"/> (the source preview's needs, with the repositories it will carry, <paramref name="repoNames"/>),
-    /// or null when the message brought no needs. It runs before the source pauses anything; "Check again" is this preview asked again.
+    /// or null when the message brought no needs, or no <paramref name="moveId"/>: the names and fixes in it are for a running move, and that check
+    /// takes the time it takes. Without a move id the needs give <c>agent</c> and <c>signIn</c> instead (<see cref="ArrivalAgents"/>), states only, and
+    /// "unknown" when they take too long. <c>app</c> is <see cref="TeamMoveContents.App"/>. <c>disk</c> is the free space again, absent when it cannot be read. It runs before the source pauses anything; "Check again" is this preview asked again.
     /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
     /// With the source's <paramref name="linkPlan"/> (the move creates Connections) also <c>links</c>: what would be created, reused and left
     /// out here, by name. It is advice, so it is left out when there is no plan or none that can be used, and the rest is answered.
@@ -301,12 +303,29 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         string? name = null)
     {
         var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName, name).ConfigureAwait(false);
-        answer["dependencies"] = needs is null ? null
+        var deciding = string.IsNullOrEmpty(moveId);
+        if (needs is not null && deciding)
+        {
+            var agents = await AgentChecks.AskAsync(teamUid + needs.ToJson(), _ => engine.ArrivalAgents(needs), e => log?.Invoke($"the agent programs for a move's preview were not checked ({e.GetType().Name})"), ct)
+                .ConfigureAwait(false) ?? ArrivalAgents.Unknown;
+            answer["agent"] = agents.AgentJson();
+            answer["signIn"] = agents.SignInJson();
+        }
+        answer["dependencies"] = needs is null || deciding ? null
             : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
         if (linkPlan is not null && await engine.ArrivalLinksAsync(linkPlan, ct).ConfigureAwait(false) is { } links) answer["links"] = links;
         return answer;
     }
+
+    /// <summary>
+    /// The checks behind <c>agent</c> and <c>signIn</c>, one at a time for the same team and needs: they may start agent programs, and the dialog asks
+    /// often. Nothing is kept, so "Check again" sees what was installed since.
+    /// </summary>
+    internal LimitedWork<ArrivalAgents> AgentChecks { get; } = new(TimeSpan.Zero, TimeSpan.Zero);
+
+    /// <summary>The free bytes of the disk a folder is on; tests set it.</summary>
+    internal Func<string, long> FreeBytesOf { get; set; } = folder => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace;
 
     private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets,
         string? sourceName, string? teamName, string? name)
@@ -318,14 +337,15 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         var uidPresent = others.Count < keys.Count;
         var keyFree = string.IsNullOrEmpty(teamKey) || !others.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase)
             || k.Aliases.Contains(teamKey, StringComparer.OrdinalIgnoreCase));
-        long free = 0;
+        long? free = null;
         try
         {
             Directory.CreateDirectory(stateDir);
-            free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(stateDir))!).AvailableFreeSpace;
+            free = FreeBytesOf(stateDir);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        var answer = new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+        var answer = new JsonObject { ["app"] = TeamMoveContents.App(), ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free ?? 0, ["agents"] = new JsonArray() };
+        if (free is { } bytes) answer["disk"] = new JsonObject { ["freeBytes"] = bytes };
         if (name is not null) answer["name"] = TeamMoveName.Check(name, [.. others.Select(k => k.Name)]).ToJson();
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
