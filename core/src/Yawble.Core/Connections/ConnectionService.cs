@@ -369,12 +369,16 @@ public sealed class ConnectionService
     {
         foreach (var f in fields.Where(f => f.Secret))
         {
-            try { _store.Delete(Key(storeKey, f.Key)); }
+            try
+            {
+                _store.Delete(Key(storeKey, f.Key));
+                // Only a delete that succeeded is forgotten: a key left in the store stays in the ledger, so Health still finds it.
+                try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
+            }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 try { _log($"connections: the stored value of field '{f.Key}' of connection '{connectionName}' could not be deleted ({e.GetType().Name})"); } catch (Exception) { }
             }
-            try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
         }
     }
 
