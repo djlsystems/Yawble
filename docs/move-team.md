@@ -336,9 +336,10 @@ What it means for you:
   connects.
 - **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, or at a
   later try, it keeps an entry that you changed since the move made it, with its Connection and secret. The copy of the
-  team still goes, and its rules for that entry with it. The audit names what was kept. When you move the team again, a
-  secret is never written into a kept Connection. The move reuses a kept entry only when it is surely the same service and
-  account. Otherwise it makes a new one beside it, such as "Twilio 2".
+  team still goes, and its rules for that entry with it. The audit names what was kept. When you move the team again
+  with a move that creates entries, a secret is never written into a kept Connection. The move reuses a kept entry only
+  when it is surely the same service and account. Otherwise it makes a new one beside it, such as "Twilio 2". A move that
+  creates nothing can replace a kept Connection's secret: see **A move that creates nothing** under [Secrets](#secrets).
 - **The cloud keeps nothing afterwards.** However a move ends, the cloud deletes every part of the package. A
   transfer not finished within 7 days is stopped and deleted.
 
