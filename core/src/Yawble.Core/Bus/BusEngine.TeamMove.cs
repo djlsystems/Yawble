@@ -26,14 +26,20 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Removes what those moves made (<see cref="TeamMoveTarget.RemoveCreated"/>), off the caller's thread; once it has started it runs to its end, also
-    /// when the caller goes away.
+    /// when the caller goes away. One audit line says what was removed and what was kept and why, by name.
     /// </summary>
     /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>.</exception>
     public async Task<MoveRemoveResult> RemoveMoveCreatedAsync(long teamId, CancellationToken ct = default)
     {
-        if (MovesIn is not { } moves || await UidForScreenAsync(teamId, ct) is not { } uid) return new MoveRemoveResult([], []);
+        if (MovesIn is not { } moves || (await TeamKeysForScreenAsync(ct)).FirstOrDefault(k => k.TeamId == teamId) is not { } team) return new MoveRemoveResult([], []);
         ct.ThrowIfCancellationRequested();
-        return await Task.Run(() => moves.RemoveCreated(uid, teamId), CancellationToken.None);
+        return await Task.Run(() =>
+        {
+            var result = moves.RemoveCreated(team.Uid, teamId);
+            // The call has its own audit line, with who made it; this one says what became of each entry.
+            if (TeamMoveNotes.AuditText(result.Removed, result.Kept) is { } line) MoveAudit.Record(this, team.Name, "teams.moveRemoved", line);
+            return result;
+        }, CancellationToken.None);
     }
 
     /// <summary>The scripts the team uses, each by its name with the text of its code files as they are now; one that cannot be read is left out.</summary>

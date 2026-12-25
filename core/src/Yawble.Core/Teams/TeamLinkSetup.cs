@@ -78,7 +78,11 @@ public sealed record SetupData(IReadOnlyList<SetupEntry> Entries, IReadOnlyList<
 public sealed record SetupDropped(string Kind, string Name, string Field);
 
 /// <summary>What <see cref="TeamLinkSetup.Collect"/> made: the exact bytes of <c>setup.json</c>, how many entries it lists, and the dropped values by name.</summary>
-public sealed record SetupFile(byte[] Bytes, int Entries, IReadOnlyList<SetupDropped> Dropped);
+public sealed record SetupFile(byte[] Bytes, int Entries, IReadOnlyList<SetupDropped> Dropped)
+{
+    /// <summary>The names of the entries whose settings are in the file (an entry that could not be put in is listed there without them).</summary>
+    public IReadOnlyList<string> Names { get; init; } = [];
+}
 
 /// <summary>A <c>setup.json</c> that cannot be used at all (not JSON, not the expected shape, over the file limit).</summary>
 public sealed class SetupRefusal(string message) : Exception(message);
@@ -165,7 +169,10 @@ public static class TeamLinkSetup
             ["entries"] = new JsonArray(entries.Select(e => (JsonNode?)e).ToArray()),
             ["skipped"] = new JsonArray(skipped.Select(s => (JsonNode?)new JsonObject { ["name"] = s.Name, ["why"] = s.Why, ["type"] = s.Type }).ToArray()),
         };
-        return new SetupFile(Encoding.UTF8.GetBytes(root.ToJsonString()), entries.Count, dropped);
+        return new SetupFile(Encoding.UTF8.GetBytes(root.ToJsonString()), entries.Count, dropped)
+        {
+            Names = [.. entries.Where(e => e["notCreated"] is null).Select(e => e["name"]?.GetValue<string>() ?? "")],
+        };
     }
 
     /// <summary>

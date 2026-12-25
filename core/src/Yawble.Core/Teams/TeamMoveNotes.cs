@@ -85,16 +85,32 @@ public static class TeamMoveNotes
     /// </summary>
     public static string AuditText(LinkCreateResult made, int max = 280)
     {
-        var parts = new List<string>();
-        void Add(string what, IEnumerable<string> names)
-        {
-            var list = names.Select(n => C(n, 40)).ToList();
-            if (list.Count > 0) parts.Add($"{what}: {string.Join(", ", list)}");
-        }
-        Add("created", made.Created.Select(m => m.Name));
-        Add("reused", made.Reused.Select(m => m.Name));
-        Add("not created", made.NotCreated.Select(n => n.Name));
-        var text = parts.Count == 0 ? "nothing was created or reused" : string.Join("; ", parts);
-        return TeamLinkClean.Cut(text, max);
+        var text = Join(("created", made.Created.Select(m => C(m.Name, 40))), ("reused", made.Reused.Select(m => C(m.Name, 40))), ("not created", made.NotCreated.Select(n => C(n.Name, 40))));
+        return TeamLinkClean.Cut(text.Length == 0 ? "nothing was created or reused" : text, max);
     }
+
+    /// <summary>
+    /// The one audit line of what was taken back or removed of what a move made, by name; null when it was nothing. What was kept, and why, comes first:
+    /// a long line is cut at its end.
+    /// </summary>
+    public static string? AuditText(IEnumerable<string> removed, IEnumerable<MoveKept> kept, int max = 280)
+    {
+        var text = Join(("kept", kept.Select(k => $"{C(k.Name, 40)} ({WhyText(k.Why)})")), ("removed", removed.Select(n => C(n, 40))));
+        return text.Length == 0 ? null : TeamLinkClean.Cut(text, max);
+    }
+
+    /// <summary>The old computer's audit line: whose settings, without their secrets, went into the package.</summary>
+    public static string PackedText(string target, IEnumerable<string> names, int max = 280) =>
+        TeamLinkClean.Cut($"settings put into the package for {C(target, 60)}: {string.Join(", ", names.Select(n => C(n, 40)))}", max);
+
+    private static string WhyText(string why) => why switch
+    {
+        TeamMoveCreated.KeptChanged => "it was changed since the move",
+        TeamMoveCreated.KeptUsed => "something else uses it",
+        TeamMoveCreated.UsedByOtherTeam => "another team uses it",
+        _ => C(why, 60),
+    };
+
+    private static string Join(params (string What, IEnumerable<string> Names)[] parts) =>
+        string.Join("; ", parts.Select(p => (p.What, Names: p.Names.ToList())).Where(p => p.Names.Count > 0).Select(p => $"{p.What}: {string.Join(", ", p.Names)}"));
 }

@@ -55,6 +55,7 @@ public sealed partial class TeamMoveTarget
                 var back = await Task.Run(() => created.Rollback(rec.MoveId, own)).ConfigureAwait(false);
                 if (back.Removed.Count > 0) log?.Invoke($"move {rec.MoveId}: removed what it had created: {string.Join(", ", back.Removed)}");
                 foreach (var kept in back.Kept) log?.Invoke($"move {rec.MoveId}: {kept.Type} {kept.Name}: {kept.Why}");
+                if (TeamMoveNotes.AuditText(back.Removed, back.Kept) is { } line) MoveAudit.Record(engine, name, "teams.moveTakenBack", line);
             }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
