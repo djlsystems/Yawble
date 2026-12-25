@@ -196,6 +196,21 @@ public static class TeamDataDiagnostics
         return new FolderMeasure(walk.Kinds(), sizes);
     }
 
+    /// <summary>The bytes of the team's folder: the sum of what <see cref="MeasureFolder"/> finds by kind, in one walk that <paramref name="ct"/> stops at any file.</summary>
+    public static long FolderBytes(string teamRoot, CancellationToken ct = default)
+    {
+        long bytes = 0;
+        foreach (var entry in Children(teamRoot))
+        {
+            if (entry.IsLink) continue;
+            if (entry.Name.ToLowerInvariant() is "documents" or "shared" or "shared.git" or "reference") bytes += Measure(entry.Path, ct).Bytes;
+            else if (entry.IsDirectory && entry.Name.Equals("members", StringComparison.OrdinalIgnoreCase))
+                foreach (var member in Children(entry.Path).Where(m => m.IsDirectory && !m.IsLink))
+                    foreach (var part in Children(member.Path).Where(p => !p.IsLink)) bytes += Measure(part.Path, ct).Bytes;
+        }
+        return bytes;
+    }
+
     private sealed class Walk(CancellationToken ct)
     {
         private readonly Dictionary<string, (long Bytes, long Count)> _kinds = FileKinds.ToDictionary(k => k, _ => (0L, 0L), StringComparer.Ordinal);
@@ -268,7 +283,7 @@ public static class TeamDataDiagnostics
     private static readonly EnumerationOptions Recurse = new() { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
 
     /// <summary>The bytes and file count under a file or a folder; links are neither followed nor counted.</summary>
-    private static (long Bytes, long Count) Measure(string path)
+    private static (long Bytes, long Count) Measure(string path, CancellationToken ct = default)
     {
         try
         {
@@ -277,6 +292,7 @@ public static class TeamDataDiagnostics
             long bytes = 0, count = 0;
             foreach (var f in new DirectoryInfo(path).EnumerateFiles("*", Recurse))
             {
+                ct.ThrowIfCancellationRequested();
                 try { bytes += f.Length; count++; } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
             }
             return (bytes, count);

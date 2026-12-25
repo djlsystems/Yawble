@@ -409,6 +409,8 @@ export interface TeamSummary {
   killHeld?: boolean;
   /** The computer an archived team moved to (a finished team move); absent otherwise. */
   movedTo?: string;
+  /** The package code of that move (20 characters, no separators): only at the computer's own window; absent when there is none. */
+  movedCode?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
@@ -1068,9 +1070,61 @@ export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'c
  * One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. link: the
  * Connection or integration it is about, matched again now (absent for another item, and from an older core).
  */
-export interface ReadyItem { kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null }
+export interface ReadyItem {
+  kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null;
+  /** What a creating move wrote this item about; absent for an item of today, which is drawn as before. `id` is the row's id. */
+  what?: ReadyWhat; id?: number;
+  /** A Connection's kind (what connection and signIn). */
+  connectionKind?: ConnectionKind;
+  /** The fields still without a value (connection, mcpEnv). Never a value. */
+  fields?: ReadyField[];
+  /** Who uses the Connection, with the address or command in full (`where` is "" for a mailbox). */
+  usedBy?: ReadyUsedBy[];
+  /** The MCP server's command line (mcpEnv). */
+  where?: string;
+  /** integration: an MCP server or a CLI that is off for this team. */
+  sort?: 'mcp' | 'cli';
+  transport?: 'stdio' | 'http'; url?: string; command?: string; args?: string[]; commandLine?: string; path?: string; found?: boolean;
+  /** program: what the program runs and where. */
+  program?: string; workdir?: string;
+}
+export type ReadyWhat = 'connection' | 'mcpEnv' | 'signIn' | 'integration' | 'program';
+export interface ReadyField { key: string; label: string; secret: boolean }
+export interface ReadyUsedBy { type: string; id: number; name: string; where: string }
+/**
+ * teams.moveKeyPending: one move that waits for the key code to be compared. The old computer's row has `target` (the new
+ * computer's name), the new computer's has `source` (the old computer's name). `code` is 20 characters without separators.
+ * The names come from the other computer or the cloud: text, never markup.
+ */
+export type MoveKeyRow = { moveId: string; team: string; code: string; target?: string; source?: string };
+/**
+ * teams.moveRemovePreview: what "Remove what the move made" would do now. `items` is [] and `until` absent when there is
+ * nothing to remove. `keep` is absent for an entry that will be removed. The lists can be absent or empty from an older
+ * core. Two entries can have one name with another kind: key them on both.
+ */
+export type MoveRemoveKeep = 'changed' | 'used' | 'gone';
+export interface MoveRemoveItem {
+  kind: string; name: string; holdsSecret?: boolean;
+  scripts?: string[]; watches?: string[]; programs?: string[];
+  keep?: MoveRemoveKeep;
+}
+export interface MoveRemovePreview { until?: string; items: MoveRemoveItem[] }
+/** teams.moveRemoveCreated: what was removed and what was kept and why (`changed` or `used`). Two empty lists: nothing was left. */
+export interface MoveRemoveResult {
+  removed?: { kind: string; name: string }[];
+  kept?: { kind: string; name: string; why: string }[];
+}
+/**
+ * integrations.aliases: a name that a team's scripts use for an entry that has another name here (after a move). `name` is the
+ * entry's present name and absent when `removed` is true. One alias can be there twice, once per kind. Names are text, never markup.
+ */
+export interface IntegrationAlias { teamId: TeamUid; team: string; kind: 'api' | 'email'; alias: string; name?: string; removed: boolean }
 /** What there is to know about the move that brought a team here: the computer it came from ("another computer" when unknown), a line each. */
-export interface MoveNotes { from: string; lines: string[] }
+export interface MoveNotes {
+  from: string; lines: string[];
+  /** The package code (20 characters, no separators): only at the computer's own window, absent when there is none. `lines` can be [] with a code. */
+  code?: string;
+}
 /**
  * teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. moveNotes: null when
  * no move brought the team here, or its lines were dismissed (absent from an older core).
@@ -1106,7 +1160,11 @@ export type AlertRef = { kind: string; id: string | number; fingerprint: string 
  * link.status allows / link.setAllows: yawbleAgent, whether agents on this computer may use yawble-agent with the access
  * the Cloud Link gives (billed to the organization; on unless the person turned it off).
  */
-export type LinkAllows = { yawbleAgent?: boolean; teamMoves?: boolean };
+export type LinkAllows = {
+  yawbleAgent?: boolean; teamMoves?: boolean;
+  /** The owner confirmed the new words of Team moves (a move may create Connections and integrations). Absent from an older core. */
+  teamMovesLinks?: boolean;
+};
 /**
  * changeEvents: the core publishes teams.changed and overview.changed (usePoll.ts), so the screens read on those and poll slowly.
  * hostTasks: the host task runs running (oldest first) and then queued (in queue order); empty when none; null when the core could not read them, so a task may be running; absent from an older core, meaning none.

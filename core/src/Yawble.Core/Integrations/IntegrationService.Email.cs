@@ -80,7 +80,14 @@ public sealed partial class IntegrationService
     /// </summary>
     private async Task<JsonNode> EmailConnectionTestAsync(Connections.ConnectionView view, CancellationToken ct)
     {
-        string status, reason;
+        var (status, reason) = await TryMailboxAsync(view, ct);
+        Conns.MarkStatus(view.Id, status, reason);
+        return new JsonObject { ["status"] = status, ["reason"] = reason, ["changed"] = true };
+    }
+
+    /// <summary>The two sign-ins of <see cref="EmailConnectionTestAsync"/> and what they proved. No status is set.</summary>
+    private async Task<(string Status, string Reason)> TryMailboxAsync(Connections.ConnectionView view, CancellationToken ct)
+    {
         try
         {
             var account = EmailAccountOf(view.Id);
@@ -89,21 +96,10 @@ public sealed partial class IntegrationService
             await using (var imap = await MailClients.OpenImapAsync(account, ct))
                 folders = (await imap.ListFoldersAsync(ct)).Count;
             await using (await MailClients.OpenSmtpAsync(account, ct)) { }
-            status = "works";
-            reason = $"signed in to {s.ImapHost}:{s.ImapPort} ({folders} {(folders == 1 ? "folder" : "folders")}) and {s.SmtpHost}:{s.SmtpPort}";
+            return ("works", $"signed in to {s.ImapHost}:{s.ImapPort} ({folders} {(folders == 1 ? "folder" : "folders")}) and {s.SmtpHost}:{s.SmtpPort}");
         }
-        catch (MailException e)
-        {
-            status = "needs_reconnect";
-            reason = Clip(e.Message, 240);
-        }
-        catch (ArgumentException e)
-        {
-            status = "needs_reconnect";
-            reason = Clip(e.Message, 240);
-        }
-        Conns.MarkStatus(view.Id, status, reason);
-        return new JsonObject { ["status"] = status, ["reason"] = reason, ["changed"] = true };
+        catch (MailException e) { return ("needs_reconnect", Clip(e.Message, 240)); }
+        catch (ArgumentException e) { return ("needs_reconnect", Clip(e.Message, 240)); }
     }
 
     /// <summary>

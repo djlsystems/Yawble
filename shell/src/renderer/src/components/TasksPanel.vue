@@ -1,10 +1,11 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { confirmDialog } from '../confirm';
-import type { AlwaysAllowAnswer, HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { HostTaskDef, HostTaskInfo, IntegrationAsk, TaskRun, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { errorText, resolveApi } from '../api';
+import { coverIntro, useAlwaysAllow } from '../alwaysAllow';
 import { agoWords, entryAskerWords, paramKindWords, paramsOf, repeatsOpenReason, runValuesText } from '../programAsks';
 import { requesterName } from '../requester';
 import { dateTime } from '../time';
@@ -107,22 +108,18 @@ const askEachTime = (t: HostTaskInfo) => act(async () => {
  * Turn on confirms that cover, without a run. When what would run changed since it was shown, nothing is stored and
  * the new cover is shown instead. Turning it off is Ask me each time.
  */
-const covering = ref<{ name: string; answer: AlwaysAllowAnswer } | null>(null);
+const always = useAlwaysAllow(api, () => teamId.value);
+const covering = always.covering;
 /** An entry an agent asked for and the person never allowed on the computer: not from a read-only view (a Visitor). */
 const onlyHere = (t: HostTaskInfo) => t.confirmed === false && readOnly.value;
 function toggleAlways(t: HostTaskInfo) {
   const name = t.def.name;
   if (t.approval === 'always') {
-    void act(async () => {
-      await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name, on: false });
-      covering.value = null;
-    }, 'You are asked before each run of it.', `always:${name}`);
+    void act(() => always.turnOff(name), 'You are asked before each run of it.', `always:${name}`);
     return;
   }
-  if (covering.value?.name === name) { covering.value = null; return; }
-  void act(async () => {
-    covering.value = { name, answer: await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name }) };
-  }, undefined, `always:${name}`);
+  if (covering.value?.name === name) { always.cancel(); return; }
+  void act(() => always.show(name), undefined, `always:${name}`);
 }
 /** A click never flips the switch by itself: it shows what the core says once the answer is in (on only after Turn on). */
 function onSwitch(e: Event, t: HostTaskInfo) {
@@ -130,16 +127,8 @@ function onSwitch(e: Event, t: HostTaskInfo) {
   toggleAlways(t);
 }
 const confirmAlways = (t: HostTaskInfo) => act(async () => {
-  const shown = covering.value;
-  if (!shown || shown.name !== t.def.name) return;
-  const r = await api.call('tasks.alwaysAllow', { teamId: teamId.value!, name: shown.name, on: true, key: shown.answer.key });
-  if (r?.on) { covering.value = null; notice.value = 'Always allowed for this team. Nothing ran.'; return; }
-  covering.value = { name: shown.name, answer: { ...r, changed: true } };
+  if (await always.confirm(t.def.name)) notice.value = 'Always allowed for this team. Nothing ran.';
 }, undefined, `always-on:${t.def.name}`);
-const coverIntro = (a: AlwaysAllowAnswer) => a.changed
-  ? 'What would run changed since you looked, so nothing was turned on. Always allow would now cover:'
-  : 'Always allow lets agents run it without asking you, as long as all of this stays the same:';
-
 async function runNow(t: HostTaskInfo) {
   await act(async () => {
     const r = await api.call('tasks.runNow', { teamId: team(), name: t.def.name });
@@ -308,7 +297,7 @@ onMounted(load);
         </ul>
         <div class="row">
           <button class="primary" :disabled="busy" data-test="task-always-confirm" @click="confirmAlways(t)"><BusyLabel :busy="doing === `always-on:${t.def.name}`" text="Turning on…">Turn on Always allow</BusyLabel></button>
-          <button :disabled="busy" data-test="task-always-cancel" @click="covering = null">Cancel</button>
+          <button :disabled="busy" data-test="task-always-cancel" @click="always.cancel()">Cancel</button>
         </div>
       </div>
     </div>

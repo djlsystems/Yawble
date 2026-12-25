@@ -205,6 +205,26 @@ public sealed class ScriptExplainTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheHosts_AreThoseOfTheIntegrationsATeamMoveRenamedHere_AndARemovedOneHasNone()
+    {
+        const string at = "'2026-12-01T00:00:00Z'";
+        ScriptTestKit.Execute(_db, $"""
+            INSERT INTO apis (id, name, base_url, created_at, updated_at) VALUES (71, 'Twilio', 'https://other.test', {at}, {at}), (72, 'Twilio 2', 'https://moved.test', {at}, {at}), (73, 'Maps', 'https://maps.test', {at}, {at});
+            INSERT INTO integration_aliases (team_id, alias, kind, target_id, created_at) VALUES ({_team}, 'Twilio', 'api', 72, {at});
+            """);
+        _explain.HostsOf = names => ScriptExplain.IntegrationHosts(_db.ConnectionString, names);
+        var id = await NewScript(Main, """{ "name": "Photo sorter", "main": "main.js", "integrations": ["Twilio", "Maps"] }""");
+        async Task<string> Needs(string what) => (await Explain(id))["needs"]![what]!.ToJsonString();
+
+        Assert.Equal("""["maps.test","moved.test"]""", await Needs("hosts"));
+        Assert.Equal("""["Twilio","Maps"]""", await Needs("integrations")); // as the script writes them
+        ScriptTestKit.Execute(_db, "DELETE FROM apis WHERE id = 72;");
+        Assert.Equal("""["maps.test"]""", await Needs("hosts"));
+        ScriptTestKit.Execute(_db, "DELETE FROM integration_aliases;");
+        Assert.Equal("""["maps.test","other.test"]""", await Needs("hosts"));
+    }
+
+    [Fact]
     public async Task AScriptNeverSaved_IsRefusedWords_AndNoPassRuns()
     {
         var id = await NewScript();

@@ -15,7 +15,8 @@ namespace Yawble.Core.Teams;
 /// <param name="Fields">For a Connection: the secret fields the import named; none named: any one secret stored is enough.</param>
 /// <param name="LinkEntry">For a notLinked item of subject <see cref="TeamReadyChecklist.LinkSubject"/>: the entry of the team file it is about, as the file wrote it (JSON).</param>
 /// <param name="Link">The same entry matched against this computer now (the contract's ImportLink), set when the checklist is read; never stored.</param>
-public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null, string LinkEntry = "", JsonObject? Link = null)
+/// <param name="Detail">For an item a move that creates wrote: what the row says now (its id, fields, address or command), set when the checklist is read; never stored.</param>
+public sealed record ReadyItem(string Kind, string Name, string Fails, string Fix, string Subject = "", IReadOnlyList<string>? Fields = null, string LinkEntry = "", JsonObject? Link = null, JsonObject? Detail = null)
 {
     /// <summary>The named fields, never null.</summary>
     public IReadOnlyList<string> NamedFields => Fields ?? [];
@@ -25,6 +26,8 @@ public sealed record ReadyItem(string Kind, string Name, string Fails, string Fi
     {
         var o = new JsonObject { ["kind"] = Kind, ["name"] = Name, ["fails"] = Fails, ["fix"] = Fix };
         if (Link is not null) o["link"] = Link.DeepClone();
+        // What a move that creates adds to its items (the row's id, the address or command read from the row now); it never replaces a field above.
+        if (Detail is not null) foreach (var (key, value) in Detail) o.TryAdd(key, value?.DeepClone());
         return o;
     }
 }
@@ -34,8 +37,10 @@ public sealed record ReadyItem(string Kind, string Name, string Fails, string Fi
 /// checked again each time it is read, so an item the person has done is no longer shown. An empty checklist shows
 /// nothing. The team can be resumed with open items.
 /// </summary>
-public sealed class TeamReadyChecklist(string connectionString, TimeProvider? clock = null)
+public sealed partial class TeamReadyChecklist(string connectionString, TimeProvider? clock = null)
 {
+    private string Cs => connectionString;
+
     public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing", NotLinked = "notLinked";
 
     /// <summary>Every kind an item can have.</summary>
@@ -51,7 +56,7 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     public const string CliSort = "cli", McpSort = "mcp", ApiSort = "api", WebsiteSort = "website", EmailSort = "email";
 
     /// <summary>A secret's subject: a team variable, a Connection, or the sign-in of an oauth Connection (integrationToken).</summary>
-    public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken";
+    public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken", McpEnvSubject = "mcpEnv";
 
     // The Connection's named fields ride in the subject column after this mark ("connection|key,key"), so no schema changes.
     private const char FieldsMark = '|';
@@ -136,11 +141,12 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
     /// <summary>The item as it stands now, or null when it is done.</summary>
     private ReadyItem? StillOpen(long teamId, ReadyItem item, Func<string, bool>? envSet, Func<string, bool>? envKnown)
     {
+        if (IsMoveSubject(item.Subject)) return MoveStillOpen(teamId, item);
         switch (item.Kind)
         {
             case Secret when item.Subject == EnvSubject:
                 if (envKnown is not null && !envKnown(item.Name) && item.Fix.Contains(LegacyVariablesText, StringComparison.Ordinal)
-                    && Probe.ConnectionStateOf(teamId, item.Name, []) != ConnectionState.Missing)
+                    && ConnectionIsHere(teamId, item.Name))
                     return ConnectionItem(teamId, item with { Subject = ConnectionSubject });
                 return envSet?.Invoke(item.Name) == true ? null : item;
             case Secret when item.Subject is ConnectionSubject or TokenSubject:
@@ -245,7 +251,8 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         if (row.Count == 0 || row[0].All) return null;
         if (c.ScalarLong($"SELECT count(*) FROM {links} = $i AND team_id = $t;", ("$i", id), ("$t", teamId)) > 0) return null;
         var team = c.Query("SELECT name FROM teams WHERE id = $t;", r => r.GetString(0), ("$t", teamId)).FirstOrDefault() ?? "";
-        return NotLinkedText(item, row[0].Name, team);
+        var text = NotLinkedText(item, row[0].Name, team);
+        return item.LinkEntry == MoveMark ? OffIntegration(c, text, id, team) : text;
     }
 
     /// <summary>The entry a link item holds, or null when it cannot be read.</summary>
@@ -401,10 +408,25 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
         return items;
     }
 
-    /// <summary>A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is.</summary>
+    /// <summary>The credential store could not be asked (it is locked, or its file cannot be read): nothing is known about the item, and the others are still listed.</summary>
+    private static bool StoreFailed(Exception e) => e is IOException or Credentials.CredentialStoreException;
+
+    /// <summary>Whether a Connection of this name is here; false when the store cannot be asked.</summary>
+    private bool ConnectionIsHere(long teamId, string name)
+    {
+        try { return Probe.ConnectionStateOf(teamId, name, []) != ConnectionState.Missing; }
+        catch (Exception e) when (StoreFailed(e)) { return false; }
+    }
+
+    /// <summary>
+    /// A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is. It stays as it was written when
+    /// the credential store cannot be asked.
+    /// </summary>
     private ReadyItem? ConnectionItem(long teamId, ReadyItem item)
     {
-        var state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields);
+        ConnectionState state;
+        try { state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
+        catch (Exception e) when (StoreFailed(e)) { return item; }
         return state == ConnectionState.Ready ? null : ConnectionText(item, state);
     }
 
@@ -457,7 +479,11 @@ public sealed class TeamReadyChecklist(string connectionString, TimeProvider? cl
             if (field.Length > 0 && !c.Fields.Contains(field)) c.Fields.Add(field);
             connections[name] = c;
         }
-        foreach (var s in secrets.Where(s => s.Kind != SecretItem.TeamEnvKind))
+        // A variable of an MCP server is told by the server, never as a Connection: a Connection of that name may not exist.
+        foreach (var server in secrets.Where(s => s.Kind == SecretItem.McpEnvKind).GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+            items.Add(new ReadyItem(Secret, server.Key, $"the MCP server {server.Key} starts without a value for {string.Join(", ", server.Select(s => s.Ref))}",
+                $"set the variables of the MCP server {server.Key} on the Integrations page", McpEnvSubject, [.. server.Select(s => s.Ref)]));
+        foreach (var s in secrets.Where(s => s.Kind is not (SecretItem.TeamEnvKind or SecretItem.McpEnvKind)))
             Connection(s.Name, s.Kind == SecretItem.IntegrationTokenKind, s.Ref);
         foreach (var c in needs.Connections.Where(c => !c.CarriedSealed))
         {

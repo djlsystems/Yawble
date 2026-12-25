@@ -246,18 +246,58 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // The Team page's "Ready on this computer" checklist after an import or move: { teamId } -> { items: [{kind, name, fails, fix}] },
         // kind secret, signIn, path, programWaiting, cliMissing or notLinked (an integration the original of a copy is offered to and the copy is not). Each item is checked again on every read; empty: nothing to show.
         // Beside items, moveNotes: null, or { from, lines } when a move from another computer brought this team here and its lines are not dismissed.
+        // At this computer's window also code, the 20 characters of the package's code (absent when there is none); lines may then be empty. Every other
+        // caller gets no code, and null when a code is all there is.
         routes.Read("teams.readyChecklist", async (p, ct) =>
         {
             var teamId = await TeamIdAsync(p, ct);
             var answer = Teams.TeamReadyChecklist.ToJson(await bus.ReadyChecklistAsync(teamId, ct));
-            answer["moveNotes"] = (await bus.MoveNotesAsync(teamId, ct))?.ToJson();
+            var notes = await bus.MoveNotesAsync(teamId, ct);
+            answer["moveNotes"] = (IsTheWindow ? notes : notes?.WithoutCode())?.ToJson();
             return answer;
         });
-        // { teamId } -> { ok: true }: clears those lines for good. Safe to repeat.
+        // { teamId } -> { ok: true }: clears those lines for good, and at this computer's window the code too: a viewer who never sees the code
+        // does not take it from the person who is to compare it. Safe to repeat.
         routes.Change("teams.moveNotesDismiss", async (p, ct) =>
         {
-            await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct);
+            await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct, keepCode: !IsTheWindow);
             return new JsonObject { ["ok"] = true };
+        });
+        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code }, on the new one
+        // { moveId, source, team, code }. The code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
+        routes.Read("teams.moveKeyPending", async (_, ct) =>
+        {
+            AtTheWindow();
+            var rows = new JsonArray();
+            foreach (var row in bus.MovesOut is { } outgoing ? await outgoing.PendingKeyChecksAsync(ct) : []) rows.Add((JsonNode)row);
+            foreach (var row in bus.MovesIn?.PendingKeyCodes() ?? []) rows.Add((JsonNode)row);
+            return rows;
+        });
+        // { moveId, same, code } -> { ok: true }, on the old computer: code is the one the window showed. Refused: not_found (the check has ended),
+        // key_changed (not the code of this move's key; nothing was changed).
+        routes.Change("teams.moveKeyAnswer", (p, _) =>
+        {
+            AtTheWindow();
+            var (moveId, same, code) = (p.Str("moveId"), p.Bool("same"), p.Str("code"));
+            try { (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerKeyCheck(moveId, same, code); }
+            catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+        });
+        // What Remove would do with the Connections and integrations a move made for this team, for its confirmation: { teamId } -> { until, items: [{ kind, name,
+        // holdsSecret, scripts, watches, programs, keep }] }, names only, newest first. keep is "changed", "used" or "gone", absent for one that would be removed.
+        // items is [] and until (ISO UTC) absent when nothing is left (removed or gone) or the 14 days are over; kept entries are listed with keep. At this computer's window only.
+        routes.Read("teams.moveRemovePreview", async (p, ct) =>
+        {
+            AtTheWindow();
+            return (await bus.MoveRemovePreviewAsync(await TeamIdAsync(p, ct), ct)).ToJson();
+        });
+        // { teamId } -> { removed: [{ kind, name }], kept: [{ kind, name, why }] }, or refused: remove_expired. Both lists are [] when nothing is left to remove or keep. What was kept stays on the list (and in the preview with keep)
+        // until it can be removed, the notes are dismissed or the 14 days are over, so a second Remove answers the same kept. The package's code stays until it is dismissed. At this computer's window only.
+        routes.Change("teams.moveRemoveCreated", async (p, ct) =>
+        {
+            AtTheWindow();
+            try { return (await bus.RemoveMoveCreatedAsync(await TeamIdAsync(p, ct), ct)).ToJson(); }
+            catch (Teams.MoveRemoveRefused e) { throw new RpcException(e.Code, e.Message); }
         });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
         // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
@@ -274,6 +314,15 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Change("teams.addApproval", async (p, ct) => S(await bus.AddTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Str("text"),
             Provenance.Actor.Current?.User ?? Provenance.Actor.LocalUser, ct)));
         routes.Change("teams.removeApproval", async (p, ct) => await Then(bus.RemoveTeamApprovalAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), p.Long("id"), ct)));
+    }
+
+    /// <summary>Whether the call in progress is the person's at this computer's window: a viewer, the Concierge and a companion client are not at the computer.</summary>
+    private static bool IsTheWindow => Provenance.Actor.Current?.Via == Provenance.Actor.App;
+
+    /// <summary>Refuses every caller but the person at this computer's window.</summary>
+    private static void AtTheWindow()
+    {
+        if (!IsTheWindow) throw new RpcException("forbidden", Link.RemoteAccess.MoveWindowOnlyRefusal);
     }
 
     /// <summary>The call's <c>links</c> as the choices of an import; none sent is an import that links nothing and lists what is left for later.</summary>
@@ -461,7 +510,12 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             row["uid"] = found?.Uid;
             row["key"] = found?.Key;
             // Only an archived team carries the mark: a team that came back (imported again) is not "moved to".
-            if (t.Archived && found?.Uid is { } uid && moved is not null && moved.TryGetValue(uid, out var to)) row["movedTo"] = to;
+            if (t.Archived && found?.Uid is { } uid && moved is not null && moved.TryGetValue(uid, out var to))
+            {
+                row["movedTo"] = to.Computer;
+                // The package's code, for the person at this computer only: one seen through the cloud would prove nothing.
+                if (IsTheWindow && to.Code is { } code) row["movedCode"] = code;
+            }
             rows.Add(row);
         }
         return rows;

@@ -76,9 +76,32 @@ async function setYawbleAgent(on: boolean) {
 // The Team moves item: this computer may send a team to another computer or receive one through the cloud. Off unless
 // the person turned it on.
 const teamMovesOn = computed(() => status.value?.allows?.teamMoves === true);
+/** The words of the switch, word for word. */
+const TEAM_MOVES_WORDS = "Move a team to or from this computer through the cloud. It also lets a move create the team's Connections, integrations and allowed actions on the new computer, and read them from this one. Secrets go only when an Org Admin ticks Include secrets.";
+/** On, but the owner has not confirmed the words yet. An older core sends no field, so it never shows the notice. */
+const teamMovesUnconfirmed = computed(() => teamMovesOn.value && status.value?.allows?.teamMovesLinks === false);
+/** Why the core refused the last change of this switch, shown beside it until the next try. */
+const movesError = ref<string | null>(null);
+const movesBox = ref<HTMLInputElement | null>(null);
+
+/** Runs one change of the switch; a refusal is said beside it and the box goes back to what the core says. */
+async function changeTeamMoves(params: { teamMoves?: boolean; teamMovesLinks?: boolean }) {
+  movesError.value = null;
+  const s = await run('link.setAllows', params);
+  if (!s) {
+    movesError.value = error.value;
+    error.value = null;
+  }
+  // The person's click already moved the box; a refusal leaves the state as it was, so put it back.
+  if (movesBox.value) movesBox.value.checked = teamMovesOn.value;
+}
 
 async function setTeamMoves(on: boolean) {
-  await run('link.setAllows', { teamMoves: on });
+  await changeTeamMoves(on ? { teamMoves: true, teamMovesLinks: true } : { teamMoves: false });
+}
+
+async function confirmTeamMoves() {
+  await changeTeamMoves({ teamMovesLinks: true });
 }
 
 function set(s: LinkStatus) {
@@ -249,10 +272,18 @@ const stateText = computed(() => {
             <span v-if="orgOff" class="warn small" data-test="link-allow-yawbleAgent-org-off">Turned off by your organization</span></span>
         </label>
         <label class="check agent" data-test="link-team-moves">
-          <input type="checkbox" data-test="link-allow-teamMoves" :checked="teamMovesOn" :disabled="busy"
+          <input ref="movesBox" type="checkbox" data-test="link-allow-teamMoves" :checked="teamMovesOn" :disabled="busy"
             @change="setTeamMoves(($event.target as HTMLInputElement).checked)" />
-          <span>Team moves <span class="muted small" data-test="link-allow-teamMoves-text">Move a team to or from this computer through the cloud</span></span>
+          <span>Team moves <span class="muted small" data-test="link-allow-teamMoves-text">{{ TEAM_MOVES_WORDS }}</span>
+            <span v-if="teamMovesUnconfirmed" class="muted small" data-test="link-allow-teamMoves-before">Until you confirm the words above, moves work as before and create nothing.</span></span>
         </label>
+        <div v-if="teamMovesUnconfirmed" class="offer" data-test="link-teamMoves-confirm" role="status">
+          <p data-test="link-teamMoves-confirm-text">Team moves was on before these words. {{ TEAM_MOVES_WORDS }} Confirm to accept them.</p>
+          <div class="row buttons">
+            <button class="primary" data-test="link-teamMoves-confirm-button" :disabled="busy" @click="confirmTeamMoves"><BusyLabel :busy="busy" text="Confirming…">Confirm</BusyLabel></button>
+          </div>
+        </div>
+        <p v-if="movesError" class="error small" role="alert" data-test="link-teamMoves-error">{{ movesError }}</p>
         <!-- The admin key Yawble Cloud sent at attach. -->
         <div v-if="offer" class="offer" data-test="link-attach-offer" role="status">
           <p data-test="link-attach-offer-text">{{ attachOfferText(offer) }}</p>

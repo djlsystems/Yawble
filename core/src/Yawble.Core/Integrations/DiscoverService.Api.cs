@@ -43,6 +43,18 @@ public sealed partial class DiscoverService
         throw new ArgumentException($"{team} is not offered {api.Trim()}: offer it first");
     }
 
+    /// <summary>The checks <see cref="SaveApiChoices"/> makes of one action id, and nothing written: why it would be refused, or null.</summary>
+    public string? ApiRuleProblem(string api, string pattern)
+    {
+        var s = ApiOf(api);
+        var path = (pattern ?? "").Trim();
+        var node = _store.ApiCommands(s.Id).FirstOrDefault(n => string.Equals(n.Path, path, StringComparison.Ordinal));
+        if (node is null) return $"'{path}' is not a command in the list";
+        if (node.HasChildren) return $"'{path}' is a group: pick its commands";
+        if (node.Class == CommandClass.Credential) return $"'{path}' is locked: it reveals or changes a sign-in and is never allowed";
+        return null;
+    }
+
     public Checklist GetApiChecklist(string api, long? teamId)
     {
         var name = api.Trim();

@@ -14,6 +14,12 @@ public sealed class MoveRefusal(string code, string message) : Exception(message
 /// <summary>What the source tells the cloud once the package is sealed: the content key goes only to the cloud's relay of moveImport, never to its storage.</summary>
 public sealed record MoveUploaded(string MoveId, string ContentKey, long Bytes, int Parts, string ManifestHash);
 
+/// <summary>Where a team of this computer moved to, and the package's code for the person to compare with the other computer's (null: none was kept).</summary>
+public sealed record MovedTo(string Computer, string? Code)
+{
+    public override string ToString() => $"MovedTo({Computer})";
+}
+
 /// <summary>The cloud as the source of a move sees it: the transfer endpoints and the progress it pushes. Tests give it a fake.</summary>
 public interface ITeamMoveCloud
 {
@@ -30,6 +36,9 @@ public interface ITeamMoveCloud
 
     /// <summary>The package is sealed: the key and hash the target needs.</summary>
     void Uploaded(MoveUploaded uploaded);
+
+    /// <summary>The person compared the new computer's key code: move.keyConfirmed ("Same") or move.keyRefused ("Not the same"). Neither has an answer.</summary>
+    void KeyAnswered(string moveId, bool same);
 }
 
 /// <summary>The cloud's transfer endpoints over HTTPS with this computer's bearer (/api/link/moves/...).</summary>
@@ -88,6 +97,9 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
     public void Progress(string moveId, string state, long done, long total, string? note) =>
         send(new JsonObject { ["type"] = "move.progress", ["moveId"] = moveId, ["state"] = state, ["done"] = done, ["total"] = total, ["note"] = note });
 
+    public void KeyAnswered(string moveId, bool same) =>
+        send(new JsonObject { ["type"] = same ? "move.keyConfirmed" : "move.keyRefused", ["moveId"] = moveId });
+
     public async Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct)
     {
         using var r = await SendAsync(HttpMethod.Get, $"{moveId}/parts/{n}", null, ct).ConfigureAwait(false);
@@ -102,9 +114,11 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
             ["type"] = "move.ready", ["moveId"] = r.MoveId, ["ok"] = r.Ok, ["checks"] = r.Checks,
             ["failed"] = new JsonArray(r.Failed.Select(f => (JsonNode?)f).ToArray()),
         };
+        if (r.Reason is { } reason) message["reason"] = reason;
         // Counts only, and only for a move that carried secrets.
         if (r.SecretsCarried is { } carried) message["secretsCarried"] = carried;
         if (r.SecretsSetAgain is { } again) message["secretsSetAgain"] = again;
+        r.Links?.AddTo(message);
         send(message);
     }
 
