@@ -394,8 +394,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 // The team's id is on record before the first Connection is made, so whatever stops this from here on finds the team to take back.
                 var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, (id, _) => { rec = rec with { TeamId = id }; Save(rec); }, ct).ConfigureAwait(false);
                 creates = made.Links is not null;
+                if (made.Links is { } links0)
+                {
+                    var tested = await TestMadeAsync(rec.MoveId, links0, ct).ConfigureAwait(false);
+                    result = tested.Count == 0 ? made.Import : made.Import with { Needs = [.. tested, .. made.Import.Needs] };
+                }
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
-                result = creates || secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
+                else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
             }
             else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);

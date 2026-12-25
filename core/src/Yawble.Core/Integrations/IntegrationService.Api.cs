@@ -1164,7 +1164,29 @@ public sealed partial class IntegrationService
         if (view.Kind == "website") return WebsiteConnectionTest(id);
         if (view.Kind == Email.EmailConnection.Kind) return await EmailConnectionTestAsync(view, ct);
         if (view.Kind == "oauth" && await OAuthConnectionTestAsync(view, ct) is { } tested) return tested;
+        var outcomes = await TryApisAsync(view, ct);
+        if (Decided(outcomes) is { } d)
+        {
+            Conns.MarkStatus(id, d.Status, d.Reason);
+            // The reason names no time: testedAt is when it was set (ISO UTC), shown in the viewer's zone.
+            return new JsonObject { ["status"] = d.Status, ["reason"] = d.Reason, ["changed"] = true, ["testedAt"] = Conns.Get(id)?.TestedAt };
+        }
+        // nothing proved either way: the status stays (a real "needs reconnect" is never cleared without a 2xx)
+        var reason = outcomes.Count > 0 ? $"the service did not answer clearly ({outcomes[^1].Reason}); status unchanged" : "nothing to test against yet; status unchanged";
+        return new JsonObject { ["status"] = view.Status, ["reason"] = reason, ["changed"] = false };
+    }
+
+    /// <summary>What the tries of a Connection prove together: a refused sign-in wins over one that works; null when neither happened.</summary>
+    private static (string Status, string Reason)? Decided(List<(string Status, string Reason)> outcomes) =>
+        outcomes.FirstOrDefault(o => o.Status == "needs_reconnect") is { Status: not null } bad ? bad
+            : outcomes.FirstOrDefault(o => o.Status == "works") is { Status: not null } good ? good
+            : null;
+
+    /// <summary>The calls of <see cref="ConnectionTestAsync"/>, one per API that has something to call, and what each proved ("unclear": nothing). No status is set.</summary>
+    private async Task<List<(string Status, string Reason)>> TryApisAsync(ConnectionView view, CancellationToken ct)
+    {
         const string Unclear = "unclear";
+        var id = view.Id;
         var outcomes = new List<(string Status, string Reason)>();
         foreach (var name in view.UsedBy)
         {
@@ -1190,18 +1212,7 @@ public sealed partial class IntegrationService
                 null => (Unclear, Clip(result.Text, 200)),
             });
         }
-        var decided = outcomes.FirstOrDefault(o => o.Status == "needs_reconnect") is { Status: not null } bad ? bad
-            : outcomes.FirstOrDefault(o => o.Status == "works") is { Status: not null } good ? good
-            : ((string Status, string Reason)?)null;
-        if (decided is { } d)
-        {
-            Conns.MarkStatus(id, d.Status, d.Reason);
-            // The reason names no time: testedAt is when it was set (ISO UTC), shown in the viewer's zone.
-            return new JsonObject { ["status"] = d.Status, ["reason"] = d.Reason, ["changed"] = true, ["testedAt"] = Conns.Get(id)?.TestedAt };
-        }
-        // nothing proved either way: the status stays (a real "needs reconnect" is never cleared without a 2xx)
-        var reason = outcomes.Count > 0 ? $"the service did not answer clearly ({outcomes[^1].Reason}); status unchanged" : "nothing to test against yet; status unchanged";
-        return new JsonObject { ["status"] = view.Status, ["reason"] = reason, ["changed"] = false };
+        return outcomes;
     }
 
     /// <summary>The Connections waiting for the person (needs reconnect), for Needs You: name, reason and where to fix it. No secret is read.</summary>

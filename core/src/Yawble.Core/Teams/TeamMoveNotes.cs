@@ -67,6 +67,18 @@ public static class TeamMoveNotes
         return new MoveNoteLines(first, last);
     }
 
+    private const string TestAgain = "Test it in Settings > Integrations > Connections";
+
+    /// <summary>The line of a Connection that was tested after the move; null when it works or was not tested.</summary>
+    public static string? TestLine(string connection, MovedTest outcome) => outcome switch
+    {
+        MovedTest.Failed => $"The Connection {C(connection)} did not work when it was tested. {TestAgain}",
+        MovedTest.Unclear => $"The Connection {C(connection)} was tested without a clear answer. {TestAgain}",
+        _ => null,
+    };
+
+    public static string NoAnswerLine(string connection) => $"The Connection {C(connection)} gave no answer in time when it was tested. {TestAgain}";
+
     /// <summary>
     /// The one audit line of what the move made on this computer: created, reused, not created, by name, cut at <paramref name="max"/> characters
     /// (an "and n more" is not added: the cut ends in an ellipsis).

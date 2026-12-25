@@ -35,15 +35,22 @@ public sealed record LinkUnbound(string Key, string Type, string Name, string Co
 public sealed record LinkCreateResult(
     IReadOnlyList<LinkMade> Created, IReadOnlyList<LinkMade> Reused, IReadOnlyList<LinkRenamed> Renamed, IReadOnlyList<LinkNotCreated> NotCreated,
     IReadOnlyList<LinkMissing> Missing, IReadOnlyList<LinkUnbound> Unbound, IReadOnlyList<string> NeedsReconnect, IReadOnlyList<string> SecretsDropped,
-    IReadOnlyDictionary<string, long> Ids, IReadOnlyList<LinkRules> Rules);
+    IReadOnlyDictionary<string, long> Ids, IReadOnlyList<LinkRules> Rules)
+{
+    /// <summary>The Connections made here that have a secret field and got a value for every field that needs one; never a sign-in.</summary>
+    public IReadOnlyList<LinkMade> Filled { get; init; } = [];
+
+    /// <summary>How many values that came with the move were written into entries made here.</summary>
+    public int ValuesWritten { get; init; }
+}
 
 /// <summary>
 /// Makes the Connections and integrations of a package's <c>setup.json</c> on this computer. An entry that <see cref="TeamLinkMatch"/> calls
 /// <c>same</c> is reused; every other state makes a new one. Each entry and its <c>move_created</c> record are one transaction; an entry that fails the
 /// checks of a save by hand for its kind is "not created: reason", never a failed move. Nothing is started, probed or called; an MCP server or a CLI
 /// is never linked to a team; an API, website or mailbox, made or reused, is linked to the moved team only. Secrets are written after every row is
-/// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. The connection Test that follows the secrets in
-/// the design is not run here: it belongs to the move wiring.
+/// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. The Test of the Connections
+/// that got all their secrets is not run here: the move does it (<see cref="LinkCreateResult.Filled"/>).
 /// </summary>
 public sealed partial class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null, IntegrationService? integrations = null)
 {
@@ -139,8 +146,12 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         }
         checkpoint?.Invoke("rules");
 
-        var (missing, dropped, reconnect) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
-        return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules);
+        var (missing, dropped, reconnect, filled, valuesWritten) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
+        return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules)
+        {
+            Filled = [.. created.Where(m => m.Type == TeamLinks.Connection && filled.Contains(m.Id))],
+            ValuesWritten = valuesWritten,
+        };
     }
 
     /// <summary>
@@ -543,11 +554,13 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
 
     // ------------------------------------------------------------------ the secrets
 
-    private (List<LinkMissing> Missing, List<string> Dropped, List<string> NeedsReconnect) WriteSecrets(LinkCreateRequest req, Dictionary<string, ConnectionMade> madeConnections,
+    private (List<LinkMissing> Missing, List<string> Dropped, List<string> NeedsReconnect, HashSet<long> Filled, int Written) WriteSecrets(LinkCreateRequest req, Dictionary<string, ConnectionMade> madeConnections,
         List<McpMade> madeMcp, Action<string>? checkpoint)
     {
         var missing = new List<LinkMissing>();
         var reconnect = new List<string>();
+        var filled = new HashSet<long>();
+        var written = 0;
         var used = new HashSet<SecretItem>();
         var items = req.Secrets ?? [];
         foreach (var (key, made) in madeConnections)
@@ -581,6 +594,8 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             var stillSecret = secretKeys.Where(k => !secrets.ContainsKey(k)).ToList();
             var stillOpen = openKeys.Where(k => !values.ContainsKey(k)).ToList();
             if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(key, made.Name, stillSecret, stillOpen));
+            else if (secretKeys.Count > 0) filled.Add(made.Id);
+            written += secrets.Count + values.Count;
         }
         // The variables of the MCP servers this move made: a value the cleaning dropped is written into the row (never into a reused server); a variable
         // that still has no value, secret or not, is listed as missing.
@@ -600,6 +615,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
                 }
                 catch (SqliteException) { values.Clear(); }
             }
+            written += values.Count;
             // A secret variable's value is a field of the server's Connection (McpEnvFor reads it there): it is missing at the server only when
             // the move made no Connection for the server, or that Connection has no field of that name. A field the Connection has without a value is listed there.
             var connection = e.Connection is { } ck && madeConnections.TryGetValue(ck, out var own) ? own.Entry : null;
@@ -609,6 +625,6 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         }
         // A secret for a Connection that was neither made nor reused is dropped; so is one for a reused Connection (it is never written) or a sign-in.
         var dropped = items.Where(i => !used.Contains(i)).Select(i => i.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return (missing, dropped, reconnect);
+        return (missing, dropped, reconnect, filled, written);
     }
 }
