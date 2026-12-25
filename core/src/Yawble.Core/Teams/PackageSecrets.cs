@@ -94,4 +94,9 @@ public sealed record SecretToSet(string Kind, string Name, string Ref)
 
     /// <summary>Why it is left to the person, in plain words, when the reason is one the person can act on (empty otherwise). Never a value.</summary>
     public string Why { get; init; } = "";
+
+    // The reason is no part of which secret this is: the same secret listed with and without one is one item.
+    public bool Equals(SecretToSet? other) => other is not null && Kind == other.Kind && Name == other.Name && Ref == other.Ref;
+
+    public override int GetHashCode() => HashCode.Combine(Kind, Name, Ref);
 }
