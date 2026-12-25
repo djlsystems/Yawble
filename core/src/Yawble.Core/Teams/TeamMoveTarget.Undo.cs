@@ -30,9 +30,9 @@ public sealed partial class TeamMoveTarget
         {
             var held = rec.Uid is not null && Guid.TryParse(rec.Uid, out var uid) ? await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) : null;
             if (held is null || (later && !await StillOursAsync(rec, held.Value.Id).ConfigureAwait(false))) own = null;
-            else if (rec.TeamId is { } made && made != held.Value.Id)
+            else if (IsTheirs(rec.MoveId, rec.Uid) || (rec.TeamId is { } made && made != held.Value.Id))
             {
-                // The person deleted the team this move made and brought the same team here in another way: that one is theirs.
+                // The person brought the same team here in another way (the one this move made, if it made one, was deleted): that one is theirs.
                 log?.Invoke($"move {rec.MoveId}: {held.Value.Name} is not the team this move made here: it was kept");
                 own = null;
             }
@@ -112,7 +112,7 @@ public sealed partial class TeamMoveTarget
                     if (rec.ActiveAt is { } at) created.DropIfExpired(id, at);
                 }
                 else if (rec.State is Failed or Restored && (rec.TeamLeft || created.Rows(id).Count > 0))
-                    Save(await UndoAsync(rec, again: true).ConfigureAwait(false));
+                    SaveUndone(await UndoAsync(rec, again: true).ConfigureAwait(false));
             }
             catch (Exception e) when (e is not OutOfMemoryException) { log?.Invoke($"move {id}: what it created could not be looked at ({e.GetType().Name})"); }
         }

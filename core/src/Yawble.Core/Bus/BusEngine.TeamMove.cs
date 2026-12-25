@@ -67,17 +67,24 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// A team just imported has no active move yet, so lines kept under its uid and id are an older team's: an import counts its
-    /// ids on from the highest one here, and a team deleted and imported again can get the same id. An open move that made such a team is told that this one is
-    /// the person's. A failure is logged; the import stands.
+    /// ids on from the highest one here, and a team deleted and imported again can get the same id. A failure is logged; the import stands.
     /// </summary>
     private async Task ForgetOlderMoveNotesAsync(ImportResult result)
     {
-        try
-        {
-            if (MovesIn is { } moves && await UidForScreenAsync(result.TeamId, CancellationToken.None) is { } uid) await Task.Run(() => moves.BroughtHere(uid, result.TeamId));
-            await DismissMoveNotesAsync(result.TeamId, CancellationToken.None);
-        }
+        try { await DismissMoveNotesAsync(result.TeamId, CancellationToken.None); }
         catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: what an older move said about it was not cleared: {e.Message}"); }
+    }
+
+    /// <summary>
+    /// An import has just committed this team: every open move but the one whose import it is learns that the team is not its own
+    /// (<see cref="TeamMoveTarget.BroughtHere"/>). Under the gate of the import, so an undo, which looks for its team under the gate too, never sees the team
+    /// without knowing this. A failure is logged; the import stands.
+    /// </summary>
+    private void TellMovesOfImport(ImportResult result, Guid? uid, string? byMove)
+    {
+        if (MovesIn is not { } moves || uid is not { } teamUid) return;
+        try { moves.BroughtHere(teamUid, byMove); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: the open moves were not told of its import ({e.GetType().Name})"); }
     }
 
     private async Task<string?> UidForScreenAsync(long teamId, CancellationToken ct) =>

@@ -192,7 +192,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     {
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(FileOf(moveId))) is not JsonObject o) return null;
+            // Under the lock of Save: a file that is being read cannot be replaced.
+            string text;
+            lock (_lock) text = File.ReadAllText(FileOf(moveId));
+            if (JsonNode.Parse(text) is not JsonObject o) return null;
             return new Record(moveId, o["state"]!.GetValue<string>(), o["team"]?.GetValue<string>(), o["uid"]?.GetValue<string>(), o["from"]?.GetValue<string>())
             {
                 // Read leniently: a missing or odd value here never makes the move itself unreadable.
@@ -225,13 +228,46 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         File.Move(tmp, FileOf(r.MoveId), true);
     }
 
-    private Record SetState(Record r, string state)
+    // The teams, by uid, that another import brought here while the move was open or had left its team: they are the person's, whatever a record or a running
+    // task's copy of it still says. In memory beside the records, so it also holds when a record could not be written.
+    private readonly HashSet<(string MoveId, Guid Uid)> _theirs = [];
+
+    private bool IsTheirs(string moveId, string? uid)
     {
-        // A move that failed or was cancelled removed its team: there is nothing left to know about it.
-        var next = state is Failed or Restored ? r with { State = state, Lines = [], CheckCode = null } : r with { State = state };
-        Save(next);
-        return next;
+        lock (_lock) return Guid.TryParse(uid, out var g) && _theirs.Contains((moveId, g));
     }
+
+    /// <summary>
+    /// Changes the move's record as it is on disk now, never an older copy of it: another import may have changed it since the caller read it
+    /// (<see cref="BroughtHere"/>). A team that is the person's is never put (back) into it.
+    /// </summary>
+    /// <param name="last">Used when the record cannot be read.</param>
+    private Record Change(Record last, Func<Record, Record> change)
+    {
+        lock (_lock)
+        {
+            var next = change(Load(last.MoveId) ?? last);
+            if (IsTheirs(next.MoveId, next.Uid)) next = next with { Uid = null };
+            // Without a uid there is no team to take back.
+            if (next.Uid is null) next = next with { TeamId = null, TeamLeft = false, LeftPausedAt = null };
+            Save(next);
+            return next;
+        }
+    }
+
+    /// <summary>Only the state changes: anything else that differs in <paramref name="last"/> is not saved.</summary>
+    private Record SetState(Record last, string state) => Change(last, now => InState(now, state));
+
+    // A move that failed or was cancelled removed its team: there is nothing left to know about it.
+    private static Record InState(Record r, string state) =>
+        state is Failed or Restored ? r with { State = state, Lines = [], CheckCode = null } : r with { State = state };
+
+    /// <summary>The record after an undo: which team it could not remove, and with <paramref name="state"/> how the move ended.</summary>
+    private Record SaveUndone(Record undone, string? state = null) => Change(undone, now =>
+    {
+        var next = now with { TeamId = undone.TeamId, TeamLeft = undone.TeamLeft, LeftPausedAt = undone.LeftPausedAt };
+        return state is null ? next : InState(next, state);
+    });
 
     private static bool Open(string state) => state is Downloading or Importing or Staged;
 
@@ -346,9 +382,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Directory.CreateDirectory(stateDir);
             if (rec.Uid is not null)
             {
-                rec = await UndoAsync(rec).ConfigureAwait(false);
-                if (rec.TeamId is null) rec = rec with { Team = null, Uid = null };
-                Save(rec);
+                rec = SaveUndone(await UndoAsync(rec).ConfigureAwait(false));
+                if (rec.TeamId is null) rec = Change(rec, r => r with { Team = null, Uid = null });
             }
             cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
             long got = 0;
@@ -395,18 +430,20 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // Recorded before the import runs: a stop in the middle still finds the team to remove.
             // The package's code is worked out here, while this computer still has the key it made.
             var held = SecretsKeyOf(rec.MoveId);
-            rec = rec with { Team = name, Uid = teamUid, CheckCode = PackageCodeOf(rec.MoveId, package, downloaded, held) };
-            Save(rec);
+            // (A team an earlier try could not remove is gone by now, or the preview would have refused this one.)
+            var checkCode = PackageCodeOf(rec.MoveId, package, downloaded, held);
+            rec = Change(rec, r => r with { Team = name, Uid = teamUid, CheckCode = checkCode, TeamId = null, TeamLeft = false, LeftPausedAt = null });
             // Checked just above: the import does not ask again. It writes the team's "Ready on this computer" checklist.
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
             ImportResult result;
             MoveLinkLists? lists = null;
             (int Carried, int SetAgain)? counts = null;
+            // The team's id is on record as soon as this move's own import has committed, so whatever stops it from here on finds the team to take back.
+            void Mine(long id, Guid? uid) => TeamMade(rec, id, uid, teamUid);
             if (links)
             {
-                // The team's id is on record before the first Connection is made, so whatever stops this from here on finds the team to take back.
-                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, (id, _) => { rec = rec with { TeamId = id }; Save(rec); }, ct).ConfigureAwait(false);
+                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, Mine, ct).ConfigureAwait(false);
                 if (made.Links is { } entries)
                 {
                     lists = made.Lists;
@@ -417,11 +454,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
                 else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
             }
-            else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None).ConfigureAwait(false);
+            else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine).ConfigureAwait(false);
             DropSecretsKey(rec.MoveId);
             // The lines are kept with the move: the person may open this computer long after the import.
-            rec = rec with { Team = result.Name, TeamId = result.TeamId, At = DateTimeOffset.UtcNow, Lines = PackageOps.LimitNeeds(result.Needs) };
-            Save(rec);
+            rec = Change(rec, r => r with { Team = result.Name, At = DateTimeOffset.UtcNow, Lines = PackageOps.LimitNeeds(result.Needs) });
             engine.LogImportNeeds(result.Name, rec.Lines);
             cloud.Progress(rec.MoveId, "importing", 100, 100, null);
             ct.ThrowIfCancellationRequested();
@@ -433,8 +469,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var quiet = landed is { } h && (await engine.TeamQuietAsync(h.Name, ct).ConfigureAwait(false)).Quiet;
             if (!quiet) failed.Add("paused");
             cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
+            if (failed.Count == 0 && !Stage(rec, result.TeamId)) failed.Add("team");
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
-            SetState(rec, Staged);
             // The import of a move that creates counts the team's variables only: the rest went to the creation, which has its own count.
             if (secrets is not null) counts ??= (result.Secrets.Restored.Count, result.Secrets.SetAgain.Count);
             cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counts?.Carried, counts?.SetAgain) { Links = lists });
@@ -449,7 +485,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // What is wrong with a package is this computer's to say, in its audit and log; the cloud is told that the team did not check out.
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
             log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? e.GetType().Name : code)}");
-            SetState(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
+            SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
                 + (code == "failed" ? code : told != code || code == SettingsChanged ? $"{e.Message} ({code})" : e.Message));
             cloud.Ready(new MoveReady(rec.MoveId, false, 0, [told]) { Reason = code == SettingsChanged ? code : null });
@@ -459,6 +495,28 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             DeletePackage(rec.MoveId);
             DropSecretsKey(rec.MoveId);
             lock (_lock) _running.Remove(rec.MoveId);
+        }
+    }
+
+    /// <summary>This move's own import has made the team: from here on the team with this uid is the move's, also when the person had brought one here and deleted it.</summary>
+    private void TeamMade(Record rec, long teamId, Guid? uid, string packageUid)
+    {
+        var made = uid?.ToString("D") ?? packageUid;
+        lock (_lock)
+        {
+            if (Guid.TryParse(made, out var g)) _theirs.Remove((rec.MoveId, g));
+            Change(rec, r => r with { Uid = made, TeamId = teamId });
+        }
+    }
+
+    /// <summary>Staged, unless the team is no longer the one this move made: the person deleted that one and brought it here again.</summary>
+    private bool Stage(Record rec, long teamId)
+    {
+        lock (_lock)
+        {
+            if (Load(rec.MoveId)?.TeamId != teamId) return false;
+            SetState(rec, Staged);
+            return true;
         }
     }
 
@@ -510,7 +568,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (rec.State == Active) return Active;
             if (rec.State != Staged) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not staged");
             if (_undoing.Contains(moveId)) throw new MoveRefusal("not_legal", "what this move made here is being taken back");
-            SetState(rec with { ActiveAt = Clock.GetUtcNow() }, Active);
+            Change(rec, r => r with { State = Active, ActiveAt = Clock.GetUtcNow() });
         }
         MoveAudit.Record(engine, rec.Team ?? "", "teams.movedIn", "moved in from " + (rec.From ?? UnknownComputer));
         return Active;
@@ -545,17 +603,24 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     }
 
     /// <summary>
-    /// An import made this team here. It can have the uid and the id of one that an open move made: that one is gone then, or this one could not have been
-    /// imported. Without a uid the undo of that move deletes no team. Only an import calls this.
+    /// An import has just committed a team with this uid; the engine tells it before anything else can look at the team. No team of a move had the uid at that
+    /// moment, or the import would have been refused. So for every other move that is open, or that left its team here, this team is the person's, whatever id is
+    /// in its record or none, and that move never deletes it. A running move is told too, also when its record does not name the uid yet.
     /// </summary>
-    public void BroughtHere(string teamUid, long teamId)
+    /// <param name="byMove">The move whose own import it is, which is not told; null for an import by the person.</param>
+    public void BroughtHere(Guid uid, string? byMove)
     {
         lock (_lock)
-            foreach (var rec in MovesOf(teamUid, teamId, r => Open(r.State) && !_running.ContainsKey(r.MoveId)))
+        {
+            foreach (var id in _running.Keys.Where(id => id != byMove)) _theirs.Add((id, uid));
+            foreach (var rec in RecordsOf(uid, r => r.MoveId != byMove && (Open(r.State) || r.TeamLeft)))
             {
-                Save(rec with { TeamId = null, Uid = null });
+                _theirs.Add((rec.MoveId, uid));
                 log?.Invoke($"move {rec.MoveId}: {rec.Team ?? "the team"} was brought here again in another way: it is kept when this move is taken back");
+                try { Change(rec, r => r); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Invoke($"move {rec.MoveId}: that could not be recorded ({e.GetType().Name})"); }
             }
+        }
     }
 
     private static bool HasNotes(Record rec) => rec.Lines.Count > 0 || rec.CheckCode is not null;
@@ -566,10 +631,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <summary>The active moves that brought this team here.</summary>
     private List<Record> ActiveMovesOf(string teamUid, long teamId) => MovesOf(teamUid, teamId, r => r.State == Active);
 
-    private List<Record> MovesOf(string teamUid, long teamId, Func<Record, bool> which)
+    private List<Record> MovesOf(string teamUid, long teamId, Func<Record, bool> which) =>
+        Guid.TryParse(teamUid, out var uid) ? RecordsOf(uid, r => r.TeamId == teamId && which(r)) : [];
+
+    /// <summary>The records that name this team's uid. One that cannot be read is passed over.</summary>
+    private List<Record> RecordsOf(Guid uid, Func<Record, bool> which)
     {
         var found = new List<Record>();
-        if (!Guid.TryParse(teamUid, out var uid)) return found;
         string[] files;
         try { files = Directory.Exists(stateDir) ? Directory.GetFiles(stateDir, "in-*.json") : []; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return found; }
@@ -580,7 +648,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Record? rec;
             try { rec = Load(id); }
             catch (Exception e) when (e is not OutOfMemoryException) { continue; }
-            if (rec is not null && which(rec) && rec.TeamId == teamId && Guid.TryParse(rec.Uid, out var g) && g == uid) found.Add(rec);
+            if (rec is not null && which(rec) && Guid.TryParse(rec.Uid, out var g) && g == uid) found.Add(rec);
         }
         return found;
     }
@@ -609,7 +677,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 await run.Cts.CancelAsync().ConfigureAwait(false);
                 try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }
-            if (Load(moveId) is { } rec && Open(rec.State)) SetState(await UndoAsync(rec).ConfigureAwait(false), Restored);
+            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec).ConfigureAwait(false), Restored);
         }
         finally { lock (_lock) _undoing.Remove(moveId); }
         DeletePackage(moveId);

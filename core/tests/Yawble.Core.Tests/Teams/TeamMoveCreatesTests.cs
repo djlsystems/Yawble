@@ -61,6 +61,9 @@ public partial class TeamMoveCreatesTests : IDisposable
         /// <summary>The sign-ins that were test-called, by Connection name.</summary>
         public List<string> Tested { get; } = [];
 
+        /// <summary>What such a test call does; null: it works.</summary>
+        public Func<CancellationToken, Task>? OnTest { get; set; }
+
         public long Sql(string sql, params (string, object?)[] args) => MoveRig.Sql(Db, sql, args);
         public long Count(string sql, params (string, object?)[] args) => MoveRig.Scalar(Db, sql, args);
 
@@ -90,10 +93,10 @@ public partial class TeamMoveCreatesTests : IDisposable
         var integrations = new IntegrationService(db.ConnectionString, engine, connections: connections, httpHandler: () => http, apiCallHandler: () => http, mail: mail);
         engine.Integrations = integrations;
         var pc = new Pc { Root = root, Db = db, Vault = vault, Connections = connections, Integrations = integrations, Engine = engine, Log = log, Mail = mail, Http = http };
-        engine.UseSecretStores(vault, connections, (id, _) =>
+        engine.UseSecretStores(vault, connections, (id, ct) =>
         {
             pc.Tested.Add(connections.List().Single(c => c.Id == id).Name);
-            return Task.CompletedTask;
+            return pc.OnTest?.Invoke(ct) ?? Task.CompletedTask;
         });
         await engine.StartAsync(Ct);
         _later.Add(() => { db.Dispose(); return Task.CompletedTask; });
