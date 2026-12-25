@@ -116,8 +116,22 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// The fingerprint of an entry as it is in the database now: the columns the entry's kind keeps (nothing a test, a refresh, a discovery or a
     /// sign-in writes, and no secret). <paramref name="openFields"/>: a non-secret field or variable that was made without a value is taken by
     /// name only, so typing it in afterwards does not change the fingerprint. Null when the row is not there.
+    /// <para>An API or website is taken with the Connection it uses, but not with one that is a sign-in through a provider: signing in, which the checklist asks
+    /// for, can put a new one in its place. For the same reason an MCP server is taken without its Connection (typing its secret makes one). A CLI's path is
+    /// left out: only looking for the program writes it, and that is what Allow does first.</para>
     /// </summary>
-    public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields)
+    public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields) =>
+        Fingerprint(c, tx, type, id, openFields, withConnection: true);
+
+    /// <summary>
+    /// Whether the entry is still as the move made it. A record written before an API's Connection was part of the fingerprint holds the form without it: it
+    /// is compared in that form, and what it cannot show (another Connection) is not taken for an edit. The two forms never give the same hash.
+    /// </summary>
+    private static bool Unchanged(SqliteConnection c, SqliteTransaction? tx, MoveCreatedRow row) =>
+        Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) == row.Fingerprint
+        || (row.Type is TeamLinks.Api or TeamLinks.Website && Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields, withConnection: false) == row.Fingerprint);
+
+    private static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields, bool withConnection)
     {
         switch (type)
         {
@@ -131,15 +145,17 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             }
             case TeamLinks.Api or TeamLinks.Website:
             {
-                var row = c.Query(tx, "SELECT name, kind, base_url, docs_url, auth FROM apis WHERE id = $i;",
-                    r => (Name: r.GetString(0), Kind: r.GetString(1), Base: r.GetString(2), Docs: r.StringOrNull(3), Auth: r.StringOrNull(4)), ("$i", id));
+                var row = c.Query(tx, "SELECT name, kind, base_url, docs_url, auth, (SELECT k.id FROM connections k WHERE k.id = apis.connection_id AND k.kind <> 'oauth') FROM apis WHERE id = $i;",
+                    r => (Name: r.GetString(0), Kind: r.GetString(1), Base: r.GetString(2), Docs: r.StringOrNull(3), Auth: r.StringOrNull(4), Conn: r.LongOrNull(5)), ("$i", id));
                 if (row.Count == 0) return null;
                 var actions = new JsonArray();
                 foreach (var a in c.Query(tx, "SELECT path, method, route, class, params, scopes FROM api_commands WHERE api_id = $i AND gone = 0 ORDER BY path;",
                     r => (Path: r.GetString(0), Method: r.GetString(1), Route: r.GetString(2), Class: r.GetString(3), Params: r.GetString(4), Scopes: r.StringOrNull(5)), ("$i", id)))
                     actions.Add(new JsonArray(a.Path, a.Method, a.Route, a.Class, Canonical(a.Params), a.Scopes));
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actions.ToJsonString()))).ToLowerInvariant();
-                return FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash);
+                return withConnection
+                    ? FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash, row[0].Conn)
+                    : FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash);
             }
             case TeamLinks.Email:
             {
@@ -300,7 +316,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             var now = c.Query(tx, "SELECT uid FROM connections WHERE id = $i;", r => r.IsDBNull(0) ? null : (byte[])r[0], ("$i", row.RowId)).FirstOrDefault();
             if (now is null || !now.AsSpan().SequenceEqual(uid)) return KeptChanged;
         }
-        if (Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) != row.Fingerprint) return KeptChanged;
+        if (!Unchanged(c, tx, row)) return KeptChanged;
         foreach (var (table, column) in RuleTables(row.Type).Where(t => t.Table != "email_send_policies"))
             if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE {column} = $i AND team_id IS NULL;", ("$i", row.RowId)) > 0) return KeptChanged;
         return Used(c, tx, row, team) ? KeptUsed : null;

@@ -140,7 +140,8 @@ public class TeamMoveRemoveTests
         MoveRig.Sql(r.TargetDb, $"INSERT INTO connections (name, store_key, kind, fields, created_at, updated_at) VALUES ('Twilio', 'again', 'secret', '[]', {MoveRig.At})");
 
         var result = Remove(r);
-        Assert.DoesNotContain(result.Kept, k => k.Name == "Twilio");   // the recorded row is gone; the new one was never the move's
+        Assert.DoesNotContain(result.Kept, k => k.Type == TeamLinks.Connection && k.Name == "Twilio");   // the recorded row is gone; the new one was never the move's
+        Assert.Equal(TeamMoveCreated.KeptChanged, Assert.Single(result.Kept, k => k.Type == TeamLinks.Api).Why);   // the person took the API's Connection away
         Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections WHERE name = 'Twilio' AND store_key = 'again'"));
         Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections WHERE name = 'Gmail'"));
         Assert.Equal(TeamMoveCreated.KeptChanged, Kept(result, "Gmail").Why);

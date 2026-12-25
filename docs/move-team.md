@@ -269,6 +269,7 @@ computer's own window and only while something can still be removed.
   for other teams", or "already gone". After a Remove that kept entries, the button stays for the rest of the 14 days and
   lists them with the reasons. Once the reason is gone (for example, no other team uses an entry any more), **Remove**
   takes it there. Or remove it by hand if you want it gone sooner. An entry that is gone drops off the list.
+  An API or website for which you chose another Connection counts as changed; signing in again does not.
 - Before it removes anything, it reads the list again. When the list changed since you opened it, nothing is removed and
   the new list is shown.
 - Another team uses an entry also when it only has rules, choices or a send policy for it, or an open item for it in
