@@ -293,7 +293,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
-            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key, links); }
             catch (MoveRefusal e) when (again)
             {
                 // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".

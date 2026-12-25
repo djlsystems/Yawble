@@ -210,7 +210,7 @@ public partial class TeamMoveCreatesTests
         {
             // Settings, and secrets that are not tied to them.
             var file = Path.Combine(_dir, "untied.zip");
-            var key = (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
+            var key = (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: true))["secretsKey"]!.GetValue<string>();
             await m.Source.Engine.ExportTeamAsync(m.TeamId, file, Ct, ExportOptions.Essentials with { WithSetup = true }, new ExportSecrets(null, key, MoveId));
             Upload(m, File.ReadAllBytes(file));
         }

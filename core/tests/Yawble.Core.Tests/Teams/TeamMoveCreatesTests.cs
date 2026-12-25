@@ -412,10 +412,10 @@ public partial class TeamMoveCreatesTests : IDisposable
     // ------------------------------------------------------------------ the export
 
     /// <summary>The target makes its key (or the test gives one of its own, to open the package) and the person confirms it on the source; the key.</summary>
-    private static async Task<string> ConfirmedKey(Move m, string? own = null)
+    private static async Task<string> ConfirmedKey(Move m, string? own = null, bool links = true)
     {
-        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
-        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, "Birch", Ct);
+        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
+        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, "Birch", Ct, links);
         m.Out.AnswerKeyCheck(MoveId, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
         return key;
     }
@@ -423,7 +423,7 @@ public partial class TeamMoveCreatesTests : IDisposable
     /// <summary>The source's half, through the message the cloud sends, up to the upload.</summary>
     private static async Task Send(Move m, bool secrets, bool links = true, string? ownKey = null)
     {
-        var key = secrets ? await ConfirmedKey(m, ownKey) : null;
+        var key = secrets ? await ConfirmedKey(m, ownKey, links) : null;
         await Freeze(m);
         var answer = await m.ToSource("teams.moveExport", ("secretsKey", key), ("links", links));
         Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
