@@ -115,8 +115,12 @@ public class TeamMoveRemoveConnectionTests
     {
         await using var r = await SignInMoved(oldForm);
         var id = r.TargetCount("SELECT id FROM connections WHERE name = 'Drive'");
+        // As the move made them: the plain fields a refresh and an edit find in the row.
+        var made = r.TargetConnections.Get(id)!.Fields.Where(f => !f.Secret).Select(f => new Yawble.Core.Connections.ConnectionField(f.Key, f.Label, false, f.Shown)).ToList();
+        Assert.Equal("client-1", made.Single(f => f.Key == "client_id").Value);
+        Assert.Equal("", made.Single(f => f.Key == "token_endpoint").Value);   // dropped by the cleaning, so it is an open field here
         void Tokens(bool takeOver) => r.TargetConnections.Save(id, "Drive",
-            [new("access_token", "Access token", true, null), .. SignInFields.Select(f => new Yawble.Core.Connections.ConnectionField(f.Key, f.Key, false, f.Value)), new("granted_scopes", "Granted scopes", false, "files"), new("expires_at", "Expires at", false, "later")],
+            [new("access_token", "Access token", true, null), .. made, new("granted_scopes", "Granted scopes", false, "files"), new("expires_at", "Expires at", false, "later")],
             new Dictionary<string, string> { ["access_token"] = "access-value-0014" }, "oauth", keepStatus: true, takeOver: takeOver);
         switch (what)
         {
@@ -124,7 +128,7 @@ public class TeamMoveRemoveConnectionTests
             case "refreshed": Tokens(takeOver: false); r.TargetConnections.MarkStatus(id, "works", null); break;
             case "signed in": Tokens(takeOver: true); break;
             // The mark stays on: what keeps it is the field.
-            default: r.Target("UPDATE connections SET fields = replace(fields, $a, $b) WHERE id = $i", ("$a", SignInFields.Single(f => f.Key == what).Value), ("$b", "https://other.example.com/x"), ("$i", id)); break;
+            default: r.TargetConnections.Save(id, "Drive", [.. made.Select(f => f.Key == what ? f with { Value = "https://other.example.com/x" } : f)], new Dictionary<string, string>()); break;
         }
         Assert.Equal(kept ? TeamMoveCreated.KeptChanged : null, Keep(r, TeamLinks.Connection, "Drive"));
 

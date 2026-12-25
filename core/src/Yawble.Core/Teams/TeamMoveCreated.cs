@@ -136,10 +136,13 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// <summary>The fields that say which app a provider sign-in is for and where it goes. A refresh keeps them as they are.</summary>
     private static readonly string[] SignInIdentity = ["client_id", "authorize_endpoint", "token_endpoint", "resource"];
 
-    /// <summary>The values of <see cref="SignInIdentity"/>, in that order; null for one that is missing, empty or was made without a value.</summary>
-    private static JsonArray SignInIdentityOf(string json, IReadOnlyCollection<string> open)
+    /// <summary>
+    /// The values of <see cref="SignInIdentity"/>, in that order; null for one that is missing or empty. Open fields too, by their value: the cleaning drops
+    /// a token address because of its name, the move never writes a dropped value of a sign-in, and so a value there is one that was put in later.
+    /// </summary>
+    private static JsonArray SignInIdentityOf(string json)
     {
-        var fields = FieldsOf(json, "key", "secret", "value", open).OfType<JsonArray>().ToList();
+        var fields = FieldsOf(json, "key", "secret", "value", []).OfType<JsonArray>().ToList();
         return [.. SignInIdentity.Select(key => (JsonNode?)(fields.FirstOrDefault(f => f[0]!.GetValue<string>() == key)?[2]?.GetValue<string>() is { Length: > 0 } v ? JsonValue.Create(v) : null))];
     }
 
@@ -153,7 +156,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 if (row.Count == 0) return null;
                 // the refresh a test runs rewrites the other fields of an oauth Connection
                 if (row[0].Kind == "oauth")
-                    return oldForm ? FingerprintOf("connections", row[0].Name, row[0].Kind) : FingerprintOf("connections", row[0].Name, row[0].Kind, SignInIdentityOf(row[0].Fields, openFields));
+                    return oldForm ? FingerprintOf("connections", row[0].Name, row[0].Kind) : FingerprintOf("connections", row[0].Name, row[0].Kind, SignInIdentityOf(row[0].Fields));
                 return FingerprintOf("connections", row[0].Name, row[0].Kind, FieldsOf(row[0].Fields, "key", "secret", "value", openFields));
             }
             case TeamLinks.Api or TeamLinks.Website:
