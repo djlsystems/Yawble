@@ -424,7 +424,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Directory.CreateDirectory(stateDir);
             if (rec.Uid is not null)
             {
-                rec = SaveUndone(await UndoAsync(rec).ConfigureAwait(false));
+                rec = SaveUndone(await UndoAsync(rec, keepChanged: true).ConfigureAwait(false));
                 if (rec.TeamId is null) rec = Change(rec, r => r with { Team = null, Uid = null });
             }
             cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
@@ -701,7 +701,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// teams.moveCancel: stops a running download or import, removes the staged team and the package. Safe to repeat; a move
     /// this computer never saw answers restored. A move already active is the person's team now and is refused.
     /// </summary>
-    public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
+    public Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default) => CancelAsync(moveId, keepChanged: false, ct);
+
+    /// <param name="keepChanged">As in <see cref="UndoAsync"/>: true when it is not the cloud that cancels, but a connect that finds a move cut off or unknown to the cloud.</param>
+    private async Task<string> CancelAsync(string moveId, bool keepChanged, CancellationToken ct)
     {
         CheckId(moveId);
         // The move ends here whatever else happens: its secrets key is gone (an active team has no use for it either).
@@ -721,7 +724,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 await run.Cts.CancelAsync().ConfigureAwait(false);
                 try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }
-            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec).ConfigureAwait(false), Restored);
+            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec, keepChanged: keepChanged).ConfigureAwait(false), Restored);
         }
         finally { lock (_lock) _undoing.Remove(moveId); }
         DeletePackage(moveId);
@@ -730,7 +733,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     /// <summary>
     /// Called on a link connect: a download or import a stopped process left (its content key is gone) is removed and its ids
-    /// returned, so the cloud is told; a staged move the cloud no longer knows is removed too. Then the undo of a move that already ended is
+    /// returned, so the cloud is told; a staged move the cloud no longer knows is removed too. An entry that was changed since stays. Then the undo of a move that already ended is
     /// finished when it could not be before (<see cref="FinishUndoAsync"/>); the cloud knows how that move ended.
     /// </summary>
     public async Task<IReadOnlyList<string>> RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
@@ -751,7 +754,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (running || Load(id) is not { } rec) continue;
             if (rec.State is Downloading or Importing || !await cloudKnowsIt(id).ConfigureAwait(false))
             {
-                await CancelAsync(id, "gone", ct).ConfigureAwait(false);
+                await CancelAsync(id, keepChanged: true, ct).ConfigureAwait(false);
                 dropped.Add(id);
             }
         }
