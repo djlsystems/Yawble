@@ -165,7 +165,9 @@ public sealed class ConnectionService
                     .Cast<(string Fields, string Name, string Kind)?>().FirstOrDefault() ?? throw new ArgumentException("no such connection");
                 var old = oldRow.Fields;
                 var newKind = kind ?? oldRow.Kind;
-                var leadsChanged = oldRow.Name != name || oldRow.Kind != newKind || LeadSignature(oldRow.Kind, old) != LeadSignature(newKind, storedJson);
+                // Stored fields that cannot be read say nothing about where the Connection led, so they count as a change.
+                var oldLead = TryLeadSignature(oldRow.Kind, old);
+                var leadsChanged = oldRow.Name != name || oldRow.Kind != newKind || oldLead is null || oldLead != LeadSignature(newKind, storedJson);
                 // A connection that could not be loaded is saved as a new one: every secret comes with its value again.
                 if (!_broken.Contains(id.Value)) oldSecretKeys = Fields(old).Where(f => f.Secret).Select(f => f.Key).ToList();
                 // A secret field added by an edit has nothing stored yet, so it must come with a value.
@@ -324,6 +326,12 @@ public sealed class ConnectionService
     /// What says where a Connection leads: each field's key and secret flag, and the value of each plain one, in key order. A sign-in's tokens,
     /// their expiry and the granted scopes come and go with every sign-in and are left out.
     /// </summary>
+    private static string? TryLeadSignature(string kind, string fieldsJson)
+    {
+        try { return LeadSignature(kind, fieldsJson); }
+        catch (Exception e) when (IsLoadFailure(e)) { return null; }
+    }
+
     private static string LeadSignature(string kind, string fieldsJson)
     {
         var parts = new List<string>();

@@ -168,6 +168,87 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
         Assert.Equal(typeof(ConnectionView).GetProperties().Select(p => p.Name).Order(), ["Fields", "Id", "Kind", "Name", "Status", "StatusReason", "TestedAt", "UsedBy"]);
     }
 
+    // ------------------------------------------------------------------ stored fields that cannot be read
+
+    private sealed class RefusingStore(MemoryCredentialStore inner) : Yawble.Core.Credentials.ICredentialStore
+    {
+        public bool Refuse;
+        public string Kind => "refusing";
+        public string? Get(string key) => Refuse ? throw new Yawble.Core.Credentials.CredentialStoreException("the store refused") : inner.Get(key);
+        public void Set(string key, string value) => inner.Set(key, value);
+        public bool Delete(string key) => inner.Delete(key);
+    }
+
+    private void SetFields(long id, string fields)
+    {
+        using var c = Db.Open(_db.ConnectionString);
+        Run(c, $"UPDATE connections SET fields = '{fields}' WHERE id = {id};");
+    }
+
+    private ConnectionView SaveAgain(ConnectionService svc, Actor who, long id)
+    {
+        using var _ = Actor.Use(who);
+        return svc.Save(id, "Twilio account", Twilio, Token(Other), takeOver: true);
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("{\"a\":1}")]
+    [InlineData("[1,2]")]
+    [InlineData("[{\"key\":\"sid\"}]")]
+    public void CorruptStoredFields_SavedAgainWithItsKey_OverTheLink_SavesAndIsUsable_ButNotConfirmed(string corrupt)
+    {
+        var id = Make(Window);
+        Assert.True(_svc.IsConfirmed(id));
+        SetFields(id, corrupt);
+        var svc = new ConnectionService(_store, _db.ConnectionString, log: _ => { });
+        Assert.Contains(svc.NeedingReconnect(), b => b.Id == id);
+
+        SaveAgain(svc, Viewer, id);
+
+        Assert.Equal(Other, svc.Secrets(id)["token"]);
+        Assert.DoesNotContain(svc.NeedingReconnect(), b => b.Id == id);
+        Assert.False(svc.IsConfirmed(id));
+    }
+
+    [Theory]
+    [InlineData("{not json")]
+    [InlineData("{\"a\":1}")]
+    public void CorruptStoredFields_SavedAgainWithItsKey_AtTheWindow_SavesAndIsUsable_AndConfirmed(string corrupt)
+    {
+        var id = Make(Viewer);
+        SetFields(id, corrupt);
+        var svc = new ConnectionService(_store, _db.ConnectionString, log: _ => { });
+
+        SaveAgain(svc, Window, id);
+
+        Assert.Equal(Other, svc.Secrets(id)["token"]);
+        Assert.DoesNotContain(svc.NeedingReconnect(), b => b.Id == id);
+        Assert.True(svc.IsConfirmed(id));
+    }
+
+    [Fact]
+    public void ASecretThatCouldNotBeRead_WithFieldsThatCan_StillComparesTheFields_SoAnUnchangedSaveKeepsTheConfirmation()
+    {
+        var store = new RefusingStore(_store);
+        var first = new ConnectionService(store, _db.ConnectionString, log: _ => { });
+        long id;
+        using (Actor.Use(Window)) id = first.Save(null, "Twilio account", Twilio, Token(Value)).Id;
+        Assert.True(first.IsConfirmed(id));
+
+        store.Refuse = true;
+        var svc = new ConnectionService(store, _db.ConnectionString, log: _ => { });
+        store.Refuse = false;
+        Assert.Contains(svc.NeedingReconnect(), b => b.Id == id);
+
+        SaveAgain(svc, Viewer, id);
+        Assert.True(svc.IsConfirmed(id)); // the fields were read and are the same
+
+        SetFields(id, "[]"); // and a changed lead still clears it
+        using (Actor.Use(Viewer)) svc.Save(id, "Twilio account", [new("sid", "Account SID", false, "ACother"), new("token", "Auth token", true, null)], Token(Other), takeOver: true);
+        Assert.False(svc.IsConfirmed(id));
+    }
+
     // ------------------------------------------------------------------ the migration
 
     [Fact]
