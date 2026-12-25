@@ -12,7 +12,7 @@ namespace Yawble.Core.Teams;
 /// <param name="SecretsSetAgain">How many the person must set again, when the move carried secrets (null: it did not).</param>
 public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList<string> Failed, int? SecretsCarried = null, int? SecretsSetAgain = null)
 {
-    /// <summary>A failure the cloud has a sentence of its own for (<c>settings_changed</c>); null for every other one, and when it is ready.</summary>
+    /// <summary>A failure the cloud has a sentence of its own for (<c>settings_changed</c>, <c>name_taken</c>, <c>key_taken</c>); null for every other one, and when it is ready.</summary>
     public string? Reason { get; init; }
 
     /// <summary>The team's Connections and integrations, by name, when the move created them; null for every other move, which says nothing about them.</summary>
@@ -52,7 +52,7 @@ public sealed record MoveNotes(string From, IReadOnlyList<string> Lines, string?
 
 /// <summary>
 /// The target computer of a cloud team move: download the sealed parts, open and check them, preview and import the package
-/// with the same import as Import team (a taken name gets its suggested name; the same uid is refused), check what landed and
+/// with the same import as Import team (but a taken name or key is refused, as the same uid is: a moved team never gets another one), check what landed and
 /// tell the cloud. The team lands paused and stays staged until teams.moveActivate. A failure or a cancel removes the staged
 /// team, what the move created and the downloaded package, so nothing is left half-imported. Every step is safe to repeat, keyed by the move id.
 /// </summary>
@@ -290,37 +290,63 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// teams.movePreview as the target: whether the uid and the key are here, the free space, the agents (none are probed
     /// here), the secrets key (with <paramref name="includeSecrets"/>), and dependencies: this computer's check of
     /// <paramref name="needs"/> (the source preview's needs, with the repositories it will carry, <paramref name="repoNames"/>),
-    /// or null when the message brought no needs. It runs before the source pauses anything; "Check again" is this preview asked again.
+    /// or null when the message brought no needs, or no <paramref name="moveId"/>: the names and fixes in it are for a running move, and that check
+    /// takes the time it takes. Without a move id the needs give <c>agent</c> and <c>signIn</c> instead (<see cref="ArrivalAgents"/>), states only, and
+    /// "unknown" when they take too long. <c>app</c> is <see cref="TeamMoveContents.App"/>. <c>disk</c> is the free space again, absent when it cannot be read. It runs before the source pauses anything; "Check again" is this preview asked again.
     /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
     /// With the source's <paramref name="linkPlan"/> (the move creates Connections) also <c>links</c>: what would be created, reused and left
     /// out here, by name. It is advice, so it is left out when there is no plan or none that can be used, and the rest is answered.
+    /// With <paramref name="name"/>, the name the team is to have here, also <c>name</c>: whether it is free (<see cref="TeamMoveName.Check"/>).
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false,
-        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null)
+        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null,
+        string? name = null)
     {
-        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName).ConfigureAwait(false);
-        answer["dependencies"] = needs is null ? null
+        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName, name).ConfigureAwait(false);
+        var deciding = string.IsNullOrEmpty(moveId);
+        if (needs is not null && deciding)
+        {
+            var agents = await AgentChecks.AskAsync(teamUid + needs.ToJson(), _ => engine.ArrivalAgents(needs), e => log?.Invoke($"the agent programs for a move's preview were not checked ({e.GetType().Name})"), ct)
+                .ConfigureAwait(false) ?? ArrivalAgents.Unknown;
+            answer["agent"] = agents.AgentJson();
+            answer["signIn"] = agents.SignInJson();
+        }
+        answer["dependencies"] = needs is null || deciding ? null
             : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
         if (linkPlan is not null && await engine.ArrivalLinksAsync(linkPlan, ct).ConfigureAwait(false) is { } links) answer["links"] = links;
         return answer;
     }
 
+    /// <summary>
+    /// The checks behind <c>agent</c> and <c>signIn</c>, one at a time for the same team and needs: they may start agent programs, and the dialog asks
+    /// often. Nothing is kept, so "Check again" sees what was installed since.
+    /// </summary>
+    internal LimitedWork<ArrivalAgents> AgentChecks { get; } = new(TimeSpan.Zero, TimeSpan.Zero);
+
+    /// <summary>The free bytes of the disk a folder is on; tests set it.</summary>
+    internal Func<string, long> FreeBytesOf { get; set; } = folder => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace;
+
     private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets,
-        string? sourceName, string? teamName)
+        string? sourceName, string? teamName, string? name)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
-        var uidPresent = keys.Any(k => Guid.TryParse(k.Uid, out var g) && g == uid);
-        var keyFree = string.IsNullOrEmpty(teamKey) || !keys.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase));
-        long free = 0;
+        // The team's own copy here (archived or not) takes neither its name nor its key: that it is here is what uidPresent says.
+        var others = keys.Where(k => !(Guid.TryParse(k.Uid, out var g) && g == uid)).ToList();
+        var uidPresent = others.Count < keys.Count;
+        var keyFree = string.IsNullOrEmpty(teamKey) || !others.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase)
+            || k.Aliases.Contains(teamKey, StringComparer.OrdinalIgnoreCase));
+        long? free = null;
         try
         {
             Directory.CreateDirectory(stateDir);
-            free = new DriveInfo(Path.GetPathRoot(Path.GetFullPath(stateDir))!).AvailableFreeSpace;
+            free = FreeBytesOf(stateDir);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        var answer = new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+        var answer = new JsonObject { ["app"] = TeamMoveContents.App(), ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free ?? 0, ["agents"] = new JsonArray() };
+        if (free is { } bytes) answer["disk"] = new JsonObject { ["freeBytes"] = bytes };
+        if (name is not null) answer["name"] = TeamMoveName.Check(name, [.. others.Select(k => k.Name)]).ToJson();
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
         if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
@@ -334,9 +360,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// Before the import, the package's needs are checked here: while anything is missing and <paramref name="goAheadAnyway"/>
     /// is not set, the move fails with <see cref="TeamDependencyCheck.MissingCode"/> and nothing is imported.
     /// With <paramref name="links"/> the team's Connections and integrations are created here too (<see cref="BusEngine.ImportCreatingAsync"/>).
+    /// <paramref name="name"/> is the name the team gets here when the person chose another one, held to every rule of <see cref="TeamMoveName"/>; null: its own.
     /// </summary>
     public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null, bool goAheadAnyway = false,
-        bool links = false)
+        bool links = false, string? name = null)
     {
         CheckId(moveId);
         if (links && created is null) throw new MoveRefusal("not_allowed", "this computer creates no Connections in a move");
@@ -351,6 +378,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (_running.ContainsKey(moveId) || rec?.State is Staged or Active) return Task.FromResult(true);
             if (rec is not null && !Open(rec.State)) throw new MoveRefusal("not_legal", $"this move is {rec.State} on this computer");
             if (_undoing.Contains(moveId)) throw new MoveRefusal("not_legal", "what this move made here is being taken back");
+            var chosen = name is null ? null : TeamMoveName.Chosen(name);
             // An import that a stop cut off may have made its team: the record goes on naming it until that is taken back, as the first thing.
             rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim())
             {
@@ -359,7 +387,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
-            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links, chosen), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -372,7 +400,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         return t;
     }
 
-    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway, bool links)
+    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway, bool links, string? chosen)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -408,22 +436,11 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
             rec = SetState(rec, Importing);
             cloud.Progress(rec.MoveId, "importing", 0, 100, null);
-            var preview = await engine.ImportPreviewAsync(package, null, ct).ConfigureAwait(false);
+            var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: true).ConfigureAwait(false);
             if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
+            // A taken name or key is one of these: the move takes no other one. The import asks again before it writes the team.
+            if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } why) throw new MoveRefusal(why.Code, why.Message);
             var name = preview.FinalName;
-            if (!preview.CanImport)
-            {
-                if (preview.SuggestedName is { Length: > 0 } suggested && preview.Issues.Where(i => i.Blocking).All(i => i.Code is "name_taken" or "branch_part_taken"))
-                {
-                    name = suggested;
-                    preview = await engine.ImportPreviewAsync(package, name, ct).ConfigureAwait(false);
-                }
-                if (!preview.CanImport)
-                {
-                    var why = preview.Issues.First(i => i.Blocking);
-                    throw new MoveRefusal(why.Code, why.Message);
-                }
-            }
             if (!goAheadAnyway && await engine.ImportDependenciesAsync(preview, ct).ConfigureAwait(false) is { Ready: false } dependencies)
                 throw new MoveRefusal(TeamDependencyCheck.MissingCode, TeamDependencyCheck.MissingText(dependencies));
             var teamUid = preview.Team!.Uid;
@@ -484,11 +501,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var code = e switch { MoveRefusal m => m.Code, BusRefusal b => b.Code, PackageRefusal p => p.Code, _ => "failed" };
             // What is wrong with a package is this computer's to say, in its audit and log; the cloud is told that the team did not check out.
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
+            // The ones the cloud keeps and has a sentence for.
+            var reason = code is SettingsChanged or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
             log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? e.GetType().Name : code)}");
             SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
-                + (code == "failed" ? code : told != code || code == SettingsChanged ? $"{e.Message} ({code})" : e.Message));
-            cloud.Ready(new MoveReady(rec.MoveId, false, 0, [told]) { Reason = code == SettingsChanged ? code : null });
+                + (code == "failed" ? code : told != code || reason is not null ? $"{e.Message} ({code})" : e.Message));
+            cloud.Ready(new MoveReady(rec.MoveId, false, 0, [told]) { Reason = reason });
         }
         finally
         {

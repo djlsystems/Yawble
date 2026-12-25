@@ -55,6 +55,30 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// <summary>How many times a failing part is sent before the move fails.</summary>
     public int PartAttempts { get; set; } = 3;
 
+    /// <summary>
+    /// The team sizes the dialog's previews answer, by uid. The Move dialog asks again at every pause in typing a name, so a size is given again for a
+    /// minute; one that took too long is tried again sooner, because the second walk of a folder is often much faster.
+    /// </summary>
+    internal LimitedWork<MoveSize> Sizes { get; } = new(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15));
+
+    /// <summary>The bytes of the teams' whole folders, kept in the same way but by themselves: a slow folder does not hold up the rest of the size.</summary>
+    internal LimitedWork<MoveFiles> FileSizes { get; } = new(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15));
+
+    /// <summary>
+    /// The walks for a running move's bytesEstimate, by uid. Waited for as long as they take and never kept, but the cloud asks again every few seconds
+    /// until it has the answer: those asks share the walk that is going on.
+    /// </summary>
+    private readonly LimitedWork<MoveFiles> _walks = new(TimeSpan.Zero, TimeSpan.Zero) { Limit = Timeout.InfiniteTimeSpan };
+
+    /// <summary>Measures a team (id, name) instead of the engine; tests set it.</summary>
+    internal Func<long, string, CancellationToken, MoveSize>? MeasureWith { get; set; }
+
+    /// <summary>Measures a team's whole folder (id) instead of the engine; tests set it.</summary>
+    internal Func<long, CancellationToken, MoveFiles>? MeasureFilesWith { get; set; }
+
+    /// <summary>Counts the folders for bytesEstimate instead of the engine; tests set it.</summary>
+    internal Func<IReadOnlyList<string>, long>? WalkWith { get; set; }
+
     private string FileOf(string moveId) => Path.Combine(stateDir, moveId + ".json");
     private string PackageOf(string moveId) => Path.Combine(stateDir, moveId + ".package");
 
@@ -153,20 +177,39 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     }
 
     /// <summary>
-    /// teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables, and for the target's
-    /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
-    /// nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
+    /// teams.movePreview as the source: found, and when found app (<see cref="TeamMoveContents.App"/>), teamName (the present name, uncut), runsNow,
+    /// repos, tables, and for the target's dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will
+    /// carry). Changes nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
     /// <c>linkEntries</c>, for the page, and <c>linkPlan</c>, for the target; a plan over its limits is left out.
+    /// Without a <paramref name="moveId"/> a person is still deciding: also size (<see cref="MoveSize"/>; what takes too long is left out of it) and what
+    /// comes along (<see cref="TeamMoveContents"/>). With one a running move asks: instead of these bytesEstimate, waited for as long as it takes.
     /// </summary>
-    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false)
+    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false, string? moveId = null)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
         var answer = new JsonObject
         {
-            ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
+            ["found"] = true, ["app"] = TeamMoveContents.App(), ["teamName"] = p.TeamName, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
+        var key = uid.ToString("D");
+        if (!string.IsNullOrEmpty(moveId))
+        {
+            var walked = await _walks.AskAsync(key, _ => new MoveFiles((WalkWith ?? BusEngine.MoveBytes)(p.Folders)),
+                e => engine.MovePartFailed(p.TeamName, "the bytes to carry", e), ct).ConfigureAwait(false);
+            if (walked is not null) answer["bytesEstimate"] = walked.Bytes;
+        }
+        else
+        {
+            // The size is measured beside the rest, its two halves beside each other: all are waited for together.
+            var size = Sizes.AskAsync(key, stop => (MeasureWith ?? engine.MeasureMoveSize)(p.TeamId, p.TeamName, stop),
+                e => engine.MovePartFailed(p.TeamName, "its size", e), ct);
+            var files = FileSizes.AskAsync(key, stop => (MeasureFilesWith ?? engine.MeasureMoveFiles)(p.TeamId, stop),
+                e => engine.MovePartFailed(p.TeamName, "the size of its folder", e), ct);
+            foreach (var (field, value) in await engine.MoveContentsAsync(p.TeamId, p.TeamName, p.RunsNow, ct).ConfigureAwait(false)) answer[field] = value?.DeepClone();
+            if (await size.ConfigureAwait(false) is { } measured) answer["size"] = measured.ToJson(await files.ConfigureAwait(false));
+        }
         if (links && await engine.MoveLinksAsync(uid, ct).ConfigureAwait(false) is { } half)
         {
             answer["linkEntries"] = half.EntriesJson();
