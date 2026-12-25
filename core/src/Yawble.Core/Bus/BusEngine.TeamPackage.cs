@@ -313,9 +313,10 @@ public sealed partial class BusEngine
     /// </summary>
     /// <param name="byMove">The cloud move whose own import this is; null: the person's. The other open moves learn that the team is not theirs. A move's import is refused when the name or key is taken here (<see cref="ImportContext.Moving"/>).</param>
     /// <param name="teamMade">As in <see cref="ImportCreatingAsync"/>.</param>
+    /// <param name="lenient">A move that was given no name by an older cloud: its taken key gives the team a new one, as an import of a file does (the name is chosen by the caller).</param>
     public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
-        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking, byMove, teamMade);
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false) =>
+        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking, byMove, teamMade, lenient);
 
     /// <summary>
     /// Checks a passphrase against the sealed secrets of the package at <paramref name="file"/> (teams.importCheckPassphrase): nothing is
@@ -329,11 +330,11 @@ public sealed partial class BusEngine
         }, ct);
 
     private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null)
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false)
     {
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway, linking), ct);
-        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy, null, byMove, teamMade);
+        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy, null, byMove, teamMade, lenient);
         await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
@@ -386,7 +387,7 @@ public sealed partial class BusEngine
     /// </summary>
     /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts and before anything else can look at the team (under the engine's gate, so it must not call the engine). When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
     public async Task<CreatingImportResult> ImportCreatingAsync(string file, string newName, string moveId, ImportSecrets? secrets, Action<long, Guid?>? teamMade = null,
-        CancellationToken ct = default, string? newKey = null, bool asCopy = false)
+        CancellationToken ct = default, string? newKey = null, bool asCopy = false, bool lenient = false)
     {
         SetupData? setup;
         IReadOnlyList<LinkEntryData> links;
@@ -403,7 +404,7 @@ public sealed partial class BusEngine
 
         var needs = await Task.Run(() => CheckArrival(file, true, ImportLinking.None), ct);
         // teamMade is told before the notes and the checklist, so a failure in them also finds the team to take back.
-        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating, moveId, teamMade);
+        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating, moveId, teamMade, lenient);
         await ForgetOlderMoveNotesAsync(imported);
         var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None, creating: setup is not null), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
@@ -452,7 +453,7 @@ public sealed partial class BusEngine
     }
 
     private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy, CreatingImport? creating = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -482,7 +483,7 @@ public sealed partial class BusEngine
                 Cancel = ct,
                 Secrets = secrets,
                 Creating = creating is not null,
-                Moving = byMove is not null,
+                Moving = byMove is not null && !lenient,
                 RestoreSecrets = creating is not null && secrets is not null
                     // A move that creates restores only the team's variables here; a Connection's secret and an MCP variable are written by the creation,
                     // into the entries it made, and never by name into a Connection that was here before.

@@ -65,6 +65,10 @@ when an Org Admin ticks Include secrets."
      the present name is taken, the suggestion is filled in for you. A name has at most 80 characters and no "/". The team
      keeps its key and its numbers. A new computer that is too old to check a name cannot take another name: the field is
      read only and says so.
+   - The new computer that gets a name refuses the move when that name is taken here, or the team's key is held by
+     another team, and takes no other name or key. A move that comes with no name (from an older cloud, which cannot
+     ask you) goes as it always did: a name that is taken becomes the free one the new computer suggests ("Alpha (2)"),
+     and a key that is taken gives the team a new key.
    - **What comes along.** The size of the team, its members, repositories, scripts and open work, and **What to bring**:
      - **Essentials** always come: the team, its members, skills, lessons, settings, backlog, open deliverables (pieces of
        work), documents, scripts and repositories.

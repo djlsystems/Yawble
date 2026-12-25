@@ -450,9 +450,15 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
             rec = SetState(rec, Importing);
             cloud.Progress(rec.MoveId, "importing", 0, 100, null);
-            var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: true).ConfigureAwait(false);
+            // A cloud that sends no name cannot ask the person for another: such a move goes as it always did, a taken name gets the suggested free one
+            // and a taken key gives the team a new key. With a name, a taken name or key is refused and the move takes no other one.
+            var lenient = chosen is null;
+            var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: !lenient).ConfigureAwait(false);
             if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
-            // A taken name or key is one of these: the move takes no other one. The import asks again before it writes the team.
+            if (lenient && !preview.CanImport && preview.SuggestedName is { Length: > 0 } suggested
+                && preview.Issues.Where(i => i.Blocking).All(i => i.Code is "name_taken" or "branch_part_taken"))
+                preview = await engine.ImportPreviewAsync(package, suggested, ct).ConfigureAwait(false);
+            // The import asks again before it writes the team.
             if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } why) throw new MoveRefusal(why.Code, why.Message);
             var name = preview.FinalName;
             if (!goAheadAnyway && await engine.ImportDependenciesAsync(preview, ct).ConfigureAwait(false) is { Ready: false } dependencies)
@@ -474,7 +480,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             void Mine(long id, Guid? uid) => TeamMade(rec, id, uid, teamUid);
             if (links)
             {
-                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, Mine, ct).ConfigureAwait(false);
+                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, Mine, ct, lenient: lenient).ConfigureAwait(false);
                 if (made.Links is { } entries)
                 {
                     lists = made.Lists;
@@ -489,7 +495,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             {
                 // The same check as for a move that creates: also a plain move's secrets are sealed to the settings, before the first row is written.
                 BusEngine.RequireMoveBinding(package, secrets);
-                result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine).ConfigureAwait(false);
+                result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine, lenient: lenient).ConfigureAwait(false);
             }
             DropSecretsKey(rec.MoveId);
             // The lines are kept with the move: the person may open this computer long after the import.
