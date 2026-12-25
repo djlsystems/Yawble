@@ -57,6 +57,10 @@ public sealed partial class BusEngine
         return new MoveSize(rows, TeamDataDiagnostics.FolderBytes(source.TeamRoot, ct), estimate);
     }
 
+    /// <summary>Whether this computer has the agent programs a moving team needs and is signed in to them. Unknown when no probe is set: nothing was looked at. May start a program.</summary>
+    internal ArrivalAgents ArrivalAgents(TeamNeeds needs) =>
+        DependencyProbe is { } probe ? Teams.ArrivalAgents.Check(needs, probe) : Teams.ArrivalAgents.Unknown;
+
     /// <summary>A part of a move's preview could not be worked out: only its kind is logged, since the message of an exception may hold a path.</summary>
     internal void MovePartFailed(string team, string what, Exception e) => Log($"team {team}: {what} left out of a move's preview ({e.GetType().Name})");
 }
