@@ -147,7 +147,9 @@ For each entry the move does one of these:
   **Allow** button. An MCP server or CLI that was already here and is on for all teams is on for the moved team too.
 - **Not created.** An entry that fails its check is listed with the reason, and the move goes on. Examples: its address
   is not an http or https address, its text holds hidden characters, or part of its address was a secret and was taken
-  out. Add such an entry by hand.
+  out. Add such an entry by hand. When another API, website or mailbox on the new computer already has its name, the
+  team's scripts are refused that name, so that they never use the other entry by mistake. The move notes say so. **Stop
+  doing this** on the Integrations page ends it.
 
 Also:
 

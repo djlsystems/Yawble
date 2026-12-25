@@ -268,6 +268,63 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
         Assert.Equal(SharedApi, b.Leads(await b.Team("Else"), "Twilio"));
     }
 
+    /// <summary>The package with every entry of this type marked as one that is not created.</summary>
+    private static Func<byte[], byte[]> NotMade(string type) => setup =>
+    {
+        var root = JsonNode.Parse(setup)!.AsObject();
+        foreach (var e in root["entries"]!.AsArray().Where(e => e!["type"]!.GetValue<string>() == type)) e!["notCreated"] = "part of its address was a secret; add it by hand";
+        return Json(root.ToJsonString());
+    };
+
+    private async Task<(long Team, LinkCreateResult Made)> MoveWithout(Pc from, long team, Pc to, string type)
+    {
+        var (bytes, links) = from.Pack(team);
+        var there = await to.Team("There");
+        return (there, to.Create.Apply(new LinkCreateRequest("move-calls-" + ++_moves, there, TeamLinkSetup.Read(NotMade(type)(bytes)), links, null)));
+    }
+
+    [Theory]
+    [InlineData("email", "email")]
+    [InlineData("email", "api")]   // a name without a kind reaches the other kind too
+    [InlineData("api", "api")]
+    [InlineData("api", "email")]
+    public async Task TheNameOfAnEntryThatIsNotCreated_IsRefused_WhenAnotherEntryHereHasIt(string kind, string other)
+    {
+        Pc a = Computer(), b = Computer();
+        var alpha = await a.Team("Alpha");
+        if (kind == "email") a.Mailbox("Notes", Own, alpha); else a.Api("Notes", OwnApi, alpha);
+        if (other == "email") b.Mailbox("notes", Shared, null); else b.Api("notes", SharedApi, null);
+
+        var (team, made) = await MoveWithout(a, alpha, b, kind);
+        var not = Assert.Single(made.NotCreated);
+        Assert.Equal(["Notes"], not.NamesRefused);
+        Assert.Equal("refused", b.Leads(team, "Notes"));
+        Assert.Equal("refused", b.Leads(team, kind + ":Notes"));
+        Assert.Contains("is called Notes, so this team's scripts are refused that name", Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("was not created")));
+        // another team reads the name as before, and so does this one once the person takes the refusal away
+        Assert.Equal(other == "email" ? Shared : SharedApi, b.Leads(await b.Team("Else"), "Notes"));
+        b.Sql("DELETE FROM integration_aliases WHERE team_id = $t", ("$t", team));
+        Assert.Equal(other == "email" ? Shared : SharedApi, b.Leads(team, "Notes"));
+    }
+
+    [Theory]
+    [InlineData("email")]
+    [InlineData("api")]
+    public async Task TheNameOfAnEntryThatIsNotCreated_GetsNoRow_WhenNothingHereHasIt_AndOneAddedByHandIsUsed(string kind)
+    {
+        Pc a = Computer(), b = Computer();
+        var alpha = await a.Team("Alpha");
+        if (kind == "email") a.Mailbox("Notes", Own, alpha); else a.Api("Notes", OwnApi, alpha);
+        b.Mailbox("Else", Shared, null);
+
+        var (team, made) = await MoveWithout(a, alpha, b, kind);
+        Assert.Empty(Assert.Single(made.NotCreated).NamesRefused);
+        Assert.Equal(0, b.Count("SELECT count(*) FROM integration_aliases"));
+        Assert.DoesNotContain("refused", Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("was not created")));
+        if (kind == "email") b.Mailbox("Notes", Own, team); else b.Api("Notes", OwnApi, team);
+        Assert.Equal(kind == "email" ? Own : OwnApi, b.Leads(team, "Notes"));
+    }
+
     // ---- the reader
 
     [Fact]

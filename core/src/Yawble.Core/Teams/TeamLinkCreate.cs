@@ -23,7 +23,11 @@ public sealed record LinkMade(string Key, string Type, string Name, long Id)
 public sealed record LinkRenamed(string Key, string Type, string Name, string As);
 
 /// <summary>An entry that was not made, and why. An empty <paramref name="Key"/> is an entry the file left out.</summary>
-public sealed record LinkNotCreated(string Key, string Type, string Name, string Why);
+public sealed record LinkNotCreated(string Key, string Type, string Name, string Why)
+{
+    /// <summary>The names the team's scripts called it by that another entry has here: they are refused for the team, so no call falls to that other entry.</summary>
+    public IReadOnlyList<string> NamesRefused { get; init; } = [];
+}
 
 /// <summary>What a Connection the move made still needs: the names of its secret fields and of its non-secret fields that were left open. Never a value.</summary>
 public sealed record LinkMissing(string Key, string Name, IReadOnlyList<string> SecretFields, IReadOnlyList<string> OpenFields);
@@ -83,11 +87,18 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         foreach (var m in matches) matchOf.TryAdd(m.Entry.Key, m);
 
         foreach (var s in req.Setup.Skipped) notCreated.Add(new LinkNotCreated("", "", s.Name, s.Why));
+        // the entries that are not created, each with its place in the list and its own row when it is here all the same
+        var lost = new List<(int At, SetupEntry Entry, long? Here)>();
+        void Not(SetupEntry e, string why, long? here = null)
+        {
+            lost.Add((notCreated.Count, e, here));
+            notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, why));
+        }
         // Connections first: an integration is given only a Connection that this move made, so those must be there.
         foreach (var e in req.Setup.Entries.Where(e => e.Type == TeamLinks.Connection).Concat(req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection)))
         {
-            if (e.NotCreated is not null) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, e.NotCreated)); continue; }
-            if (HiddenWhy(e) is { } hidden) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, hidden)); continue; }
+            if (e.NotCreated is not null) { Not(e, e.NotCreated); continue; }
+            if (HiddenWhy(e) is { } hidden) { Not(e, hidden); continue; }
 
             // A match counts only for an entry of its own type: a key is the same text for a Connection of the manifest and an API of the setup.
             if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e.Name) is { } same)
@@ -97,7 +108,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
                     // linked to the moved team only; under another name here, the team's scripts reach it by the old one (an alias row, in the same transaction)
                     if (LinkReused(req, e, same) is not { } hereName)
                     {
-                        notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, "it is here, but it could not be linked to this team"));
+                        Not(e, "it is here, but it could not be linked to this team", same.Id);
                         continue;
                     }
                     ids[e.Key] = same.Id;
@@ -122,12 +133,14 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             }
             catch (Exception ex) when (ex is CreateFailure or ArgumentException or SqliteException)
             {
-                notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, ex is SqliteException ? "it could not be saved here" : ex.Message));
+                Not(e, ex is SqliteException ? "it could not be saved here" : ex.Message);
                 continue;
             }
             checkpoint?.Invoke("row:" + created[^1].Name);
         }
         WriteRefused(req);
+        foreach (var (at, e, here) in lost)
+            if (RefuseTaken(req, e, here) is { Count: > 0 } names) notCreated[at] = notCreated[at] with { NamesRefused = names };
         checkpoint?.Invoke("rows");
 
         // The rules and the send policy, for the moved team only, under the entry's name here; after every row, before the secrets.
@@ -587,6 +600,29 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             c.Exec(tx, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, NULL, 1, $now) ON CONFLICT (team_id, alias, kind) DO NOTHING;",
                 ("$t", req.TeamId), ("$a", r.Name), ("$k", r.Kind), ("$now", Now()));
         tx.Commit();
+    }
+
+    /// <summary>
+    /// Refuses the moved team each name of an entry that was not created when another API, website or mailbox here has that name: the team's scripts
+    /// would call that one instead. Both kinds count, because a name written without a kind can reach either. A name that nothing here has gets no
+    /// row, so the entry can be added by hand under it. <paramref name="here"/>: the entry's own row, which is not another entry. Answers the names.
+    /// </summary>
+    private List<string> RefuseTaken(LinkCreateRequest req, SetupEntry e, long? here)
+    {
+        var names = new List<string>();
+        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind || e.Calls.Count == 0) return names;
+        using var c = Db.Open(connectionString);
+        using var tx = c.BeginTransaction();
+        foreach (var call in e.Calls)
+            if (c.Exec(tx, """
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at)
+                SELECT $t, $a, $k, NULL, 1, $now
+                WHERE EXISTS (SELECT 1 FROM apis WHERE name = $a COLLATE NOCASE AND NOT ($k = 'api' AND id IS $h))
+                   OR EXISTS (SELECT 1 FROM email_integrations WHERE name = $a COLLATE NOCASE AND NOT ($k = 'email' AND id IS $h))
+                ON CONFLICT (team_id, alias, kind) DO NOTHING;
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$h", here), ("$now", Now())) > 0) names.Add(call);
+        tx.Commit();
+        return names;
     }
 
     // ------------------------------------------------------------------ the secrets
