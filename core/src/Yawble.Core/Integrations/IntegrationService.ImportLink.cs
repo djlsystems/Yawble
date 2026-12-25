@@ -49,9 +49,10 @@ public sealed partial class IntegrationService
     /// person adds one by hand: a CLI's by integrations.saveRule, an MCP server's by integrations.mcpSaveRule (both after
     /// <see cref="CliRules.Problem(string, string?)"/>), an API's or website's as the checklist saves it (integrations.saveChecklist: the
     /// pattern must be one of its operations, the team must be offered it, a credential row is refused). Creates nothing but the rule; a refusal
-    /// is an ArgumentException with the reason. Answers the call, for the audit entry.
+    /// is an ArgumentException with the reason. Answers the call, for the audit entry. <paramref name="byMove"/>: a team move writes it, so a CLI's
+    /// ask or deny is marked and holds against a commit rule for all teams.
     /// </summary>
-    public (string Method, JsonObject Params) RuleFromImport(string type, long id, long teamId, string pattern, string decision = Decisions.Allow)
+    public (string Method, JsonObject Params) RuleFromImport(string type, long id, long teamId, string pattern, string decision = Decisions.Allow, bool byMove = false)
     {
         var call = RuleCallOf(type, id, teamId, pattern, decision);
         if (call.Params["name"] is null) throw new ArgumentException($"the {type} is not on this computer any more");
@@ -59,7 +60,7 @@ public sealed partial class IntegrationService
         if (Scalar("SELECT count(*) FROM teams WHERE id = $t;", ("$t", teamId)) == 0) throw new ArgumentException($"no team {teamId}");
         switch (type)
         {
-            case "cli": SaveRule(name, teamId, pattern, decision); break;
+            case "cli": SaveRule(name, teamId, pattern, decision, byMove); break;
             case "mcp": McpSaveRule(name, teamId, pattern, decision); break;
             default:
                 Discover.CheckApiTeamOffered(name, teamId);

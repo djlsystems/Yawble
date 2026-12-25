@@ -553,6 +553,8 @@ is the line with that sha replaced by `<commit>`, and the rules list marks it as
   commit in your checkout of that repository. Anything else (an unknown sha, a value that is not a commit, another
   branch, flag or method, a line that forces) asks as before; it is never allowed by mistake.
 - A floor and a deny rule still win over it.
+- For a team that was moved here, a commit rule for **every team** does not count for a call that the old computer made
+  ask or refused. Choose **this team** for such a call, or change the team's rule.
 - Every call it allows is logged with the full commit sha it ran with.
 
 The agent does not wait. It is woken in the same deliverable with the result.

@@ -277,6 +277,7 @@ public class SchemaMigratorTests
         "0121_team_ready_link_entry",
         "0123_move_created",
         "0124_integration_aliases",
+        "0126_moved_rules",
     ];
 
     /// <summary>

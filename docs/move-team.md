@@ -161,7 +161,9 @@ Also:
   computer made ask or refuse is never allowed here without asking, and what the new computer's rules for all teams
   refuse stays refused. Where rules overlap only in part, the result can be stricter than it was. Each rule that was not
   carried or became stricter is named in the move notes. When a strict rule could not come along, every action of that
-  entry asks until you check the rules. No rule for all teams is written or changed.
+  entry asks until you check the rules. No rule for all teams is written or changed. An "Always allow, any commit" rule for
+  every team does not loosen a CLI rule that the move wrote for this team as ask or refuse. That holds until you change the
+  team's rule, or choose "Always allow, any commit" for this team. Saving the rule again as it was changes nothing.
 - **A mailbox's send policy** comes along for this team in the same way.
 
 A move that creates nothing (a computer has not confirmed or is older, or the cloud is older) brings none of this.
