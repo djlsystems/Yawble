@@ -149,6 +149,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         /// <summary>The move failed or was cancelled and its team could not be removed: tried again at the next connect, unless the person took the team over.</summary>
         public bool TeamLeft { get; init; }
 
+        /// <summary>
+        /// The pause that team was in when the first undo could not remove it, as the database has it. A later try deletes the team only while it is still in
+        /// that pause. Null when the team ran then, when it was not known, and in a record of an older version: the team is then never deleted later.
+        /// </summary>
+        public string? LeftPausedAt { get; init; }
+
         /// <summary>When the team became the person's: from then on what the move created can be removed for a limited time. Null before, and in a record of an older version.</summary>
         public DateTimeOffset? ActiveAt { get; init; }
 
@@ -194,6 +200,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 At = TimeOf(o["at"]),
                 ActiveAt = TimeOf(o["activeAt"]),
                 TeamLeft = o["teamLeft"] is JsonValue l && l.TryGetValue<bool>(out var left) && left,
+                LeftPausedAt = o["leftPausedAt"] is JsonValue p && p.TryGetValue<string>(out var pausedAt) ? pausedAt : null,
                 Lines = o["lines"] is JsonArray lines ? [.. lines.Select(n => n is JsonValue v && v.TryGetValue<string>(out var line) ? line : "").Where(l => l.Length > 0)] : [],
                 CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
             };
@@ -213,7 +220,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             ["state"] = r.State, ["team"] = r.Team, ["uid"] = r.Uid, ["from"] = r.From,
             ["teamId"] = r.TeamId, ["at"] = r.At?.ToString("O", CultureInfo.InvariantCulture), ["lines"] = new JsonArray([.. r.Lines.Select(l => (JsonNode?)l)]),
             ["checkCode"] = r.CheckCode, ["activeAt"] = r.ActiveAt?.ToString("O", CultureInfo.InvariantCulture),
-            ["teamLeft"] = r.TeamLeft,
+            ["teamLeft"] = r.TeamLeft, ["leftPausedAt"] = r.LeftPausedAt,
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -309,7 +316,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (rec is not null && !Open(rec.State)) throw new MoveRefusal("not_legal", $"this move is {rec.State} on this computer");
             if (_undoing.Contains(moveId)) throw new MoveRefusal("not_legal", "what this move made here is being taken back");
             // An import that a stop cut off may have made its team: the record goes on naming it until that is taken back, as the first thing.
-            rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim()) { TeamId = rec?.TeamId };
+            rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim())
+            {
+                TeamId = rec?.TeamId, TeamLeft = rec?.TeamLeft ?? false, LeftPausedAt = rec?.LeftPausedAt,
+            };
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
@@ -529,7 +539,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         {
             moves = ActiveMovesOf(teamUid, teamId);
             foreach (var rec in moves.Where(HasNotes)) Save(rec with { Lines = [], CheckCode = keepCode ? rec.CheckCode : null });
-            foreach (var rec in MovesOf(teamUid, teamId, r => r.TeamLeft)) Save(rec with { TeamId = null, TeamLeft = false });
+            foreach (var rec in MovesOf(teamUid, teamId, r => r.TeamLeft)) Save(rec with { TeamId = null, TeamLeft = false, LeftPausedAt = null });
             // An open move that is not running now: its own team is gone, or this one could not have been imported. Without a uid its undo deletes no team.
             foreach (var rec in MovesOf(teamUid, teamId, r => Open(r.State) && !_running.ContainsKey(r.MoveId)))
             {

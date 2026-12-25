@@ -35,6 +35,9 @@ public partial class TeamMoveCreatesTests : IDisposable
     private readonly string _dir = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "yawble-move-creates-" + Guid.NewGuid().ToString("N")[..8])).FullName;
     private readonly List<Func<Task>> _later = [];
 
+    /// <summary>The clock of the new computer's database (the time of a pause); null: the real one. Set before the move is made.</summary>
+    private FixedClock? _targetClock;
+
     public void Dispose()
     {
         for (var i = _later.Count - 1; i >= 0; i--) _later[i]().GetAwaiter().GetResult();
@@ -78,7 +81,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         var store = new MemoryCredentialStore();
         var vault = new TeamEnvVault(store);
         var connections = new ConnectionService(store, db.ConnectionString);
-        var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
+        var engine = new BusEngine(new BusStore(db.ConnectionString, name == "target" ? _targetClock : null) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = log.Enqueue })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);

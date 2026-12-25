@@ -86,6 +86,10 @@ public sealed partial class BusEngine
             return key is null ? null : (key.TeamId, key.Name);
         }, ct);
 
+    /// <summary>The team's pause exactly as the database has it (null: it runs, or is gone), and whether it is archived. Two equal values are one and the same pause.</summary>
+    internal Task<(string? PausedAt, bool Archived)> TeamPauseAsync(long teamId, CancellationToken ct = default) =>
+        WithGate(() => _store.Team(teamId) is { } row ? (row.PausedAt, row.Archived) : (null, false), ct);
+
     /// <summary>
     /// Checks a move's export options against the team's folder before the team is paused: each home file chosen must be one
     /// an export carries (<c>bad_parts</c>), as exportStart checks them. Nothing is changed.
