@@ -279,6 +279,7 @@ public class SchemaMigratorTests
         "0124_integration_aliases",
         "0125_connection_move_mark",
         "0126_moved_rules",
+        "0127_connection_confirmed",
     ];
 
     /// <summary>

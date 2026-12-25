@@ -262,6 +262,11 @@ public sealed partial class IntegrationService
 
         var now = Now();
         var url = baseText ?? existing?.BaseUrl ?? "";
+        // From anywhere but the window, an API that starts to use a Connection or leads elsewhere takes its confirmation away first.
+        if (existing is null || existing.ConnectionId != connectionId || existing.BaseUrl != url || existing.Auth?.ToJsonString() != auth?.ToJsonString()
+            // with no service URL yet, Discover fills it from the spec the docs link leads to
+            || (url.Length == 0 && existing.DocsUrl != docsStored))
+            Conns.EntryChanged(connectionId);
         if (existing is null)
             Exec("INSERT INTO apis (name, base_url, docs_url, connection_id, auth, created_at, updated_at) VALUES ($n, $b, $d, $c, $a, $now, $now);",
                 ("$n", name), ("$b", url), ("$d", docsStored), ("$c", connectionId), ("$a", auth?.ToJsonString()), ("$now", now));
@@ -450,7 +455,7 @@ public sealed partial class IntegrationService
     /// The reader Discover runs for an API: finds the spec (docs URL, then the usual places on the service URL), reads it, and keeps its
     /// address, the service URL if the person left it blank, and a status line. A failure is kept as the status too.
     /// </summary>
-    private async Task<ApiSpec> ReadApiSpecAsync(string name, CancellationToken ct)
+    private async Task<ApiSpec> ReadApiSpecAsync(string name, bool atWindow, CancellationToken ct)
     {
         var a = ApiRow(name);
         if (a.Kind == "website") return WebsiteSpec(a);
@@ -465,6 +470,8 @@ public sealed partial class IntegrationService
             var serverUrl = HttpUrl(spec.ServerUrl);
             if (fillBase && serverUrl is null)
                 throw new ArgumentException("the spec does not say where the service is: add the service URL and try again");
+            // an address the cloud chose is not one the person confirmed the Connection for
+            if (fillBase) Conns.EntryChanged(a.ConnectionId, atWindow);
             Exec("UPDATE apis SET spec_url = $s, base_url = CASE WHEN base_url = '' THEN $b ELSE base_url END, status = $st, updated_at = $now WHERE id = $id;",
                 ("$s", specUrl.AbsoluteUri), ("$b", serverUrl?.AbsoluteUri.TrimEnd('/') ?? ""), ("$st", $"read {spec.Actions.Count} action{(spec.Actions.Count == 1 ? "" : "s")} from the OpenAPI spec"),
                 ("$now", Now()), ("$id", a.Id));

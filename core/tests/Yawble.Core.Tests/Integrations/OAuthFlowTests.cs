@@ -386,6 +386,44 @@ public class OAuthFlowTests
     }
 
     [Fact]
+    public async Task ASignInStartedAtTheWindow_ConfirmsTheConnection_WhenItEndsLater_AndOneStartedOverTheLink_DoesNot()
+    {
+        using var r = Rig.Make();
+        Task<long> started;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window)) started = r.SignIn(Rig.Client(scopes: ["repo"]));
+        var mine = await started; // the call has returned its task; the sign-in ends outside the actor's scope
+        Assert.True(r.Conns.IsConfirmed(mine));
+
+        Task<long> over;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("viewer"))) over = r.SignIn(Rig.Client(scopes: ["repo"]) with { ClientId = "other-app" }, existing: null);
+        var theirs = await over;
+        Assert.NotEqual(mine, theirs);
+        Assert.False(r.Conns.IsConfirmed(theirs));
+
+        // a token refresh keeps what the sign-in gave
+        r.Clock.Now = r.Clock.Now.AddHours(2);
+        Assert.Equal(At2, await r.Flow.AccessTokenAsync(mine, Ct));
+        Assert.True(r.Conns.IsConfirmed(mine));
+    }
+
+    [Fact]
+    public async Task ASignInOverTheLink_IntoAConfirmedConnection_WithAnotherClientOrAddress_ClearsIt_WithTheSameOnesKeepsIt()
+    {
+        using var r = Rig.Make();
+        long id;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window)) id = await r.SignIn(Rig.Client(scopes: ["repo"]));
+        Assert.True(r.Conns.IsConfirmed(id));
+
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("viewer")))
+        {
+            Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]), existing: id));
+            Assert.True(r.Conns.IsConfirmed(id)); // the same app and addresses, new tokens: neither gives nor takes it
+            Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]) with { ClientId = "another-app" }, existing: id));
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
     public async Task ATokenRefreshKeepsTheMovesMark_AndACompletedSignInClearsIt()
     {
         using var r = Rig.Make();

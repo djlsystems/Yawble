@@ -71,6 +71,7 @@ public partial class TeamMoveCreatesTests
 
         // the person opens one of them and saves it: the next move of the same name writes into it, and into no other
         var twilio = target.Connections.List().Single(c => c.Name == "Twilio account");
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window))
         target.Connections.Save(twilio.Id, twilio.Name, twilio.Fields.Select(f => new Yawble.Core.Connections.ConnectionField(f.Key, f.Label, f.Secret, f.Secret ? null : f.Shown)).ToList(),
             new Dictionary<string, string>(), takeOver: true);
         var third = await NewMoveOn(target, "rea3" + Tail, "Birch three", "source4", "-third", importName: "Birch three");

@@ -20,6 +20,27 @@ public partial class TeamMoveCreatesTests
         Assert.Equal(key, (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: true))["secretsKey"]!.GetValue<string>());
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task BothComputersRows_SayTheKindTheirCodeWasMadeFor_AlsoAfterAMessageOfTheOtherKind(bool creates)
+    {
+        var m = await NewMove();
+        var key = (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: creates))["secretsKey"]!.GetValue<string>();
+        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, m.TargetName, Ct, creates);
+        async Task AssertRows()
+        {
+            var code = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key), creates);
+            foreach (var row in new[] { Assert.Single(m.In.PendingKeyCodes()), Assert.Single(await m.Out.PendingKeyChecksAsync(Ct)) })
+                Assert.Equal((code, creates), (row["code"]!.GetValue<string>(), row["creates"]!.GetValue<bool>()));
+        }
+        await AssertRows();
+
+        Assert.Equal("move_changed", await MoveChangedAsync(() => m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: !creates)));
+        Assert.Equal("move_changed", await MoveChangedAsync(() => m.Out.KeyCheckAsync(MoveId, key, m.Uid, m.TargetName, Ct, !creates)));
+        await AssertRows();
+    }
+
     [Fact]
     public async Task TheKindChangedOnTheTarget_IsRefusedAtThePreviewAndTheImport_BeforeAnythingIsDownloadedOrWritten()
     {

@@ -590,6 +590,73 @@ public class TeamMoveSourceTests : IDisposable
         Assert.DoesNotContain(audit, a => a.Contains(s.Uid));
     }
 
+    private static JsonObject BeginWith(Setup s, string? targetSchema)
+    {
+        var begin = new JsonObject { ["type"] = "teams.moveBegin", ["id"] = "r1", ["moveId"] = MoveId, ["teamUid"] = s.Uid, ["targetName"] = "Birch" };
+        if (targetSchema is null) return begin;
+        // As it comes over the wire: the number is read from text.
+        var text = begin.ToJsonString();
+        return JsonNode.Parse(text[..^1] + ",\"targetSchema\":" + targetSchema + "}")!.AsObject();
+    }
+
+    /// <summary>"own-1", "own" and "own+1" are counted from this app's own newest migration; anything else is sent as it is.</summary>
+    private static string Schema(string say) => say switch
+    {
+        "own-1" => $"{SchemaMigrator.Newest - 1}", "own" => $"{SchemaMigrator.Newest}", "own+1" => $"{SchemaMigrator.Newest + 1}", _ => say,
+    };
+
+    [Theory]
+    [InlineData("own-1")]
+    [InlineData("0")]
+    [InlineData("-1")]
+    [InlineData("-99999999999999999999999")]
+    [InlineData("1000000.5")]
+    [InlineData("1e9")]
+    [InlineData("\"1000000\"")]
+    [InlineData("true")]
+    [InlineData("null")]
+    [InlineData("{}")]
+    public async Task Begin_ForAComputerWithAnOlderSchema_OrOneThatIsNoNumber_IsRefused_AndNothingIsPausedOrRecorded(string say)
+    {
+        var s = await NewSource();
+        s.Source.ComputerName = "Maple";
+        var audit = new List<string>();
+        var link = new TeamMoveLink(s.Source, () => true, audit.Add);
+
+        var answer = await link.HandleAsync(BeginWith(s, Schema(say)), Ct);
+
+        Assert.Equal("""{"type":"teams.moveBegin.result","id":"r1","ok":false,"reason":"target_older_schema"}""", answer.ToJsonString());
+        Assert.EndsWith("Birch has an older Yawble than Maple and cannot take the team. Update Yawble on Birch first. Nothing was paused and nothing was changed.", Assert.Single(audit));
+        Assert.False(await PausedAsync(s));
+        Assert.Equal("none", s.Source.StateOf(MoveId));
+        Assert.Empty(s.Source.OpenMoveIds());
+        Assert.False(Directory.Exists(s.StateDir));
+
+        // Nothing is in the way of the same move once that computer is updated.
+        Assert.True((await link.HandleAsync(BeginWith(s, Schema("own")), Ct))["ok"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("own")]
+    [InlineData("own+1")]
+    [InlineData("9223372036854775807")]
+    [InlineData("99999999999999999999999")]
+    [InlineData(null)]
+    public async Task Begin_ForAComputerWithTheSameOrANewerSchema_OrFromACloudThatSendsNone_GoesOn(string? say)
+    {
+        var s = await NewSource();
+        var link = new TeamMoveLink(s.Source, () => true);
+
+        var answer = await link.HandleAsync(BeginWith(s, say is null ? null : Schema(say)), Ct);
+
+        Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
+        Assert.True(await PausedAsync(s));
+        Assert.Equal([MoveId], s.Source.OpenMoveIds());
+        // A move that has begun goes on, whatever a repeat says.
+        Assert.True((await link.HandleAsync(BeginWith(s, "0"), Ct))["ok"]!.GetValue<bool>());
+        Assert.True(await PausedAsync(s));
+    }
+
     private static JsonObject PackageManifest(byte[] package)
     {
         using var zip = new ZipArchive(new MemoryStream(package));

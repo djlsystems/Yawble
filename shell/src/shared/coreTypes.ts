@@ -1094,9 +1094,10 @@ export interface ReadyUsedBy { type: string; id: number; name: string; where: st
 /**
  * teams.moveKeyPending: one move that waits for the key code to be compared. The old computer's row has `target` (the new
  * computer's name), the new computer's has `source` (the old computer's name). `code` is 20 characters without separators.
- * The names come from the other computer or the cloud: text, never markup.
+ * The names come from the other computer or the cloud: text, never markup. `creates` is the kind of move the code was made
+ * for: true makes the team's Connections and integrations on the new computer, false makes nothing; an older core sends none.
  */
-export type MoveKeyRow = { moveId: string; team: string; code: string; target?: string; source?: string };
+export type MoveKeyRow = { moveId: string; team: string; code: string; target?: string; source?: string; creates?: boolean };
 /**
  * teams.moveRemovePreview: what "Remove what the move made" would do now. `items` is [] and `until` absent when there is
  * nothing to remove. `keep` is absent for an entry that will be removed. The lists can be absent or empty from an older

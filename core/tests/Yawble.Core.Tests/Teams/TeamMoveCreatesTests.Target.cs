@@ -549,7 +549,7 @@ public partial class TeamMoveCreatesTests
 
         Assert.Equal((1, 1, 0, 1, 0), Here(m));
         Assert.Equal(TwilioToken, m.Target.SecretOf("Twilio account", "token"));
-        Assert.Contains(m.Target.Log, l => l.Contains("Twilio", StringComparison.Ordinal) && l.Contains(TeamMoveCreated.UsedByOtherTeam, StringComparison.Ordinal));
+        Assert.Contains(m.Target.Log, l => l.Contains("Twilio: something else uses it: kept", StringComparison.Ordinal));
         AssertNoValue(m.Target.AllLog);
     }
 

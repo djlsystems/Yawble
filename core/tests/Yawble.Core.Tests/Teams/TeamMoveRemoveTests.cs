@@ -60,7 +60,7 @@ public class TeamMoveRemoveTests
     }
 
     [Fact]
-    public async Task ATestedConnectionWithASecretTypedAndTheDroppedValueFilledIn_IsStillRemoved_AnOAuthOneThatSignedInAndRefreshedToo()
+    public async Task ATestedConnectionWithASecretTypedAndTheDroppedValueFilledIn_IsStillRemoved_AnOAuthOneThatWasRefreshedToo()
     {
         await using var r = await Package(Ct);
         var oauth = r.SrcConn("Drive", "oauth", MoveRig.FieldsJson(("clientId", false, "client-1")));

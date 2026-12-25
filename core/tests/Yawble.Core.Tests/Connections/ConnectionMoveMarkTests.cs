@@ -258,11 +258,11 @@ public sealed class ConnectionMoveMarkTests : IDisposable
         Assert.Equal(("Twilio account", "token"), (again.Name, again.Ref));
         Assert.Empty(r.Conns.Secrets(id));
         Assert.Empty(r.Creds.Keys);
-        Assert.Contains(r.Audit, l => l.Contains("set again", StringComparison.Ordinal) && l.Contains("made by a team move and is not yours yet", StringComparison.Ordinal));
+        Assert.Contains(r.Audit, l => l.Contains("set again", StringComparison.Ordinal) && l.Contains("outside this computer's window", StringComparison.Ordinal));
         Assert.DoesNotContain(r.Audit, l => l.Contains(Value, StringComparison.Ordinal));
 
         // the person's own save takes it over: the same restore now writes
-        r.Conns.Save(id, "Twilio account", Twilio, new Dictionary<string, string>(), takeOver: true);
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window)) r.Conns.Save(id, "Twilio account", Twilio, new Dictionary<string, string>(), takeOver: true);
         var after = r.Secrets.Restore(r.TeamId, items, "ada", "old", TeamSecrets.ViaMove);
         Assert.Single(after.Restored);
         Assert.Empty(after.SetAgainItems);
@@ -283,6 +283,7 @@ public sealed class ConnectionMoveMarkTests : IDisposable
     public void RestoreByName_ViaAMove_StillWritesIntoThePersonsOwnConnection()
     {
         using var r = new Rig();
+        using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
         var own = r.Conns.Save(null, "Twilio account", Twilio, new Dictionary<string, string> { ["token"] = Other }).Id;
         var res = r.Secrets.Restore(r.TeamId, [new(SecretItem.ConnectionKind, "Twilio account", "token", Value)], "ada", "old", TeamSecrets.ViaMove);
         Assert.Single(res.Restored);

@@ -62,6 +62,7 @@ public sealed partial class IntegrationService
     /// </summary>
     private async Task<JsonNode> OAuthSignInAsync(JsonObject? p, CancellationToken ct)
     {
+        var atWindow = ConnectionService.AtWindow; // the sign-in ends long after this call
         var existing = OptLong(p, "connectionId") is { } cid ? Conns.Get(cid) ?? throw new ArgumentException("no such connection") : null;
         if (existing is { Kind: not "oauth" }) throw new ArgumentException($"'{existing.Name}' is not an OAuth sign-in; sign in into a new connection instead");
         // an MCP server's sign-in is bound to its resource: signing in again here (with an API or without) would drop that, so it is the server's to do
@@ -136,7 +137,10 @@ public sealed partial class IntegrationService
             try { id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct); }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
+            {
+                if (api.ConnectionId != id) Conns.EntryChanged(id, atWindow);
                 Exec("UPDATE apis SET connection_id = $c, updated_at = $now WHERE id = $id;", ("$c", id), ("$now", Now()), ("$id", api.Id));
+            }
             Conns.MarkStatus(id, "works", "signed in");
             var b = Conns.Brief(id)!;
             return new JsonObject

@@ -263,8 +263,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct, keepCode: !IsTheWindow);
             return new JsonObject { ["ok"] = true };
         });
-        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code }, on the new one
-        // { moveId, source, team, code }. The code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
+        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code, creates }, on the new one
+        // { moveId, source, team, code, creates }. The code is 20 characters (A-Z, 2-7) without separators; creates is the kind of move it was made for. At this computer's window only.
         routes.Read("teams.moveKeyPending", async (_, ct) =>
         {
             AtTheWindow();
