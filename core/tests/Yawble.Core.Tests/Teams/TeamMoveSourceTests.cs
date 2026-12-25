@@ -92,6 +92,7 @@ public class TeamMoveSourceTests : IDisposable
 
         public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, done, total, note));
         public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
+        public void KeyAnswered(string moveId, bool same) => Calls.Add("key " + same);
     }
 
     private sealed record Setup(BusEngine Engine, FakeBundler Git, FakeCloud Cloud, TeamMoveSource Source, string Uid, long TeamId, string StateDir, string TeamRoot);
@@ -179,7 +180,8 @@ public class TeamMoveSourceTests : IDisposable
     public async Task Preview_AnswersTheRealNumbers_AndFoundFalseForAnUnknownUid()
     {
         var s = await NewSource();
-        var p = await s.Source.PreviewAsync(s.Uid, Ct);
+        Assert.False((await s.Source.PreviewAsync(s.Uid, Ct)).ContainsKey("bytesEstimate"));
+        var p = await s.Source.PreviewAsync(s.Uid, Ct, moveId: MoveId);
         Assert.True(p["found"]!.GetValue<bool>());
         Assert.True(p["bytesEstimate"]!.GetValue<long>() >= "# notes".Length);
         Assert.Equal(0, p["runsNow"]!.GetValue<int>());
@@ -200,10 +202,141 @@ public class TeamMoveSourceTests : IDisposable
         Assert.Empty(s.Source.MovedAway());
         await s.Source.FinishAsync(MoveId, Ct);
         await s.Source.FinishAsync(MoveId, Ct);
-        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid]);
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // A record of an older version has no code, and one that is no code reads as none.
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!.AsObject();
+        Assert.True(record.Remove("checkCode"));
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+        record["checkCode"] = 5;
+        File.WriteAllText(file, record.ToJsonString());
+        Assert.Equal(new MovedTo("Other PC", null), s.Source.MovedAway()[s.Uid]);
+
+        // A team that moved away twice: the last move's computer and code, whatever the ids are.
+        record["target"] = "Older PC";
+        record["checkCode"] = "AAAAAAAAAAAAAAAAAAAA";
+        var older = Path.Combine(s.StateDir, "zzzz0123456789.json");
+        File.WriteAllText(older, record.ToJsonString());
+        File.SetLastWriteTimeUtc(older, DateTime.UtcNow.AddDays(-1));
+        Assert.Equal("Other PC", s.Source.MovedAway()[s.Uid].Computer);
         var lines = s.Engine.Audit!.Recent().Where(r => r.Method == "teams.movedOut").ToList();
         Assert.Single(lines);
         Assert.Equal("moved out to Other PC", lines[0].Outcome);
+    }
+
+    [Fact]
+    public async Task MovedAway_TakesTheNewestMoveByTheTimeInTheRecord_NotByTheFileTime()
+    {
+        var s = await NewSource();
+        Directory.CreateDirectory(s.StateDir);
+        void Write(string id, string target, string? movedAt, int fileDaysAgo)
+        {
+            var file = Path.Combine(s.StateDir, id + ".json");
+            var record = new JsonObject { ["teamId"] = s.TeamId, ["team"] = "Alpha", ["uid"] = s.Uid, ["target"] = target, ["state"] = "moved" };
+            if (movedAt is not null) record["movedAt"] = movedAt;
+            File.WriteAllText(file, record.ToJsonString());
+            File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-fileDaysAgo));
+        }
+
+        // The file times are the other way round than the moves were.
+        Write("first00123456789", "First PC", "2026-12-01T10:00:00.0000000+00:00", 1);
+        Write("second0123456789", "Second PC", "2026-12-02T10:00:00.0000000+00:00", 5);
+        Assert.Equal("Second PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // Records without a time, or with one that cannot be read, are older than those, however new their files are.
+        Write("before0123456789", "Before PC", null, 0);
+        Write("odd000123456789a", "Odd PC", "yesterday", 0);
+        Assert.Equal("Second PC", s.Source.MovedAway()[s.Uid].Computer);
+
+        // Among themselves the file time decides.
+        File.Delete(Path.Combine(s.StateDir, "first00123456789.json"));
+        File.Delete(Path.Combine(s.StateDir, "second0123456789.json"));
+        Write("before0123456789", "Before PC", null, 1);
+        Write("odd000123456789a", "Odd PC", "yesterday", 3);
+        Assert.Equal("Before PC", s.Source.MovedAway()[s.Uid].Computer);
+    }
+
+    [Fact]
+    public async Task Finish_KeepsTheTimeOfTheMove_AndARepeatDoesNotChangeIt()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        await s.Source.FinishAsync(MoveId, Ct);
+        string? MovedAt() => JsonNode.Parse(File.ReadAllText(Path.Combine(s.StateDir, MoveId + ".json")))!["movedAt"]?.GetValue<string>();
+        var at = MovedAt();
+        Assert.NotNull(at);
+        await s.Source.FinishAsync(MoveId, Ct);
+        Assert.Equal(at, MovedAt());
+    }
+
+    [Fact]
+    public async Task Export_AgainAfterTheUpload_AnswersOk_AndStartsNothing()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        var told = s.Cloud.Told;
+
+        Assert.True(await s.Source.ExportAsync(MoveId, Ct));
+        await s.Source.WaitAsync(MoveId);
+
+        Assert.Equal(["begin", "put1", "seal"], s.Cloud.Calls);
+        Assert.Same(told, s.Cloud.Told);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+    }
+
+    /// <summary>A clock whose next reading waits: the source reads it under its lock, so the lock is held as long.</summary>
+    private sealed class HoldingClock : TimeProvider
+    {
+        private int _armed;
+        public ManualResetEventSlim Reached { get; } = new();
+        public ManualResetEventSlim Go { get; } = new();
+        public void Arm() => Volatile.Write(ref _armed, 1);
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            if (Interlocked.Exchange(ref _armed, 0) == 1) { Reached.Set(); Go.Wait(TimeSpan.FromSeconds(30)); }
+            return base.GetUtcNow();
+        }
+    }
+
+    [Theory]
+    [InlineData("uploaded")]
+    [InlineData("restored")]
+    public async Task Export_ThatWaitsForTheLock_GoesByTheStateAtItsTurn(string meanwhile)
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        var clock = new HoldingClock();
+        s.Source.Clock = clock;
+        clock.Arm();
+        var holder = Task.Run(() => s.Source.PendingKeyChecksAsync(Ct), Ct);
+        Assert.True(clock.Reached.Wait(TimeSpan.FromSeconds(30), Ct));
+
+        // The second call is made while the record still says frozen; what the first one did is written before its turn comes.
+        Exception? refused = null;
+        var ok = false;
+        var second = new Thread(() => { try { ok = s.Source.ExportAsync(MoveId).GetAwaiter().GetResult(); } catch (Exception e) { refused = e; } });
+        second.Start();
+        Assert.True(SpinWait.SpinUntil(() => (second.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(30)));
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!;
+        record["state"] = meanwhile;
+        File.WriteAllText(file, record.ToJsonString());
+        clock.Go.Set();
+        Assert.True(second.Join(TimeSpan.FromSeconds(30)));
+        await holder;
+        await s.Source.WaitAsync(MoveId);
+
+        if (meanwhile == "uploaded") Assert.True(ok);
+        else Assert.Equal("not_legal", Assert.IsType<MoveRefusal>(refused).Code);
+        Assert.Empty(s.Cloud.Calls);
+        Assert.Equal(meanwhile, s.Source.StateOf(MoveId));
     }
 
     [Fact]
@@ -587,6 +720,110 @@ public class TeamMoveSourceTests : IDisposable
         Assert.True(on.Apply(new JsonObject { ["yawbleAgent"] = false }).AllowTeamMoves);
         Assert.True(on.Apply(new JsonObject { ["teamMoves"] = "yes" }).AllowTeamMoves);
         Assert.False(on.Apply(new JsonObject { ["teamMoves"] = false }).AllowTeamMoves);
+    }
+
+    [Theory]
+    // before: Team moves, confirmed words; the change; after: Team moves, confirmed words
+    [InlineData(true, 0, """{"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true,"teamMovesLinks":true}""", true, 1)]
+    [InlineData(false, 0, """{"teamMoves":true}""", true, 0)] // an older window: it did not show the words
+    [InlineData(false, 0, """{"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false}""", false, 0)]
+    [InlineData(true, 1, """{"teamMoves":false,"teamMovesLinks":true}""", false, 0)]
+    [InlineData(true, 1, """{"teamMovesLinks":false}""", true, 0)]
+    [InlineData(true, 1, """{"yawbleAgent":false}""", true, 1)]
+    [InlineData(true, 1, """{"teamMoves":true}""", true, 1)]
+    [InlineData(true, 0, """{"teamMovesLinks":"true"}""", true, 0)]
+    [InlineData(true, 0, """{"teamMovesLinks":1}""", true, 0)]
+    [InlineData(false, 1, """{"teamMoves":true}""", true, 0)] // a file someone edited: words without the switch count for nothing
+    public void TheWordsOfTheSwitch_AreConfirmedOnlyByAWindowThatNamesThem_AndForgottenWhenItIsTurnedOff(bool moves, int words, string change, bool movesAfter, int wordsAfter)
+    {
+        var after = new LinkSettings("https://site.test/", "i", "s", null, null, null, AllowTeamMoves: moves, TeamMovesWords: words)
+            .Apply(JsonNode.Parse(change)!.AsObject());
+        Assert.Equal((movesAfter, wordsAfter), (after.AllowTeamMoves, after.TeamMovesWords));
+        Assert.Equal(movesAfter && wordsAfter == 1, after.AllowsJson()["teamMovesLinks"]!.GetValue<bool>());
+    }
+
+    /// <summary>What a hello says about team moves: its two capabilities and the field.</summary>
+    private static string OfMoves(JsonObject hello)
+    {
+        var caps = hello["caps"]!.AsArray().Select(c => c!.GetValue<string>()).ToList();
+        return $"{(caps.Contains("teamMoves") ? "on" : "off")}, {(caps.Contains("teamMovesLinks") ? "cap" : "no cap")}, {hello["teamMovesLinks"]?.GetValue<string>() ?? "no field"}";
+    }
+
+    [Theory]
+    [InlineData(false, false, "off, no cap, no field")]
+    [InlineData(false, true, "off, no cap, no field")]
+    [InlineData(true, false, "on, no cap, unconfirmed")]
+    [InlineData(true, true, "on, cap, confirmed")]
+    public void TheHello_SaysWhetherAMoveMayCreate_OnlyWhileTeamMovesIsOn(bool moves, bool links, string expected) =>
+        Assert.Equal(expected, OfMoves(CloudLink.Hello(teamMoves: moves, teamMovesLinks: links)));
+
+    /// <summary>A connected link on settings from an older version: Team moves off.</summary>
+    private async Task<(CloudLink Link, Yawble.Core.Tests.Link.SiteSocket Site)> Linked(bool withMoves = true, bool on = false, Func<JsonObject, Task>? onTheWay = null)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(_dir, "link-" + Guid.NewGuid().ToString("N")[..8])).FullName;
+        await File.WriteAllTextAsync(Path.Combine(dir, "cloud-link.json"),
+            $$"""{"url":"https://site.test/","instanceId":"i1","secret":"s","instanceName":"Desk","allowTeamMoves":{{(on ? "true" : "false")}}}""", Ct);
+        var site = new Yawble.Core.Tests.Link.SiteSocket { OnTheWay = onTheWay };
+        var link = new CloudLink(dir, (_, _, _) => Task.FromResult<JsonNode?>(null), new Yawble.Core.Ui.AppEvents())
+        {
+            OpenSocket = (_, _) => Task.FromResult<System.Net.WebSockets.WebSocket>(site),
+            Wait = (_, ct) => Task.Delay(Timeout.Infinite, ct),
+        };
+        if (withMoves) link.TeamMoves = new TeamMoveLink((await NewSource()).Source, () => link.AllowsTeamMoves, null, null, () => link.AllowsTeamMovesLinks);
+        link.Start();
+        return (link, site);
+    }
+
+    [Fact]
+    public async Task EachChangeOfTheSwitchOrItsConfirmation_ReachesTheCloud_OnTheOpenConnection()
+    {
+        var (link, site) = await Linked();
+        await using var _ = link;
+        async Task<string> Next() => OfMoves(await site.NextAsync("hello"));
+        Assert.Equal("off, no cap, no field", await Next());
+
+        link.SetAllows(new JsonObject { ["teamMoves"] = true });
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });
+        Assert.Equal("on, cap, confirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });   // no change: no hello, so the next one is of the change after it
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = false });
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = true, ["teamMovesLinks"] = true });
+        Assert.Equal("on, cap, confirmed", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = false });
+        Assert.Equal("off, no cap, no field", await Next());
+        link.SetAllows(new JsonObject { ["teamMoves"] = true });   // on again: the words are to be confirmed again
+        Assert.Equal("on, no cap, unconfirmed", await Next());
+    }
+
+    [Fact]
+    public async Task AChangeWhileTheFirstHelloIsOnItsWay_IsToldAfterIt()
+    {
+        var going = new TaskCompletionSource();
+        var arrive = new TaskCompletionSource();
+        var (link, site) = await Linked(on: true, onTheWay: m =>
+        {
+            if ((string?)m["type"] != "hello") return Task.CompletedTask;
+            going.TrySetResult();
+            return arrive.Task;
+        });
+        await using var _ = link;
+        await going.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        link.SetAllows(new JsonObject { ["teamMovesLinks"] = true });
+        arrive.SetResult();
+        Assert.Equal("on, no cap, unconfirmed", OfMoves(await site.NextAsync("hello")));
+        Assert.Equal("on, cap, confirmed", OfMoves(await site.NextAsync("hello")));
+    }
+
+    [Fact]
+    public async Task AComputerThatTakesNoMoves_OffersNone_WhateverTheSwitchSays()
+    {
+        var (link, site) = await Linked(withMoves: false, on: true);
+        await using var _ = link;
+        Assert.Equal("off, no cap, no field", OfMoves(await site.NextAsync("hello")));
     }
 
     [Fact]

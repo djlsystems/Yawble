@@ -152,7 +152,7 @@ public class TeamMoveTargetTests : IDisposable
         Assert.IsType<JsonArray>(asSource["repoNames"]);
         var asTarget = await targetLink.HandleAsync(new JsonObject
         {
-            ["type"] = "teams.movePreview", ["id"] = "2", ["teamUid"] = s.Uid, ["role"] = "target",
+            ["type"] = "teams.movePreview", ["id"] = "2", ["moveId"] = MoveId, ["teamUid"] = s.Uid, ["role"] = "target",
             ["needs"] = asSource["needs"]!.DeepClone(), ["repoNames"] = asSource["repoNames"]!.DeepClone(),
         }, Ct);
         Assert.True(asTarget["ok"]!.GetValue<bool>());
@@ -168,11 +168,11 @@ public class TeamMoveTargetTests : IDisposable
 
         // Check again: the preview asked again sees what was installed since.
         foreach (var cli in ClisOf(s)) { probe.InstalledClis.Add(cli); probe.SignedInClis.Add(cli); }
-        var again = await s.Move.PreviewAsync(s.Uid, null, Ct, needs: TeamNeeds.Parse(asSource["needs"]!.ToJsonString()), repoNames: ["main"]);
+        var again = await s.Move.PreviewAsync(s.Uid, null, Ct, MoveId, needs: TeamNeeds.Parse(asSource["needs"]!.ToJsonString()), repoNames: ["main"]);
         Assert.True(again["dependencies"]!["ready"]!.GetValue<bool>());
 
         // A cloud that relays no needs gets no check.
-        Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct))["dependencies"]);
+        Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct, MoveId))["dependencies"]);
     }
 
     [Fact]
@@ -310,16 +310,20 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_ATakenName_GetsTheSuggestedName_NotAMergeIntoTheOtherTeam()
+    public async Task Import_ATakenName_IsRefused_WithNoOtherNameAndNoMergeIntoTheOtherTeam()
     {
         var s = await NewTarget();
-        await s.Target.CreateTeamAsync("Alpha", ct: Ct);
+        var other = await s.Target.CreateTeamAsync("Alpha", ct: Ct);
         await Start(s);
         await s.Move.WaitAsync(MoveId);
 
-        Assert.True(s.Cloud.Readies.Single().Ok);
-        var names = (await s.Target.TeamsAsync(Ct)).Select(t => t.Name).Order().ToList();
-        Assert.Equal(["Alpha", "Alpha (2)"], names);
+        var ready = s.Cloud.Readies.Single();
+        Assert.False(ready.Ok);
+        Assert.Equal(["name_taken"], ready.Failed);
+        Assert.Equal("name_taken", ready.Reason);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.Equal((other, "Alpha"), (await s.Target.TeamsAsync(Ct)).Select(t => (t.Id, t.Name)).Single());
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
     }
 
     [Fact]
@@ -471,7 +475,8 @@ public class TeamMoveTargetTests : IDisposable
         var key = (await s.Target.TeamKeysAsync(Ct)).Single().Key;
         var after = await s.Move.PreviewAsync(s.Uid, key, Ct);
         Assert.True(after["uidPresent"]!.GetValue<bool>());
-        Assert.False(after["keyFree"]!.GetValue<bool>());
+        // Its own key is not taken by its own copy.
+        Assert.True(after["keyFree"]!.GetValue<bool>());
     }
 
     [Fact]
@@ -509,10 +514,14 @@ public class TeamMoveTargetTests : IDisposable
         var asSource = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6", ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
         Assert.True(asSource["ok"]!.GetValue<bool>());
         Assert.True(asSource["found"]!.GetValue<bool>());
-        Assert.True(asSource["bytesEstimate"]!.GetValue<long>() >= 0);
+        Assert.False(asSource.ContainsKey("bytesEstimate"));
+        Assert.True(asSource.ContainsKey("work"));
         Assert.Equal(0, asSource["runsNow"]!.GetValue<int>());
         Assert.True(asSource["repos"]!.GetValue<int>() >= 0);
         Assert.True(asSource["tables"]!.GetValue<int>() > 0);
+        var running = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6a", ["moveId"] = MoveId, ["teamUid"] = s.Uid, ["role"] = "source" }, Ct);
+        Assert.True(running["bytesEstimate"]!.GetValue<long>() >= 0);
+        Assert.False(running.ContainsKey("work"));
         var neither = await link.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "6b", ["teamUid"] = s.Uid, ["role"] = "other" }, Ct);
         Assert.Equal("not_legal", neither["reason"]!.GetValue<string>());
         var cancel = await link.HandleAsync(new JsonObject { ["type"] = "teams.moveCancel", ["id"] = "7", ["moveId"] = MoveId }, Ct);
@@ -700,5 +709,6 @@ public class TeamMoveTargetTests : IDisposable
         public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => throw new NotSupportedException();
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Uploaded(MoveUploaded uploaded) { }
+        public void KeyAnswered(string moveId, bool same) { }
     }
 }

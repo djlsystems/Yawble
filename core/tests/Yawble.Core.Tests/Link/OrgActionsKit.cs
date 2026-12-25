@@ -313,6 +313,9 @@ internal sealed class SiteSocket : WebSocket
 
     public Channel<JsonObject> Sent { get; } = Channel.CreateUnbounded<JsonObject>();
 
+    /// <summary>Waited for before a message the core sends counts as sent: a slow line.</summary>
+    public Func<JsonObject, Task>? OnTheWay { get; set; }
+
     public override WebSocketCloseStatus? CloseStatus => _state == WebSocketState.Open ? null : WebSocketCloseStatus.NormalClosure;
     public override string? CloseStatusDescription => null;
     public override WebSocketState State => _state;
@@ -345,10 +348,11 @@ internal sealed class SiteSocket : WebSocket
         return new WebSocketReceiveResult(bytes.Length, WebSocketMessageType.Text, true);
     }
 
-    public override Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken ct)
+    public override async Task SendAsync(ArraySegment<byte> buffer, WebSocketMessageType messageType, bool endOfMessage, CancellationToken ct)
     {
-        if (JsonNode.Parse(Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, buffer.Count)) is JsonObject m) Sent.Writer.TryWrite(m);
-        return Task.CompletedTask;
+        if (JsonNode.Parse(Encoding.UTF8.GetString(buffer.Array!, buffer.Offset, buffer.Count)) is not JsonObject m) return;
+        if (OnTheWay is { } wait) await wait(m);
+        Sent.Writer.TryWrite(m);
     }
 
     public override Task CloseAsync(WebSocketCloseStatus closeStatus, string? statusDescription, CancellationToken ct)

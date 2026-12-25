@@ -294,6 +294,59 @@ const res = await integration('Support inbox').call('list', {
 
 **EmailAddress**: `{ name: string or null, address: string }`.
 
+### Entries a move makes
+
+[Move team](move-team.md) can make a team's Connections and integrations on the new computer. It does so only when both
+computers confirmed the Team moves words. Each entry goes through the same checks as one you add by hand, for its kind. An
+entry that fails is not created, and the move notes say why.
+
+- A Connection, mailbox, API, website, MCP server or CLI that is the same service and account as one already here is
+  **reused**. Otherwise it is **created**. A created entry is never joined to a Connection that was there before.
+- A Connection is made with its non-secret values and without its secrets, which you type or which come sealed with
+  **Include secrets**. A Connection that signs in through a provider is made as "needs reconnect": sign in again.
+- An API or website brings its actions, a mailbox its send policy. The team's allowed actions come along for this team
+  only, also on a reused entry, joined with the rules for all teams here. The result is never looser than the old team had.
+- An API, website or mailbox, made or reused, is turned on for the moved team. An MCP server and a CLI are **not** turned
+  on: **Allow** in [Ready on this computer](export-import-team.md#ready-on-this-computer) does it, for this team only.
+  A CLI is made without a path and is not run. A program of the team arrives asking before each run.
+- What a move made is recorded, so that a cancel or failure takes it back and **Remove what the move made** can remove it
+  within 14 days. See [Move team](move-team.md#remove-what-the-move-made).
+
+### Names in scripts after a move
+
+Names are unique on a computer, so a created entry can have another name than on the old computer: a mailbox "Twilio
+(2)", an API or website "Twilio 2", an MCP server "Twilio-2". A CLI is never renamed. An API, website or mailbox that was
+reused can also have another name here.
+
+The team's scripts go on working under the old name. For the moved team, the old name stands for that entry:
+
+- `integration('Twilio')` in the team's scripts and the editor's checks read the old name as the new entry. So does
+  `integration_action_allow`, for an API. The run log says it once per run: `Twilio → Twilio 2`.
+- **The alias wins** over an entry that has exactly the old name, for that team only. Another "Twilio" turned on for all
+  teams is not used instead.
+- `api:Twilio` and `email:Twilio` look at that kind only. A name without a prefix is a mailbox's alias first, then an API's.
+- The alias follows the entry, not its name: renaming it by hand changes nothing.
+- When the entry is removed, a call by the old name fails with "'Twilio' was removed". It never goes to another entry of
+  that name. A mailbox's removed alias also stops a call for an API alias of the same name.
+- A watch looks up its CLI first, because a move never renames a CLI.
+- Scripts, triggers and remembered values are not changed. An agent's tool names come from the entry's real name, so
+  instructions that name the old one must be changed.
+- Adding an entry yourself under the old name is allowed. The alias still wins for that team.
+
+The Integrations page shows a line at each entry that a team reads under another name: "Team Alpha reads 'Twilio' as
+'Twilio 2'". Names whose entry was removed stand together above the tabs, and on the team's page for that team.
+**Stop doing this** ends the alias: the team's scripts then look for an entry that really has that name. It asks once.
+
+The calls: `integrations.aliases {teamId?}` answers `[{teamId, team, kind: "api" | "email", alias, name, removed}]`, with
+`name` left out when `removed` is true, and `[]` when there is none. It lists one team's names, or every team's without
+`teamId`, and holds names only. A viewer through Cloud Link may read it. `integrations.aliasRemove {name, teamId}` takes the
+alias away, with `name` as `"<kind>:<alias>"` so that a name that is both a mailbox's and an API's alias is never the wrong
+one. **It works only at the computer's own window.** Over the Cloud Link it is refused at every access.
+
+These calls of a move are the computer's own window's too, refused over the Cloud Link at every access and not on its
+allow list: `teams.moveKeyPending`, `teams.moveKeyAnswer` (the key code), `teams.moveRemovePreview` and
+`teams.moveRemoveCreated` (Remove what the move made). See [Cloud Link](cloud-link.md#capabilities-in-the-hello).
+
 ### Watches
 
 A watch runs one of a team's allowed, read-only integration commands every few minutes (for example

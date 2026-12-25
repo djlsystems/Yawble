@@ -280,6 +280,10 @@ public static class TeamDataRegistry
         R("policy_global", H, "", TeamRowKey.None),
         R("board_cursor", H, "", TeamRowKey.None),
         R("kill_switch_hold", H, "", TeamRowKey.None),
+        // What a team move made on this computer, by move; it outlives the team row and is never carried.
+        R("move_created", H, "", TeamRowKey.None),
+        // The name a team's scripts use for a renamed API or mailbox; not carried (an entry is exported under its alias).
+        R("integration_aliases", H, "", TeamRowKey.None, columns: [("team_id", T)]),
         R("schema_migrations", H, "", TeamRowKey.None),
     ];
 }

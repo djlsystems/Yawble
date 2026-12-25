@@ -81,13 +81,23 @@ The window reads the link with `link.status`; the same answer is pushed as `link
 | `viewers` | Who is viewing. |
 | `cloudVersion` | The site's version. |
 | `allows.yawbleAgent` | The yawble-agent item (below). |
+| `allows.teamMoves`, `allows.teamMovesLinks` | The Team moves item, and whether its owner confirmed the words that let a move make Connections and integrations ([Move team](move-team.md#the-team-moves-switch)). `teamMovesLinks` is true only while `teamMoves` is. |
 | `error` | The last error, or `null`. |
 
 The calls: `link.pair` starts a request (step 4), `link.cancel` cancels one that is `starting` or `awaiting`,
 `link.dismissEnded` closes the ended message, `link.forget` detaches (or, while a request is `starting` or
 `awaiting`, cancels it on the site, best effort, and forgets it, with no ended message), and
-`link.setAllows { yawbleAgent }` sets the yawble-agent item. They are the window's alone: refused from the site, the
+`link.setAllows { yawbleAgent, teamMoves, teamMovesLinks }` sets the yawble-agent and Team moves items and confirms the
+words of Team moves. They are the window's alone: refused from the site, the
 Concierge, a paired program and an agent.
+
+Some calls of a team move are the window's alone as well. Over the Cloud Link they are refused at every access, a read
+among them, and are not on its allow list, because the site says who a viewer is and a code seen through the site proves
+nothing: `teams.moveKeyPending` and `teams.moveKeyAnswer` (the key code), `teams.moveRemovePreview` and
+`teams.moveRemoveCreated` (Remove what the move made), and `integrations.aliasRemove` (Stop doing this). The refusal reads
+"This part of a team move is done on the computer itself: use the Yawble window there". A viewer may read
+`integrations.aliases` (names only) and may dismiss a move's notes, but the package code is never sent to a viewer, and a
+dismissal from a viewer leaves the code.
 
 When a request ends without attaching, the app pushes `link.state` (now `off`, with `ended` set) and then `link.ended`
 once, carrying the same `{outcome, reason, rule, at}`; the window shows it as the notice.
@@ -577,7 +587,15 @@ When it connects, the app sends a hello: `{"type": "hello", "name", "os", "versi
 | `agentAccess` | Listed only while the yawble-agent item is on: the app takes yawble-agent's access on the link (`agent.access`, `agent.access.renew`, `agent.access.ended`). |
 | `teamKeys` | Listed once team key reservations are wired: the app reserves its teams' keys and branch parts over the link. |
 | `policy2` | Listed once wired: the computer policy messages (`desktop.latest`, `policy.status`, `policy.applied`, `agents.report`). |
-| `teamMoves` | Listed once wired: the app takes part in moving a team over the link. |
+| `teamMoves` | Listed only while the **Team moves** item is on (below): the app takes part in moving a team over the link. |
+| `teamMovesCheck` | Listed with `teamMoves`: the app shows the two codes of a move, the key code before the move and the package code after it (see [Move team](move-team.md#secrets)). |
+| `teamMovesLinks` | Listed with `teamMoves`, and only when the owner confirmed the words of Team moves: a move may make the team's Connections and integrations on this computer, and read them from it. |
+
+The hello also has a field `teamMovesLinks`, `"confirmed"` or `"unconfirmed"`, while the Team moves item is on. It says
+whether the owner confirmed those words. The cap of the same name is listed only when it is `"confirmed"`. A hello with no
+such field comes from an older version. The site makes a move create nothing unless both the cap and the field say
+`"confirmed"` on both computers: a hello without the field counts as older, and one with the field but not the cap, or
+the field `"unconfirmed"`, as unconfirmed. A change of the item or of the confirmation reaches the site without a restart of the app.
 
 `actionKid` is the organization key the app pinned (64 hex), or `null` before the first. `policy` is `{"version": n}`, the
 computer policy applied, or `null` when none.

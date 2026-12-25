@@ -96,6 +96,9 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     /// <summary>The heavy-work lease; null: there is none to take here, and heavyWork runs its work at once.</summary>
     public IScriptHeavyWork? HeavyWork { get; init; }
 
+    /// <summary>What an integration's name stands for in the scripts of a team (by id): a team move may have renamed one. Null: every name is as written.</summary>
+    public Func<long, string, Yawble.Core.Integrations.ScriptName>? NameFor { get; init; }
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly ConditionalWeakTable<ScriptRunContext, RunState> _runs = [];
 
@@ -107,6 +110,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         public List<ScriptTellRow>? Earlier;      // the interrupted run's waiting tells not yet handed over
         public int Heavy;                         // heavyWork calls that began and have not ended
         public CancellationTokenRegistration HeavyEnds; // gives the lease back when the run ends
+        public readonly HashSet<string> Renamed = []; // the renamed integrations the run's log has named
         public readonly Lock Lock = new();
     }
 
@@ -422,14 +426,26 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
             // A mailbox send attaches files only from where a tell may: the team's documents and the folders granted to the script or its team.
             AttachRoots = readableRoots(script),
         };
-        if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, operation, callArgs, ct);
+        // Before anything looks the name up: a name a team move changed is that entry, or refused when it was removed.
+        var shown = name;
+        if (NameFor?.Invoke(script.TeamId, name) is { Alias: { } alias } read)
+        {
+            if (read.Removed) throw new ScriptRefusal(read.RemovedText);
+            (name, shown) = (read.Name, read.Shown!);
+            var line = $"{alias} → {shown}";
+            var state = _runs.GetValue(run, _ => new RunState());
+            bool first;
+            lock (state.Lock) first = state.Renamed.Add(line);
+            if (first) store.AppendLog(run.RunId, $"[yawble] {line}\n");
+        }
+        if (await IsMailboxAsync(name, ct)) return await MailboxAsync(run, caller, name, shown, operation, callArgs, ct);
         if (api is null) throw new ScriptRefusal("integrations are not available on this computer");
         ScriptApiResult result;
         try { result = await api.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
         catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
         if (!result.Sent)
         {
-            store.AppendLog(run.RunId, $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}"
+            store.AppendLog(run.RunId, $"[test run] would call {shown} {operation} {callArgs.ToJsonString(Plain)}"
                 + (result.Asks ? " (a live run waits for the person's approval first)" : "") + "\n");
             return null;
         }
@@ -451,17 +467,17 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
     }
 
     /// <summary>One mailbox operation: the result is the operation's own JSON; a refusal, a bad argument or a mail failure is the call's error.</summary>
-    private async Task<JsonNode?> MailboxAsync(ScriptRunContext run, Yawble.Core.Integrations.ScriptCaller caller, string name, string operation, JsonObject callArgs, CancellationToken ct)
+    private async Task<JsonNode?> MailboxAsync(ScriptRunContext run, Yawble.Core.Integrations.ScriptCaller caller, string name, string shown, string operation, JsonObject callArgs, CancellationToken ct)
     {
         MailboxResult result;
         try { result = await mailboxes!.CallAsync(caller, name, operation, (JsonObject)callArgs.DeepClone(), ct); }
         catch (ScriptApiRefusedException e) { throw new ScriptRefusal(e.Message); }
-        catch (Yawble.Core.Email.MailException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
-        catch (ArgumentException e) { throw new ScriptRefusal($"{name} {operation}: {e.Message}"); }
+        catch (Yawble.Core.Email.MailException e) { throw new ScriptRefusal($"{shown} {operation}: {e.Message}"); }
+        catch (ArgumentException e) { throw new ScriptRefusal($"{shown} {operation}: {e.Message}"); }
         if (!result.Sent)
         {
             // a send says who it would go to and its subject; any other changing call its arguments
-            store.AppendLog(run.RunId, result.Would is { } would ? $"[test run] {would}\n" : $"[test run] would call {name} {operation} {callArgs.ToJsonString(Plain)}\n");
+            store.AppendLog(run.RunId, result.Would is { } would ? $"[test run] {would}\n" : $"[test run] would call {shown} {operation} {callArgs.ToJsonString(Plain)}\n");
             return null;
         }
         return result.Value;

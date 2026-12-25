@@ -102,6 +102,8 @@ public class AuditClassificationTests
         "guardrail.start",
         "guardrail.stop",
         "hostTerminal.start",
+        // A moved team's scripts stop reading a renamed integration under its old name.
+        "integrations.aliasRemove",
         "integrations.apiDeleteRule",
         "integrations.apiEnable",
         "integrations.apiRemove",
@@ -236,6 +238,10 @@ public class AuditClassificationTests
         "teams.readyLink",
         // The things to know about a move that brought the team here, dismissed for good.
         "teams.moveNotesDismiss",
+        // The Connections and integrations a move made here, removed again.
+        "teams.moveRemoveCreated",
+        // The person compared the key code of a move with secrets: Same or Not the same (the row holds no code).
+        "teams.moveKeyAnswer",
         // A team renamed (its key, folder and branches stay).
         "teams.rename",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.
@@ -325,6 +331,7 @@ public class AuditClassificationTests
     [InlineData("teams.dataDiagnostics")]
     [InlineData("teams.dataCleanupStatus")]
     [InlineData("teams.secretsManifest")]
+    [InlineData("teams.moveRemovePreview")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
     [InlineData("org.summary.watch")]
@@ -334,6 +341,7 @@ public class AuditClassificationTests
     [InlineData("integrations.mcpParse")]
     [InlineData("integrations.mcpImportScan")]
     [InlineData("integrations.mcpCheck")]
+    [InlineData("integrations.aliases")]
     [InlineData("agents.resolveModel")]
     [InlineData("deliverables.list")]
     [InlineData("deliverables.get")]

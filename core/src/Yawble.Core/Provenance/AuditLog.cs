@@ -125,6 +125,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "tasks.testRuns",
         // A mailbox's send policy for a team as shown (integrations.emailPolicySet is audited).
         "integrations.emailPolicy",
+        // The names a team move changed (integrations.aliasRemove is audited).
+        "integrations.aliases",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
         "agents.resolveModel", "agents.checkForUpdates",
         // The built-in agents that are not offered, with the words to show (agentProfiles.changeBase is audited).
@@ -147,6 +149,10 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.secretsManifest",
         // The "Ready on this computer" checklist, checked again on each read; the person changes nothing with it.
         "teams.readyChecklist",
+        // The key codes of team moves that wait to be compared, polled (the person's answer, teams.moveKeyAnswer, is audited, without the code).
+        "teams.moveKeyPending",
+        // What removing the entries a team move made would do, for its confirmation (teams.moveRemoveCreated is audited).
+        "teams.moveRemovePreview",
         // The Connections and integrations an export of a team would describe (names, addresses and notes with every secret left out); nothing is written.
         "teams.exportLinks",
         // What Make main would change (teams.makeMain is audited).

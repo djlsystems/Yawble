@@ -75,6 +75,9 @@ public sealed record ImportPreview(
 
     /// <summary>The file has no <c>links</c>: it is from before they were written.</summary>
     public bool LinksOld { get; init; }
+
+    /// <summary>What the file's <c>setup.json</c> holds, read and checked; null for a package without one (an older file, or one not made for a move that creates). Nothing is created from it by the preview.</summary>
+    public SetupData? Setup { get; init; }
 }
 
 /// <summary>One secret the manifest lists, by name only.</summary>
@@ -220,6 +223,18 @@ public sealed class ImportContext
     /// <summary>Who the restored folder and action allows are recorded as added by.</summary>
     public string CarriedBy { get; init; } = "import";
 
+    /// <summary>
+    /// True for a move that creates the team's Connections and integrations (set by the move's wiring): a host program arrives with no carried approval
+    /// and no pin, so it asks before it runs until the person allows it again, and its bindings keep the key of the Connection they read in the package
+    /// (<see cref="TeamProgramBindings.BindThroughIds"/> binds them through the id map of the creation, never by name). False: a file and a move as today.
+    /// </summary>
+    public bool Creating { get; init; }
+
+    /// <summary>
+    /// True for the import of a move: a name or key that is taken here refuses it (<c>name_taken</c>, <c>key_taken</c>), asked once more in the
+    /// transaction that writes the team, so the team never gets a new key. False: a file, whose taken key gives the team a new one.
+    /// </summary>
+    public bool Moving { get; init; }
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
@@ -257,10 +272,11 @@ public static class TeamPackageImport
 
     /// <summary>
     /// Reads the package at <paramref name="file"/> and says what it holds and what blocks it. <paramref name="chosenName"/>
-    /// is the name the person typed in the name step (null: the team's own name).
+    /// is the name the person typed in the name step (null: the team's own name). With <paramref name="moving"/> (<see cref="ImportContext.Moving"/>) a
+    /// taken name, branch part or key blocks, in the move's own words, and nothing is suggested.
     /// </summary>
     public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal,
-        string? chosenKey = null, bool asCopy = false)
+        string? chosenKey = null, bool asCopy = false, bool moving = false)
     {
         PackageFile package;
         try { package = PackageFile.Open(file); }
@@ -302,7 +318,8 @@ public static class TeamPackageImport
             var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
             var nameIssue = NameIssue(finalName, names, branchPartRefusal);
             string? suggestion = null;
-            if (nameIssue is not null)
+            if (moving && nameIssue is not null) issues.Add(InMove(nameIssue));
+            else if (nameIssue is not null)
             {
                 issues.Add(nameIssue);
                 suggestion = Suggest(string.IsNullOrWhiteSpace(chosenName) ? team.Name : TeamNames.Normalize(chosenName), names, branchPartRefusal);
@@ -337,6 +354,8 @@ public static class TeamPackageImport
                 finalKey = team.Key;
                 if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
             }
+            else if (moving && team.Key.Length > 0)
+                issues.Add(new PackageIssue(TeamMoveName.KeyTaken, TeamMoveName.KeyTakenText, true));
             else
             {
                 if (team.Key.Length > 0)
@@ -368,9 +387,12 @@ public static class TeamPackageImport
             var links = TeamLinkMatch.Parse(m["links"], out var linksOld);
             var needsOf = NeedsOf(m);
             if (linksOld) links = TeamLinkMatch.FromNeeds(needsOf);
+            SetupData? setup = null;
+            try { setup = ReadSetup(package); }
+            catch (PackageRefusal e) { issues.Add(new PackageIssue(e.Code, e.Message, true)); }
             return new ImportPreview(!issues.Any(i => i.Blocking), team, finalName, suggestion, issues, counts, repos, secrets, NotCarriedOf(m),
                 m["exportedAt"]?.GetValue<string>(), new FileInfo(file).Length, LeftOutOf(m))
-            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld };
+            { CopyAvailable = copyAvailable, AsCopy = asCopy, FinalKey = finalKey, SuggestedKey = suggestedKey, Profile = ProfileOf(m), Parts = PartsOf(m), SecretsSealed = sealedCount, SecretList = [.. secretEntries.Select(s => new SecretToSet(s.Kind, s.Name, s.Ref))], Needs = needsOf, Approvals = CarriedApprovals.Parse(m["approvals"]), Links = links, LinksOld = linksOld, Setup = setup };
         }
     }
 
@@ -434,6 +456,57 @@ public static class TeamPackageImport
         catch (PackageRefusal) { return ([], true); }
     }
 
+    /// <summary>
+    /// The settings of the package's <c>setup.json</c>, read and checked (limits, hidden characters, the entry count and size the manifest lists).
+    /// Null for a package without one. Refuses a listed entry that is missing, that is larger than 8 MiB or that cannot be read
+    /// (<see cref="PackageRefusal"/> <c>bad_file</c>). Creates nothing.
+    /// </summary>
+    public static SetupData? SetupOfFile(string file)
+    {
+        using var package = PackageFile.Open(file);
+        return ReadSetup(package);
+    }
+
+    private static SetupData? ReadSetup(PackageFile package)
+    {
+        if (package.Manifest["setup"] is not JsonObject listed) return null;
+        var bytes = package.EntryBytes(TeamLinkSetup.EntryName, TeamLinkSetup.MaxFileBytes)
+            ?? throw new PackageRefusal("bad_file", $"The file is damaged: it lacks {TeamLinkSetup.EntryName}.");
+        SetupData data;
+        try { data = TeamLinkSetup.Read(bytes); }
+        catch (SetupRefusal e) { throw new PackageRefusal("bad_file", $"The file is damaged: {TeamLinkSetup.EntryName}: {e.Message}"); }
+        var entries = listed["entries"] is JsonValue ev && ev.TryGetValue<int>(out var n) ? n : -1;
+        var size = listed["bytes"] is JsonValue bv && bv.TryGetValue<long>(out var b) ? b : -1;
+        if (entries != data.Entries.Count || size != bytes.Length)
+            throw new PackageRefusal("bad_file", $"The file is damaged: {TeamLinkSetup.EntryName} does not match what the manifest says about it.");
+        return data;
+    }
+
+    /// <summary>
+    /// Whether the settings the sealed secrets were bound to are the ones in the file: opens the secrets with <paramref name="secrets"/> and compares the
+    /// hashes in them with the exact bytes of the file's <c>setup.json</c> and <c>manifest.json</c>. <see cref="HashCheck.HashMissing"/> for a
+    /// package whose payload is the bare list (or that has no sealed secrets): nothing was bound. A wrong key or a changed entry is the same
+    /// refusal as for any open (<c>secrets_wrong_key</c>).
+    /// </summary>
+    public static HashCheck CheckBinding(string file, ImportSecrets secrets)
+    {
+        using var package = PackageFile.Open(file);
+        if (package.Zip.GetEntry(TeamPackage.SecretsEntry) is null) return HashCheck.HashMissing;
+        var entry = package.Zip.GetEntry(TeamPackage.SecretsEntry)!;
+        string text;
+        using (var reader = new StreamReader(entry.Open(), System.Text.Encoding.UTF8)) text = reader.ReadToEnd();
+        var payload = secrets.OpenPayload(text);
+        return SecretSeal.CompareHashes(payload, package.EntryBytes(TeamLinkSetup.EntryName, TeamLinkSetup.MaxFileBytes),
+            package.EntryBytes(TeamPackage.ManifestEntry, 256L * 1024 * 1024));
+    }
+
+    /// <summary>Whether the file holds a sealed secrets entry (a package made without secrets, or with none to carry, has none).</summary>
+    public static bool HasSealedSecrets(string file)
+    {
+        using var package = PackageFile.Open(file);
+        return package.Zip.GetEntry(TeamPackage.SecretsEntry) is not null;
+    }
+
     /// <summary>The approvals the package carries (its manifest's <c>approvals</c>); null for an older file or one that is not a package.</summary>
     public static CarriedApprovals? ApprovalsOfFile(string file)
     {
@@ -495,6 +568,37 @@ public static class TeamPackageImport
         return null;
     }
 
+    /// <summary>A name's issue as a move says it: one code for a taken name and a taken branch part, and no other team's name.</summary>
+    private static PackageIssue InMove(PackageIssue issue) => issue.Code switch
+    {
+        "name_taken" => new PackageIssue(TeamMoveName.Taken, TeamMoveName.TakenText, true),
+        "branch_part_taken" => new PackageIssue(TeamMoveName.Taken, TeamMoveName.PartTakenText, true),
+        _ => issue,
+    };
+
+    /// <summary>
+    /// The last look before a moved team is written, in the transaction that writes it, so nothing can take its name or key after it.
+    /// Refuses as <see cref="Preview"/> does for a move, the team itself first: its own copy never takes its name or key.
+    /// </summary>
+    private static void RefuseTaken(SqliteConnection main, SqliteTransaction tx, Guid uid, string name, string key, Func<string, string?> branchPartRefusal)
+    {
+        if (main.ScalarLong(tx, "SELECT count(*) FROM main.teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0)
+            throw new PackageRefusal("already_here", "This team is already on this computer.");
+        var names = new List<string>();
+        using (var cmd = main.Command(tx, "SELECT name FROM main.teams;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) names.Add(r.GetString(0));
+        if (NameIssue(name, names, branchPartRefusal) is { } issue)
+        {
+            var told = InMove(issue);
+            throw new PackageRefusal(told.Code, told.Message);
+        }
+        if (main.ScalarLong(tx, """
+                SELECT (SELECT count(*) FROM main.teams WHERE key = $k COLLATE NOCASE) + (SELECT count(*) FROM main.team_key_aliases WHERE key = $k COLLATE NOCASE);
+                """, ("$k", key)) > 0)
+            throw new PackageRefusal(TeamMoveName.KeyTaken, TeamMoveName.KeyTakenText);
+    }
+
     /// <summary>"name (2)", "name (3)" ...: the first that has no clash.</summary>
     internal static string Suggest(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
     {
@@ -522,7 +626,7 @@ public static class TeamPackageImport
         }
 
         Step("checking", 2);
-        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy);
+        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy, ctx.Moving);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
         // Asked again through the context's own check: the key may have been taken since the preview.
         if (preview.FinalKey is not { } chosenKey) throw new PackageRefusal("bad_key", "the file's team has no usable key");
@@ -554,14 +658,15 @@ public static class TeamPackageImport
             LoadRows(package, stagingCs, ctx.Cancel);
             Step("preparing", 35);
 
-            // Key and folder: free ones, picked now.
-            var key = !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
+            // Key and folder: free ones, picked now. A moved team keeps its key: one that was taken since the preview is refused before the write.
+            var key = ctx.Moving || !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
                 ? chosenKey
                 : TeamKeys.Suggest(finalName, ctx.KeyTaken);
             var folder = TeamFolderNames.Pick(key, ctx.FolderTaken);
             teamRoot = Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams", TeamRepos.Segment(folder));
             if (Directory.Exists(teamRoot) && Directory.EnumerateFileSystemEntries(teamRoot).Any())
-                throw new PackageRefusal("folder_taken", $"the folder {folder} is already in use");
+                // The folder is named after the key, which a move never tells.
+                throw new PackageRefusal("folder_taken", ctx.Moving ? "the folder of the moved team is already in use" : $"the folder {folder} is already in use");
 
             var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
             // A folder that already holds files is never written into: a team renamed after the export leaves its old transcripts
@@ -607,7 +712,8 @@ public static class TeamPackageImport
             var attachmentNotes = new List<string>();
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
-                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
+                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
+                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null);
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
@@ -1209,7 +1315,7 @@ public static class TeamPackageImport
     /// the team's new id and what was not restored.
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
-        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
+        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1228,6 +1334,7 @@ public static class TeamPackageImport
         try
         {
             using var tx = main.BeginTransaction();
+            beforeWrite?.Invoke(main, tx);
             // The tables to load come from the staging database's own schema, as the export planned them.
             var (tables, _) = TeamPackageSchema.Plan(main);
             var offsets = new Dictionary<string, long>(StringComparer.Ordinal);
@@ -1253,8 +1360,8 @@ public static class TeamPackageImport
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
             var newTeamId = sourceTeamId + offsets["teams"];
             // A Connection's row number in the file is another Connection here, or none: the programs' bindings arrive open (see TeamProgramBindings).
-            var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid);
-            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working);
+            var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid, keepKeys: ctx.Creating);
+            var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working, applyPrograms: !ctx.Creating);
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
@@ -1319,6 +1426,23 @@ public static class TeamPackageImport
                 throw new PackageRefusal("bad_file", "The file's manifest cannot be read.");
             }
             catch { zip.Dispose(); throw; }
+        }
+
+        /// <summary>The exact (uncompressed) bytes of an entry, or null when there is none. An entry over <paramref name="max"/> bytes is refused as damaged.</summary>
+        public byte[]? EntryBytes(string name, long max)
+        {
+            var entry = Zip.GetEntry(name);
+            if (entry is null) return null;
+            using var s = entry.Open();
+            using var ms = new MemoryStream();
+            var buffer = new byte[81920];
+            int read;
+            while ((read = s.Read(buffer, 0, buffer.Length)) > 0)
+            {
+                ms.Write(buffer, 0, read);
+                if (ms.Length > max) throw new PackageRefusal("bad_file", $"The file is damaged: {name} is larger than it may be.");
+            }
+            return ms.ToArray();
         }
 
         /// <summary>Checks every entry the manifest lists against its hash.</summary>

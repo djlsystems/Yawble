@@ -337,6 +337,8 @@ public sealed class CoreServices : IAsyncDisposable
                 // A script reads and files mail in the mailboxes turned on for its team.
                 mailboxes: new Yawble.Core.Integrations.IntegrationTeamMailboxes(_integrationsReady.Task))
             {
+                // The names a team move changed: the team's scripts go on using the old ones.
+                NameFor = (team, name) => Yawble.Core.Integrations.IntegrationService.ScriptNameFor(_database, team, name),
                 // A script's hostTask asks for one of its team's host tasks, as an agent of the team does.
                 HostTasks = _scriptHostTasksReady.Task,
                 // A script's heavyWork takes the heavy-work lease the agents take.
@@ -424,7 +426,7 @@ public sealed class CoreServices : IAsyncDisposable
         // runs.cloudPace: the wait of the one Yawble Cloud call pacer.
         Window.CloudPacer = Launch.CloudPacer;
         // A Save refuses an integration no web API and no mailbox of that name exists for.
-        Func<string, string, bool> scriptIntegrationExists = (_, name) => ScriptChecks.IntegrationExists(_database, name);
+        Func<string, string, bool> scriptIntegrationExists = (team, name) => ScriptChecks.IntegrationExists(_database, team, name);
         Window.Scripts = new Yawble.Core.Ui.ScriptsRpc(Bus, ScriptStore, ScriptFolders, ScriptRunner, Events, ScriptProposals, ScriptTools, scriptIntegrationExists)
         {
             IntegrationNames = () => ScriptChecks.IntegrationNames(_database),
@@ -529,7 +531,7 @@ public sealed class CoreServices : IAsyncDisposable
         static string? Text(System.Text.Json.Nodes.JsonNode? node) =>
             node is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
         _issuedKeys = new Yawble.Core.Credentials.FileIssuedKeyLedger(_dataDir);
-        Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, ledger: _issuedKeys);
+        Connections = new Yawble.Core.Connections.ConnectionService(Credentials.Store, _database, log: line => _log(line), ledger: _issuedKeys);
         BindConnectionsToBackups();
         Integrations = OwnAsync(new Yawble.Core.Integrations.IntegrationService(_database, Bus,
             connections: Connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
@@ -1234,10 +1236,14 @@ public sealed class CoreServices : IAsyncDisposable
         // Team moves, source side: the cloud's teams.move* messages; the transfer goes over HTTPS with the link's bearer.
         var moveCloud = new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m));
         var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
-        var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"));
+        void MoveLog(string line) => _log?.Invoke("team moves: " + line);
+        var moveCreated = new Yawble.Core.Teams.TeamMoveCreated(_database, Connections, cleanup: Integrations, log: MoveLog);
+        var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"), moveCreated, MoveLog);
         Bus.MovedAway = moveSource.MovedAway;
+        Bus.MovesOut = moveSource;
         Bus.MovesIn = moveTarget;
-        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget);
+        Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget,
+            () => Link.AllowsTeamMovesLinks);
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }

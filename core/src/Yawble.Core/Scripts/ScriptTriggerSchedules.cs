@@ -98,13 +98,24 @@ internal static class ScriptTriggerSchedules
             Triggers.TriggerKinds.Once => s.FireAt is { } at ? $"once, at {LocalTime(at, zone)}" : "once",
             Triggers.TriggerKinds.Event => $"whenever the event {d.EventName?.Trim()} is published",
             Triggers.TriggerKinds.Folder => d.Watch is { } w
-                ? $"when files are {(w.FireOn is Triggers.FolderWatch.AddedOrChanged ? "added or changed" : w.FireOn is Triggers.FolderWatch.AnyChange ? "added, changed or removed" : "added")} in " +
+                ? $"when files are {Changes(w)} in " +
                   (w.Root == Triggers.FolderWatch.Documents ? $"the team's documents{(w.Path.Trim().Length > 0 ? "/" + w.Path.Trim().Replace('\\', '/').Trim('/') : "")}" : $"the folder {w.Path.Trim()} on this computer") +
                   (w.Glob is { Length: > 0 } g ? $" matching {g}" : "") + $" (looked at every {Interval(s.IntervalSec ?? Triggers.FolderWatch.DefaultPollSec)})"
                 : "when its folder changes",
             _ => s.Kind,
         };
     }
+
+    /// <summary><see cref="When"/> for a reader outside this computer: a folder trigger says what it watches for, never which folder or files.</summary>
+    public static string WhenWithoutFolder(TriggerRow t, TimeZoneInfo? zone = null) =>
+        t.Schedule.Kind != Triggers.TriggerKinds.Folder
+            ? When(new TriggerDraft(t.Id, t.MemberId, t.Name, t.Schedule, "", t.OnlyWhenIdle, t.Enabled, EventName: t.EventName), zone)
+            : t.Watch is { } w
+                ? $"when files are {Changes(w)} in a folder (looked at every {Interval(t.Schedule.IntervalSec ?? Triggers.FolderWatch.DefaultPollSec)})"
+                : "when its folder changes";
+
+    private static string Changes(Triggers.FolderWatch w) =>
+        w.FireOn is Triggers.FolderWatch.AddedOrChanged ? "added or changed" : w.FireOn is Triggers.FolderWatch.AnyChange ? "added, changed or removed" : "added";
 
     /// <summary>"2026-12-14 23:58 (America/New_York, UTC-05:00)": the time in <paramref name="zone"/>, the zone and its offset then.</summary>
     internal static string LocalTime(DateTimeOffset at, TimeZoneInfo zone)

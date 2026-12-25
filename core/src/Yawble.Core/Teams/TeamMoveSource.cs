@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -29,6 +30,9 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Running> _running = [];
 
+    // The moves a cancel is putting back: their recorded state is still an open one, and no export starts from it.
+    private readonly List<string> _cancelling = [];
+
     private sealed class Running(CancellationTokenSource cts)
     {
         public CancellationTokenSource Cts { get; } = cts;
@@ -36,13 +40,44 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     }
 
     /// <param name="Options">What the export carries (the move's profile and parts); essentials for a move recorded without them.</param>
-    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State, ExportOptions Options);
+    private sealed record Record(string MoveId, long TeamId, string TeamName, string Uid, string Target, string State, ExportOptions Options)
+    {
+        /// <summary>The package's code (<see cref="TeamMoveCheck.PackageCode"/>) once the package is made; null before, and in a record of an older version.</summary>
+        public string? CheckCode { get; init; }
+
+        /// <summary>When the team was recorded as moved away; null before, and in a record of an older version.</summary>
+        public DateTimeOffset? MovedAt { get; init; }
+    }
 
     /// <summary>How often progress goes to the cloud: at most once a second; tests set it to zero.</summary>
     public TimeSpan ProgressInterval { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>How many times a failing part is sent before the move fails.</summary>
     public int PartAttempts { get; set; } = 3;
+
+    /// <summary>
+    /// The team sizes the dialog's previews answer, by uid. The Move dialog asks again at every pause in typing a name, so a size is given again for a
+    /// minute; one that took too long is tried again sooner, because the second walk of a folder is often much faster.
+    /// </summary>
+    internal LimitedWork<MoveSize> Sizes { get; } = new(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15));
+
+    /// <summary>The bytes of the teams' whole folders, kept in the same way but by themselves: a slow folder does not hold up the rest of the size.</summary>
+    internal LimitedWork<MoveFiles> FileSizes { get; } = new(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15));
+
+    /// <summary>
+    /// The walks for a running move's bytesEstimate, by uid. Waited for as long as they take and never kept, but the cloud asks again every few seconds
+    /// until it has the answer: those asks share the walk that is going on.
+    /// </summary>
+    private readonly LimitedWork<MoveFiles> _walks = new(TimeSpan.Zero, TimeSpan.Zero) { Limit = Timeout.InfiniteTimeSpan };
+
+    /// <summary>Measures a team (id, name) instead of the engine; tests set it.</summary>
+    internal Func<long, string, CancellationToken, MoveSize>? MeasureWith { get; set; }
+
+    /// <summary>Measures a team's whole folder (id) instead of the engine; tests set it.</summary>
+    internal Func<long, CancellationToken, MoveFiles>? MeasureFilesWith { get; set; }
+
+    /// <summary>Counts the folders for bytesEstimate instead of the engine; tests set it.</summary>
+    internal Func<IReadOnlyList<string>, long>? WalkWith { get; set; }
 
     private string FileOf(string moveId) => Path.Combine(stateDir, moveId + ".json");
     private string PackageOf(string moveId) => Path.Combine(stateDir, moveId + ".package");
@@ -61,7 +96,12 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             try { options = TeamExportProfile.Parse(o["profile"], o["parts"]); }
             catch (PackageRefusal) { options = ExportOptions.Essentials; }
             return new Record(moveId, o["teamId"]!.GetValue<long>(), o["team"]!.GetValue<string>(), o["uid"]!.GetValue<string>(),
-                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options);
+                o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options)
+            {
+                CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
+                MovedAt = o["movedAt"] is JsonValue m && m.TryGetValue<string>(out var text)
+                    && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
+            };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
     }
@@ -87,7 +127,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         File.WriteAllText(tmp, new JsonObject
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
-            ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(),
+            ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(), ["checkCode"] = r.CheckCode,
+            ["movedAt"] = r.MovedAt?.ToString("O", CultureInfo.InvariantCulture),
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -109,14 +150,22 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             .Where(id => id is not null && MoveIdShape().IsMatch(id) && Load(id) is { } rec && Open(rec.State)).Select(id => id!).ToList();
     }
 
-    /// <summary>The teams this computer moved away: team uid to the computer it moved to (the "Moved to" mark of an archived team).</summary>
-    public IReadOnlyDictionary<string, string> MovedAway()
+    /// <summary>
+    /// The teams this computer moved away: team uid to the computer it moved to (the "Moved to" mark of an archived team) and the package's
+    /// code. Of a team that moved away more than once, the last move: its code is the one the other computer shows.
+    /// </summary>
+    public IReadOnlyDictionary<string, MovedTo> MovedAway()
     {
-        var moved = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var moved = new Dictionary<string, MovedTo>(StringComparer.OrdinalIgnoreCase);
         if (!Directory.Exists(stateDir)) return moved;
-        foreach (var f in Directory.EnumerateFiles(stateDir, "*.json"))
+        var records = new List<(Record Rec, DateTimeOffset Written)>();
+        foreach (var f in Directory.GetFiles(stateDir, "*.json"))
             if (Path.GetFileNameWithoutExtension(f) is { } id && MoveIdShape().IsMatch(id) && Load(id) is { State: Moved } rec)
-                moved[rec.Uid] = rec.Target;
+                records.Add((rec, File.GetLastWriteTimeUtc(f)));
+        // The time the record keeps decides; a file's own time changes when the folder is copied or restored. A record of an older version has only
+        // that, and is older than any record that keeps its time.
+        foreach (var (rec, _) in records.OrderBy(r => r.Rec.MovedAt is not null).ThenBy(r => r.Rec.MovedAt ?? r.Written).ThenBy(r => r.Written))
+            moved[rec.Uid] = new MovedTo(rec.Target, rec.CheckCode);
         return moved;
     }
 
@@ -128,36 +177,67 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     }
 
     /// <summary>
-    /// teams.movePreview as the source: found, and when found bytesEstimate, runsNow, repos, tables, and for the target's
-    /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
-    /// nothing: nothing is paused before the target has checked.
+    /// teams.movePreview as the source: found, and when found app (<see cref="TeamMoveContents.App"/>), teamName (the present name, uncut), runsNow,
+    /// repos, tables, and for the target's dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will
+    /// carry). Changes nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
+    /// <c>linkEntries</c>, for the page, and <c>linkPlan</c>, for the target; a plan over its limits is left out.
+    /// Without a <paramref name="moveId"/> a person is still deciding: also size (<see cref="MoveSize"/>; what takes too long is left out of it) and what
+    /// comes along (<see cref="TeamMoveContents"/>). With one a running move asks: instead of these bytesEstimate, waited for as long as it takes.
     /// </summary>
-    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default)
+    public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false, string? moveId = null)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
-        return new JsonObject
+        var answer = new JsonObject
         {
-            ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
+            ["found"] = true, ["app"] = TeamMoveContents.App(), ["teamName"] = p.TeamName, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
+        var key = uid.ToString("D");
+        if (!string.IsNullOrEmpty(moveId))
+        {
+            var walked = await _walks.AskAsync(key, _ => new MoveFiles((WalkWith ?? BusEngine.MoveBytes)(p.Folders)),
+                e => engine.MovePartFailed(p.TeamName, "the bytes to carry", e), ct).ConfigureAwait(false);
+            if (walked is not null) answer["bytesEstimate"] = walked.Bytes;
+        }
+        else
+        {
+            // The size is measured beside the rest, its two halves beside each other: all are waited for together.
+            var size = Sizes.AskAsync(key, stop => (MeasureWith ?? engine.MeasureMoveSize)(p.TeamId, p.TeamName, stop),
+                e => engine.MovePartFailed(p.TeamName, "its size", e), ct);
+            var files = FileSizes.AskAsync(key, stop => (MeasureFilesWith ?? engine.MeasureMoveFiles)(p.TeamId, stop),
+                e => engine.MovePartFailed(p.TeamName, "the size of its folder", e), ct);
+            foreach (var (field, value) in await engine.MoveContentsAsync(p.TeamId, p.TeamName, p.RunsNow, ct).ConfigureAwait(false)) answer[field] = value?.DeepClone();
+            if (await size.ConfigureAwait(false) is { } measured) answer["size"] = measured.ToJson(await files.ConfigureAwait(false));
+        }
+        if (links && await engine.MoveLinksAsync(uid, ct).ConfigureAwait(false) is { } half)
+        {
+            answer["linkEntries"] = half.EntriesJson();
+            if (half.Plan is not null) answer["linkPlan"] = half.Plan;
+        }
+        return answer;
     }
 
     /// <summary>
     /// teams.moveBegin: starts the drain and answers "draining" or "frozen" (the cloud asks again until frozen). A repeat
     /// answers the recorded state. One open move per team. <paramref name="options"/> is what the export carries, as exportStart
     /// takes it (null: essentials); its home files are checked before the team is paused (<c>bad_parts</c>). A repeat keeps
-    /// the options the first begin recorded.
+    /// the options the first begin recorded. With <paramref name="secrets"/> (the cloud's word that secrets come along) it is
+    /// refused before anything is paused, unless the person confirmed the new computer's key (<c>key_not_confirmed</c>); so is
+    /// another team than the one of the move's key check (<c>key_changed</c>).
     /// </summary>
-    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null)
+    public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null,
+        bool secrets = false)
     {
         CheckId(moveId);
         var existing = Load(moveId);
         if (existing is not null && !Open(existing.State))
             throw new MoveRefusal("not_legal", $"this move is {existing.State} on this computer");
+        if (!Guid.TryParse(teamUid, out var uid) && (existing is null || !Guid.TryParse(existing.Uid, out uid)))
+            throw new MoveRefusal("bad_request", "the team uid is not valid");
+        RequireConfirmedKey(moveId, uid, secrets);
         if (existing is null)
         {
-            if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
             var found = await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false)
                 ?? throw new MoveRefusal("not_found", "this computer holds no team with that uid");
             if (OpenMoveOf(found.Id) is { } other)
@@ -189,29 +269,49 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// <summary>
     /// teams.moveExport: accepts at once and exports and uploads in the background; its end is the sealed package (state
     /// "uploaded", and <see cref="ITeamMoveCloud.Uploaded"/>), or a failure that restores the team. A repeat while it runs, or
-    /// after it ended uploaded, is accepted again and starts nothing.
+    /// after it ended uploaded, is accepted again and starts nothing. A <paramref name="secretsKey"/> that is not the one the
+    /// person confirmed for this move is refused (<c>key_not_confirmed</c>) before the state changes and before anything is sealed;
+    /// in a repeat too, and the running or uploaded export goes on as it was. With <paramref name="links"/> (the move creates Connections)
+    /// the package also carries their settings, the secrets are sealed tied to these, and no sign-in goes along; without it the package is the
+    /// one a move always made. The key rule is the same for both.
     /// </summary>
-    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null)
+    public Task<bool> ExportAsync(string moveId, CancellationToken ct = default, string? secretsKey = null, bool links = false)
     {
         CheckId(moveId);
         // With the target's key the team's secrets are sealed to it into the package; with none, no secret leaves this computer.
         ExportSecrets? secrets = null;
+        byte[]? key = null;
         if (secretsKey is not null)
         {
-            secrets = new ExportSecrets(null, secretsKey, moveId);
-            try { secrets.Check(); }
-            catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
+            key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
+            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = links, LeaveOutSignIns = links };
         }
-        var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
         lock (_lock)
         {
-            if (_running.ContainsKey(moveId) || rec.State is Uploaded) return Task.FromResult(true);
-            if (rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
+            // Read under the lock that starts the export: a state read before it may be from before a cancel or a finished upload.
+            var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
+            if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
+            var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
+            if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
+            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            catch (MoveRefusal e) when (again)
+            {
+                // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".
+                var refused = e.Code == KeyNotConfirmed ? new MoveRefusal(KeyNotConfirmed, AnotherKeyText(moveId)) : e;
+                MoveAudit.Record(engine, rec.TeamName, "teams.moveKeyRefused", "move to " + rec.Target + ": " + refused.Message);
+                throw refused;
+            }
+            catch (MoveRefusal e)
+            {
+                MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " refused: " + e.Message);
+                throw;
+            }
+            if (again) return Task.FromResult(true);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
             rec = SetState(rec, Exporting);
             var r = rec;
-            run.Task = Task.Run(() => RunAsync(r, run, secrets), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(r, run, secrets, key, links), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -224,7 +324,9 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         return t;
     }
 
-    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets)
+    /// <param name="secretsKey">The bytes of the key this computer was given for the secrets, for the package's code; null: no secrets come along.</param>
+    /// <param name="links">The package carries the settings of the team's Connections and integrations too. The recorded options do not say so: they are the person's choices.</param>
+    private async Task RunAsync(Record rec, Running run, ExportSecrets? secrets, byte[]? secretsKey, bool links)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -232,7 +334,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             var package = PackageOf(rec.MoveId);
             cloud.Progress(rec.MoveId, "exporting", 0, 100, null);
-            await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options, secrets).ConfigureAwait(false);
+            var exported = await engine.ExportTeamAsync(rec.TeamId, package, ct, rec.Options with { WithSetup = links }, secrets).ConfigureAwait(false);
+            if (exported.Settings.Count > 0) MoveAudit.Record(engine, rec.TeamName, "teams.moveSettingsPacked", TeamMoveNotes.PackedText(rec.Target, exported.Settings));
             // The export reports through the engine's own progress; this move reports only its start and end of the export.
             cloud.Progress(rec.MoveId, "exporting", 100, 100, null);
             ct.ThrowIfCancellationRequested();
@@ -242,7 +345,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var stored = TeamMoveParts.StoredBytes(plain);
             var hash = await HashAsync(package, ct).ConfigureAwait(false);
             var key = TeamMoveParts.NewKey();
-            SetState(rec, Uploading);
+            // Kept with the move, so it is still there once the team is archived and after a restart. No message to the cloud carries it.
+            rec = SetState(rec with { CheckCode = TeamMoveCheck.PackageCode(rec.MoveId, secretsKey, Convert.FromHexString(hash)) }, Uploading);
 
             var missing = await cloud.BeginTransferAsync(rec.MoveId, stored, parts, ct).ConfigureAwait(false);
             long sent = Enumerable.Range(1, parts).Except(missing).Sum(n => (long)TeamMoveParts.StoredSize(plain, n));
@@ -273,6 +377,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var why = e is MoveRefusal or BusRefusal ? e.Message : "the move stopped on this computer: " + e.Message;
             await RestoreAsync(rec).ConfigureAwait(false);
             SetState(rec, Failed);
+            DropKeyCheck(rec.MoveId);
             MoveAudit.Record(engine, rec.TeamName, "teams.moveFailed", "move to " + rec.Target + " failed: " + why);
             cloud.Progress(rec.MoveId, "failed", 0, 0, why);
         }
@@ -327,17 +432,26 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     {
         CheckId(moveId);
         Running? run;
-        lock (_lock) _running.TryGetValue(moveId, out run);
-        if (run is not null)
+        lock (_lock)
         {
-            await run.Cts.CancelAsync().ConfigureAwait(false);
-            try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            _cancelling.Add(moveId);
+            _running.TryGetValue(moveId, out run);
         }
-        if (Load(moveId) is { } rec && Open(rec.State))
+        try
         {
-            await RestoreAsync(rec).ConfigureAwait(false);
-            SetState(rec, Restored);
+            if (run is not null)
+            {
+                await run.Cts.CancelAsync().ConfigureAwait(false);
+                try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+            }
+            if (Load(moveId) is { } rec && Open(rec.State))
+            {
+                await RestoreAsync(rec).ConfigureAwait(false);
+                SetState(rec, Restored);
+            }
         }
+        finally { lock (_lock) _cancelling.Remove(moveId); }
+        DropKeyCheck(moveId);
         DeletePackage(moveId);
         return Restored;
     }
@@ -354,7 +468,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (rec.State != Uploaded) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not uploaded");
         try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
-        SetState(rec, Moved);
+        SetState(rec with { MovedAt = Clock.GetUtcNow() }, Moved);
+        DropKeyCheck(moveId);
         MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
         DeletePackage(moveId);
         return Moved;
@@ -364,6 +479,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     public async Task RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
     {
         if (!Directory.Exists(stateDir)) return;
+        // Drops the key checks a restart or their time ended.
+        lock (_lock) KeyChecks();
         foreach (var f in Directory.EnumerateFiles(stateDir, "*.json").ToList())
         {
             var id = Path.GetFileNameWithoutExtension(f);

@@ -23,7 +23,7 @@ public static class TeamProgramBindings
     /// a wrong one). <paramref name="originalUid"/>: the uid the file's team had; the team here with that uid, if any, is the original.
     /// Answers how many bindings were opened.
     /// </summary>
-    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid)
+    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid, bool keepKeys = false)
     {
         var original = originalUid is { } uid
             ? c.ScalarLong(tx, "SELECT coalesce((SELECT id FROM main.teams WHERE uid = $u AND id <> $t), 0);", ("$u", TeamKeys.UidBytes(uid)), ("$t", teamId))
@@ -42,8 +42,11 @@ public static class TeamProgramBindings
             var changed = 0;
             foreach (var b in bindings)
             {
-                var same = kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
+                // In a move that creates there is no such exception: every binding opens with its key, and only the id map of the move binds it.
+                var same = !keepKeys && kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
                 if (same || Text(b, "connectionId").Length == 0) continue;
+                // A move that creates keeps the package's key of the Connection (as the setup names it), so it can be bound through the id map and never by name.
+                if (keepKeys) b[KeyProperty] = "connection:" + Text(b, "connectionId");
                 b["connectionId"] = "";
                 changed++;
             }
@@ -53,6 +56,53 @@ public static class TeamProgramBindings
             c.Exec(tx, "UPDATE main.host_tasks SET env_from_connections = $e WHERE name = $n AND team_id = $t;", ("$e", new JsonArray([.. bindings]).ToJsonString()), ("$n", name), ("$t", teamId));
         }
         return new OpenedBindings(opened, working);
+    }
+
+    /// <summary>The property an opened binding of a move that creates keeps: the package's key of the Connection it read.</summary>
+    internal const string KeyProperty = "connectionKey";
+
+    /// <summary>One binding of a program, by names only: the program, the variable it fills and the Connection it reads (as the package named it).</summary>
+    public sealed record ProgramBinding(string Program, string Variable, string Connection);
+
+    /// <summary>What <see cref="BindThroughIds"/> did: the bindings it set, and those that stay open (no Connection of the package maps to one made or reused here).</summary>
+    public sealed record BoundBindings(IReadOnlyList<ProgramBinding> Bound, IReadOnlyList<ProgramBinding> Open);
+
+    /// <summary>
+    /// After a move that creates: binds each open binding of the team's programs that kept the package's key (see <see cref="Open"/> with
+    /// <c>keepKeys</c>) to the Connection <paramref name="ids"/> maps that key to (<see cref="LinkCreateResult.Ids"/>: made or reused by this move), and
+    /// ONLY so: never through <c>connectionName</c>, so a Connection of the same name that was here before the move is never read. A binding with no
+    /// mapped id (or whose Connection is gone) stays open and is answered by name. Its Connection's name is set from the row here, since the move may
+    /// have renamed it. Runs in the caller's transaction.
+    /// </summary>
+    public static BoundBindings BindThroughIds(SqliteConnection c, SqliteTransaction tx, long teamId, IReadOnlyDictionary<string, long> ids)
+    {
+        var bound = new List<ProgramBinding>();
+        var open = new List<ProgramBinding>();
+        foreach (var (name, env) in c.Query(tx, "SELECT name, env_from_connections FROM main.host_tasks WHERE team_id = $t ORDER BY name;", r => (r.GetString(0), r.GetString(1)), ("$t", teamId)))
+        {
+            var bindings = Objects(env);
+            var changed = false;
+            foreach (var b in bindings)
+            {
+                if (Text(b, "connectionId").Length > 0) continue;   // already has a Connection: linked, or set by hand
+                var key = Text(b, KeyProperty);
+                string? here = null;
+                if (key.Length > 0 && ids.TryGetValue(key, out var id))
+                    here = c.Query(tx, "SELECT name FROM main.connections WHERE id = $i;", r => r.GetString(0), ("$i", id)).FirstOrDefault();
+                var item = new ProgramBinding(name, Text(b, "name"), Text(b, "connectionName"));
+                if (here is not null)
+                {
+                    b["connectionId"] = ids[key].ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    b["connectionName"] = here;
+                    bound.Add(item);
+                }
+                else open.Add(item);
+                if (b.Remove(KeyProperty)) changed = true;
+                if (here is not null) changed = true;
+            }
+            if (changed) c.Exec(tx, "UPDATE main.host_tasks SET env_from_connections = $e WHERE name = $n AND team_id = $t;", ("$e", new JsonArray([.. bindings]).ToJsonString()), ("$n", name), ("$t", teamId));
+        }
+        return new BoundBindings(bound, open);
     }
 
     /// <summary>

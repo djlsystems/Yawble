@@ -55,6 +55,21 @@ public sealed partial class IntegrationService
     /// </summary>
     public EmailSendPolicy SetSendPolicy(string name, long teamId, JsonObject? p)
     {
+        var (email, mode, recipients, daily, perRun, bytes) = PlanSendPolicy(name, teamId, p);
+        Exec("""
+            INSERT INTO email_send_policies (email_id, team_id, mode, recipients, daily_cap, run_cap, max_attachment_bytes, updated_at)
+            VALUES ($e, $t, $m, $r, $d, $run, $b, $now)
+            ON CONFLICT (email_id, team_id) DO UPDATE SET mode = $m, recipients = $r, daily_cap = $d, run_cap = $run, max_attachment_bytes = $b, updated_at = $now;
+            """,
+            ("$e", email.Id), ("$t", teamId), ("$m", mode), ("$r", JsonSerializer.Serialize(recipients)), ("$d", daily), ("$run", perRun), ("$b", bytes), ("$now", Now()));
+        return SendPolicy(name, teamId);
+    }
+
+    /// <summary>The checks of <see cref="SetSendPolicy"/> and nothing written: throws <see cref="ArgumentException"/> naming the value that is refused.</summary>
+    internal void CheckSendPolicy(string name, long teamId, JsonObject? p) => PlanSendPolicy(name, teamId, p);
+
+    private (EmailIntegrationView Email, string Mode, IReadOnlyList<string> Recipients, long Daily, long PerRun, long Bytes) PlanSendPolicy(string name, long teamId, JsonObject? p)
+    {
         var now = SendPolicy(name, teamId);
         var email = EmailIntegrationNamed(name)!;
         var mode = p?["mode"] is null ? now.Mode : OptStr(p, "mode") switch
@@ -81,13 +96,7 @@ public sealed partial class IntegrationService
         var daily = CapOf(p, "dailyCap", now.DailyCap, 1, MaxDailyCap);
         var perRun = CapOf(p, "runCap", now.RunCap, 1, MaxRunCap);
         var bytes = CapOf(p, "maxAttachmentBytes", now.MaxAttachmentBytes, 0, MaxAttachmentBytesCap);
-        Exec("""
-            INSERT INTO email_send_policies (email_id, team_id, mode, recipients, daily_cap, run_cap, max_attachment_bytes, updated_at)
-            VALUES ($e, $t, $m, $r, $d, $run, $b, $now)
-            ON CONFLICT (email_id, team_id) DO UPDATE SET mode = $m, recipients = $r, daily_cap = $d, run_cap = $run, max_attachment_bytes = $b, updated_at = $now;
-            """,
-            ("$e", email.Id), ("$t", teamId), ("$m", mode), ("$r", JsonSerializer.Serialize(recipients)), ("$d", daily), ("$run", perRun), ("$b", bytes), ("$now", Now()));
-        return SendPolicy(name, teamId);
+        return (email, mode, recipients, daily, perRun, bytes);
     }
 
     private static long CapOf(JsonObject? p, string key, long now, long min, long max)
