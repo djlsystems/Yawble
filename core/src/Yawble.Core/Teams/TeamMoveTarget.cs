@@ -528,9 +528,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <summary>
     /// Clears the lines and the package's code for good, in every move that brought this team here (an older move's do not come up instead).
     /// With <paramref name="keepCode"/> the lines only. When the code goes, so does the list of what the move created: a code that differs is the
-    /// reason to remove that, so the two stay or go together. Safe to repeat.
-    /// An import calls this for the team it just made, which can have the uid and the id of one that a failed move left here: the new one is the
-    /// person's, so that move no longer removes it.
+    /// reason to remove that, so the two stay or go together. A team a failed move left here is the person's from now on. A move that is still open is not
+    /// changed: its team can still be taken back, and its notes come once it is active. Safe to repeat.
     /// </summary>
     public void DismissNotes(string teamUid, long teamId, bool keepCode = false)
     {
@@ -540,15 +539,23 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             moves = ActiveMovesOf(teamUid, teamId);
             foreach (var rec in moves.Where(HasNotes)) Save(rec with { Lines = [], CheckCode = keepCode ? rec.CheckCode : null });
             foreach (var rec in MovesOf(teamUid, teamId, r => r.TeamLeft)) Save(rec with { TeamId = null, TeamLeft = false, LeftPausedAt = null });
-            // An open move that is not running now: its own team is gone, or this one could not have been imported. Without a uid its undo deletes no team.
+        }
+        if (!keepCode)
+            lock (_removing) DropCreated(moves.Select(r => r.MoveId));
+    }
+
+    /// <summary>
+    /// An import made this team here. It can have the uid and the id of one that an open move made: that one is gone then, or this one could not have been
+    /// imported. Without a uid the undo of that move deletes no team. Only an import calls this.
+    /// </summary>
+    public void BroughtHere(string teamUid, long teamId)
+    {
+        lock (_lock)
             foreach (var rec in MovesOf(teamUid, teamId, r => Open(r.State) && !_running.ContainsKey(r.MoveId)))
             {
                 Save(rec with { TeamId = null, Uid = null });
                 log?.Invoke($"move {rec.MoveId}: {rec.Team ?? "the team"} was brought here again in another way: it is kept when this move is taken back");
             }
-        }
-        if (!keepCode)
-            lock (_removing) DropCreated(moves.Select(r => r.MoveId));
     }
 
     private static bool HasNotes(Record rec) => rec.Lines.Count > 0 || rec.CheckCode is not null;
