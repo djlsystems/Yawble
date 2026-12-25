@@ -263,12 +263,18 @@ public class TeamSetupPackageTests : IDisposable
     }
 
     [Fact]
-    public async Task ABindingWithoutSetup_IsRefused_NotWrittenAsAnEntryWithNothingToBind()
+    public async Task ABindingWithoutSetup_SealsTheWordNone_InPlaceOfTheSetupHash()
     {
         await Start();
-        var e = await Assert.ThrowsAsync<BusRefusal>(() => Export("nobind.yawble-team", ExportOptions.Essentials, new ExportSecrets(Pass) { BindsHashes = true }));
-        Assert.Equal("export_failed", e.Code);
-        Assert.False(File.Exists(Path.Combine(_dir, "nobind.yawble-team")));
+        var file = await Export("nobind.yawble-team", ExportOptions.Essentials, new ExportSecrets(Pass) { BindsHashes = true });
+        Assert.Null(Bytes(file, "setup.json"));
+        var payload = SecretSeal.OpenPayloadWithPassphrase(Encoding.UTF8.GetString(Bytes(file, "secrets.sealed")!), Pass);
+        Assert.Equal("none", payload.Hashes!.SetupSha256);
+        Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(file, new ImportSecrets(Pass)));
+        // The word is equal only for a package that holds no setup.json.
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            using (var w = zip.CreateEntry("setup.json").Open()) w.Write("{}"u8);
+        Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(file, new ImportSecrets(Pass)));
     }
 
     // ---- the flag that leaves OAuth sign-ins out

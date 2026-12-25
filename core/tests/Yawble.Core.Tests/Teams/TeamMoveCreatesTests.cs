@@ -451,7 +451,7 @@ public partial class TeamMoveCreatesTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task TheExport_CarriesTheSettingsAndTiesTheSecretsToThem_OnlyWithLinks(bool links, bool secrets)
+    public async Task TheExport_CarriesTheSettingsOnlyWithLinks_AndTiesTheSecretsToThemAlways(bool links, bool secrets)
     {
         var m = await NewMove();
         var own = SecretSeal.NewRecipient();
@@ -469,7 +469,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         {
             var file = Path.Combine(_dir, "sent.zip");
             File.WriteAllBytes(file, bytes);
-            Assert.Equal(links ? HashCheck.Equal : HashCheck.HashMissing, TeamPackageImport.CheckBinding(file, new ImportSecrets(null, false, own.PrivateKey, MoveId)));
+            Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(file, new ImportSecrets(null, false, own.PrivateKey, MoveId)));
         }
 
         // The recorded options are the person's choices only.

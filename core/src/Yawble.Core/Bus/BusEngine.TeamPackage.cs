@@ -344,6 +344,27 @@ public sealed partial class BusEngine
             : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
     }
 
+    /// <summary>The sentence of <c>secrets_not_tied</c>: shown to the person, so it says what to do.</summary>
+    internal const string SecretsNotTiedText = "The old computer's Yawble is older and does not tie its secrets to the package, so they cannot be trusted. Nothing was changed. Update Yawble there, or move the team without Include secrets.";
+
+    /// <summary>
+    /// For every move import with sealed secrets, creating or plain, before the first row is written: the secrets must be sealed to the settings the package
+    /// holds now. Different is <c>settings_changed</c>; a list with no hashes is <c>secrets_not_tied</c>. Nothing is written. No check without secrets, and none for a
+    /// package that holds no sealed secrets.
+    /// </summary>
+    public static void RequireMoveBinding(string file, ImportSecrets? secrets)
+    {
+        if (secrets is not { WithoutSecrets: false } || !TeamPackageImport.HasSealedSecrets(file)) return;
+        HashCheck check;
+        try { check = TeamPackageImport.CheckBinding(file, secrets); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+        switch (check)
+        {
+            case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
+            case HashCheck.HashMissing: throw new BusRefusal("secrets_not_tied", SecretsNotTiedText);
+        }
+    }
+
     /// <summary>What a move that creates keeps between the import and the creation: the secrets the import left for it.</summary>
     internal sealed class CreatingImport
     {
@@ -354,13 +375,13 @@ public sealed partial class BusEngine
     public TeamLinkCreate? LinkCreator { get; set; }
 
     /// <summary>
-    /// The target's one call for a move that creates the team's Connections and integrations (part B calls it, then owns the Test, <c>move.ready</c> and
+    /// The target's one call for a move that creates the team's Connections and integrations (the caller then owns the Test, <c>move.ready</c> and
     /// the undoing). In this order: (1) the hashes of the sealed secrets are compared with the package's <c>setup.json</c> and <c>manifest.json</c> before
     /// the first row is written (refusal <c>settings_changed</c>); (2) the import, with <see cref="ImportContext.Creating"/> (no carried approval or pin;
     /// bindings keep the package's key), which restores only the team's variables; (3) <see cref="TeamLinkCreate.Apply"/>, which gets the other secrets
     /// and writes them only into the entries it made; (4) <see cref="TeamProgramBindings.BindThroughIds"/> with the ids the creation answers. A package
     /// without a <c>setup.json</c> (an older source, or one that did not create) is imported as today and <see cref="CreatingImportResult.Links"/> is null.
-    /// With secrets, a package whose sealed list is the bare one (no hashes) and that holds a <c>setup.json</c> is refused (<c>package_incomplete</c>).
+    /// With secrets, a package whose sealed list is the bare one (no hashes) is refused (<c>secrets_not_tied</c>), as is any other move import (<see cref="RequireMoveBinding"/>).
     /// Without secrets no hash is compared.
     /// </summary>
     /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts and before anything else can look at the team (under the engine's gate, so it must not call the engine). When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
@@ -375,14 +396,7 @@ public sealed partial class BusEngine
             links = TeamPackageImport.LinksOfFile(file).Entries;
             // Before any row is written: the secrets are sealed to the settings the package holds now.
             // Also when the package names no setup: a file whose setup was taken out must not get its secrets restored by name.
-            if (secrets is { WithoutSecrets: false } && TeamPackageImport.HasSealedSecrets(file))
-            {
-                switch (TeamPackageImport.CheckBinding(file, secrets))
-                {
-                    case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
-                    case HashCheck.HashMissing when setup is not null: throw new BusRefusal("package_incomplete", "The package is incomplete: its secrets are not tied to its settings. Nothing was changed.");
-                }
-            }
+            RequireMoveBinding(file, secrets);
         }
         catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
         var creating = setup is null ? null : new CreatingImport();

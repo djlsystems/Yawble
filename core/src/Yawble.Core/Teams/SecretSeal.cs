@@ -44,7 +44,10 @@ public sealed record SecretRecipient(string PublicKey, string PrivateKey)
 /// <summary>The SHA-256 (lowercase hex) of the exact bytes of a package's <c>setup.json</c> and <c>manifest.json</c> entries, sealed with the secrets.</summary>
 public sealed record SealHashes(string SetupSha256, string ManifestSha256)
 {
-    public static SealHashes Of(byte[] setupBytes, byte[] manifestBytes) => new(SecretSeal.Sha256Hex(setupBytes), SecretSeal.Sha256Hex(manifestBytes));
+    /// <summary>The fixed word sealed in place of the setup hash by a package that has no <c>setup.json</c>.</summary>
+    public const string NoSetup = "none";
+
+    public static SealHashes Of(byte[]? setupBytes, byte[] manifestBytes) => new(setupBytes is null ? NoSetup : SecretSeal.Sha256Hex(setupBytes), SecretSeal.Sha256Hex(manifestBytes));
 }
 
 /// <summary>What a sealed entry holds once opened: the secrets, and the hashes of the package's settings when it was sealed with them (null: the bare list).</summary>
@@ -302,15 +305,15 @@ public static class SecretSeal
         var root = JsonNode.Parse(plain);
         if (root is JsonArray) return new SealedPayload(JsonSerializer.Deserialize<List<SecretItem>>(plain, Json) ?? throw Wrong(), null);
         if (root is not JsonObject o || o.Count != 3 || o["items"] is not JsonArray list) throw Wrong();
-        var setup = HashField(o, "setupSha256");
+        var setup = HashField(o, "setupSha256", allowNone: true);
         var manifest = HashField(o, "manifestSha256");
         return new SealedPayload(list.Deserialize<List<SecretItem>>(Json) ?? throw Wrong(), new SealHashes(setup, manifest));
     }
 
-    private static string HashField(JsonObject o, string field)
+    private static string HashField(JsonObject o, string field, bool allowNone = false)
     {
         var s = o[field] is JsonValue v && v.TryGetValue<string>(out var text) ? text : throw Wrong();
-        return IsHash(s) ? s : throw Wrong();
+        return IsHash(s) || (allowNone && s == SealHashes.NoSetup) ? s : throw Wrong();
     }
 
     private static bool IsHash(string s) => s.Length == 64 && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
@@ -318,7 +321,7 @@ public static class SecretSeal
     private static byte[] Serialize(IReadOnlyList<SecretItem> items, SealHashes? hashes)
     {
         if (hashes is null) return JsonSerializer.SerializeToUtf8Bytes(items, Json);
-        if (!IsHash(hashes.SetupSha256) || !IsHash(hashes.ManifestSha256)) throw new ArgumentException("A hash is 64 lowercase hex characters.", nameof(hashes));
+        if (!(IsHash(hashes.SetupSha256) || hashes.SetupSha256 == SealHashes.NoSetup) || !IsHash(hashes.ManifestSha256)) throw new ArgumentException("A hash is 64 lowercase hex characters.", nameof(hashes));
         return JsonSerializer.SerializeToUtf8Bytes(new JsonObject
         {
             ["items"] = JsonSerializer.SerializeToNode(items, Json),
@@ -338,8 +341,11 @@ public static class SecretSeal
     public static HashCheck CompareHashes(SealedPayload payload, byte[]? setupBytes, byte[]? manifestBytes)
     {
         if (payload.Hashes is not { } h) return HashCheck.HashMissing;
-        if (setupBytes is null || manifestBytes is null) return HashCheck.Different;
-        var a = CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h.SetupSha256), Encoding.ASCII.GetBytes(Sha256Hex(setupBytes)));
+        if (manifestBytes is null) return HashCheck.Different;
+        // The word stands for a package without setup.json: equal only when the package has none; a hash is never equal to a missing file.
+        var none = h.SetupSha256 == SealHashes.NoSetup;
+        if (none != (setupBytes is null)) return HashCheck.Different;
+        var a = setupBytes is null || CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h.SetupSha256), Encoding.ASCII.GetBytes(Sha256Hex(setupBytes)));
         var b = CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(h.ManifestSha256), Encoding.ASCII.GetBytes(Sha256Hex(manifestBytes)));
         return a && b ? HashCheck.Equal : HashCheck.Different;
     }

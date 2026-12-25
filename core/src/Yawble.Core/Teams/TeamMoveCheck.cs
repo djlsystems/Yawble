@@ -108,4 +108,3 @@ public static class TeamMoveCheck
     internal static string DisplayName(string? name, string otherwise) =>
         TeamLinkSetup.ShowsNothing(name) || TeamLinkSetup.HasHiddenCharacters(name) ? otherwise : TeamLinkClean.Cut(name!.Trim(), MaxDisplayName);
 }
-

@@ -181,6 +181,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     private const string UnknownComputer = "another computer";
     private const string SettingsChanged = "settings_changed";
+    private const string SecretsNotTied = "secrets_not_tied";
 
     /// <summary>The clock of the time a move became active; tests set it.</summary>
     public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -484,7 +485,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
                 else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
             }
-            else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine).ConfigureAwait(false);
+            else
+            {
+                // The same check as for a move that creates: also a plain move's secrets are sealed to the settings, before the first row is written.
+                BusEngine.RequireMoveBinding(package, secrets);
+                result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine).ConfigureAwait(false);
+            }
             DropSecretsKey(rec.MoveId);
             // The lines are kept with the move: the person may open this computer long after the import.
             rec = Change(rec, r => r with { Team = result.Name, At = DateTimeOffset.UtcNow, Lines = PackageOps.LimitNeeds(result.Needs) });
@@ -515,7 +521,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // What is wrong with a package is this computer's to say, in its audit and log; the cloud is told that the team did not check out.
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
             // The ones the cloud keeps and has a sentence for.
-            var reason = code is SettingsChanged or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
+            var reason = code is SettingsChanged or SecretsNotTied or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
             log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? e.GetType().Name : code)}");
             SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "

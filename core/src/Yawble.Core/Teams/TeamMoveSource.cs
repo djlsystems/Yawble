@@ -284,7 +284,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (secretsKey is not null)
         {
             key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
-            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = links, LeaveOutSignIns = links };
+            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = true, LeaveOutSignIns = links };
         }
         lock (_lock)
         {
