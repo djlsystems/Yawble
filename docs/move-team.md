@@ -184,7 +184,7 @@ An item goes by itself when it is done.
 
 **Move notes** (a folded line such as "2 things to know about this move from <computer>") hold what you only need to
 know: what was not created and why, what was renamed, an entry made without its Connection, an MCP server or CLI that was
-reused, the rules that were not carried or are stricter now, and a Connection whose test did not work. The notes stay until
+reused, and the rules that were not carried or are stricter now. The notes stay until
 you choose **Dismiss**.
 
 ## Secrets
@@ -227,9 +227,8 @@ and never saves it.
   secrets** you type these values yourself.
 - The secret of a Connection that the move **reused** is never written. The Connection keeps what it has.
 - A sign-in through a provider is never carried: sign in again on the new computer.
-- After the secrets are written, the move tests the Connections that got all their secrets and that start no program. It
-  tests for at most 60 seconds in all. A test that fails or is unclear is a line in the move notes. It never fails the
-  move.
+- The move does not test what it made: it calls no address that came in the package, and starts no program. The
+  Connections stay "untested" until you press **Test** on them.
 - Every move with secrets, whatever its kind, seals the secrets with a hash of the settings (`setup.json`; a package
   without one seals the word `none` in its place), and the new computer compares it before it writes the first row, not
   even a variable. A package whose settings were changed after the secrets were sealed fails with "The settings changed
@@ -249,7 +248,9 @@ and only into **your own** Connections. A Connection's secret and an integration
 of the same name on the new computer, when you made that Connection or have taken it over. A value that Connection
 already has there is **replaced** by the moved one, for every team that uses the Connection. The old value is not kept,
 so a move cancelled or failed after that does not bring it back. When the new computer has no Connection of that name,
-the move does not make one: its secret is one to set again.
+the move does not make one: its secret is one to set again. After such a move, a sign-in that was put into one of your
+own Connections is checked with the call that Connection already makes, to the address you saved there; no address from
+the package is called.
 
 A Connection that a move made, and that you have not taken over, gets no secret by name from any move. This holds
 whether or not the move that made it can still be removed: its notes may be dismissed or 14 days over, and the Connection

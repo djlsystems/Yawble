@@ -479,8 +479,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 {
                     lists = made.Lists;
                     if (secrets is not null) counts = MoveLinkLists.Count(made.Import.Secrets, entries);
-                    var tested = await TestMadeAsync(rec.MoveId, entries, ct).ConfigureAwait(false);
-                    result = tested.Count == 0 ? made.Import : made.Import with { Needs = [.. tested, .. made.Import.Needs] };
+                    // Nothing is called here: what the move made stays untested until the person presses Test.
+                    result = made.Import;
                 }
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
                 else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
