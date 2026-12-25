@@ -180,7 +180,8 @@ public class TeamMoveSourceTests : IDisposable
     public async Task Preview_AnswersTheRealNumbers_AndFoundFalseForAnUnknownUid()
     {
         var s = await NewSource();
-        var p = await s.Source.PreviewAsync(s.Uid, Ct);
+        Assert.False((await s.Source.PreviewAsync(s.Uid, Ct)).ContainsKey("bytesEstimate"));
+        var p = await s.Source.PreviewAsync(s.Uid, Ct, moveId: MoveId);
         Assert.True(p["found"]!.GetValue<bool>());
         Assert.True(p["bytesEstimate"]!.GetValue<long>() >= "# notes".Length);
         Assert.Equal(0, p["runsNow"]!.GetValue<int>());

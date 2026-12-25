@@ -12,7 +12,16 @@ public partial class TeamMoveCreatesTests
 {
     private const string Never = "never-in-an-answer";
 
-    private static Task<JsonObject> AskSource(Move m) => m.ToSource("teams.movePreview", ("role", "source"));
+    /// <summary>The dialog's question: no move has begun, so there is no move id.</summary>
+    private static Task<JsonObject> AskSource(Move m, params (string, JsonNode?)[] more)
+    {
+        var message = m.Message("teams.movePreview", [("role", "source"), .. more]);
+        message.Remove("moveId");
+        return m.SourceLink.HandleAsync(message, Ct);
+    }
+
+    /// <summary>The question of a running move.</summary>
+    private static Task<JsonObject> AskSourceRunning(Move m) => m.ToSource("teams.movePreview", ("role", "source"));
 
     private static string Text(JsonNode? node) => node!.GetValue<string>();
 
@@ -219,7 +228,7 @@ public partial class TeamMoveCreatesTests
 
         Assert.True(answer["ok"]!.GetValue<bool>());
         foreach (var gone in new[] { "scripts", "scriptsTotal", "size" }) Assert.False(answer.ContainsKey(gone), gone);
-        foreach (var kept in new[] { "teamName", "members", "membersTotal", "repositories", "repositoriesTotal", "work", "needs", "bytesEstimate" }) Assert.True(answer.ContainsKey(kept), kept);
+        foreach (var kept in new[] { "teamName", "members", "membersTotal", "repositories", "repositoriesTotal", "work", "needs" }) Assert.True(answer.ContainsKey(kept), kept);
         Assert.Contains(m.Source.Log, l => l.Contains("scripts left out") && l.Contains("(FormatException)"));
         Assert.Contains(m.Source.Log, l => l.Contains("size left out") && l.Contains("(IOException)"));
         Assert.DoesNotContain(Never, m.Source.AllLog + string.Join("\n", m.LinkLog) + answer.ToJsonString());
@@ -261,20 +270,73 @@ public partial class TeamMoveCreatesTests
     {
         var m = await NewMove();
         var clock = new FixedClock(DateTimeOffset.UtcNow);
-        var measured = 0;
-        m.Out.Sizes.Clock = clock;
-        m.Out.MeasureWith = (_, _, _) => new MoveSize(++measured, 2, 3);
-        async Task<long> Rows() => (await AskSource(m))["size"]!["dbBytes"]!.GetValue<long>();
+        int measured = 0, walked = 0;
+        m.Out.Sizes.Clock = m.Out.FileSizes.Clock = clock;
+        m.Out.MeasureWith = (_, _, _) => new MoveSize(++measured, 3);
+        m.Out.MeasureFilesWith = (_, _) => new MoveFiles(10 + ++walked);
+        async Task<string> Size() => (await AskSource(m))["size"]!.ToJsonString();
+        const string first = """{"dbBytes":1,"fileBytes":11,"estimateBytes":3}""";
 
-        Assert.Equal(1, await Rows());
+        Assert.Equal(first, await Size());
         clock.Now += TimeSpan.FromSeconds(59);
-        Assert.Equal(1, await Rows());
+        Assert.Equal(first, await Size());
         clock.Now += TimeSpan.FromSeconds(1);
-        Assert.Equal(2, await Rows());
+        Assert.Equal("""{"dbBytes":2,"fileBytes":12,"estimateBytes":3}""", await Size());
 
         var other = await m.Source.Engine.CreateTeamAsync("Beta", ct: Ct);
         var uid = (await m.Source.Engine.TeamKeysAsync(Ct)).Single(k => k.TeamId == other).Uid;
-        Assert.Equal(3, (await m.Out.PreviewAsync(uid, Ct))["size"]!["dbBytes"]!.GetValue<long>());
+        Assert.Equal("""{"dbBytes":3,"fileBytes":13,"estimateBytes":3}""", (await m.Out.PreviewAsync(uid, Ct))["size"]!.ToJsonString());
+    }
+
+    [Fact]
+    public async Task AFolderThatTakesTooLong_IsLeftOutOfTheSizeAlone_AndIsTriedAgainSooner()
+    {
+        var m = await NewMove();
+        var clock = new FixedClock(DateTimeOffset.UtcNow);
+        Assert.Equal(TimeSpan.FromSeconds(3), m.Out.FileSizes.Limit);
+        m.Out.FileSizes.Limit = TimeSpan.FromMilliseconds(100);
+        m.Out.FileSizes.Clock = m.Out.Sizes.Clock = clock;
+        m.Out.MeasureWith = (_, _, _) => new MoveSize(1, 3);
+        using var hang = new ManualResetEventSlim();
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var started = 0;
+        m.Out.MeasureFilesWith = (_, stop) =>
+        {
+            Interlocked.Increment(ref started);
+            stop.Register(() => stopped.TrySetResult());
+            hang.Wait(CancellationToken.None);
+            return new MoveFiles(2);
+        };
+        const string partial = """{"dbBytes":1,"estimateBytes":3}""", whole = """{"dbBytes":1,"fileBytes":2,"estimateBytes":3}""";
+        try
+        {
+            Assert.Equal(partial, (await AskSource(m))["size"]!.ToJsonString());
+            await stopped.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            // While that walk hangs no second one is started, however long ago it was.
+            clock.Now += TimeSpan.FromHours(1);
+            Assert.Equal(partial, (await AskSource(m))["size"]!.ToJsonString());
+            Assert.Equal(1, started);
+        }
+        finally { hang.Set(); }
+        var again = partial;
+        for (var i = 0; i < 100 && again == partial; i++)
+        {
+            clock.Now += TimeSpan.FromSeconds(15);
+            again = (await AskSource(m))["size"]!.ToJsonString();
+            if (again == partial) await Task.Delay(10, Ct);
+        }
+        Assert.Equal(whole, again);
+    }
+
+    [Fact]
+    public async Task AFolderThatCannotBeMeasured_IsLeftOutOfTheSizeAlone_AndOnlyItsKindIsLogged()
+    {
+        var m = await NewMove();
+        m.Out.MeasureFilesWith = (_, _) => throw new IOException(Never);
+        var answer = await AskSource(m);
+        Assert.Equal(["dbBytes", "estimateBytes"], answer["size"]!.AsObject().Select(p => p.Key));
+        Assert.Contains(m.Source.Log, l => l.Contains("the size of its folder left out") && l.Contains("(IOException)"));
+        Assert.DoesNotContain(Never, m.Source.AllLog + answer.ToJsonString());
     }
 
     [Fact]
@@ -293,8 +355,9 @@ public partial class TeamMoveCreatesTests
             Interlocked.Increment(ref started);
             stop.Register(() => stopped.TrySetResult());
             hang.Wait(CancellationToken.None);
-            return new MoveSize(1, 2, 3);
+            return new MoveSize(1, 3);
         };
+        m.Out.MeasureFilesWith = (_, _) => new MoveFiles(2);
         try
         {
             var answer = await AskSource(m);
@@ -318,7 +381,109 @@ public partial class TeamMoveCreatesTests
             again = await AskSource(m);
             if (!again.ContainsKey("size")) await Task.Delay(10, Ct);
         }
-        Assert.Equal(2, again["size"]!["fileBytes"]!.GetValue<long>());
+        Assert.Equal("""{"dbBytes":1,"fileBytes":2,"estimateBytes":3}""", again["size"]!.ToJsonString());
+    }
+
+    // ------------------------------------------------------------------ the bytes of a running move
+
+    [Fact]
+    public async Task OnlyARunningMove_WalksTheFolders_AndItLeavesOutWhatIsForTheDialog()
+    {
+        var m = await NewMove();
+        int walks = 0, sizes = 0, folders = 0;
+        m.Out.WalkWith = _ => { walks++; return 42; };
+        m.Out.MeasureWith = (_, _, _) => { sizes++; return new MoveSize(1, 3); };
+        m.Out.MeasureFilesWith = (_, _) => { folders++; return new MoveFiles(2); };
+
+        var dialog = await AskSource(m);
+        Assert.False(dialog.ContainsKey("bytesEstimate"));
+        Assert.True(dialog.ContainsKey("size"));
+        Assert.Equal((0, 1, 1), (walks, sizes, folders));
+
+        var running = await AskSourceRunning(m);
+        Assert.Equal(42, running["bytesEstimate"]!.GetValue<long>());
+        Assert.Equal((1, 1, 1), (walks, sizes, folders));
+        foreach (var gone in new[] { "size", "members", "membersTotal", "repositories", "repositoriesTotal", "scripts", "scriptsTotal", "work" }) Assert.False(running.ContainsKey(gone), gone);
+        foreach (var both in new[] { "app", "teamName", "runsNow", "repos", "tables", "needs", "repoNames" }) Assert.Equal(dialog[both]!.ToJsonString(), running[both]!.ToJsonString());
+
+        // Never kept: the next ask counts again.
+        await AskSourceRunning(m);
+        Assert.Equal(2, walks);
+    }
+
+    [Fact]
+    public async Task ARunningMovesBytes_AreThoseOfTheTeamsFolder_ItsTranscripts_AndEachRepository()
+    {
+        var m = await NewMove();
+        var root = SourceRoot(m);
+        var before = (await AskSourceRunning(m))["bytesEstimate"]!.GetValue<long>();
+        var own = Path.Combine(root, "own");
+        var transcripts = Path.Combine(m.Source.Root, "data", "transcripts", TeamRepos.Segment("Alpha"));
+        m.Source.Sql("INSERT OR REPLACE INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($t, $p, 1, 'main', 't')", ("$t", m.TeamId), ("$p", own));
+        AddRepo(m, "helpdesk", "main");
+        AddRepo(m, "reference", "main", writable: false);
+        AddRepo(m, "gone", "main", there: false);
+        string added, reference;
+        using (var c = Db.Open(m.Source.Db.ConnectionString))
+        {
+            added = c.ScalarString("SELECT path FROM team_extra_repos WHERE name = 'helpdesk';")!;
+            reference = c.ScalarString("SELECT path FROM team_extra_repos WHERE name = 'reference';")!;
+        }
+        Put(Path.Combine(root, "documents", "a.md"), 3);
+        Put(Path.Combine(root, "loose.txt"), 5);
+        Put(Path.Combine(own, "src", "code.cs"), 7);
+        Put(Path.Combine(transcripts, "run", "1.jsonl"), 11);
+        Put(Path.Combine(added, "src", "tool.cs"), 13);
+        Put(Path.Combine(reference, "not-counted.cs"), 1000);
+
+        var answer = await AskSourceRunning(m);
+
+        // The team's own repository lies in the team's folder and is counted in both, as it always was.
+        Assert.Equal(before + 3 + 5 + (2 * 7) + 11 + 13, answer["bytesEstimate"]!.GetValue<long>());
+        Assert.Equal(Under(root) + Under(transcripts) + Under(own) + Under(added), answer["bytesEstimate"]!.GetValue<long>());
+        Assert.Equal((2, """["main","helpdesk"]"""), (answer["repos"]!.GetValue<int>(), answer["repoNames"]!.ToJsonString()));
+
+        static long Under(string dir) => new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories).Sum(f => f.Length);
+        static void Put(string path, int bytes)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, new string('x', bytes));
+        }
+    }
+
+    [Fact]
+    public async Task WhileTheWalkOfARunningMoveHangs_TheEngineGoesOn_AndAskingAgainStartsNoSecondOne()
+    {
+        var m = await NewMove();
+        using var hang = new ManualResetEventSlim();
+        var walking = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var walks = 0;
+        m.Out.WalkWith = _ =>
+        {
+            Interlocked.Increment(ref walks);
+            walking.TrySetResult();
+            hang.Wait(CancellationToken.None);
+            return 42;
+        };
+        Task<JsonObject> first, second;
+        try
+        {
+            first = AskSourceRunning(m);
+            await walking.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+            // Each of these goes through the engine's gate.
+            Assert.NotNull(await m.Source.Engine.FindTeamByUidAsync(Guid.Parse(m.Uid), Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            await m.Source.Engine.AddMemberAsync("Alpha", "Ben", ct: Ct).WaitAsync(TimeSpan.FromSeconds(10), Ct);
+            Assert.True((await AskSource(m).WaitAsync(TimeSpan.FromSeconds(10), Ct)).ContainsKey("work"));
+
+            second = AskSourceRunning(m);
+            Assert.NotSame(second, await Task.WhenAny(first, second, Task.Delay(300, Ct)));
+            Assert.False(first.IsCompleted);
+        }
+        finally { hang.Set(); }
+        Assert.Equal(42, (await first)["bytesEstimate"]!.GetValue<long>());
+        Assert.Equal(42, (await second)["bytesEstimate"]!.GetValue<long>());
+        Assert.Equal(1, walks);
     }
 
     [Fact]
@@ -332,6 +497,9 @@ public partial class TeamMoveCreatesTests
         Directory.CreateDirectory(Path.Combine(folder, "documents"));
         File.WriteAllText(Path.Combine(folder, "documents", "a"), "x");
         Assert.ThrowsAny<OperationCanceledException>(() => TeamDataDiagnostics.FolderBytes(folder, stop.Token));
+        Directory.CreateDirectory(Path.Combine(SourceRoot(m), "documents"));
+        File.WriteAllText(Path.Combine(SourceRoot(m), "documents", "a"), "x");
+        Assert.ThrowsAny<OperationCanceledException>(() => m.Source.Engine.MeasureMoveFiles(m.TeamId, stop.Token));
     }
 
     // ------------------------------------------------------------------ the version
