@@ -266,6 +266,9 @@ computer's own window and only while something can still be removed.
   takes it there. Or remove it by hand if you want it gone sooner. An entry that is gone drops off the list.
 - Before it removes anything, it reads the list again. When the list changed since you opened it, nothing is removed and
   the new list is shown.
+- Another team uses an entry also when it only has rules, choices or a send policy for it, or an open item for it in
+  **Ready on this computer**. So an MCP server or CLI that a second moved team waits for is kept, with its Connection and
+  that team's rules.
 - What the move **reused** is not touched. A Connection that you made later, when you typed a secret for an MCP server, is
   yours and stays.
 - After the 14 days the button is gone and the entries are ordinary entries. Remove them on the Integrations and
@@ -295,7 +298,7 @@ sending, deletes the package and puts the team back as it was before the move. T
 unpacking and removes the copy it had made. The move ends as **Cancelled: the team stays where it was**.
 
 On the new computer the entries the move made are taken back too: Connections, mailboxes, APIs, websites, MCP servers and
-CLIs, and their secrets. An entry is kept when another team uses it or it is turned on for all teams. The audit says
+CLIs, and their secrets. An entry is kept when another team uses it or waits for it, or it is turned on for all teams. The audit says
 what was removed and what was kept. An entry that was reused is not touched, and its rules for this team go with the team.
 The old computer deletes nothing.
 

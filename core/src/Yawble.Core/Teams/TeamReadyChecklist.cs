@@ -67,6 +67,9 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     private static string StoredSubject(ReadyItem i) =>
         i.NamedFields.Count == 0 ? i.Subject : i.Subject + FieldsMark + string.Join(',', i.NamedFields);
 
+    /// <summary>The stored subject of a notLinked item about the integration of this sort with this id.</summary>
+    internal static string NotLinkedSubject(string sort, long id) => sort + FieldsMark + id.ToString(CultureInfo.InvariantCulture);
+
     private static ReadyItem WithStoredSubject(ReadyItem i, string stored)
     {
         var at = stored.IndexOf(FieldsMark);

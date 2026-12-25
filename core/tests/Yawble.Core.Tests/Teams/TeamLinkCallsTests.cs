@@ -321,8 +321,9 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
         Assert.Empty(Assert.Single(made.NotCreated).NamesRefused);
         Assert.Equal(0, b.Count("SELECT count(*) FROM integration_aliases"));
         Assert.DoesNotContain("refused", Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("was not created")));
-        if (kind == "email") b.Mailbox("Notes", Own, team); else b.Api("Notes", OwnApi, team);
-        Assert.Equal(kind == "email" ? Own : OwnApi, b.Leads(team, "Notes"));
+        const string byHand = "by-hand@example.com";   // the move made the Connection of the first account
+        if (kind == "email") b.Mailbox("Notes", byHand, team); else b.Api("Notes", OwnApi, team);
+        Assert.Equal(kind == "email" ? byHand : OwnApi, b.Leads(team, "Notes"));
     }
 
     // ---- the reader
