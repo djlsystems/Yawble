@@ -16,11 +16,15 @@ public sealed partial class TeamMoveTarget
     /// </summary>
     /// <param name="again">
     /// A later try, for a move that ended long ago (any try after one that left the team is a later one too). The team is then deleted only when it is the
-    /// one this move made and nobody took it over (<see cref="StillOursAsync"/>); else it stays, and the entries it uses stay with it. An entry that was
-    /// changed since the move stays too, and the log and the audit name it.
+    /// one this move made and nobody took it over (<see cref="StillOursAsync"/>); else it stays, and the entries it uses stay with it. It keeps what was
+    /// changed, as <paramref name="keepChanged"/> does.
+    /// </param>
+    /// <param name="keepChanged">
+    /// Time has passed since the move made its entries (a stop cut it off, or the cloud no longer knows it): an entry that was changed since stays, and the
+    /// log and the audit name it. The team is removed as at any first try. False for the undo at once, which takes everything the move made.
     /// </param>
     /// <returns>The record, whose <see cref="Record.TeamId"/> is the team that could not be removed, or null.</returns>
-    private async Task<Record> UndoAsync(Record rec, bool again = false)
+    private async Task<Record> UndoAsync(Record rec, bool again = false, bool keepChanged = false)
     {
         var name = rec.Team ?? "the team";
         // The moved team while it is still here: its own links are then not another team's use of an entry.
@@ -57,8 +61,8 @@ public sealed partial class TeamMoveTarget
         if (created is not null)
             try
             {
-                // At a later try the person may have edited an entry since: that one is theirs now.
-                var back = await Task.Run(() => created.Rollback(rec.MoveId, own, keepChanged: later)).ConfigureAwait(false);
+                // When time has passed the person may have edited an entry since: that one is theirs now.
+                var back = await Task.Run(() => created.Rollback(rec.MoveId, own, keepChanged: later || keepChanged)).ConfigureAwait(false);
                 if (back.Removed.Count > 0) log?.Invoke($"move {rec.MoveId}: removed what it had created: {string.Join(", ", back.Removed)}");
                 foreach (var kept in back.Kept) log?.Invoke($"move {rec.MoveId}: {kept.Type} {kept.Name}: {KeptText(kept.Why)}");
                 if (TeamMoveNotes.AuditText(back.Removed, back.Kept) is { } line) MoveAudit.Record(engine, name, "teams.moveTakenBack", line);

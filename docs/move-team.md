@@ -333,7 +333,12 @@ What it means for you:
   A move the cloud no longer knows goes back: the old computer puts its team back, and the new computer removes its
   copy. A copy that was still being received or unpacked cannot go on, because the key to the package lived only in
   memory, so the move fails and is put back. A put-back that did not finish is tried again each time the computer
-  connects. An entry that you changed in the meantime is then kept, and the audit names it.
+  connects.
+- **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, or at a
+  later try, it keeps an entry that you changed since the move made it, with its Connection and secret. The copy of the
+  team still goes, and its rules for that entry with it. The audit names what was kept. When you move the team again, a
+  secret is never written into a kept Connection. The move reuses a kept entry only when it is surely the same service and
+  account. Otherwise it makes a new one beside it, such as "Twilio 2".
 - **The cloud keeps nothing afterwards.** However a move ends, the cloud deletes every part of the package. A
   transfer not finished within 7 days is stopped and deleted.
 
