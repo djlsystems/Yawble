@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -215,7 +215,7 @@ public partial class TeamMoveCreatesTests
     }
 
     /// <summary>Replaces the package in the cloud with one the source made by hand: sealed to the target's key, with or without hashes, with or without settings.</summary>
-    private static async Task UploadMadeByHand(Move m, bool links, bool bindsHashes, bool withSetup, string? otherKey = null)
+    private async Task UploadMadeByHand(Move m, bool links, bool bindsHashes, bool withSetup, string? otherKey = null)
     {
         var file = Path.Combine(_dir, "by-hand-" + Guid.NewGuid().ToString("N")[..6] + ".zip");
         var key = otherKey ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
@@ -246,8 +246,8 @@ public partial class TeamMoveCreatesTests
         var ready = await Receive(m, links);
 
         AssertRefusedUntouched(m, ready, "secrets_not_tied");
-        Assert.Contains("older", BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
-        Assert.Contains("without Include secrets", BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
+        Assert.Contains("older", Yawble.Core.Bus.BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
+        Assert.Contains("without Include secrets", Yawble.Core.Bus.BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
     }
 
     [Fact]

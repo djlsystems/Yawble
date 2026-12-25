@@ -297,7 +297,7 @@ public class TeamImportCreatingTests : IDisposable
     }
 
     [Fact]
-    public async Task ACopyWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndTheSecretIsRestoredByName()
+    public async Task ACopyWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndAConnectionThatIsHereKeepsItsSecret()
     {
         var source = await Source();
         var target = await Target();
@@ -308,7 +308,7 @@ public class TeamImportCreatingTests : IDisposable
 
         Assert.NotEqual(0, result.TeamId);
         Assert.Equal(0, target.Count("SELECT count(*) FROM apis"));
-        Assert.Equal(NewToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
+        Assert.Equal(OldToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
     }
 
     [Theory]
