@@ -146,7 +146,7 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         {
             case Secret when item.Subject == EnvSubject:
                 if (envKnown is not null && !envKnown(item.Name) && item.Fix.Contains(LegacyVariablesText, StringComparison.Ordinal)
-                    && Probe.ConnectionStateOf(teamId, item.Name, []) != ConnectionState.Missing)
+                    && ConnectionIsHere(teamId, item.Name))
                     return ConnectionItem(teamId, item with { Subject = ConnectionSubject });
                 return envSet?.Invoke(item.Name) == true ? null : item;
             case Secret when item.Subject is ConnectionSubject or TokenSubject:
@@ -408,10 +408,25 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         return items;
     }
 
-    /// <summary>A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is.</summary>
+    /// <summary>The credential store could not be asked (it is locked, or its file cannot be read): nothing is known about the item, and the others are still listed.</summary>
+    private static bool StoreFailed(Exception e) => e is IOException or Credentials.CredentialStoreException;
+
+    /// <summary>Whether a Connection of this name is here; false when the store cannot be asked.</summary>
+    private bool ConnectionIsHere(long teamId, string name)
+    {
+        try { return Probe.ConnectionStateOf(teamId, name, []) != ConnectionState.Missing; }
+        catch (Exception e) when (StoreFailed(e)) { return false; }
+    }
+
+    /// <summary>
+    /// A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is. It stays as it was written when
+    /// the credential store cannot be asked.
+    /// </summary>
     private ReadyItem? ConnectionItem(long teamId, ReadyItem item)
     {
-        var state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields);
+        ConnectionState state;
+        try { state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
+        catch (Exception e) when (StoreFailed(e)) { return item; }
         return state == ConnectionState.Ready ? null : ConnectionText(item, state);
     }
 

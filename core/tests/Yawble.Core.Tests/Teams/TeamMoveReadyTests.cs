@@ -127,6 +127,33 @@ public class TeamMoveReadyTests
         Assert.NotEmpty(items);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACredentialStoreThatFails_KeepsTheItemsOfTheMove_AndTheListStillAnswers(bool io)
+    {
+        await using var r = await Package();
+        var (result, items) = await Move(r);
+        var team = result.Import.TeamId;
+        var works = r.TargetEngine.ReadyChecklist.Probe;
+        var asked = 0;
+        r.TargetEngine.ReadyChecklist.Probe = new DependencyProbe(connectionState: (_, _, _) =>
+        {
+            asked++;
+            throw io ? new IOException("the store's file is in use") : new Yawble.Core.Credentials.CredentialStoreException("the store is locked");
+        });
+
+        var now = await r.TargetEngine.ReadyChecklistAsync(team, Ct);
+
+        Assert.True(asked > 0);
+        Assert.Equal(items.Select(i => (i.Kind, i.Name, i.Subject)), now.Select(i => (i.Kind, i.Name, i.Subject)));
+        Assert.Contains(now, i => i.Subject == TeamReadyChecklist.MadeConnection);
+
+        // Once the store answers again, the item has its words and fields again.
+        r.TargetEngine.ReadyChecklist.Probe = works;
+        Assert.NotNull(Json(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection))["fields"]);
+    }
+
     [Fact]
     public async Task ASignInToDoAgain_AndAnMcpServersOwnVariables_AreItemsOfTheirOwn_TiedToTheirRows()
     {
