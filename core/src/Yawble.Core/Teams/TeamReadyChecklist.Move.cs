@@ -120,7 +120,7 @@ public sealed partial class TeamReadyChecklist
                 _ => AsksEachRunNow(c, teamId, item, id),
             };
         }
-        catch (Exception e) when (e is SqliteException or JsonException or InvalidOperationException) { return item; }
+        catch (Exception e) when (e is SqliteException or JsonException or InvalidOperationException || StoreFailed(e)) { return item; }
     }
 
     private ReadyItem? MadeConnectionNow(SqliteConnection c, long teamId, ReadyItem item, long id)

@@ -233,6 +233,31 @@ public class TeamReadyChecklistTests
         Assert.Equal("set Billing in Team settings > Environment", stored.Single(i => i.Subject == TeamReadyChecklist.EnvSubject).Fix);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ACredentialStoreThatFails_KeepsTheConnectionItemsAsWritten_AndTheListStillAnswers(bool io)
+    {
+        await using var rig = await Rig.StartAsync();
+        var written = TeamReadyChecklist.Items(new TeamNeeds { Connections = [new() { Id = "u1", Name = "Billing" }] }, rig.Probe, rig.Alpha,
+            [new SecretToSet(SecretItem.IntegrationTokenKind, "Gmail", "access_token"), new SecretToSet(SecretItem.TeamEnvKind, "API_TOKEN", "")]);
+        // A Connection's secret as an older version wrote it: as a team variable.
+        rig.List.Write(rig.Alpha, [.. written, new ReadyItem(TeamReadyChecklist.Secret, "Old account", "x", "set Old account in Team settings > Variables", TeamReadyChecklist.EnvSubject)]);
+        var asked = new List<string>();
+        rig.List.Probe = new DependencyProbe(connectionState: (_, name, _) =>
+        {
+            asked.Add(name);
+            throw io ? new IOException("the store's file is in use") : new Yawble.Core.Credentials.CredentialStoreException("the store is locked");
+        });
+
+        var items = await rig.Items(rig.Alpha);
+
+        Assert.Equal(["Billing", "Gmail", "Old account"], asked.Order(StringComparer.Ordinal));
+        Assert.Equal(rig.List.Stored(rig.Alpha).Select(i => (i.Name, i.Fails, i.Fix)),
+            items.Select(i => (i!["name"]!.GetValue<string>(), i["fails"]!.GetValue<string>(), i["fix"]!.GetValue<string>())));
+        Assert.Equal(4, items.Count);
+    }
+
     [Fact]
     public async Task ASecretConnection_AppearsWhenNotHereAndNotCarriedSealed_ThenClearsWhenAdded()
     {

@@ -310,8 +310,11 @@ public sealed partial class BusEngine
     /// computer is missing what the team needs (<see cref="TeamDependencyCheck.MissingCode"/>) unless
     /// <paramref name="goAheadAnyway"/>. Afterwards the team's "Ready on this computer" checklist is written.
     /// </summary>
-    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false, string? newKey = null, bool asCopy = false, ImportLinking? linking = null) =>
-        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking);
+    /// <param name="byMove">The cloud move whose own import this is; null: the person's. The other open moves learn that the team is not theirs.</param>
+    /// <param name="teamMade">As in <see cref="ImportCreatingAsync"/>.</param>
+    public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
+        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
+        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking, byMove, teamMade);
 
     /// <summary>
     /// Checks a passphrase against the sealed secrets of the package at <paramref name="file"/> (teams.importCheckPassphrase): nothing is
@@ -324,11 +327,12 @@ public sealed partial class BusEngine
             catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
         }, ct);
 
-    private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets, string? newKey = null, bool asCopy = false, ImportLinking? linking = null)
+    private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
+        string? byMove = null, Action<long, Guid?>? teamMade = null)
     {
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway, linking), ct);
-        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy);
+        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy, null, byMove, teamMade);
         await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
@@ -358,7 +362,7 @@ public sealed partial class BusEngine
     /// With secrets, a package whose sealed list is the bare one (no hashes) and that holds a <c>setup.json</c> is refused (<c>package_incomplete</c>).
     /// Without secrets no hash is compared.
     /// </summary>
-    /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts. When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
+    /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts and before anything else can look at the team (under the engine's gate, so it must not call the engine). When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
     public async Task<CreatingImportResult> ImportCreatingAsync(string file, string newName, string moveId, ImportSecrets? secrets, Action<long, Guid?>? teamMade = null,
         CancellationToken ct = default, string? newKey = null, bool asCopy = false)
     {
@@ -383,9 +387,8 @@ public sealed partial class BusEngine
         var creating = setup is null ? null : new CreatingImport();
 
         var needs = await Task.Run(() => CheckArrival(file, true, ImportLinking.None), ct);
-        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating);
-        // Told before the notes and the checklist, so a failure in them also finds the team to take back.
-        teamMade?.Invoke(imported.TeamId, TeamUidOf(imported.TeamId));
+        // teamMade is told before the notes and the checklist, so a failure in them also finds the team to take back.
+        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating, moveId, teamMade);
         await ForgetOlderMoveNotesAsync(imported);
         var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None, creating: setup is not null), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
@@ -433,7 +436,8 @@ public sealed partial class BusEngine
         return bytes is { Length: 16 } ? TeamKeys.UidOf(bytes) : null;
     }
 
-    private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy, CreatingImport? creating = null) =>
+    private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy, CreatingImport? creating = null,
+        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -485,6 +489,12 @@ public sealed partial class BusEngine
                 var result = TeamPackageImport.Apply(file, _store.ConnectionString, newName, ctx, newKey, asCopy);
                 TeamRepos.KeepBranchPart(result.Name, _store.TeamBranchName(result.TeamId));
                 Log($"team {result.Name}: imported from {file}, paused");
+                if (MovesIn is not null || teamMade is not null)
+                {
+                    var uid = TeamUidOf(result.TeamId);
+                    TellMovesOfImport(result, uid, byMove);
+                    teamMade?.Invoke(result.TeamId, uid);
+                }
                 return result;
             }
             catch (PackageRefusal e)

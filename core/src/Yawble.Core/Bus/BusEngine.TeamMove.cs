@@ -75,6 +75,18 @@ public sealed partial class BusEngine
         catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: what an older move said about it was not cleared: {e.Message}"); }
     }
 
+    /// <summary>
+    /// An import has just committed this team: every open move but the one whose import it is learns that the team is not its own
+    /// (<see cref="TeamMoveTarget.BroughtHere"/>). Under the gate of the import, so an undo, which looks for its team under the gate too, never sees the team
+    /// without knowing this. A failure is logged; the import stands.
+    /// </summary>
+    private void TellMovesOfImport(ImportResult result, Guid? uid, string? byMove)
+    {
+        if (MovesIn is not { } moves || uid is not { } teamUid) return;
+        try { moves.BroughtHere(teamUid, byMove); }
+        catch (Exception e) when (e is not OutOfMemoryException) { Log($"team {result.Name}: the open moves were not told of its import ({e.GetType().Name})"); }
+    }
+
     private async Task<string?> UidForScreenAsync(long teamId, CancellationToken ct) =>
         (await TeamKeysForScreenAsync(ct)).FirstOrDefault(k => k.TeamId == teamId)?.Uid;
 
@@ -85,6 +97,10 @@ public sealed partial class BusEngine
             var key = _store.TeamKeys().FirstOrDefault(t => Guid.TryParse(t.Uid, out var g) && g == uid);
             return key is null ? null : (key.TeamId, key.Name);
         }, ct);
+
+    /// <summary>The team's pause exactly as the database has it (null: it runs, or is gone), and whether it is archived. Two equal values are one and the same pause.</summary>
+    internal Task<(string? PausedAt, bool Archived)> TeamPauseAsync(long teamId, CancellationToken ct = default) =>
+        WithGate(() => _store.Team(teamId) is { } row ? (row.PausedAt, row.Archived) : (null, false), ct);
 
     /// <summary>
     /// Checks a move's export options against the team's folder before the team is paused: each home file chosen must be one

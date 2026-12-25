@@ -35,6 +35,9 @@ public partial class TeamMoveCreatesTests : IDisposable
     private readonly string _dir = Directory.CreateDirectory(Path.Combine(TestTemp.Root, "yawble-move-creates-" + Guid.NewGuid().ToString("N")[..8])).FullName;
     private readonly List<Func<Task>> _later = [];
 
+    /// <summary>The clock of the new computer's database (the time of a pause); null: the real one. Set before the move is made.</summary>
+    private FixedClock? _targetClock;
+
     public void Dispose()
     {
         for (var i = _later.Count - 1; i >= 0; i--) _later[i]().GetAwaiter().GetResult();
@@ -58,6 +61,9 @@ public partial class TeamMoveCreatesTests : IDisposable
         /// <summary>The sign-ins that were test-called, by Connection name.</summary>
         public List<string> Tested { get; } = [];
 
+        /// <summary>What such a test call does; null: it works.</summary>
+        public Func<CancellationToken, Task>? OnTest { get; set; }
+
         public long Sql(string sql, params (string, object?)[] args) => MoveRig.Sql(Db, sql, args);
         public long Count(string sql, params (string, object?)[] args) => MoveRig.Scalar(Db, sql, args);
 
@@ -78,7 +84,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         var store = new MemoryCredentialStore();
         var vault = new TeamEnvVault(store);
         var connections = new ConnectionService(store, db.ConnectionString);
-        var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
+        var engine = new BusEngine(new BusStore(db.ConnectionString, name == "target" ? _targetClock : null) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = log.Enqueue })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);
@@ -87,10 +93,10 @@ public partial class TeamMoveCreatesTests : IDisposable
         var integrations = new IntegrationService(db.ConnectionString, engine, connections: connections, httpHandler: () => http, apiCallHandler: () => http, mail: mail);
         engine.Integrations = integrations;
         var pc = new Pc { Root = root, Db = db, Vault = vault, Connections = connections, Integrations = integrations, Engine = engine, Log = log, Mail = mail, Http = http };
-        engine.UseSecretStores(vault, connections, (id, _) =>
+        engine.UseSecretStores(vault, connections, (id, ct) =>
         {
             pc.Tested.Add(connections.List().Single(c => c.Id == id).Name);
-            return Task.CompletedTask;
+            return pc.OnTest?.Invoke(ct) ?? Task.CompletedTask;
         });
         await engine.StartAsync(Ct);
         _later.Add(() => { db.Dispose(); return Task.CompletedTask; });
