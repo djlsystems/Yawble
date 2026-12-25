@@ -237,7 +237,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged; no all-teams rule or choice was added to it; no other
     /// team, no all-teams switch and no other entry uses it. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
     /// secrets after the commit. Unlike <see cref="Rollback"/> it leaves the alias rows alone: the triggers of the alias table set an alias whose entry
-    /// went to removed, so a script never falls to another entry of the old name. The record rows of the move are dropped afterwards.
+    /// went to removed, so a script never falls to another entry of the old name. The record of each entry it removed, and of each that is gone, is dropped in the transaction of the delete; the record of an entry it kept stays, so the preview and a later Remove still list it until it is removed, the notes are dismissed or the 14 days are over.
     /// </summary>
     /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>: more than 14 days after <paramref name="activeAt"/>.</exception>
     public MoveRemoveResult Remove(string moveId, long teamId, DateTimeOffset activeAt)
@@ -256,7 +256,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 done = connections.RemoveIf(row.RowId, tx =>
                 {
                     why = Verdict(tx.Connection!, tx, row, teamId);
-                    if (why is null) state = cleanup?.Deleting(tx.Connection!, tx, row.Type, row.RowId);
+                    if (why is null) { state = cleanup?.Deleting(tx.Connection!, tx, row.Type, row.RowId); DropRecord(tx.Connection!, tx, row); }
                     return why is null;
                 });
             else
@@ -270,6 +270,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                     if (why is not null) return false;
                     state = cleanup?.Deleting(c, tx, row.Type, row.RowId);
                     c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
+                    DropRecord(c, tx, row);
                     return true;
                 });
             }
@@ -281,8 +282,13 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 removed.Add(new MoveRemoved(row.Type, row.Name));
             }
             else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
+            else
+            {
+                // The entry is not here any more: its record goes, nothing is left to remove.
+                using var c = Db.Open(connectionString);
+                c.InTransaction(tx => DropRecord(c, tx, row));
+            }
         }
-        Drop(moveId);
         return new MoveRemoveResult([.. removed.Select(r => r.Name)], kept) { Entries = removed };
     }
 
@@ -356,7 +362,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         new[] { "\"", "'", "`" }.Any(q => code.Contains(q + name + q, StringComparison.OrdinalIgnoreCase)
             || code.Contains(q + "api:" + name + q, StringComparison.OrdinalIgnoreCase) || code.Contains(q + "email:" + name + q, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Drops the record rows of a move (its notes were dismissed, or Remove has run). Answers how many rows went.</summary>
+    /// <summary>Drops the record rows of a move (its notes were dismissed, or the 14 days are over; Remove drops only the records of what it removed). Answers how many rows went.</summary>
     public int Drop(string moveId)
     {
         using var c = Db.Open(connectionString);

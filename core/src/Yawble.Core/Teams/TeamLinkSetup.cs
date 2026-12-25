@@ -421,11 +421,18 @@ public static class TeamLinkSetup
         var o = new JsonObject();
         foreach (var (k, v) in auth)
         {
-            if (v is JsonValue value && value.TryGetValue<string>(out var s))
+            if (k == IntegrationService.PathParamsKey)
+            {
+                if (v is JsonObject pp) { if (CleanPathParams(pp, hidden) is { } kept) o[k] = kept; }
+                else if (v is not null) hidden.Add("label");
+            }
+            else if (v is JsonValue value && value.TryGetValue<string>(out var s))
             {
                 var one = new HashSet<string>(StringComparer.Ordinal);
                 var clean = s.Contains("://") ? TeamLinkClean.Url(s, one, "address") : TeamLinkClean.Text(s, one, "label");
-                if (one.Count > 0 || clean != s || HasHiddenCharacters(s) || TeamLinkClean.SecretName(k)) { hidden.Add("label"); continue; }
+                // The sign-in addresses of an OAuth 2 description ("tokenUrl" is an address, not a token) are named like a secret but hold only a cleaned address.
+                var address = k is "authorizeUrl" or "tokenUrl" or "openIdConnectUrl" && s.Contains("://");
+                if (one.Count > 0 || clean != s || HasHiddenCharacters(s) || (!address && TeamLinkClean.SecretName(k))) { hidden.Add("label"); continue; }
                 o[k] = s;
             }
             else if (v is JsonArray list && list.All(n => n is JsonValue x && x.TryGetValue<string>(out _)))
@@ -434,7 +441,49 @@ public static class TeamLinkSetup
                 if (keep.Count != list.Count) hidden.Add("label");
                 o[k] = new JsonArray(keep.Select(s => (JsonNode?)s).ToArray());
             }
+            else if (k == "scopes" && v is JsonObject scopes)
+            {
+                // an OAuth 2 sign-in's scopes: scope name to its description, both plain text
+                var keptScopes = new JsonObject();
+                foreach (var (name, d) in scopes)
+                {
+                    if (d is JsonValue dv && dv.TryGetValue<string>(out var text) && PlainText(name) && PlainText(text)) keptScopes[name] = text;
+                    else hidden.Add("label");
+                }
+                o[k] = keptScopes;
+            }
             else if (v is JsonValue other && !other.TryGetValue<string>(out _)) o[k] = v.DeepClone();
+        }
+        return o;
+    }
+
+    private static bool PlainText(string s) => !HasHiddenCharacters(s) && TeamLinkClean.Text(s, new HashSet<string>(StringComparer.Ordinal), "label") == s;
+
+    /// <summary>
+    /// The path parameters an API fills from its Connection, by the rule of the sign-in dialog (one place: <c>IntegrationService.PathParamEntry</c>) and no hidden
+    /// characters or text the cleaning would change. The parameter's name is a name, not a value: it is not tested as a secret name. A bad entry is left out
+    /// (<paramref name="hidden"/> gets "label" when given); null when none is left.
+    /// </summary>
+    private static JsonObject? CleanPathParams(JsonObject map, ISet<string>? hidden)
+    {
+        var clean = new JsonObject();
+        foreach (var (param, value) in map)
+        {
+            if (IntegrationService.PathParamEntry(param, value, out var name, out var field) && PlainText(name) && PlainText(field)) clean[name] = field;
+            else hidden?.Add("label");
+        }
+        return clean.Count == 0 ? null : clean;
+    }
+
+    /// <summary>The auth of a package entry as it comes, except that its path parameters go through the same rule as when written.</summary>
+    private static JsonObject? ReadAuth(JsonObject? auth)
+    {
+        if (auth is null) return null;
+        var o = new JsonObject();
+        foreach (var (k, v) in auth)
+        {
+            if (k != IntegrationService.PathParamsKey) o[k] = v?.DeepClone();
+            else if (v is JsonObject map && CleanPathParams(map, null) is { } kept) o[k] = kept;
         }
         return o;
     }
@@ -676,7 +725,7 @@ public static class TeamLinkSetup
         return entry with
         {
             BaseUrl = baseUrl, DocsUrl = Url("docsUrl"), SpecUrl = Url("specUrl"), Title = Str(o, "title") is { Length: > 0 } title && !HasHiddenCharacters(title) ? title : null,
-            Auth = o["auth"] as JsonObject, Actions = actions, Rules = ReadRules(o, out var left, out var strict), RulesLeftOut = left, StrictRulesLeftOut = strict,
+            Auth = ReadAuth(o["auth"] as JsonObject), Actions = actions, Rules = ReadRules(o, out var left, out var strict), RulesLeftOut = left, StrictRulesLeftOut = strict,
         };
     }
 

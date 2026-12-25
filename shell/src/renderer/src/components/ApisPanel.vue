@@ -10,13 +10,17 @@ import InfoTip from './InfoTip.vue';
 import { integrationsTips } from '../settingsTips';
 import BusyLabel from './BusyLabel.vue';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
+import AliasLine from './AliasLine.vue';
+import type { IntegrationAlias } from '../../../shared/coreTypes';
 
 /**
  * APIs: web services added by their address (and websites, which agents use in a browser window on this computer). The app reads the service's OpenAPI description (Discover) and lists its actions, which the
  * person allows, sets to ask first, or turns off. The sign-in is a Connection kept on this computer; agents never see it.
  */
-const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[] }>();
-const emit = defineEmits<{ (e: 'count', n: number): void }>();
+const props = defineProps<{ api?: YawbleApi; teams: TeamSummary[]; aliases?: IntegrationAlias[] }>();
+const emit = defineEmits<{ (e: 'count', n: number): void; (e: 'aliases-changed'): void }>();
+/** The names teams' scripts read as this API (not the removed ones: they have their own place on the page). */
+const aliasesOf = (a: ApiRow) => (props.aliases ?? []).filter((x) => x.kind === 'api' && !x.removed && x.name === a.name);
 const api = resolveApi(props.api);
 /** Adding, removing and discovering APIs: not in a read-only view (a Visitor). */
 const remote = computed(() => readOnly.value);
@@ -33,7 +37,12 @@ const loaded = ref(false); // the first answer arrived (or failed)
 async function load() {
   try { apis.value = await api.call('integrations.apiList', {}); error.value = null; }
   catch (e) { error.value = errorText(e); }
-  finally { loaded.value = true; }
+  finally {
+    // a removed or renamed API changes which names the lines read: the page reads them again (the first read is the page's own)
+    const again = loaded.value;
+    loaded.value = true;
+    if (again) emit('aliases-changed');
+  }
 }
 
 const offered = (a: ApiRow) => {
@@ -131,6 +140,7 @@ onBeforeUnmount(() => off?.());
             <template v-if="offered(a)">Offered to {{ offered(a) }}</template>
             <span v-else class="muted">not offered to any team</span>
           </div>
+          <AliasLine v-for="x in aliasesOf(a)" :key="`${x.teamId}|${x.alias}`" :api="api" :row="x" @changed="emit('aliases-changed')" />
         </div>
         <button :data-test="`api-edit-${a.name}`" @click="edit(a)">Edit</button>
         <button v-if="!remote" class="link danger" :disabled="busy === a.name" :data-test="`api-remove-${a.name}`" @click="remove(a)"><BusyLabel :busy="busy === a.name" text="Removing…">Remove</BusyLabel></button>

@@ -309,9 +309,51 @@ describe('the Cloud Link dialog: the yawble-agent item', () => {
     expect(moves().checked).toBe(false);
     await w.get('[data-test=link-allow-teamMoves]').setValue(true);
     await flushPromises();
-    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ teamMoves: true }]);
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ teamMoves: true, teamMovesLinks: true }]);
     expect(moves().checked).toBe(true);
     expect(box(w).checked).toBe(true);
+    expect(w.get('[data-test=link-allow-teamMoves-text]').text()).toContain('create the team\'s Connections, integrations and allowed actions');
+    await w.get('[data-test=link-allow-teamMoves]').setValue(false);
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params).pop()).toEqual({ teamMoves: false });
+    expect(moves().checked).toBe(false);
+  });
+
+  it('Team moves on but not confirmed: a notice with Confirm, which sends only teamMovesLinks', async () => {
+    const f = fake({ ...attached, allows: { teamMoves: true, teamMovesLinks: false } });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=link-teamMoves-confirm-text]').text()).toContain("create the team's Connections");
+    expect(w.get('[data-test=link-allow-teamMoves-before]').text()).toContain('work as before and create nothing');
+    await w.get('[data-test=link-teamMoves-confirm-button]').trigger('click');
+    await flushPromises();
+    expect(f.calls.filter((c) => c.method === 'link.setAllows').map((c) => c.params)).toEqual([{ teamMovesLinks: true }]);
+    expect(w.find('[data-test=link-teamMoves-confirm]').exists()).toBe(false);
+    expect(w.find('[data-test=link-allow-teamMoves-before]').exists()).toBe(false);
+  });
+
+  it('an older core without teamMovesLinks shows no notice', async () => {
+    const f = fake({ ...attached, allows: { teamMoves: true } });
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.find('[data-test=link-teamMoves-confirm]').exists()).toBe(false);
+    expect(w.find('[data-test=link-allow-teamMoves-before]').exists()).toBe(false);
+  });
+
+  it('a refusal is shown beside the switch and the box goes back to what the core says', async () => {
+    const f = fake({ ...attached, allows: { teamMoves: false, teamMovesLinks: false } });
+    const call = f.api.call.bind(f.api);
+    (f.api as any).call = async (method: string, params?: any) => {
+      if (method === 'link.setAllows') throw new Error('person_only: only the window may change this');
+      return call(method as any, params);
+    };
+    const w = mount(LinkDialog, { props: { api: f.api } });
+    await flushPromises();
+    const el = w.get('[data-test=link-allow-teamMoves]');
+    await el.setValue(true);
+    await flushPromises();
+    expect(w.get('[data-test=link-teamMoves-error]').text()).toContain('person_only');
+    expect((el.element as HTMLInputElement).checked).toBe(false);
   });
 
   it('turned off by the organization: greyed and disabled with the reason', async () => {

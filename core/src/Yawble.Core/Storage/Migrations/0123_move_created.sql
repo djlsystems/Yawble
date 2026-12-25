@@ -4,7 +4,7 @@
 -- Append-only: never edit this file once shipped; change the schema in a later numbered step.
 --
 -- Keyed by move_id, not by team: the rows outlive the team row (the person may delete the new team first). They are dropped after 14 days,
--- when the notes are dismissed, or when Remove has run.
+-- when the notes are dismissed. Remove drops the row of each entry it removed and of each that is gone; the row of an entry it kept stays.
 -- type: connection, api, website, email, mcp or cli. row_id is the id of the entry in its own table (those tables never give an id again);
 -- row_uid is the Connection's uid (NULL for the other kinds), so a row deleted and made again under the same name is another row.
 -- fingerprint: SHA-256 (hex) of the columns the move saved, taken again when Remove runs; it holds no secret.
