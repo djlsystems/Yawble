@@ -23,8 +23,9 @@ public static class TeamProgramBindings
     /// a wrong one). <paramref name="originalUid"/>: the uid the file's team had; the team here with that uid, if any, is the original.
     /// Answers how many bindings were opened.
     /// </summary>
-    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid, bool keepKeys = false)
+    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid, bool keepKeys = false, bool? atWindow = null)
     {
+        var window = atWindow ?? Connections.ConnectionService.AtWindow;
         var original = originalUid is { } uid
             ? c.ScalarLong(tx, "SELECT coalesce((SELECT id FROM main.teams WHERE uid = $u AND id <> $t), 0);", ("$u", TeamKeys.UidBytes(uid)), ("$t", teamId))
             : 0;
@@ -44,7 +45,14 @@ public static class TeamProgramBindings
             {
                 // In a move that creates there is no such exception: every binding opens with its key, and only the id map of the move binds it.
                 var same = !keepKeys && kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
-                if (same || Text(b, "connectionId").Length == 0) continue;
+                if (same)
+                {
+                    // A kept binding makes a program that arrived from off the window read this Connection: only the window may leave it confirmed.
+                    if (!window && long.TryParse(Text(b, "connectionId"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keptId))
+                        Connections.ConnectionService.EntryChanged(c, tx, keptId, atWindow: false);
+                    continue;
+                }
+                if (Text(b, "connectionId").Length == 0) continue;
                 // A move that creates keeps the package's key of the Connection (as the setup names it), so it can be bound through the id map and never by name.
                 if (keepKeys) b[KeyProperty] = "connection:" + Text(b, "connectionId");
                 b["connectionId"] = "";
