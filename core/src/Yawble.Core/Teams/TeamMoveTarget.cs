@@ -537,7 +537,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 log?.Invoke($"move {rec.MoveId}: {rec.Team ?? "the team"} was brought here again in another way: it is kept when this move is taken back");
             }
         }
-        if (!keepCode) DropCreated(moves.Select(r => r.MoveId));
+        if (!keepCode)
+            lock (_removing) DropCreated(moves.Select(r => r.MoveId));
     }
 
     private static bool HasNotes(Record rec) => rec.Lines.Count > 0 || rec.CheckCode is not null;

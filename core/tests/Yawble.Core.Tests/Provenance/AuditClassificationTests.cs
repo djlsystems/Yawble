@@ -238,6 +238,8 @@ public class AuditClassificationTests
         "teams.readyLink",
         // The things to know about a move that brought the team here, dismissed for good.
         "teams.moveNotesDismiss",
+        // The Connections and integrations a move made here, removed again.
+        "teams.moveRemoveCreated",
         // The person compared the key code of a move with secrets: Same or Not the same (the row holds no code).
         "teams.moveKeyAnswer",
         // A team renamed (its key, folder and branches stay).
@@ -329,6 +331,7 @@ public class AuditClassificationTests
     [InlineData("teams.dataDiagnostics")]
     [InlineData("teams.dataCleanupStatus")]
     [InlineData("teams.secretsManifest")]
+    [InlineData("teams.moveRemovePreview")]
     [InlineData("logs.tail")]
     [InlineData("logs.untail")]
     [InlineData("org.summary.watch")]

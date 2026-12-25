@@ -19,6 +19,46 @@ public sealed partial class BusEngine
         if (MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid) await Task.Run(() => moves.DismissNotes(uid, teamId, keepCode), ct);
     }
 
+    /// <summary>What Remove would do with what the moves that brought the team here made (<see cref="TeamMoveTarget.RemovePreview"/>); nothing for a team without such a move. Changes nothing.</summary>
+    public async Task<MoveRemovePreview> MoveRemovePreviewAsync(long teamId, CancellationToken ct = default) =>
+        MovesIn is { } moves && await UidForScreenAsync(teamId, ct) is { } uid
+            ? await Task.Run(() => moves.RemovePreview(uid, teamId, ScriptTextsOf), ct) : MoveRemovePreview.Nothing;
+
+    /// <summary>
+    /// Removes what those moves made (<see cref="TeamMoveTarget.RemoveCreated"/>), off the caller's thread; once it has started it runs to its end, also
+    /// when the caller goes away.
+    /// </summary>
+    /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>.</exception>
+    public async Task<MoveRemoveResult> RemoveMoveCreatedAsync(long teamId, CancellationToken ct = default)
+    {
+        if (MovesIn is not { } moves || await UidForScreenAsync(teamId, ct) is not { } uid) return new MoveRemoveResult([], []);
+        ct.ThrowIfCancellationRequested();
+        return await Task.Run(() => moves.RemoveCreated(uid, teamId), CancellationToken.None);
+    }
+
+    /// <summary>The scripts the team uses, each by its name with the text of its code files as they are now; one that cannot be read is left out.</summary>
+    private List<(string Script, string Code)> ScriptTextsOf(long teamId)
+    {
+        var texts = new List<(string Script, string Code)>();
+        if (ScriptServices is not { } scripts) return texts;
+        foreach (var use in scripts.Store.UsesOfTeam(teamId))
+        {
+            try
+            {
+                var code = scripts.Folders.Files(use.Key).Where(f => !f.Folder && f.Size <= Yawble.Core.Scripts.ScriptFolders.MaxFileBytes && IsScriptCode(f.Path)).Select(f => scripts.Folders.Read(use.Key, f.Path));
+                texts.Add((use.Name, string.Join("\n", code)));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Yawble.Core.Scripts.ScriptProblem)
+            {
+                Log($"script {use.Name}: whether it uses what the move made is not known ({e.GetType().Name})");
+            }
+        }
+        return texts;
+    }
+
+    private static bool IsScriptCode(string path) =>
+        !path.Contains("node_modules/", StringComparison.OrdinalIgnoreCase) && Path.GetExtension(path).ToLowerInvariant() is (".js" or ".mjs" or ".cjs" or ".ts");
+
     /// <summary>
     /// A team just imported has no active move yet, so lines kept under its uid and id are an older team's: an import counts its
     /// ids on from the highest one here, and a team deleted and imported again can get the same id. A failure is logged; the import stands.

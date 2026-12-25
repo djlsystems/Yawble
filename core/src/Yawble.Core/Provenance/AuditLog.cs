@@ -151,6 +151,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "teams.readyChecklist",
         // The key codes of team moves that wait to be compared, polled (the person's answer, teams.moveKeyAnswer, is audited, without the code).
         "teams.moveKeyPending",
+        // What removing the entries a team move made would do, for its confirmation (teams.moveRemoveCreated is audited).
+        "teams.moveRemovePreview",
         // The Connections and integrations an export of a team would describe (names, addresses and notes with every secret left out); nothing is written.
         "teams.exportLinks",
         // What Make main would change (teams.makeMain is audited).

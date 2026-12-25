@@ -283,6 +283,22 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
             return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
         });
+        // What Remove would do with the Connections and integrations a move made for this team, for its confirmation: { teamId } -> { until, items: [{ kind, name,
+        // holdsSecret, scripts, watches, programs, keep }] }, names only, newest first. keep is "changed", "used" or "gone", absent for one that would be removed.
+        // items is [] and until (ISO UTC) absent when there is nothing to remove or the 14 days are over. At this computer's window only.
+        routes.Read("teams.moveRemovePreview", async (p, ct) =>
+        {
+            AtTheWindow();
+            return (await bus.MoveRemovePreviewAsync(await TeamIdAsync(p, ct), ct)).ToJson();
+        });
+        // { teamId } -> { removed: [{ kind, name }], kept: [{ kind, name, why }] }, or refused: remove_expired. Both lists are [] when there is nothing
+        // (more) to remove. The package's code stays until it is dismissed. At this computer's window only.
+        routes.Change("teams.moveRemoveCreated", async (p, ct) =>
+        {
+            AtTheWindow();
+            try { return (await bus.RemoveMoveCreatedAsync(await TeamIdAsync(p, ct), ct)).ToJson(); }
+            catch (Teams.MoveRemoveRefused e) { throw new RpcException(e.Code, e.Message); }
+        });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
         // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
         // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.
