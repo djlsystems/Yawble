@@ -37,7 +37,7 @@ public partial class TeamMoveCreatesTests
 
         var (target, text) = Assert.Single(Audited(m.Target, "teams.moveTakenBack"));
         Assert.Contains("Alpha", target);
-        Assert.Equal("kept: Twilio (another team uses it), Twilio account (another team uses it); removed: Gmail, Calendar, Gmail, Calendar account", text);
+        Assert.Equal("kept: Twilio (something else uses it), Twilio account (something else uses it); removed: Gmail, Calendar, Gmail, Calendar account", text);
         AssertNoValue(m.Target.AllLog);
     }
 

@@ -260,6 +260,8 @@ public sealed partial class IntegrationService
         }
 
         var now = Now();
+        if (existing is null || existing.ConnectionId != connectionId || existing.BaseUrl != site.AbsoluteUri)
+            Conns.EntryChanged(connectionId);
         if (existing is null)
             Exec("INSERT INTO apis (name, kind, base_url, connection_id, created_at, updated_at) VALUES ($n, 'website', $b, $c, $now, $now);",
                 ("$n", name), ("$b", site.AbsoluteUri), ("$c", connectionId), ("$now", now));

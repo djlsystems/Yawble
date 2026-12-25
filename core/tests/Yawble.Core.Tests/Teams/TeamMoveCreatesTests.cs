@@ -67,8 +67,12 @@ public partial class TeamMoveCreatesTests : IDisposable
         public long Sql(string sql, params (string, object?)[] args) => MoveRig.Sql(Db, sql, args);
         public long Count(string sql, params (string, object?)[] args) => MoveRig.Scalar(Db, sql, args);
 
-        public long Connection(string name, string kind, IReadOnlyList<ConnectionField> fields, params (string Key, string Value)[] secrets) =>
-            Connections.Save(null, name, fields, secrets.ToDictionary(s => s.Key, s => s.Value), kind).Id;
+        public long Connection(string name, string kind, IReadOnlyList<ConnectionField> fields, params (string Key, string Value)[] secrets)
+        {
+            // the person made it here, at the window: only such a Connection takes a secret by name from a move
+            using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+            return Connections.Save(null, name, fields, secrets.ToDictionary(s => s.Key, s => s.Value), kind).Id;
+        }
 
         public string? SecretOf(string connection, string field) =>
             Connections.List().SingleOrDefault(c => c.Name == connection) is { } c ? Connections.Secrets(c.Id).GetValueOrDefault(field) : null;

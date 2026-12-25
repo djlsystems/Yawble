@@ -59,11 +59,29 @@ public partial class TeamMoveCreatesTests
     }
 
     [Fact]
-    public async Task TheUndoAtOnce_RemovesAnEditedEntryToo()
+    public async Task TheUndoAtOnceAfterAFailedImport_RemovesAnEditedEntryToo()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true);
+        m.Cloud.OnProgress = (state, _) =>
+        {
+            if (state != "verifying") return;
+            m.Target.Sql("UPDATE apis SET base_url = 'https://edited.example' WHERE name = 'Twilio'");
+            m.Target.Sql("UPDATE connections SET made_by_move = NULL");
+            throw new InvalidOperationException("stopped on purpose");
+        };
+        Assert.False((await Receive(m))!.Ok);
+        Assert.Equal("failed", m.In.StateOf(MoveId));
+        Assert.Equal((0, 0, 0, 0, 0), Here(m));
+    }
+
+    [Fact]
+    public async Task TheCloudsCancel_KeepsAnEditedEntry_WithItsConnectionAndSecret()
     {
         var m = await Arrived();
-        m.Target.Sql("UPDATE apis SET base_url = 'https://edited.example' WHERE name = 'Twilio'");
+        EditTwilio(m);
         Assert.Equal("restored", await m.In.CancelAsync(MoveId, "test", Ct));
-        Assert.Equal((0, 0, 0, 0, 0), Here(m));
+        Assert.Equal((0, 1, 0, 1, 0), Here(m));
+        AssertTwilioKept(m, TwilioToken);
     }
 }

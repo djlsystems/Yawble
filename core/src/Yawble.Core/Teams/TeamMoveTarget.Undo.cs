@@ -20,8 +20,9 @@ public sealed partial class TeamMoveTarget
     /// changed, as <paramref name="keepChanged"/> does.
     /// </param>
     /// <param name="keepChanged">
-    /// Time has passed since the move made its entries (a stop cut it off, or the cloud no longer knows it): an entry that was changed since stays, and the
-    /// log and the audit name it. The team is removed as at any first try. False for the undo at once, which takes everything the move made.
+    /// Time can have passed since the move made its entries (a stop cut it off, the cloud no longer knows it, or the cloud cancels it): an entry that was changed
+    /// or taken over since stays, and the log and the audit name it. The team is removed as at any first try. False for the undo at once after an import that
+    /// failed, which takes everything the move made.
     /// </param>
     /// <returns>The record, whose <see cref="Record.TeamId"/> is the team that could not be removed, or null.</returns>
     private async Task<Record> UndoAsync(Record rec, bool again = false, bool keepChanged = false)

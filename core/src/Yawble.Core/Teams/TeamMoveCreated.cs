@@ -119,19 +119,34 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// <para>An API or website is taken with the Connection it uses, but not with one that is a sign-in through a provider: signing in, which the checklist asks
     /// for, can put a new one in its place. For the same reason an MCP server is taken without its Connection (typing its secret makes one). A CLI's path is
     /// left out: only looking for the program writes it, and that is what Allow does first.</para>
+    /// <para>A sign-in through a provider is taken with its client ID and addresses only: its other fields are rewritten by every refresh.</para>
     /// </summary>
     public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields) =>
-        Fingerprint(c, tx, type, id, openFields, withConnection: true);
+        Fingerprint(c, tx, type, id, openFields, oldForm: false);
 
     /// <summary>
-    /// Whether the entry is still as the move made it. A record written before an API's Connection was part of the fingerprint holds the form without it: it
-    /// is compared in that form, and what it cannot show (another Connection) is not taken for an edit. The two forms never give the same hash.
+    /// Whether the entry is still as the move made it. A record written before an API's Connection, or a provider sign-in's client ID and addresses, were part
+    /// of the fingerprint holds the form without them: it is compared in that form, and what it cannot show is not taken for an edit. The two forms never give
+    /// the same hash.
     /// </summary>
     private static bool Unchanged(SqliteConnection c, SqliteTransaction? tx, MoveCreatedRow row) =>
         Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) == row.Fingerprint
-        || (row.Type is TeamLinks.Api or TeamLinks.Website && Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields, withConnection: false) == row.Fingerprint);
+        || (row.Type is TeamLinks.Api or TeamLinks.Website or TeamLinks.Connection && Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields, oldForm: true) == row.Fingerprint);
 
-    private static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields, bool withConnection)
+    /// <summary>The fields that say which app a provider sign-in is for and where it goes. A refresh keeps them as they are.</summary>
+    private static readonly string[] SignInIdentity = ["client_id", "authorize_endpoint", "token_endpoint", "resource"];
+
+    /// <summary>
+    /// The values of <see cref="SignInIdentity"/>, in that order; null for one that is missing or empty. Open fields too, by their value: the cleaning drops
+    /// a token address because of its name, the move never writes a dropped value of a sign-in, and so a value there is one that was put in later.
+    /// </summary>
+    private static JsonArray SignInIdentityOf(string json)
+    {
+        var fields = FieldsOf(json, "key", "secret", "value", []).OfType<JsonArray>().ToList();
+        return [.. SignInIdentity.Select(key => (JsonNode?)(fields.FirstOrDefault(f => f[0]!.GetValue<string>() == key)?[2]?.GetValue<string>() is { Length: > 0 } v ? JsonValue.Create(v) : null))];
+    }
+
+    private static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields, bool oldForm)
     {
         switch (type)
         {
@@ -139,8 +154,9 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             {
                 var row = c.Query(tx, "SELECT name, kind, fields FROM connections WHERE id = $i;", r => (Name: r.GetString(0), Kind: r.GetString(1), Fields: r.GetString(2)), ("$i", id));
                 if (row.Count == 0) return null;
-                // a sign-in and the refresh a test runs rewrite the fields of an oauth Connection
-                if (row[0].Kind == "oauth") return FingerprintOf("connections", row[0].Name, row[0].Kind);
+                // the refresh a test runs rewrites the other fields of an oauth Connection
+                if (row[0].Kind == "oauth")
+                    return oldForm ? FingerprintOf("connections", row[0].Name, row[0].Kind) : FingerprintOf("connections", row[0].Name, row[0].Kind, SignInIdentityOf(row[0].Fields));
                 return FingerprintOf("connections", row[0].Name, row[0].Kind, FieldsOf(row[0].Fields, "key", "secret", "value", openFields));
             }
             case TeamLinks.Api or TeamLinks.Website:
@@ -153,9 +169,9 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                     r => (Path: r.GetString(0), Method: r.GetString(1), Route: r.GetString(2), Class: r.GetString(3), Params: r.GetString(4), Scopes: r.StringOrNull(5)), ("$i", id)))
                     actions.Add(new JsonArray(a.Path, a.Method, a.Route, a.Class, Canonical(a.Params), a.Scopes));
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actions.ToJsonString()))).ToLowerInvariant();
-                return withConnection
-                    ? FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash, row[0].Conn)
-                    : FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash);
+                return oldForm
+                    ? FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash)
+                    : FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash, row[0].Conn);
             }
             case TeamLinks.Email:
             {
@@ -214,8 +230,9 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// </summary>
     /// <param name="ownTeamId">The moved team when it is still here: its own link is not "another team", and the aliases made for it go with the entries. Null when the team is already deleted.</param>
     /// <param name="keepChanged">
-    /// For a try long after the move ended, when a person may have edited what it left: an entry that is not as the move made it is kept too, by the checks of
-    /// <see cref="Remove"/>, and each kept one says <see cref="KeptChanged"/> or <see cref="KeptUsed"/>. Its record is dropped all the same: it is the person's now.
+    /// For a try that comes after time has passed, when a person may have edited what the move left: an entry that is not as the move made it is kept too, by the
+    /// checks of <see cref="Remove"/>, and so is a Connection the person has taken over, with its stored secret, and an entry that uses one (<see cref="TakenOver"/>).
+    /// Each kept one says <see cref="KeptChanged"/> or <see cref="KeptUsed"/>. Its record is dropped all the same: it is the person's now.
     /// </param>
     public MoveRollback Rollback(string moveId, long? ownTeamId = null, bool keepChanged = false)
     {
@@ -226,7 +243,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         foreach (var row in rows.Reverse())
         {
             string? Keep(SqliteConnection c, SqliteTransaction tx) =>
-                keepChanged ? Verdict(c, tx, row, ownTeamId) : Used(c, tx, row, ownTeamId) ? UsedByOtherTeam : null;
+                keepChanged ? TakenOver(c, tx, row) ? KeptChanged : Verdict(c, tx, row, ownTeamId) : Used(c, tx, row, ownTeamId) ? UsedByOtherTeam : null;
             var why = row.Type == TeamLinks.Connection ? RollbackConnection(row, Keep) : RollbackEntry(row, ownTeamId, Keep);
             if (why is null) removed.Add(row.Name);
             else if (why != KeptGone) kept.Add(new MoveKept(row.Type, row.Name, why));
@@ -253,8 +270,9 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// <summary>
     /// Removes what a move made, after it is Active: each recorded entry, in reverse order (so an API that is kept keeps its Connection too), only when
     /// ALL of these hold, checked in the transaction that deletes it, whose first statement writes: its row is the one the move made (a Connection's
-    /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged; no all-teams rule or choice was added to it; no other
-    /// team, no all-teams switch and no other entry uses it. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
+    /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged, and it is not a provider sign-in the person has taken over; no
+    /// all-teams rule or choice was added to it; no other team, no all-teams switch and no other entry uses it. A secret typed into a Connection of another kind
+    /// does not keep it: the person asks for the removal here. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
     /// secrets after the commit. Unlike <see cref="Rollback"/> it leaves the alias rows alone: the triggers of the alias table set an alias whose entry
     /// went to removed, so a script never falls to another entry of the old name. The record of each entry it removed, and of each that is gone, is dropped in the transaction of the delete; the record of an entry it kept stays, so the preview and a later Remove still list it until it is removed, the notes are dismissed or the 14 days are over.
     /// </summary>
@@ -320,10 +338,25 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             if (now is null || !now.AsSpan().SequenceEqual(uid)) return KeptChanged;
         }
         if (!Unchanged(c, tx, row)) return KeptChanged;
+        // The fingerprint does not show a sign-in, so for a provider sign-in the mark is asked as well.
+        if (row.Type == TeamLinks.Connection && TakenOver(c, tx, row) && c.ScalarLong(tx, "SELECT count(*) FROM connections WHERE id = $i AND kind = 'oauth';", ("$i", row.RowId)) > 0) return KeptChanged;
         foreach (var (table, column) in RuleTables(row.Type).Where(t => t.Table != "email_send_policies"))
             if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE {column} = $i AND team_id IS NULL;", ("$i", row.RowId)) > 0) return KeptChanged;
         return Used(c, tx, row, team) ? KeptUsed : null;
     }
+
+    /// <summary>
+    /// Whether the person has made the entry's Connection theirs. For a Connection: the row the move made no longer has the move's mark, so the person saved it or
+    /// signed in to it. For an entry that uses a Connection: the one it uses now does not have this move's mark, because the person took it over or put
+    /// another in its place (a move gives an entry only Connections it made itself). Asked of the entry too, because it is looked at before its Connection.
+    /// </summary>
+    private static bool TakenOver(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row) => row.Type switch
+    {
+        TeamLinks.Connection => c.ScalarLong(tx, "SELECT count(*) FROM connections WHERE id = $i AND uid IS $u AND made_by_move IS NULL;", ("$i", row.RowId), ("$u", row.RowUid)) > 0,
+        TeamLinks.Cli => false,
+        _ => c.ScalarLong(tx, $"SELECT count(*) FROM {TableOf(row.Type)} e JOIN connections k ON k.id = e.connection_id WHERE e.id = $i AND k.made_by_move IS NOT $m;",
+            ("$i", row.RowId), ("$m", row.MoveId)) > 0,
+    };
 
     /// <summary>The entry is not here any more; nothing to remove.</summary>
     public const string KeptGone = "gone";

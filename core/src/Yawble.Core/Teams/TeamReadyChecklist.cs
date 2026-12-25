@@ -486,8 +486,12 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         foreach (var server in secrets.Where(s => s.Kind == SecretItem.McpEnvKind).GroupBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
             items.Add(new ReadyItem(Secret, server.Key, $"the MCP server {server.Key} starts without a value for {string.Join(", ", server.Select(s => s.Ref))}",
                 $"set the variables of the MCP server {server.Key} on the Integrations page", McpEnvSubject, [.. server.Select(s => s.Ref)]));
+        var whyOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var s in secrets.Where(s => s.Kind is not (SecretItem.TeamEnvKind or SecretItem.McpEnvKind)))
+        {
             Connection(s.Name, s.Kind == SecretItem.IntegrationTokenKind, s.Ref);
+            if (s.Why.Length > 0) whyOf[s.Name] = s.Why;
+        }
         foreach (var c in needs.Connections.Where(c => !c.CarriedSealed))
         {
             var name = c.Name.Length > 0 ? c.Name : c.Id;
@@ -497,7 +501,9 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         {
             var state = probe.ConnectionStateOf(teamId, name, fields);
             if (state == ConnectionState.Ready) continue;
-            items.Add(ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state));
+            var item = ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state);
+            // A Connection left for the person because it is not confirmed here says why and what to do, instead of the plain "enter the secret".
+            items.Add(whyOf.TryGetValue(name, out var why) ? item with { Fix = why } : item);
         }
         foreach (var cli in TeamDependencyCheck.AgentsToCheck(needs, probe))
         {

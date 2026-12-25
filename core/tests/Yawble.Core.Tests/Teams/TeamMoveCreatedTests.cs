@@ -266,14 +266,19 @@ public class TeamMoveCreatedTests
     }
 
     [Fact]
-    public async Task AnOAuthConnection_KeepsOnlyItsNameAndKind_ARenameChangesIt()
+    public async Task AnOAuthConnection_KeepsItsNameKindClientIdAndAddresses_ARenameChangesIt()
     {
         await using var r = await MoveRig.Start(Ct);
-        var oauth = r.SrcConn("Drive", "oauth", MoveRig.FieldsJson(("clientId", false, "client-1")));
+        var oauth = r.SrcConn("Drive", "oauth", MoveRig.FieldsJson(("client_id", false, "client-1"), ("expires_at", false, "1")));
         r.SrcApi("Drive API", "https://drive.example.com", oauth);
         r.Apply();
-        MoveRig.Sql(r.TargetDb, "UPDATE connections SET fields = '[{\"key\":\"clientId\",\"label\":\"x\",\"secret\":false,\"value\":\"other\"},{\"key\":\"expires\",\"label\":\"e\",\"secret\":false,\"value\":\"1\"}]', status = 'works' WHERE name = 'Drive'");
+        void Fields(string clientId) => r.Target("UPDATE connections SET fields = $f, status = 'works' WHERE name = 'Drive'",
+            ("$f", MoveRig.FieldsJson(("access_token", true, null), ("client_id", false, clientId), ("expires_at", false, "2"), ("granted_scopes", false, "files"))));
+        Fields("client-1");
         Same(r, TeamLinks.Connection, "Drive");
+        Fields("client-2");
+        Differs(r, TeamLinks.Connection, "Drive");
+        Fields("client-1");
         MoveRig.Sql(r.TargetDb, "UPDATE connections SET name = 'Drive2' WHERE name = 'Drive'");
         var row = r.Created.Rows(MoveRig.MoveId).Single(x => x.Name == "Drive");
         using var c = Db.Open(r.TargetDb.ConnectionString);

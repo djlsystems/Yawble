@@ -19,6 +19,9 @@ public static class SchemaMigrator
         .Order(StringComparer.Ordinal)
         .ToArray();
 
+    /// <summary>The number of the newest migration shipped in this build ("0001_baseline" is 1).</summary>
+    public static int Newest { get; } = int.Parse(Available[^1].Split('_')[0], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture);
+
     /// <summary>Brings the database up to date and returns the full list of applied migrations.</summary>
     public static IReadOnlyList<string> Migrate(string connectionString) => Migrate(connectionString, null);
 
