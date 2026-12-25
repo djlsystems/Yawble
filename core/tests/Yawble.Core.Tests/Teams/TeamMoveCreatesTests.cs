@@ -112,15 +112,15 @@ public partial class TeamMoveCreatesTests : IDisposable
     ];
 
     /// <summary>Team Alpha with a variable, a mailbox "Gmail", an API "Twilio" with its actions and an allowed one, and an API "Calendar" with a sign-in.</summary>
-    private async Task<(Pc Pc, long TeamId, string Uid)> Source()
+    private async Task<(Pc Pc, long TeamId, string Uid)> Source(string pcName = "source", string valueSuffix = "")
     {
-        var pc = await NewPc("source");
+        var pc = await NewPc(pcName);
         var team = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
         await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
         await pc.Engine.SetTeamEnvAsync("Alpha", [new("DB_PASSWORD", VariableValue)], Ct);
-        var mail = pc.Connection("Gmail", "email", MailFields(), ("password", MailPassword));
-        var twilio = pc.Connection("Twilio account", "secret", [new("region", "Region", false, "us"), new("token", "Token", true, null)], ("token", TwilioToken));
-        var calendar = pc.Connection("Calendar account", "oauth", [new("access_token", "Token", true, null)], ("access_token", SignInToken));
+        var mail = pc.Connection("Gmail", "email", MailFields(), ("password", MailPassword + valueSuffix));
+        var twilio = pc.Connection("Twilio account", "secret", [new("region", "Region", false, "us"), new("token", "Token", true, null)], ("token", TwilioToken + valueSuffix));
+        var calendar = pc.Connection("Calendar account", "oauth", [new("access_token", "Token", true, null)], ("access_token", SignInToken + valueSuffix));
         pc.Sql($"INSERT INTO email_integrations (name, connection_id, created_at, updated_at) VALUES ('Gmail', {mail}, {MoveRig.At})");
         pc.Sql("INSERT INTO email_integration_teams (email_id, team_id) SELECT id, $t FROM email_integrations", ("$t", team));
         pc.Sql($"INSERT INTO apis (name, base_url, kind, connection_id, created_at, updated_at) VALUES ('Twilio', 'https://api.twilio.example', 'http', {twilio}, {MoveRig.At})");
@@ -162,6 +162,8 @@ public partial class TeamMoveCreatesTests : IDisposable
         public required long TeamId { get; init; }
         public required string Uid { get; init; }
         public required Cloud Cloud { get; init; }
+        public string Id { get; init; } = MoveId;
+        public string TargetName { get; init; } = "Birch";
         public required TeamMoveSource Out { get; init; }
         public required TeamMoveTarget In { get; set; }
         public required TeamMoveLink SourceLink { get; init; }
@@ -175,7 +177,7 @@ public partial class TeamMoveCreatesTests : IDisposable
 
         public JsonObject Message(string type, params (string, JsonNode?)[] more)
         {
-            var m = new JsonObject { ["type"] = type, ["id"] = "r1", ["moveId"] = MoveId, ["teamUid"] = Uid, ["targetName"] = "Birch", ["sourceName"] = "Maple" };
+            var m = new JsonObject { ["type"] = type, ["id"] = "r1", ["moveId"] = Id, ["teamUid"] = Uid, ["targetName"] = TargetName, ["sourceName"] = "Maple" };
             foreach (var (k, v) in more) m[k] = v;
             return m;
         }
@@ -297,7 +299,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         var state = "";
         for (var i = 0; i < 300 && state != "frozen"; i++)
         {
-            state = (await m.Out.BeginAsync(MoveId, m.Uid, "Birch", Ct)).State;
+            state = (await m.Out.BeginAsync(m.Id, m.Uid, m.TargetName, Ct)).State;
             if (state != "frozen") await Task.Delay(20, Ct);
         }
         Assert.Equal("frozen", state);
@@ -414,9 +416,9 @@ public partial class TeamMoveCreatesTests : IDisposable
     /// <summary>The target makes its key (or the test gives one of its own, to open the package) and the person confirms it on the source; the key.</summary>
     private static async Task<string> ConfirmedKey(Move m, string? own = null, bool links = true)
     {
-        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
-        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, "Birch", Ct, links);
-        m.Out.AnswerKeyCheck(MoveId, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
+        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, m.Id, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
+        await m.Out.KeyCheckAsync(m.Id, key, m.Uid, m.TargetName, Ct, links);
+        m.Out.AnswerKeyCheck(m.Id, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
         return key;
     }
 
@@ -427,8 +429,8 @@ public partial class TeamMoveCreatesTests : IDisposable
         await Freeze(m);
         var answer = await m.ToSource("teams.moveExport", ("secretsKey", key), ("links", links));
         Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
-        await m.Out.WaitAsync(MoveId);
-        Assert.Equal("uploaded", m.Out.StateOf(MoveId));
+        await m.Out.WaitAsync(m.Id);
+        Assert.Equal("uploaded", m.Out.StateOf(m.Id));
     }
 
     private static byte[] PackageBytes(Move m)

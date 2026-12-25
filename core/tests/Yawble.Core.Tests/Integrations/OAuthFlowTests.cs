@@ -384,4 +384,30 @@ public class OAuthFlowTests
         Assert.Empty(r.Browser.Opened);
         Assert.Empty(r.Conns.List());
     }
+
+    [Fact]
+    public async Task ATokenRefreshKeepsTheMovesMark_AndACompletedSignInClearsIt()
+    {
+        using var r = Rig.Make();
+        var id = await r.SignIn(Rig.Client(scopes: ["repo"]));
+        string? Mark()
+        {
+            using var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString);
+            return Yawble.Core.Storage.DbCommands.Scalar(c, "SELECT made_by_move FROM connections WHERE id = $i;", ("$i", id)) as string;
+        }
+        // a Connection a move made (the row as the move's insert leaves it)
+        using (var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString))
+            Yawble.Core.Storage.DbCommands.Exec(c, "UPDATE connections SET made_by_move = 'move-a' WHERE id = $i;", ("$i", id));
+        Assert.True(r.Conns.MadeByMove(id));
+
+        // the token runs out and is refreshed in the background: the mark stays
+        r.Clock.Now = r.Clock.Now.AddHours(2);
+        Assert.Equal(At2, await r.Flow.AccessTokenAsync(id, Ct));
+        Assert.Equal("move-a", Mark());
+
+        // the person signs in again into it: taken over
+        Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]), existing: id));
+        Assert.Null(Mark());
+        Assert.False(r.Conns.MadeByMove(id));
+    }
 }
