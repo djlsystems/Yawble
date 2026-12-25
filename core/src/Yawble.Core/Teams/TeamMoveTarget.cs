@@ -14,6 +14,9 @@ public sealed record MoveReady(string MoveId, bool Ok, int Checks, IReadOnlyList
 {
     /// <summary>A failure the cloud has a sentence of its own for (<c>settings_changed</c>); null for every other one, and when it is ready.</summary>
     public string? Reason { get; init; }
+
+    /// <summary>The team's Connections and integrations, by name, when the move created them; null for every other move, which says nothing about them.</summary>
+    public MoveLinkLists? Links { get; init; }
 }
 
 /// <summary>The cloud as the target of a move sees it: the parts to download and the progress and result it pushes. Tests give it a fake.</summary>
@@ -388,15 +391,17 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
             ImportResult result;
-            var creates = false;
+            MoveLinkLists? lists = null;
+            (int Carried, int SetAgain)? counts = null;
             if (links)
             {
                 // The team's id is on record before the first Connection is made, so whatever stops this from here on finds the team to take back.
                 var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, (id, _) => { rec = rec with { TeamId = id }; Save(rec); }, ct).ConfigureAwait(false);
-                creates = made.Links is not null;
-                if (made.Links is { } links0)
+                if (made.Links is { } entries)
                 {
-                    var tested = await TestMadeAsync(rec.MoveId, links0, ct).ConfigureAwait(false);
+                    lists = made.Lists;
+                    if (secrets is not null) counts = MoveLinkLists.Count(made.Import.Secrets, entries);
+                    var tested = await TestMadeAsync(rec.MoveId, entries, ct).ConfigureAwait(false);
                     result = tested.Count == 0 ? made.Import : made.Import with { Needs = [.. tested, .. made.Import.Needs] };
                 }
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
@@ -420,9 +425,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
             SetState(rec, Staged);
-            // The import counts the team's variables only when the secrets of the Connections went to the creation: no count is better than one that is too low.
-            var counted = secrets is not null && !creates;
-            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counted ? result.Secrets.Restored.Count : null, counted ? result.Secrets.SetAgain.Count : null));
+            // The import of a move that creates counts the team's variables only: the rest went to the creation, which has its own count.
+            if (secrets is not null) counts ??= (result.Secrets.Restored.Count, result.Secrets.SetAgain.Count);
+            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counts?.Carried, counts?.SetAgain) { Links = lists });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {

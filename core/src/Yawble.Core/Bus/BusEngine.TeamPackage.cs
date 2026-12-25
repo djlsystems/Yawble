@@ -399,7 +399,7 @@ public sealed partial class BusEngine
             return c.InTransaction(tx => TeamProgramBindings.BindThroughIds(c, tx, imported.TeamId, made.Ids));
         }, CancellationToken.None);
         imported = await Task.Run(() => WriteMoveReady(imported, setup, made, bound), CancellationToken.None);
-        return new CreatingImportResult(imported, made, bound);
+        return new CreatingImportResult(imported, made, bound) { Lists = MoveLinkLists.Of(setup, made) };
     }
 
     /// <summary>

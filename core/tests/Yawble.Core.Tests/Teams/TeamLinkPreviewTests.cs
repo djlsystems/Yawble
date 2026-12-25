@@ -57,6 +57,45 @@ public class TeamLinkPreviewTests
         Assert.Contains(result.NotCreated, m => m.Name == "Bad");
     }
 
+    /// <summary>What the cloud is told after the move is what the preview said before it, list by list.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheListsAfterTheMove_HaveTheEntriesOfThePreview(bool aConnectionNobodyUses)
+    {
+        await using var r = await MixedPackage();
+        // One that is on for all teams here (nothing waits for an Allow), and one whose Connection needs nothing while its own variable is open.
+        r.SrcMcp("shared", "npx", "[\"-y\",\"shared\"]");
+        MoveRig.Sql(r.TargetDb, $"INSERT INTO mcp_servers (name, command, args, env, transport, auth, enabled_all, created_at, updated_at) VALUES ('shared here', 'npx', '[\"-y\",\"shared\"]', '[]', 'stdio', '{{\"type\":\"none\",\"header\":null}}', 1, {MoveRig.At})");
+        r.SrcMcp("notes", "npx", "[\"-y\",\"notes\"]", connection: r.SrcConn("Notes", "secret", MoveRig.FieldsJson(("region", false, "us"))));
+        r.SrcApi("Calendar", "https://calendar.example.com", r.SrcConn("Calendar", "oauth", MoveRig.FieldsJson(("access_token", true, null))));
+        var request = WithBadEntry(r.Request());
+        request = request with
+        {
+            Setup = new SetupData([.. request.Setup.Entries.Select(e =>
+                e is { Type: TeamLinks.Mcp, Name: "notes" } ? e with { Env = [new SetupField("HOME_DIR", "", false, null, true)] }
+                : aConnectionNobodyUses && e is { Type: TeamLinks.Api, Name: "Twilio" } ? e with { Connection = null } : e)], request.Setup.Skipped),
+        };
+
+        var preview = r.Create.Preview(request);
+        var lists = MoveLinkLists.Of(request.Setup, r.Create.Apply(request));
+
+        static IEnumerable<string> Before(IEnumerable<LinkPreviewItem> items) => items.Select(i => $"{i.Kind} {i.Name}");
+        static IEnumerable<string> After(IEnumerable<MoveLinkItem> items) => items.Select(i => $"{i.Kind} {i.Was ?? i.Name}");
+        Assert.Equal(Before(preview.Create), After(lists.Created));
+        Assert.Equal(Before(preview.Reuse), After(lists.Reused));
+        Assert.Equal(Before(preview.NeedSecret), After(lists.NeedSecret));
+        Assert.Equal(Before(preview.Off), After(lists.Off));
+
+        Assert.Contains(new MoveLinkItem("Twilio 2", TeamLinks.Api, "Twilio"), lists.Created);
+        Assert.Contains(new MoveLinkItem("shared here", TeamLinks.Mcp, "shared"), lists.Reused);
+        Assert.DoesNotContain(lists.Off, i => i.Was == "shared");
+        Assert.Contains(lists.Off, i => i.Name == "gh");
+        Assert.Contains(lists.NeedSecret, i => i.Name == "notes");
+        Assert.Contains(lists.NeedSecret, i => i.Name == "Calendar");
+        Assert.Equal(aConnectionNobodyUses, lists.Created.Any(i => i.Kind == TeamLinks.Connection));
+    }
+
     [Fact]
     public async Task TheWireLists_NameWhatIsCreatedReusedOffNeedingASecretRenamedOrNotCreated_AndFoldAConnectionIntoItsIntegration()
     {

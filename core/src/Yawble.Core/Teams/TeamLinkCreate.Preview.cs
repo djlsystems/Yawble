@@ -74,7 +74,7 @@ public sealed partial class TeamLinkCreate
     {
         if (!created) return (false, "none");   // a reused entry is never written
         if (e.Type == TeamLinks.Connection) return NeedsOf(e);
-        if (connection is not null) return NeedsOf(connection);
+        if (connection is not null && NeedsOf(connection) is { Needs: true } needs) return needs;
         if (e.Type == TeamLinks.Mcp && e.Transport != "http" && e.Env.Any(v => v.Secret || (v.Open && !v.Secret))) return (true, "password");
         return (false, "none");
     }

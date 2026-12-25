@@ -118,6 +118,7 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
         // Counts only, and only for a move that carried secrets.
         if (r.SecretsCarried is { } carried) message["secretsCarried"] = carried;
         if (r.SecretsSetAgain is { } again) message["secretsSetAgain"] = again;
+        r.Links?.AddTo(message);
         send(message);
     }
 
