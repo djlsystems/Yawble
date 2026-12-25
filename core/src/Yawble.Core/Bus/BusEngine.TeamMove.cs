@@ -114,16 +114,20 @@ public sealed partial class BusEngine
         CheckHomeFiles(await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct), options);
     }
 
-    /// <summary>What moving the team with this uid would carry: a rough size, the runs going now, the repositories and the tables. Nothing is changed.</summary>
-    public Task<MovePreview?> MovePreviewAsync(Guid uid, CancellationToken ct = default) =>
-        WithGate<MovePreview?>(() =>
+    /// <summary>
+    /// What moving the team with this uid would carry: the runs going now, the repositories, the tables and what it needs. Its size is not worked out
+    /// here: <see cref="MoveBytes"/> does that from <see cref="MovePreview.Folders"/>. Only the database is read under the gate. Nothing is changed.
+    /// </summary>
+    public async Task<MovePreview?> MovePreviewAsync(Guid uid, CancellationToken ct = default)
+    {
+        var read = await WithGate<(MovePreview Preview, List<string> Folders, List<(string Name, string Path)> Repos)?>(() =>
         {
             var key = _store.TeamKeys().FirstOrDefault(t => Guid.TryParse(t.Uid, out var g) && g == uid);
             if (key is null) return null;
             var runs = _store.TeamMembers(key.TeamId).Count(m => _active.Values.Any(a => a.Context.Member.Id == m.Id));
-            long bytes = 0;
-            int repos = 0, tables = 0;
-            var repoNames = new List<string>();
+            var tables = 0;
+            var folders = new List<string>();
+            var repos = new List<(string Name, string Path)>();
             TeamNeeds needs;
             using (var nc = Db.OpenReadOnly(_store.ConnectionString)) needs = TeamCarry.Needs(nc, key.TeamId);
             if (_store.AppDataRoot is { } root)
@@ -131,23 +135,27 @@ public sealed partial class BusEngine
                 using var c = Db.OpenReadOnly(_store.ConnectionString);
                 tables = TeamPackageSchema.Plan(c).Item1.Count;
                 var teamRoot = StoredPaths.TeamRoot(c, root, key.TeamId);
-                bytes += SizeOf(teamRoot);
-                bytes += SizeOf(Path.Combine(root, "data", "transcripts", TeamRepos.Segment(key.Name)));
+                if (teamRoot is not null) folders.Add(teamRoot);
+                folders.Add(Path.Combine(root, "data", "transcripts", TeamRepos.Segment(key.Name)));
                 if (teamRoot is not null)
                 {
-                    if (c.ScalarString("SELECT path FROM team_repos WHERE team_id = $t;", ("$t", key.TeamId)) is { Length: > 0 } main
-                        && Directory.Exists(StoredPaths.Whole(teamRoot, main))) { repos++; bytes += SizeOf(StoredPaths.Whole(teamRoot, main)); repoNames.Add("main"); }
+                    if (c.ScalarString("SELECT path FROM team_repos WHERE team_id = $t;", ("$t", key.TeamId)) is { Length: > 0 } main)
+                        repos.Add(("main", StoredPaths.Whole(teamRoot, main)));
                     using var cmd = c.Command("SELECT path, name FROM team_extra_repos WHERE team_id = $t AND writable = 1;", ("$t", key.TeamId));
                     using var r = cmd.ExecuteReader();
-                    while (r.Read())
-                    {
-                        var path = StoredPaths.Whole(teamRoot, r.GetString(0));
-                        if (Directory.Exists(path)) { repos++; bytes += SizeOf(path); repoNames.Add(r.GetString(1)); }
-                    }
+                    while (r.Read()) repos.Add((r.GetString(1), StoredPaths.Whole(teamRoot, r.GetString(0))));
                 }
             }
-            return new MovePreview(bytes, runs, repos, tables) { TeamId = key.TeamId, TeamName = key.Name, Needs = needs, RepoNames = repoNames };
-        }, ct);
+            return (new MovePreview(runs, 0, tables) { TeamId = key.TeamId, TeamName = key.Name, Needs = needs }, folders, repos);
+        }, ct).ConfigureAwait(false);
+        if (read is not var (preview, folders, repos)) return null;
+        // The disk is looked at after the gate: a repository may be on a slow drive.
+        var there = await Task.Run(() => repos.Where(r => Directory.Exists(r.Path)).ToList(), ct).ConfigureAwait(false);
+        return preview with { Repos = there.Count, RepoNames = [.. there.Select(r => r.Name)], Folders = [.. folders, .. there.Select(r => r.Path)] };
+    }
+
+    /// <summary>The bytes of all files in the folders of a <see cref="MovePreview"/>, each folder counted by itself. Walks the disk, so never under the gate.</summary>
+    internal static long MoveBytes(IReadOnlyList<string> folders) => folders.Sum(SizeOf);
 
     /// <summary>
     /// The source's half of the preview of a move that creates, from the same <c>setup.json</c> and <c>links</c> an export would write now, read back
@@ -224,9 +232,9 @@ public sealed partial class BusEngine
         return "[" + string.Join(',', items) + "]";
     }
 
-    private static long SizeOf(string? dir)
+    private static long SizeOf(string dir)
     {
-        if (dir is null || !Directory.Exists(dir)) return 0;
+        if (!Directory.Exists(dir)) return 0;
         long total = 0;
         try
         {
@@ -238,9 +246,12 @@ public sealed partial class BusEngine
     }
 }
 
-/// <summary>teams.movePreview as the source: bytesEstimate, runsNow, repos, tables.</summary>
-public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables)
+/// <summary>What teams.movePreview as the source says in every case: runsNow, repos, tables, and the fields below.</summary>
+public sealed record MovePreview(int RunsNow, int Repos, int Tables)
 {
+    /// <summary>The folders <c>bytesEstimate</c> counts: the team's, its transcripts' and each repository's. For this computer only.</summary>
+    internal IReadOnlyList<string> Folders { get; init; } = [];
+
     public long TeamId { get; init; }
 
     /// <summary>The team's present name.</summary>

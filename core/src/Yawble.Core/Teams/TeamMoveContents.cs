@@ -7,11 +7,21 @@ using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
 
-/// <summary>How large a team is: its database rows, its folder, and about how large the package of an essentials export is.</summary>
-public sealed record MoveSize(long DbBytes, long FileBytes, long EstimateBytes)
+/// <summary>How large a team is: its database rows, and about how large the package of an essentials export is.</summary>
+public sealed record MoveSize(long DbBytes, long EstimateBytes)
 {
-    public JsonObject ToJson() => new() { ["dbBytes"] = DbBytes, ["fileBytes"] = FileBytes, ["estimateBytes"] = EstimateBytes };
+    /// <summary>The preview's <c>size</c>; without <c>fileBytes</c> when the folder was not measured in time.</summary>
+    public JsonObject ToJson(MoveFiles? files)
+    {
+        var size = new JsonObject { ["dbBytes"] = DbBytes };
+        if (files is not null) size["fileBytes"] = files.Bytes;
+        size["estimateBytes"] = EstimateBytes;
+        return size;
+    }
 }
+
+/// <summary>The bytes of files on the disk: of a team's whole folder, or of everything a running move counts.</summary>
+public sealed record MoveFiles(long Bytes);
 
 /// <summary>
 /// What comes along when a team moves, as the source's preview lists it for the person: members, repositories, scripts with their triggers, and open work.

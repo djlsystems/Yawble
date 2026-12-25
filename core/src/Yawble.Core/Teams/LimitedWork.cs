@@ -19,7 +19,7 @@ internal sealed class LimitedWork<T>(TimeSpan keep, TimeSpan keepNone) where T :
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
 
-    /// <summary>How long an answer waits for the work; tests make it short.</summary>
+    /// <summary>How long an answer waits for the work; tests make it short. <see cref="Timeout.InfiniteTimeSpan"/>: until it ends, and only its sharing counts.</summary>
     public TimeSpan Limit { get; set; } = TimeSpan.FromSeconds(3);
 
     /// <summary>The clock of how long an answer is kept; tests set it.</summary>

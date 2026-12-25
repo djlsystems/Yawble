@@ -45,16 +45,25 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
-    /// How large the team is, with the numbers of <see cref="DataDiagnosticsAsync"/> but without the rest of its work: not by kind of file, not each
-    /// member, no optional part. Reads the disk, so never under the gate; <paramref name="ct"/> stops it.
+    /// The team's rows and the estimate of its package, with the numbers of <see cref="DataDiagnosticsAsync"/> but without the rest of its work: no
+    /// optional part, and not the whole folder (<see cref="MeasureMoveFiles"/>). Reads the disk, so never under the gate; <paramref name="ct"/> stops it.
     /// </summary>
     internal MoveSize MeasureMoveSize(long teamId, string name, CancellationToken ct)
     {
         var source = ExportSourceOf(teamId, name, _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to measure"));
         long rows;
         using (var c = Db.OpenReadOnly(_store.ConnectionString)) rows = TeamDataDiagnostics.MeasureDatabase(c, teamId, name, ct).Sum(g => g.Bytes);
-        var estimate = TeamPackage.Estimate(source, ct, ExportOptions.Essentials, _store.Clock).Bytes;
-        return new MoveSize(rows, TeamDataDiagnostics.FolderBytes(source.TeamRoot, ct), estimate);
+        return new MoveSize(rows, TeamPackage.Estimate(source, ct, ExportOptions.Essentials, _store.Clock).Bytes);
+    }
+
+    /// <summary>The bytes of the team's whole folder, as <see cref="DataDiagnosticsAsync"/> counts them. Never under the gate; <paramref name="ct"/> stops it.</summary>
+    internal MoveFiles MeasureMoveFiles(long teamId, CancellationToken ct)
+    {
+        string teamRoot;
+        using (var c = Db.OpenReadOnly(_store.ConnectionString))
+            teamRoot = StoredPaths.TeamRoot(c, _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to measure"), teamId)
+                ?? throw new BusRefusal("no_such_team", $"there is no team {teamId}");
+        return new MoveFiles(TeamDataDiagnostics.FolderBytes(teamRoot, ct));
     }
 
     /// <summary>Whether this computer has the agent programs a moving team needs and is signed in to them. Unknown when no probe is set: nothing was looked at. May start a program.</summary>

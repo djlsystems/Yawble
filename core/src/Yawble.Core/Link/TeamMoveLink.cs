@@ -141,7 +141,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                 case PreviewType:
                     if (message["role"]?.GetValue<string>() == "source")
                     {
-                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct, links))
+                        // A move id: a running move asks; none: the dialog, or the check at the start.
+                        foreach (var (k, v) in await source.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", ct, links, moveId))
                             answer[k] = v?.DeepClone();
                         break;
                     }
