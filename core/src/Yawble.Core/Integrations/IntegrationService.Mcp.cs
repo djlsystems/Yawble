@@ -146,6 +146,11 @@ public sealed partial class IntegrationService : IAsyncDisposable
                 }
         var connectionId = McpConnectionFor(name, existing, p, secretNames, given, keepForOauth: auth?.Type == "oauth", allowMissing);
 
+        // From anywhere but the window, a server that starts to use a Connection, or runs another command or goes to another address or
+        // sign-in, takes the Connection's confirmation away first.
+        if (existing is null || existing.ConnectionId != connectionId || existing.Command != command || !existing.Args.SequenceEqual(args)
+            || existing.Transport != transport || existing.Url != (transport == "http" ? url : null) || existing.Auth != auth || !existing.Env.SequenceEqual(env))
+            Conns.EntryChanged(connectionId);
         Exec("""
             INSERT INTO mcp_servers (name, command, args, transport, url, auth, env, connection_id, sources, created_at, updated_at) VALUES ($n, $c, $a, $t, $u, $au, $e, $cid, $src, $now, $now)
             ON CONFLICT(name) DO UPDATE SET command = excluded.command, args = excluded.args, transport = excluded.transport, url = excluded.url, auth = excluded.auth,
@@ -625,6 +630,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
     /// </summary>
     private async Task<JsonNode> McpSignInAsync(string name, CancellationToken ct)
     {
+        var atWindow = ConnectionService.AtWindow; // the sign-in ends long after this call
         var s = McpRow(name) ?? throw new ArgumentException($"no MCP server named '{name}'");
         if (s.Transport != "http" || s.Url is null) throw new ArgumentException($"{s.Name} runs on this computer: only a remote server signs you in");
         if (!_signingIn.TryAdd(s.Name, 0)) throw new ArgumentException($"a sign-in for {s.Name} is already open in your browser: finish it there");
@@ -637,6 +643,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
             long id;
             try { id = await OAuth.SignInAsync(s.Name, new Uri(s.Url), www, existing, ct); }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
+            if (id != s.ConnectionId || s.Auth?.Type != "oauth") Conns.EntryChanged(id, atWindow);
             Exec("UPDATE mcp_servers SET auth = $au, connection_id = $cid, status = NULL, updated_at = $now WHERE id = $id;",
                 ("$au", McpAuthJson(new McpAuth("oauth", null)).ToJsonString()), ("$cid", id), ("$now", Now()), ("$id", s.Id));
             DropOrphanedConnection(s.Name, s.ConnectionId, id);

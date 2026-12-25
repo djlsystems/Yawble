@@ -91,4 +91,7 @@ public sealed record ImportedSecrets(IReadOnlyList<string> Restored, IReadOnlyLi
 public sealed record SecretToSet(string Kind, string Name, string Ref)
 {
     public string Label => Ref.Length == 0 ? Name : Name + "/" + Ref;
+
+    /// <summary>Why it is left to the person, in plain words, when the reason is one the person can act on (empty otherwise). Never a value.</summary>
+    public string Why { get; init; } = "";
 }

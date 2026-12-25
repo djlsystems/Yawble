@@ -94,6 +94,9 @@ public sealed partial class IntegrationService
         var view = Conns.Get(connectionId) ?? throw new ArgumentException("no such connection");
         if (view.Kind != EmailConnection.Kind) throw new ArgumentException($"'{view.Name}' is not an email account");
         var now = Now();
+        // A mailbox that starts to use a Connection from anywhere but the window takes its confirmation away first.
+        if (id is null || Scalar("SELECT count(*) FROM email_integrations WHERE id = $id AND connection_id IS $c;", ("$id", id.Value), ("$c", connectionId)) == 0)
+            Conns.EntryChanged(connectionId);
         try
         {
             if (id is { } eid)

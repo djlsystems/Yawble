@@ -262,6 +262,9 @@ public sealed partial class IntegrationService
 
         var now = Now();
         var url = baseText ?? existing?.BaseUrl ?? "";
+        // From anywhere but the window, an API that starts to use a Connection or leads elsewhere takes its confirmation away first.
+        if (existing is null || existing.ConnectionId != connectionId || existing.BaseUrl != url || existing.Auth?.ToJsonString() != auth?.ToJsonString())
+            Conns.EntryChanged(connectionId);
         if (existing is null)
             Exec("INSERT INTO apis (name, base_url, docs_url, connection_id, auth, created_at, updated_at) VALUES ($n, $b, $d, $c, $a, $now, $now);",
                 ("$n", name), ("$b", url), ("$d", docsStored), ("$c", connectionId), ("$a", auth?.ToJsonString()), ("$now", now));
