@@ -40,9 +40,15 @@ when an Org Admin ticks Include secrets."
 - The computer tells the cloud whether it has confirmed. A move creates Connections and integrations only when both
   computers have confirmed and both are current versions. The dialog says so for the one that has not: "has not confirmed
   the new words of Team moves", or that its Yawble is older.
-- When one computer has not confirmed or is older, the move still works. Nothing is created. Connections are found by
-  name, one with the same name is replaced, and what is missing is to be set again, as in earlier versions.
-  See [Secrets](#secrets).
+- When one computer has not confirmed, or the **old** computer has an older Yawble, the move still works. Nothing is
+  created. Connections are found by name, one with the same name is replaced, and what is missing is to be set again, as
+  in earlier versions. See [Secrets](#secrets).
+- When the **new** computer has an older Yawble than the old one, the move is refused if the newer Yawble stores its data
+  in another way, because the new computer could not read the team. The dialog says so and **Continue** stays off:
+  "<new computer> has an older Yawble than <old computer> and cannot take the team. Update Yawble on <new computer>
+  first. Nothing was paused and nothing was changed." It is checked again before the team is paused. An older new computer
+  that stores its data in the same way and says so can still take the team; one too old to say so cannot. When the old
+  computer is too old to say how it stores its data, nothing is checked and the move goes on as before.
 - The confirmation is the computer's own. It can be given or taken back only in that computer's window, not from the
   cloud.
 
@@ -66,9 +72,10 @@ when an Org Admin ticks Include secrets."
      keeps its key and its numbers. A new computer that is too old to check a name cannot take another name: the field is
      read only and says so.
    - The new computer that gets a name refuses the move when that name is taken here, or the team's key is held by
-     another team, and takes no other name or key. A move that comes with no name (from an older cloud, which cannot
-     ask you) goes as it always did: a name that is taken becomes the free one the new computer suggests ("Alpha (2)"),
-     and a key that is taken gives the team a new key.
+     another team, and takes no other name or key. A present name that is longer than 80 characters, which the cloud
+     cannot ask about, moves as it is, and is refused in the same way when it is taken. Only a move from an older cloud,
+     which sends no name and cannot ask you, goes as it always did: a name that is taken becomes the free one the new
+     computer suggests ("Alpha (2)"), and a key that is taken gives the team a new key.
    - **What comes along.** The size of the team, its members, repositories, scripts and open work, and **What to bring**:
      - **Essentials** always come: the team, its members, skills, lessons, settings, backlog, open deliverables (pieces of
        work), documents, scripts and repositories.

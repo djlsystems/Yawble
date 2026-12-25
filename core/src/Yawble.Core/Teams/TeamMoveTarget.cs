@@ -374,10 +374,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// Before the import, the package's needs are checked here: while anything is missing and <paramref name="goAheadAnyway"/>
     /// is not set, the move fails with <see cref="TeamDependencyCheck.MissingCode"/> and nothing is imported.
     /// With <paramref name="links"/> the team's Connections and integrations are created here too (<see cref="BusEngine.ImportCreatingAsync"/>).
-    /// <paramref name="name"/> is the name the team gets here when the person chose another one, held to every rule of <see cref="TeamMoveName"/>; null: its own.
+    /// <paramref name="name"/> is the name the team gets here, the one the person chose or else its present one, held to every rule of <see cref="TeamMoveName"/>.
+    /// Null: the team's own, from the package. With <paramref name="keepsName"/> that is the cloud's word too: the name is used as it is, however long, and a
+    /// name or key that is taken here refuses the move. Without it the cloud is an older one, and a taken name or key is replaced by a free one.
     /// </summary>
     public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null, bool goAheadAnyway = false,
-        bool links = false, string? name = null)
+        bool links = false, string? name = null, bool keepsName = false)
     {
         CheckId(moveId);
         RequireKind(moveId, links);
@@ -402,7 +404,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
-            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links, chosen), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links, chosen, keepsName), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -415,7 +417,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         return t;
     }
 
-    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway, bool links, string? chosen)
+    private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway, bool links, string? chosen,
+        bool keepsName)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -451,9 +454,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
             rec = SetState(rec, Importing);
             cloud.Progress(rec.MoveId, "importing", 0, 100, null);
-            // A cloud that sends no name cannot ask the person for another: such a move goes as it always did, a taken name gets the suggested free one
-            // and a taken key gives the team a new key. With a name, a taken name or key is refused and the move takes no other one.
-            var lenient = chosen is null;
+            // A cloud that sends no name and does not say that the team keeps its own cannot ask the person for another: such a move goes as it always
+            // did, a taken name gets the suggested free one and a taken key gives the team a new key. With either, a taken name or key is refused and the
+            // move takes no other one.
+            var lenient = chosen is null && !keepsName;
             var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: !lenient).ConfigureAwait(false);
             if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
             if (lenient && !preview.CanImport && preview.SuggestedName is { Length: > 0 } suggested

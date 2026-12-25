@@ -41,9 +41,11 @@ internal static class TeamMoveContents
 
     /// <summary>
     /// The preview's <c>app</c>: this computer's version and that it answers what the Move dialog asks. With <c>dialog</c> the cloud stops a move early for
-    /// a name or a key that is taken, or a full disk, so both sides answer it only together with those fields.
+    /// a name or a key that is taken, or a full disk, so both sides answer it only together with those fields. <c>schema</c> is the number of this app's
+    /// newest migration: a computer with a lower one refuses the package, so the move is stopped before anything is paused.
     /// </summary>
-    public static JsonObject App(string? version = null) => new() { ["version"] = Cut(version ?? CoreInfo.Version, MaxVersion), ["dialog"] = 1 };
+    public static JsonObject App(string? version = null) =>
+        new() { ["version"] = Cut(version ?? CoreInfo.Version, MaxVersion), ["dialog"] = 1, ["schema"] = SchemaMigrator.Newest };
 
     /// <summary>The team's agents, each with the role it was hired for, else manager or member. Scripts have a list of their own.</summary>
     public static JsonObject Members(SqliteConnection c, long teamId) =>
