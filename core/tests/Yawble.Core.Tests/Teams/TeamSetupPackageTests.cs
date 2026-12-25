@@ -241,8 +241,19 @@ public class TeamSetupPackageTests : IDisposable
         // One changed byte in either entry. (The letter case of a hex digit in a number inside the JSON is a byte too.)
         var setupChanged = Rewrite(file, "setup.json", b => { var c = (byte[])b.Clone(); c[^2] ^= 0x01; return c; });
         Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(setupChanged, open));
-        var manifestChanged = Rewrite(file, "manifest.json", b => { var c = (byte[])b.Clone(); c[b.Length / 2] ^= 0x01; return c; });
-        Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(manifestChanged, open));
+        // A flipped bit can land on a quote or a bracket and break the JSON itself (the manifest is then not readable at all): try several places.
+        var manifestDifferent = 0;
+        foreach (var at in new[] { 2, 3, 4, 5, 6 })
+        {
+            var manifestChanged = Rewrite(file, "manifest.json", b => { var c = (byte[])b.Clone(); c[b.Length * at / 8] ^= 0x01; return c; });
+            try
+            {
+                Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(manifestChanged, open));
+                manifestDifferent++;
+            }
+            catch (PackageRefusal) { /* not readable */ }
+        }
+        Assert.True(manifestDifferent > 0, "no changed byte of the manifest was compared");
         // Re-written with the same bytes: equal again (the hash is over the uncompressed bytes, not the zip's own form).
         Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(Rewrite(file, "setup.json", b => b), open));
         // A wrong passphrase is the same refusal as for any open.

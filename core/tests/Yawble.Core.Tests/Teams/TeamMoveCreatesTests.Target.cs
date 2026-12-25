@@ -22,7 +22,7 @@ public partial class TeamMoveCreatesTests
         var told = m.Cloud.Told!;
         var before = m.Cloud.Readies.Count;
         var answer = await m.ToTarget("teams.moveImport", ("contentKey", told.ContentKey), ("bytes", told.Bytes), ("parts", told.Parts),
-            ("manifestHash", told.ManifestHash), ("goAheadAnyway", true), ("links", links));
+            ("manifestHash", told.ManifestHash), ("goAheadAnyway", true), ("links", links), ("name", m.ImportName));
         Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
         await m.In.WaitAsync(m.Id);
         return m.Cloud.Readies.Count > before ? m.Cloud.Readies[^1] : null;

@@ -112,12 +112,12 @@ public partial class TeamMoveCreatesTests : IDisposable
     ];
 
     /// <summary>Team Alpha with a variable, a mailbox "Gmail", an API "Twilio" with its actions and an allowed one, and an API "Calendar" with a sign-in.</summary>
-    private async Task<(Pc Pc, long TeamId, string Uid)> Source(string pcName = "source", string valueSuffix = "")
+    private async Task<(Pc Pc, long TeamId, string Uid)> Source(string pcName = "source", string valueSuffix = "", string teamName = "Alpha")
     {
         var pc = await NewPc(pcName);
-        var team = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
-        await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
-        await pc.Engine.SetTeamEnvAsync("Alpha", [new("DB_PASSWORD", VariableValue)], Ct);
+        var team = await pc.Engine.CreateTeamAsync(teamName, ct: Ct);
+        await pc.Engine.AddMemberAsync(teamName, "Ada", ct: Ct);
+        await pc.Engine.SetTeamEnvAsync(teamName, [new("DB_PASSWORD", VariableValue)], Ct);
         var mail = pc.Connection("Gmail", "email", MailFields(), ("password", MailPassword + valueSuffix));
         var twilio = pc.Connection("Twilio account", "secret", [new("region", "Region", false, "us"), new("token", "Token", true, null)], ("token", TwilioToken + valueSuffix));
         var calendar = pc.Connection("Calendar account", "oauth", [new("access_token", "Token", true, null)], ("access_token", SignInToken + valueSuffix));
@@ -164,6 +164,9 @@ public partial class TeamMoveCreatesTests : IDisposable
         public required Cloud Cloud { get; init; }
         public string Id { get; init; } = MoveId;
         public string TargetName { get; init; } = "Birch";
+
+        /// <summary>The name the person chose for the new team in the import; null: the package's own.</summary>
+        public string? ImportName { get; init; }
         public required TeamMoveSource Out { get; init; }
         public required TeamMoveTarget In { get; set; }
         public required TeamMoveLink SourceLink { get; init; }

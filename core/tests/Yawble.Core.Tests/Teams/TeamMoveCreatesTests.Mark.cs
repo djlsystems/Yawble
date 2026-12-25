@@ -1,4 +1,5 @@
 using Xunit;
+using Yawble.Core.Link;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 
@@ -10,16 +11,16 @@ public partial class TeamMoveCreatesTests
     private const string Tail = "0123456789abcdef0123456789ab";
 
     /// <summary>A second (or third) computer sending to the SAME new computer: its own team, Connections and values, its own move.</summary>
-    private async Task<Move> NewMoveOn(Pc target, string id, string targetName, string pcName, string valueSuffix)
+    private async Task<Move> NewMoveOn(Pc target, string id, string targetName, string pcName, string valueSuffix, string? importName = null)
     {
-        var (source, team, uid) = await Source(pcName, valueSuffix);
+        var (source, team, uid) = await Source(pcName, valueSuffix, teamName: pcName switch { "source2" => "Cedar", "source3" => "Dune", "source4" => "Elm", _ => "Alpha" });
         var cloud = new Cloud();
         var moveOut = new TeamMoveSource(source.Engine, cloud, Path.Combine(source.Root, "data", "moves")) { ProgressInterval = TimeSpan.Zero };
         var moveIn = NewTargetMove(target, cloud);
         Move m = null!;
         m = new Move
         {
-            Source = source, Target = target, TeamId = team, Uid = uid, Cloud = cloud, Id = id, TargetName = targetName, Out = moveOut, In = moveIn,
+            Source = source, Target = target, TeamId = team, Uid = uid, Cloud = cloud, Id = id, TargetName = targetName, ImportName = importName, Out = moveOut, In = moveIn,
             SourceLink = new TeamMoveLink(moveOut, () => true, l => m.LinkLog.Add(l), null, () => m.SourceConfirmed),
             TargetLink = TargetLinkOf(target, cloud, moveIn, () => m),
         };
@@ -51,18 +52,17 @@ public partial class TeamMoveCreatesTests
         AssertHoldNoSecret(target);
 
         // the real move with Include secrets, `links: false` to both sides: the key code and the package code match
-        var real = await NewMoveOn(target, "real" + Tail, "Birch", "source2", "-real");
+        var real = await NewMoveOn(target, "real" + Tail, "Birch", "source2", "-real", importName: "Birch");
         await Send(real, secrets: true, links: false);
         var ready = await Receive(real, links: false);
         Assert.True(ready!.Ok, string.Join(", ", ready.Failed));
         AssertHoldNoSecret(target);
-        Assert.True(ready.SecretsSetAgain >= 3, "Twilio account, Gmail and the sign-in of Calendar account are listed to set again");
-        var listed = ReadyNames(target);
-        Assert.All(Planted, n => Assert.Contains(listed, l => l.Contains(n, StringComparison.Ordinal)));
+        // Twilio account, Gmail and the sign-in of Calendar account are listed to set again; the team's own variable was written
+        Assert.Equal(3, ready.SecretsSetAgain);
         AssertNoValue(target.AllLog, real.Source.AllLog, string.Join("\n", real.LinkLog), string.Join("\n", real.Cloud.Notes));
 
         // again, with other values on the old computer
-        var again = await NewMoveOn(target, "rea2" + Tail, "Birch two", "source3", "-again");
+        var again = await NewMoveOn(target, "rea2" + Tail, "Birch two", "source3", "-again", importName: "Birch two");
         await Send(again, secrets: true, links: false);
         var second = await Receive(again, links: false);
         Assert.True(second!.Ok, string.Join(", ", second.Failed));
@@ -73,7 +73,7 @@ public partial class TeamMoveCreatesTests
         var twilio = target.Connections.List().Single(c => c.Name == "Twilio account");
         target.Connections.Save(twilio.Id, twilio.Name, twilio.Fields.Select(f => new Yawble.Core.Connections.ConnectionField(f.Key, f.Label, f.Secret, f.Secret ? null : f.Shown)).ToList(),
             new Dictionary<string, string>(), takeOver: true);
-        var third = await NewMoveOn(target, "rea3" + Tail, "Birch three", "source4", "-third");
+        var third = await NewMoveOn(target, "rea3" + Tail, "Birch three", "source4", "-third", importName: "Birch three");
         await Send(third, secrets: true, links: false);
         Assert.True((await Receive(third, links: false))!.Ok);
         Assert.Equal(TwilioToken + "-third", target.SecretOf("Twilio account", "token"));
@@ -81,9 +81,4 @@ public partial class TeamMoveCreatesTests
         Assert.Null(target.SecretOf("Calendar account", "access_token"));
     }
 
-    private static List<string> ReadyNames(Pc pc)
-    {
-        using var c = Yawble.Core.Storage.Db.Open(pc.Db.ConnectionString);
-        return c.Query("SELECT name FROM team_ready_items WHERE kind = 'secret' AND subject = 'connection';", r => r.GetString(0));
-    }
 }

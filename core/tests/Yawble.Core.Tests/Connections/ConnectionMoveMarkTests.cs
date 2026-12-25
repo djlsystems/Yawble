@@ -220,6 +220,7 @@ public sealed class ConnectionMoveMarkTests : IDisposable
         public MemoryCredentialStore Creds = new();
         public ConnectionService Conns;
         public TeamSecrets Secrets;
+        public List<string> Audit = [];
         public long TeamId;
 
         public Rig()
@@ -227,7 +228,7 @@ public sealed class ConnectionMoveMarkTests : IDisposable
             Db.WithTeams("Alpha");
             var store = new BusStore(Db.ConnectionString);
             Conns = new ConnectionService(Creds, Db.ConnectionString);
-            Secrets = new TeamSecrets(store, new TeamEnvVault(Creds), Conns, _ => { });
+            Secrets = new TeamSecrets(store, new TeamEnvVault(Creds), Conns, Audit.Add);
             TeamId = 1;
         }
 
@@ -236,7 +237,7 @@ public sealed class ConnectionMoveMarkTests : IDisposable
 
     private static long Plant(Rig r, string name)
     {
-        using var c = Storage.Db.Open(r.Db.ConnectionString);
+        using var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString);
         using var tx = c.BeginTransaction();
         var made = r.Conns.CreateForMove(tx, "move-hostile", name, "secret", Twilio) ?? throw new InvalidOperationException();
         tx.Commit();
@@ -257,6 +258,8 @@ public sealed class ConnectionMoveMarkTests : IDisposable
         Assert.Equal(("Twilio account", "token"), (again.Name, again.Ref));
         Assert.Empty(r.Conns.Secrets(id));
         Assert.Empty(r.Creds.Keys);
+        Assert.Contains(r.Audit, l => l.Contains("set again", StringComparison.Ordinal) && l.Contains("made by a team move and is not yours yet", StringComparison.Ordinal));
+        Assert.DoesNotContain(r.Audit, l => l.Contains(Value, StringComparison.Ordinal));
 
         // the person's own save takes it over: the same restore now writes
         r.Conns.Save(id, "Twilio account", Twilio, new Dictionary<string, string>(), takeOver: true);
