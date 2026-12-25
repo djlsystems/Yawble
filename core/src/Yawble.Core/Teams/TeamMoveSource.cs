@@ -55,6 +55,15 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// <summary>How many times a failing part is sent before the move fails.</summary>
     public int PartAttempts { get; set; } = 3;
 
+    /// <summary>
+    /// The team sizes the previews answer, by uid. The Move dialog asks again at every pause in typing a name, so a size is given again for a minute; one
+    /// that took too long is tried again sooner, because the second walk of a folder is often much faster.
+    /// </summary>
+    internal LimitedWork<MoveSize> Sizes { get; } = new(TimeSpan.FromMinutes(1), TimeSpan.FromSeconds(15));
+
+    /// <summary>Measures a team (id, name) instead of the engine; tests set it.</summary>
+    internal Func<long, string, CancellationToken, MoveSize>? MeasureWith { get; set; }
+
     private string FileOf(string moveId) => Path.Combine(stateDir, moveId + ".json");
     private string PackageOf(string moveId) => Path.Combine(stateDir, moveId + ".package");
 
@@ -157,6 +166,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
     /// nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
     /// <c>linkEntries</c>, for the page, and <c>linkPlan</c>, for the target; a plan over its limits is left out.
+    /// For the person who decides: teamName (the present name, uncut), size (<see cref="MoveSize"/>, left out when it takes too long) and what comes
+    /// along (<see cref="TeamMoveContents"/>).
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false)
     {
@@ -164,9 +175,14 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
         var answer = new JsonObject
         {
-            ["found"] = true, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
+            ["found"] = true, ["teamName"] = p.TeamName, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
+        // The size is measured beside the rest: both are waited for together.
+        var size = Sizes.AskAsync(uid.ToString("D"), stop => (MeasureWith ?? engine.MeasureMoveSize)(p.TeamId, p.TeamName, stop),
+            e => engine.MovePartFailed(p.TeamName, "its size", e), ct);
+        foreach (var (field, value) in await engine.MoveContentsAsync(p.TeamId, p.TeamName, p.RunsNow, ct).ConfigureAwait(false)) answer[field] = value?.DeepClone();
+        if (await size.ConfigureAwait(false) is { } measured) answer["size"] = measured.ToJson();
         if (links && await engine.MoveLinksAsync(uid, ct).ConfigureAwait(false) is { } half)
         {
             answer["linkEntries"] = half.EntriesJson();

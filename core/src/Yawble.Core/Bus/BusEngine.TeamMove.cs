@@ -146,7 +146,7 @@ public sealed partial class BusEngine
                     }
                 }
             }
-            return new MovePreview(bytes, runs, repos, tables) { Needs = needs, RepoNames = repoNames };
+            return new MovePreview(bytes, runs, repos, tables) { TeamId = key.TeamId, TeamName = key.Name, Needs = needs, RepoNames = repoNames };
         }, ct);
 
     /// <summary>
@@ -241,6 +241,11 @@ public sealed partial class BusEngine
 /// <summary>teams.movePreview as the source: bytesEstimate, runsNow, repos, tables.</summary>
 public sealed record MovePreview(long BytesEstimate, int RunsNow, int Repos, int Tables)
 {
+    public long TeamId { get; init; }
+
+    /// <summary>The team's present name.</summary>
+    public string TeamName { get; init; } = "";
+
     /// <summary>What the team needs on the computer it moves to (as the package's manifest will say), for the target's dependency check.</summary>
     public TeamNeeds Needs { get; init; } = new();
 
