@@ -15,14 +15,14 @@ public sealed partial class DiscoverService
         _store.Api(api.Trim()) ?? throw new ArgumentException($"no API named '{api}'");
 
     /// <summary>Starts reading and merging an API's spec in the background (key "api:name"); false if one is already running for it.</summary>
-    public bool StartApi(string api, Func<CancellationToken, Task<ApiSpec>> read)
+    public bool StartApi(string api, Func<CancellationToken, Task<ApiSpec>> read, bool atWindow = false)
     {
         var name = api.Trim();
         var id = ApiOf(name).Id;
         return StartJob(ApiKey(name), async (job, ct) =>
         {
             var spec = await read(ct);
-            var merge = _store.MergeApi(id, spec);
+            var merge = _store.MergeApi(id, spec, atWindow);
             return new DiscoverOutcome(name, spec.Actions.Count, false, null, null, merge, 0);
         });
     }

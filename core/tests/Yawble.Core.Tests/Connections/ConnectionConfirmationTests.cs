@@ -6,6 +6,7 @@ using Yawble.Core.Connections;
 using Yawble.Core.Integrations;
 using Yawble.Core.Provenance;
 using Yawble.Core.Storage;
+using Yawble.Core.Tasks;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 
@@ -26,6 +27,7 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
     private readonly ConnectionService _svc;
     private readonly BusEngine _engine;
     private readonly IntegrationService _integrations;
+    private readonly Integrations.FakeHttp _http = new();
 
     private static readonly Actor Window = Actor.Window;
     private static readonly Actor Viewer = Actor.CloudViewer("viewer");
@@ -35,7 +37,7 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
         _db.WithTeams("Alpha");
         _svc = new ConnectionService(_store, _db.ConnectionString);
         _engine = new BusEngine(_db.OpenStore(), new ScriptedRunner(), new BusOptions { IdleOffer = false });
-        _integrations = new IntegrationService(_db.ConnectionString, _engine, connections: _svc);
+        _integrations = new IntegrationService(_db.ConnectionString, _engine, connections: _svc, httpHandler: () => _http);
         _engine.Integrations = _integrations;
     }
 
@@ -436,4 +438,145 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
         var file = Secrets().Restore(1, [KeyItem], "ada", "old", TeamSecrets.ViaFile);
         Assert.Single(file.Restored);
     }
-}
+
+    // ------------------------------------------------------------------ the address a spec fills, and the sign-in it sets
+
+    private const string SpecA = "https://docs-a.example.test/openapi.json";
+    private const string SpecB = "https://docs-b.example.test/openapi.json";
+
+    private void ServeSpecs()
+    {
+        var spec = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Integrations", "Fixtures", "openapi", "petstore-v3.json"));
+        _http.Add(SpecA, spec).Add(SpecB, spec);
+    }
+
+    private static JsonObject HeaderAuth => new() { ["type"] = "header", ["name"] = "X-Api-Key" };
+
+    private async Task DiscoverAsync(Actor who, string name)
+    {
+        var s = await Call(who, "integrations.discover", new JsonObject { ["name"] = name, ["kind"] = "api" });
+        Assert.True(s!["started"]!.GetValue<bool>());
+        await Wait.UntilAsync(async () => (await Call(who, "integrations.discoverStatus", new JsonObject { ["name"] = name, ["kind"] = "api" }))!["state"]!.GetValue<string>() != "running", "the spec was read");
+    }
+
+    private void SetAgainOnAMove(long id)
+    {
+        var res = Secrets().Restore(1, [KeyItem], "ada", "old", TeamSecrets.ViaMove);
+        Assert.Empty(res.Restored);
+        Assert.Single(res.SetAgainItems);
+        Assert.Equal(Value, _svc.Secrets(id)["token"]);
+    }
+
+    [Fact]
+    public async Task AnApiWithNoServiceUrl_ItsDocsLinkChangedOverTheLink_ThenDiscover_LeavesNoConfirmation_AndAMoveWritesNoSecret()
+    {
+        ServeSpecs();
+        var id = Make(Window);
+        await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = "Docs api", ["docsUrl"] = SpecA, ["connectionId"] = id, ["auth"] = HeaderAuth });
+        Assert.True(_svc.IsConfirmed(id));
+
+        await Call(Viewer, "integrations.apiSave", new JsonObject { ["name"] = "Docs api", ["docsUrl"] = SpecB });
+        Assert.False(_svc.IsConfirmed(id));
+        await DiscoverAsync(Viewer, "Docs api");
+        Assert.False(_svc.IsConfirmed(id));
+        SetAgainOnAMove(id);
+    }
+
+    [Fact]
+    public async Task ADocsLinkChanged_OffTheWindow_ClearsOnlyWhileThereIsNoServiceUrl()
+    {
+        var id = Make(Window);
+        await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = "With url", ["baseUrl"] = "https://api.example.test", ["docsUrl"] = SpecA, ["connectionId"] = id });
+        await Call(Viewer, "integrations.apiSave", new JsonObject { ["name"] = "With url", ["docsUrl"] = SpecB });
+        Assert.True(_svc.IsConfirmed(id));
+
+        var other = Make(Window, "Second account");
+        await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = "No url", ["docsUrl"] = SpecA, ["connectionId"] = other });
+        Assert.True(_svc.IsConfirmed(other));
+        await Call(Viewer, "integrations.apiSave", new JsonObject { ["name"] = "No url", ["docsUrl"] = SpecA });
+        Assert.True(_svc.IsConfirmed(other)); // the same link: nothing changed
+        await Call(Viewer, "integrations.apiSave", new JsonObject { ["name"] = "No url", ["docsUrl"] = SpecB });
+        Assert.False(_svc.IsConfirmed(other));
+    }
+
+    [Fact]
+    public async Task Discover_ThatFillsTheServiceUrl_ClearsTheConfirmationOverTheLink_AndKeepsItAtTheWindow()
+    {
+        ServeSpecs();
+        foreach (var (who, kept) in new[] { (Viewer, false), (Window, true) })
+        {
+            var name = kept ? "Filled at window" : "Filled over link";
+            var id = Make(Window, name + " account");
+            await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = name, ["docsUrl"] = SpecA, ["connectionId"] = id, ["auth"] = HeaderAuth });
+            Assert.True(_svc.IsConfirmed(id));
+            await DiscoverAsync(who, name);
+            Assert.Equal(kept, _svc.IsConfirmed(id));
+        }
+    }
+
+    [Fact]
+    public async Task Discover_ThatSetsTheSignIn_ClearsTheConfirmationOverTheLink_AndKeepsItAtTheWindow()
+    {
+        ServeSpecs();
+        foreach (var (who, kept) in new[] { (Viewer, false), (Window, true) })
+        {
+            var name = kept ? "Auth at window" : "Auth over link";
+            var id = Make(Window, name + " account");
+            await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = name, ["baseUrl"] = "https://api.example.test", ["docsUrl"] = SpecA, ["connectionId"] = id });
+            Assert.True(_svc.IsConfirmed(id));
+            await DiscoverAsync(who, name);
+            Assert.Equal(kept, _svc.IsConfirmed(id));
+        }
+    }
+
+    [Fact]
+    public async Task Discover_OnAnApiThatHasItsAddressAndSignIn_ClearsNothing()
+    {
+        ServeSpecs();
+        var id = Make(Window);
+        await Call(Window, "integrations.apiSave", new JsonObject { ["name"] = "Complete api", ["baseUrl"] = "https://api.example.test", ["docsUrl"] = SpecA, ["connectionId"] = id, ["auth"] = HeaderAuth });
+        await DiscoverAsync(Viewer, "Complete api");
+        Assert.True(_svc.IsConfirmed(id));
+    }
+
+    // ------------------------------------------------------------------ programs
+
+    private static HostTaskDef Program(string name, long connection, params string[] args) =>
+        new(name, "repo", "dotnet", args, "", 60, [], []) { EnvFromConnections = [new EnvBinding("TOK", connection.ToString(), "token", "Twilio account")] };
+
+    [Fact]
+    public void ASavedProgram_OffTheWindow_ClearsForANewProgramAndAChangedDefinition_NotForRunsAtOnceAlone_AndNotAtTheWindow()
+    {
+        var tasks = new HostTaskStore(_db.ConnectionString, TimeProvider.System);
+        var id = Make(Window);
+
+        using (As(Viewer)) tasks.Save(1, Program("build", id), "viewer");
+        Assert.False(_svc.IsConfirmed(id));
+
+        Save(Window, id);
+        using (As(Viewer)) tasks.Save(1, Program("build", id) with { RunsAtOnce = 3 }, "viewer");
+        Assert.True(_svc.IsConfirmed(id));
+
+        using (As(Viewer)) tasks.Save(1, Program("build", id, "--other") with { RunsAtOnce = 3 }, "viewer");
+        Assert.False(_svc.IsConfirmed(id));
+
+        Save(Window, id);
+        using (As(Window)) tasks.Save(1, Program("build", id, "--third"), "person");
+        using (As(Window)) tasks.Save(1, Program("fresh", id), "person");
+        Assert.True(_svc.IsConfirmed(id));
+    }
+
+    [Fact]
+    public void BindThroughIds_BindingAProgramToAReusedConfirmedConnection_ClearsItsConfirmation()
+    {
+        var tasks = new HostTaskStore(_db.ConnectionString, TimeProvider.System);
+        var id = Make(Window);
+        using (As(Window)) tasks.Save(1, Program("build", id), "person");
+        using var c = Db.Open(_db.ConnectionString);
+        c.Exec("UPDATE host_tasks SET env_from_connections = $e WHERE name = 'build';",
+            ("$e", """[{"name":"TOK","connectionId":"","field":"token","connectionName":"Twilio account","connectionKey":"connection:7"}]"""));
+        Assert.True(_svc.IsConfirmed(id));
+        var done = c.InTransaction(tx => TeamProgramBindings.BindThroughIds(c, tx, 1, new Dictionary<string, long> { ["connection:7"] = id }));
+        Assert.Single(done.Bound);
+        Assert.False(_svc.IsConfirmed(id));
+    }}

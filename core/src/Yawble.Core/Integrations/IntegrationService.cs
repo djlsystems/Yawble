@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Connections;
 using Yawble.Core.Storage;
 using static Yawble.Core.Ipc.ToolDefinition;
 
@@ -63,7 +64,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var name = Str(p, "name");
         var mcp = IsMcp(p);
         var api = IsApi(p);
-        var started = api ? Discover.StartApi(name, ct => ReadApiSpecAsync(name, ct)) : mcp ? Discover.StartMcp(name, ct => ListAndStoreToolsAsync(name, ct)) : Discover.Start(name);
+        var atWindow = ConnectionService.AtWindow; // read here, before the background hand-over
+        var started = api ? Discover.StartApi(name, ct => ReadApiSpecAsync(name, atWindow, ct), atWindow) : mcp ? Discover.StartMcp(name, ct => ListAndStoreToolsAsync(name, ct)) : Discover.Start(name);
         var status = DiscoverService.ToJson(api ? Discover.ApiStatus(name) : mcp ? Discover.McpStatus(name) : Discover.Status(name));
         status["started"] = started;
         return status;
