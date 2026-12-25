@@ -214,6 +214,27 @@ public class TeamLinkSetupTests : IAsyncDisposable
     }
 
     [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AnEmptyPlainFieldOrVariable_IsWrittenAsItIs_NotOpen_AndNotNamedAsDropped(string empty)
+    {
+        await Start();
+        var conn = Conn("Key", fields: $$"""[{"key":"zone","label":"Zone","secret":false,"value":"{{empty}}"},{"key":"token","label":"Token","secret":true}]""");
+        Api("Key API", "https://key.example.com", connection: conn);
+        Mcp("files", env: $$"""[{"name":"ZONE","value":"{{empty}}","secret":false}]""");
+
+        var (file, data) = Roundtrip();
+        Assert.Empty(file.Dropped);
+        var entries = JsonNode.Parse(file.Bytes)!["entries"]!.AsArray();
+        // the exact text: the hash of the package is made from it
+        Assert.Equal($$"""[{"key":"zone","label":"Zone","secret":false,"value":"{{empty}}"},{"key":"token","label":"Token","secret":true}]""",
+            entries.Single(e => (string)e!["name"]! == "Key")!["fields"]!.ToJsonString());
+        Assert.Equal($$"""[{"key":"ZONE","label":"ZONE","secret":false,"value":"{{empty}}"}]""", entries.Single(e => (string)e!["name"]! == "files")!["env"]!.ToJsonString());
+        Assert.Empty(Named(data, "Key").OpenFields);
+        Assert.Empty(Named(data, "files").OpenFields);
+    }
+
+    [Theory]
     [InlineData("https://user:pw@api.example.com/v1")]
     [InlineData("https://hooks.example.com/webhooks/T0123ABCD/B0123ABCD/xyzXYZ")]
     [InlineData("https://api.example.com/v1?api_key=abc123")]
