@@ -12,7 +12,15 @@ namespace Yawble.Core.Teams;
 public static class TeamMoveCheck
 {
     /// <summary>The code of the new computer's one-time key, compared before anything is paused.</summary>
-    public const string KeyLabel = "yawble-move-key/1";
+    public const string KeyLabel = "yawble-move-key/2";
+
+    /// <summary>The kind of a move that creates Connections (<c>links</c>) and of one that does not: part of the key code, so both computers must have been told the same.</summary>
+    public const string KindCreates = "creates";
+
+    public const string KindPlain = "plain";
+
+    /// <summary>The kind a move has: whether it creates Connections.</summary>
+    public static string KindOf(bool creates) => creates ? KindCreates : KindPlain;
 
     /// <summary>The code of the package, compared after the move.</summary>
     public const string PackageLabel = "yawble-move-check/1";
@@ -27,10 +35,10 @@ public static class TeamMoveCheck
 
     /// <summary>
     /// The form that is hashed: the label, the move id (UTF-8) and the key each after its length (4 bytes, big-endian; a key that
-    /// is absent has length 0), and last, for a package only, the 32 bytes of the package's SHA-256. The lengths make sure that no
+    /// is absent has length 0), for a key code the kind of the move after its length too, and last, for a package only, the 32 bytes of the package's SHA-256. The lengths make sure that no
     /// two different (move id, key) pairs give the same form.
     /// </summary>
-    internal static byte[] Form(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default)
+    internal static byte[] Form(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default, string? kind = null)
     {
         if (!packageSha256.IsEmpty && packageSha256.Length != SHA256.HashSizeInBytes)
             throw new ArgumentException("a package hash is 32 bytes", nameof(packageSha256));
@@ -38,6 +46,7 @@ public static class TeamMoveCheck
         form.Write(Encoding.UTF8.GetBytes(label));
         Field(form, Encoding.UTF8.GetBytes(moveId));
         Field(form, secretsKey);
+        if (kind is not null) Field(form, Encoding.UTF8.GetBytes(kind));
         form.Write(packageSha256);
         return form.ToArray();
     }
@@ -51,9 +60,9 @@ public static class TeamMoveCheck
     }
 
     /// <summary>The code of a form (see <see cref="Form"/>).</summary>
-    internal static string Code(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default)
+    internal static string Code(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default, string? kind = null)
     {
-        var hash = SHA256.HashData(Form(label, moveId, secretsKey, packageSha256));
+        var hash = SHA256.HashData(Form(label, moveId, secretsKey, packageSha256, kind));
         var code = new char[CodeLength];
         int held = 0, bits = 0, next = 0;
         for (var i = 0; i < code.Length; i++)
@@ -70,8 +79,8 @@ public static class TeamMoveCheck
         return new string(code);
     }
 
-    /// <summary>The code of the new computer's one-time key for this move.</summary>
-    public static string KeyCode(string moveId, ReadOnlySpan<byte> secretsKey) => Code(KeyLabel, moveId, secretsKey);
+    /// <summary>The code of the new computer's one-time key for this move, with the kind of the move (whether it creates Connections).</summary>
+    public static string KeyCode(string moveId, ReadOnlySpan<byte> secretsKey, bool creates) => Code(KeyLabel, moveId, secretsKey, default, KindOf(creates));
 
     /// <summary>
     /// The code of the package that moved, with the key its secrets were sealed to (empty when none came along). Each computer gives

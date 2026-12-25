@@ -333,6 +333,27 @@ public class ChecklistStatesTests
     }
 
     [Fact]
+    public async Task AnAskATeamMoveWrote_KeepsItsMark_WhenTheListIsSavedWithIt_AndLosesItWhenTheRowIsChanged()
+    {
+        using var rig = await GhRig();
+        var alpha = rig.AddTeam("Alpha");
+        long Marked() => rig.Scalar("SELECT count(*) FROM integration_rules WHERE moved = 1 AND decision = 'ask' AND pattern = 'pr create *'");
+        AddRule(rig, alpha, "pr create *", Decisions.Ask);
+        rig.Scalar("UPDATE integration_rules SET moved = 1 RETURNING 1");
+
+        rig.Svc.SaveChecklist("gh", alpha, ["pr list"]);   // pr create is not ticked, as it was
+        Assert.Equal(1, Marked());
+        rig.Svc.SaveChoices("gh", alpha, [C("pr create", "ask")]);   // what the team would get anyway, but the rule holds more
+        Assert.Equal(1, Marked());
+        rig.Svc.Remember("gh", alpha, ["pr", "create"], "pr create", Decisions.Ask);   // Keep asking
+        Assert.Equal(1, Marked());
+
+        rig.Svc.SaveChoices("gh", alpha, [C("pr create", "allow")]);
+        rig.Svc.SaveChoices("gh", alpha, [C("pr create", "ask")]);
+        Assert.Equal(0, rig.Scalar("SELECT count(*) FROM integration_rules WHERE moved IS NOT NULL"));
+    }
+
+    [Fact]
     public async Task ATeamChoiceIsComparedWithTheTeamsOtherRules_NotOnlyTheDefault()
     {
         using var rig = await GhRig();

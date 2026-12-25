@@ -131,7 +131,9 @@ public class TeamLinkCreateTests
         var result = r.Apply();
         Assert.Equal("Twilio", Assert.Single(result.Created).Name);
         Assert.Empty(result.Renamed);
-        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM integration_aliases"));
+        // a script may also say the name it had there
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM integration_aliases"));
+        Assert.Equal(result.Created[0].Id, r.TargetCount("SELECT target_id FROM integration_aliases WHERE team_id = $t AND alias = 'Twilio (2)' AND kind = 'api' AND removed = 0", ("$t", r.TargetTeam)));
     }
 
     [Fact]

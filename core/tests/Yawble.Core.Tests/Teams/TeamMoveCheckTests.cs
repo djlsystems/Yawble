@@ -16,7 +16,8 @@ public class TeamMoveCheckTests
     [Fact]
     public void FixedBytes_GiveTheExpectedCodes()
     {
-        Assert.Equal("NKMJBRDORKLNY4NQSMOR", TeamMoveCheck.KeyCode(MoveId, Key));
+        Assert.Equal("UNRUBVZTZCV3FR5OY7XM", TeamMoveCheck.KeyCode(MoveId, Key, true));
+        Assert.Equal("YPEI4UZM45EHZGZD24XS", TeamMoveCheck.KeyCode(MoveId, Key, false));
         Assert.Equal("FYNCBR6HKHM3LIGTSWLU", TeamMoveCheck.PackageCode(MoveId, Key, PackageHash));
     }
 
@@ -48,8 +49,10 @@ public class TeamMoveCheckTests
     [Fact]
     public void TheForm_IsTheLabel_ThenEachFieldAfterItsLength_AndThePackageHashLast()
     {
-        byte[] head = [.. Encoding.UTF8.GetBytes("yawble-move-key/1"), 0, 0, 0, 32, .. Encoding.UTF8.GetBytes(MoveId), 0, 0, 0, 91, .. Key];
-        Assert.Equal(head, TeamMoveCheck.Form(TeamMoveCheck.KeyLabel, MoveId, Key));
+        byte[] head = [.. Encoding.UTF8.GetBytes("yawble-move-key/2"), 0, 0, 0, 32, .. Encoding.UTF8.GetBytes(MoveId), 0, 0, 0, 91, .. Key, 0, 0, 0, 7, .. "creates"u8];
+        Assert.Equal(head, TeamMoveCheck.Form(TeamMoveCheck.KeyLabel, MoveId, Key, default, TeamMoveCheck.KindCreates));
+        byte[] plainHead = [.. Encoding.UTF8.GetBytes("yawble-move-key/2"), 0, 0, 0, 32, .. Encoding.UTF8.GetBytes(MoveId), 0, 0, 0, 91, .. Key, 0, 0, 0, 5, .. "plain"u8];
+        Assert.Equal(plainHead, TeamMoveCheck.Form(TeamMoveCheck.KeyLabel, MoveId, Key, default, TeamMoveCheck.KindPlain));
         // A move without secrets has no key: its length is still there, as 0.
         byte[] package = [.. Encoding.UTF8.GetBytes("yawble-move-check/1"), 0, 0, 0, 32, .. Encoding.UTF8.GetBytes(MoveId), 0, 0, 0, 0, .. PackageHash];
         Assert.Equal(package, TeamMoveCheck.Form(TeamMoveCheck.PackageLabel, MoveId, [], PackageHash));
@@ -61,11 +64,20 @@ public class TeamMoveCheckTests
     {
         var codes = new[]
         {
-            TeamMoveCheck.KeyCode("abcdefgh", "ijk"u8), TeamMoveCheck.KeyCode("abcdefghi", "jk"u8), TeamMoveCheck.KeyCode("Abcdefgh", "ijk"u8),
-            TeamMoveCheck.KeyCode("abcdefgh", "ijl"u8), TeamMoveCheck.Code(TeamMoveCheck.PackageLabel, "abcdefgh", "ijk"u8),
+            TeamMoveCheck.KeyCode("abcdefgh", "ijk"u8, true), TeamMoveCheck.KeyCode("abcdefghi", "jk"u8, true), TeamMoveCheck.KeyCode("Abcdefgh", "ijk"u8, true),
+            TeamMoveCheck.KeyCode("abcdefgh", "ijl"u8, true), TeamMoveCheck.KeyCode("abcdefgh", "ijk"u8, false), TeamMoveCheck.Code(TeamMoveCheck.PackageLabel, "abcdefgh", "ijk"u8),
         };
         Assert.Equal(codes.Length, codes.Distinct().Count());
         Assert.All(codes, c => Assert.Matches("^[A-Z2-7]{20}$", c));
+    }
+
+    [Fact]
+    public void TheKindOfTheMove_IsPartOfTheKeyCode_AndTheKeyLabelIsVersion2()
+    {
+        Assert.Equal("yawble-move-key/2", TeamMoveCheck.KeyLabel);
+        Assert.NotEqual(TeamMoveCheck.KeyCode(MoveId, Key, true), TeamMoveCheck.KeyCode(MoveId, Key, false));
+        Assert.Equal("creates", TeamMoveCheck.KindOf(true));
+        Assert.Equal("plain", TeamMoveCheck.KindOf(false));
     }
 
     [Fact]

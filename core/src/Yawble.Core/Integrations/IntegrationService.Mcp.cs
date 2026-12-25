@@ -211,7 +211,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
         var fields = secretNames.Select(n => new ConnectionField(n, n, true, null)).ToList();
         // a Connection only this server uses is edited in place; a shared one is left alone, and so is a browser sign-in (a token is a new Connection; the sign-in is dropped)
         if (id is { } mine && Conns.Get(mine) is { Kind: not "oauth" } view && view.UsedBy.All(u => string.Equals(u, "MCP: " + name, StringComparison.OrdinalIgnoreCase)))
-            return Conns.Save(mine, view.Name, fields, given).Id; // same Connection: nothing to drop
+            return Conns.Save(mine, view.Name, fields, given, takeOver: true).Id; // same Connection: nothing to drop
         var baseName = $"{name} {(secretNames is ["token"] ? "token" : "secrets")}";
         var taken = Conns.List().Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var pick = baseName;

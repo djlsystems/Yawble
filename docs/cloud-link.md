@@ -597,6 +597,18 @@ such field comes from an older version. The site makes a move create nothing unl
 `"confirmed"` on both computers: a hello without the field counts as older, and one with the field but not the cap, or
 the field `"unconfirmed"`, as unconfirmed. A change of the item or of the confirmation reaches the site without a restart of the app.
 
+**The kind of a move.** `links` in `teams.movePreview`, `teams.moveKeyCheck`, `teams.moveExport` and `teams.moveImport`
+says whether the move creates Connections and integrations. The kind is part of the key code the person compares, so the
+site cannot tell the two computers different kinds. After a computer has shown the key code of a move, another kind in a
+later message about that move is refused `move_changed` before anything is downloaded, sealed or written; a key check
+file without a kind is not confirmed. `moveKeyCheck` takes the same `not_allowed` check as the others when the computer
+has not confirmed the words. Every move with secrets seals a hash of the settings with them (the word `none` when the
+package has no `setup.json`), and `moveImport` compares it before the first row: `settings_changed` for a different one,
+`secrets_not_tied` for a package with no hash, and `secrets_wrong_key` when the key is not held or does not open them.
+The refusal is in `MoveReady`'s reason, and nothing was written. By name, a move writes a secret only into a Connection
+the person made or took over: the app marks a Connection that a move made on this computer and keeps the mark out of
+every answer and package, so such a Connection's secrets come back as secrets to set again.
+
 `actionKid` is the organization key the app pinned (64 hex), or `null` before the first. `policy` is `{"version": n}`, the
 computer policy applied, or `null` when none.
 

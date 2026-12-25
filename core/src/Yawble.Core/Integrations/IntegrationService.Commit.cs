@@ -63,12 +63,15 @@ public sealed partial class IntegrationService
 
     /// <summary>
     /// The allow rule with a commit word (the team's first, then every team's) that lets this call run, and the full sha its commit
-    /// word resolved to; null when none does (the call is decided as before).
+    /// word resolved to; null when none does (the call is decided as before). The rules for every team do not count for a call that an ask or deny
+    /// a team move wrote is about (<see cref="CliRules.HeldByMove"/>): what the old computer made ask still asks, until the person changes that rule
+    /// or allows any commit for this team.
     /// </summary>
     private async Task<(CliRule Rule, string Sha)?> CommitAllowAsync(RunContext run, IntegrationRow row, IReadOnlyList<string> list, CancellationToken ct)
     {
         if (bus.Repos is not { } repos) return null;
-        foreach (var layer in new[] { Rules(row.Id, run.Member.TeamId), Rules(row.Id, null) })
+        var team = Rules(row.Id, run.Member.TeamId);
+        foreach (var layer in CliRules.HeldByMove(team, list) ? [team] : new[] { team, Rules(row.Id, null) })
             foreach (var rule in layer.Where(r => r.Decision == Decisions.Allow && CommitRules.IsCommitPattern(r.Pattern)))
             {
                 if (CommitRules.Match(rule.Pattern, list) is not { } m) continue;

@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -22,9 +22,9 @@ public partial class TeamMoveCreatesTests
         var told = m.Cloud.Told!;
         var before = m.Cloud.Readies.Count;
         var answer = await m.ToTarget("teams.moveImport", ("contentKey", told.ContentKey), ("bytes", told.Bytes), ("parts", told.Parts),
-            ("manifestHash", told.ManifestHash), ("goAheadAnyway", true), ("links", links));
+            ("manifestHash", told.ManifestHash), ("goAheadAnyway", true), ("links", links), ("name", m.ImportName));
         Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
-        await m.In.WaitAsync(MoveId);
+        await m.In.WaitAsync(m.Id);
         return m.Cloud.Readies.Count > before ? m.Cloud.Readies[^1] : null;
     }
 
@@ -150,11 +150,10 @@ public partial class TeamMoveCreatesTests
         Assert.Null(m.Cloud.Readies[^1].SecretsCarried);
     }
 
+    // A move with secrets whose two sides were told different kinds is refused (see TheKindChangedThroughTheMessages_...): only the plain one is left.
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task LinksOnOneSideOrNone_IsAMoveAsToday_AndARestoredSignInIsTestCalled(bool source, bool target)
+    public async Task LinksOnNeitherSide_IsAMoveAsToday_AndARestoredSignInIsTestCalled(bool source, bool target)
     {
         var m = await NewMove(here =>
         {
@@ -198,22 +197,13 @@ public partial class TeamMoveCreatesTests
         AssertNoValue(m.Target.AllLog);
     }
 
-    [Theory]
-    [InlineData("bad_file")]
-    [InlineData("package_incomplete")]
-    public async Task APackageThatIsDamagedOrIncomplete_IsVerifyFailedForTheCloud_AndTheReasonIsInTheAuditAndTheLog(string code)
+    [Fact]
+    public async Task ADamagedPackage_IsVerifyFailedForTheCloud_AndTheReasonIsInTheAuditAndTheLog()
     {
+        const string code = "bad_file";
         var m = await NewMove();
         await Send(m, secrets: true);
-        if (code == "bad_file") OnTheWay(m, zip => zip.GetEntry("setup.json")!.Delete());
-        else
-        {
-            // Settings, and secrets that are not tied to them.
-            var file = Path.Combine(_dir, "untied.zip");
-            var key = (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
-            await m.Source.Engine.ExportTeamAsync(m.TeamId, file, Ct, ExportOptions.Essentials with { WithSetup = true }, new ExportSecrets(null, key, MoveId));
-            Upload(m, File.ReadAllBytes(file));
-        }
+        OnTheWay(m, zip => zip.GetEntry("setup.json")!.Delete());
 
         var ready = await Receive(m);
 
@@ -221,7 +211,157 @@ public partial class TeamMoveCreatesTests
         Assert.Null(ready.Reason);
         Assert.Equal((0, 0, 0, 0, 0), Here(m));
         Assert.Contains(m.Target.Log, l => l.Contains(MoveId, StringComparison.Ordinal) && l.EndsWith("failed here: " + code, StringComparison.Ordinal));
-        Assert.Contains(m.Target.Engine.Audit!.Recent(50), r => r.Method == "teams.moveFailed" && $"{r.Target} {r.Outcome}".Contains($"({code})",StringComparison.Ordinal));
+        Assert.Contains(m.Target.Engine.Audit!.Recent(50), r => r.Method == "teams.moveFailed" && $"{r.Target} {r.Outcome}".Contains($"({code})", StringComparison.Ordinal));
+    }
+
+    /// <summary>Replaces the package in the cloud with one the source made by hand: sealed to the target's key, with or without hashes, with or without settings.</summary>
+    private async Task UploadMadeByHand(Move m, bool links, bool bindsHashes, bool withSetup, string? otherKey = null)
+    {
+        var file = Path.Combine(_dir, "by-hand-" + Guid.NewGuid().ToString("N")[..6] + ".zip");
+        var key = otherKey ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
+        await m.Source.Engine.ExportTeamAsync(m.TeamId, file, Ct, ExportOptions.Essentials with { WithSetup = withSetup }, new ExportSecrets(null, key, MoveId) { BindsHashes = bindsHashes, LeaveOutSignIns = links });
+        Upload(m, File.ReadAllBytes(file));
+    }
+
+    private static void AssertRefusedUntouched(Move m, MoveReady? ready, string code)
+    {
+        Assert.False(ready!.Ok);
+        Assert.Equal([code], ready.Failed);
+        Assert.Equal(code, ready.Reason);
+        Assert.Equal((0, 0, 0, 0, 0), Here(m));
+        Assert.Contains(m.Target.Log, l => l.Contains(MoveId, StringComparison.Ordinal) && l.EndsWith("failed here: " + code, StringComparison.Ordinal));
+        Assert.Null(m.Target.SecretOf("Twilio account", "token"));
+        AssertNoValue(m.Target.AllLog, m.Cloud.Readies[^1].ToString());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task ABareList_WithoutLinks_OrWithSettings_IsSecretsNotTied_NothingIsWritten_AndTheReasonIsTold(bool links, bool withSetup)
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links);
+        await UploadMadeByHand(m, links, bindsHashes: false, withSetup);
+
+        var ready = await Receive(m, links);
+
+        AssertRefusedUntouched(m, ready, "secrets_not_tied");
+        Assert.Contains("older", Yawble.Core.Bus.BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
+        Assert.Contains("without Include secrets", Yawble.Core.Bus.BusEngine.SecretsNotTiedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task AListWithoutTheHash_OfAPlainMove_IsSecretsNotTied_AlsoWhenThePackageHoldsSettings()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links: false);
+        await UploadMadeByHand(m, links: false, bindsHashes: false, withSetup: true);
+
+        AssertRefusedUntouched(m, await Receive(m, links: false), "secrets_not_tied");
+    }
+
+    [Fact]
+    public async Task ASetupJsonAddedToAPlainPackage_IsSettingsChanged_NothingIsWritten()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links: false);
+        OnTheWay(m, zip =>
+        {
+            using var w = zip.CreateEntry("setup.json").Open();
+            w.Write(Encoding.UTF8.GetBytes("""{"v":1,"entries":[]}"""));
+        });
+
+        AssertRefusedUntouched(m, await Receive(m, links: false), "settings_changed");
+    }
+
+    [Fact]
+    public async Task ASetupJsonTakenOutOfACreatingPackage_IsSettingsChanged_NothingIsWritten()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true);
+        OnTheWay(m, zip =>
+        {
+            zip.GetEntry("setup.json")!.Delete();
+            string text;
+            using (var r = new StreamReader(zip.GetEntry("manifest.json")!.Open())) text = r.ReadToEnd();
+            var manifest = JsonNode.Parse(text)!.AsObject();
+            manifest.Remove("setup");
+            zip.GetEntry("manifest.json")!.Delete();
+            using var w = zip.CreateEntry("manifest.json").Open();
+            w.Write(Encoding.UTF8.GetBytes(manifest.ToJsonString()));
+        });
+
+        AssertRefusedUntouched(m, await Receive(m), "settings_changed");
+    }
+
+    [Fact]
+    public async Task APlainMoveWithSecrets_ChangedOnTheWay_IsSettingsChanged_NothingIsWritten()
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links: false);
+        OnTheWay(m, zip =>
+        {
+            string text;
+            using (var r = new StreamReader(zip.GetEntry("manifest.json")!.Open())) text = r.ReadToEnd();
+            zip.GetEntry("manifest.json")!.Delete();
+            using var w = zip.CreateEntry("manifest.json").Open();
+            w.Write(Encoding.UTF8.GetBytes(text + " "));
+        });
+
+        AssertRefusedUntouched(m, await Receive(m, links: false), "settings_changed");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APackageSealedToAnotherKey_IsRefused_NothingIsRestoredUnchecked(bool links)
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links);
+        await UploadMadeByHand(m, links, bindsHashes: true, withSetup: links, otherKey: SecretSeal.NewRecipient().PublicKey);
+
+        var ready = await Receive(m, links);
+
+        Assert.False(ready!.Ok);
+        Assert.Equal((0, 0, 0, 0, 0), Here(m));
+        Assert.Null(m.Target.SecretOf("Twilio account", "token"));
+        Assert.Contains(m.Target.Log, l => l.Contains(MoveId, StringComparison.Ordinal) && l.Contains("failed here: secrets_wrong_key", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheTargetThatNoLongerHoldsTheKey_RefusesThePackageWithSecrets_NothingIsRestored(bool links)
+    {
+        var m = await NewMove();
+        await Send(m, secrets: true, links);
+        Restart(m);   // the key lives in memory only: a restart (or its time or place being used up) takes it
+        Assert.False(m.In.HoldsSecretsKey(MoveId));
+
+        var ready = await Receive(m, links);
+
+        Assert.False(ready!.Ok);
+        Assert.Equal((0, 0, 0, 0, 0), Here(m));
+        Assert.Null(m.Target.SecretOf("Twilio account", "token"));
+        Assert.Null(m.Target.SecretOf("Gmail", "password"));
+        Assert.Contains(m.Target.Log, l => l.Contains(MoveId, StringComparison.Ordinal) && l.Contains("failed here: secrets_wrong_key", StringComparison.Ordinal));
+        AssertNoValue(m.Target.AllLog, m.Cloud.Readies[^1].ToString());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnHonestMoveWithSecrets_OfBothKinds_ArrivesWithAndWithoutSettings(bool links)
+    {
+        // With settings: the creating kind; without: the plain one. Both seal the hashes, both compare them.
+        var m = await NewMove();
+        await Send(m, secrets: true, links);
+        var ready = await Receive(m, links);
+
+        Assert.True(ready!.Ok, string.Join(", ", ready.Failed) + "\n" + m.Target.AllLog);
+        Assert.Equal(1, Here(m).Teams);
+        Assert.True(ready.SecretsCarried > 0);
+        if (links) Assert.Equal(TwilioToken, m.Target.SecretOf("Twilio account", "token"));
     }
 
     [Theory]

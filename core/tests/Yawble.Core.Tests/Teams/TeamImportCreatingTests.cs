@@ -211,7 +211,7 @@ public class TeamImportCreatingTests : IDisposable
         var key = SecretSeal.NewRecipient();
         var bare = await Export(source, key, bindsHashes: false);
         var refused = await Assert.ThrowsAsync<BusRefusal>(() => target.Engine.ImportCreatingAsync(bare, "Moved", MoveId, Opens(key), null, Ct));
-        Assert.Equal("package_incomplete", refused.Code);
+        Assert.Equal("secrets_not_tied", refused.Code);
         Assert.Equal(0, target.Count("SELECT count(*) FROM teams"));
 
         // without secrets: a changed setup.json is not compared with anything, its entries are created (and checked as any), no secret reaches them
@@ -280,6 +280,78 @@ public class TeamImportCreatingTests : IDisposable
         Assert.Equal(0, target.Count("SELECT count(*) FROM move_created"));
         Assert.Equal(NewToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);   // today: by name, overwritten
         Assert.NotEqual(0, result.TeamId);
+    }
+
+    [Fact]
+    public async Task AFileImportWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndTheSecretIsRestoredByName()
+    {
+        var source = await Source();
+        var target = await Target();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key, bindsHashes: false, withSetup: false);
+
+        var result = await target.Engine.ImportTeamAsync(file, "Moved", Ct, Opens(key), goAheadAnyway: true);
+
+        Assert.NotEqual(0, result.TeamId);
+        Assert.Equal(NewToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
+    }
+
+    [Fact]
+    public async Task ACopyWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndAConnectionThatIsHereKeepsItsSecret()
+    {
+        var source = await Source();
+        var target = await Target();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key, bindsHashes: false);
+
+        var result = await target.Engine.ImportTeamAsync(file, "Copied", Ct, Opens(key), goAheadAnyway: true, asCopy: true);
+
+        Assert.NotEqual(0, result.TeamId);
+        Assert.Equal(0, target.Count("SELECT count(*) FROM apis"));
+        Assert.Equal(OldToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnHonestPackageWithSecrets_WithOrWithoutSetupJson_PassesTheBindingCheck(bool withSetup)
+    {
+        var source = await Source();
+        var target = await Target();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key, withSetup: withSetup);
+        var teams = target.Count("SELECT count(*) FROM teams");
+
+        BusEngine.RequireMoveBinding(file, Opens(key));
+        Assert.Equal(teams, target.Count("SELECT count(*) FROM teams"));
+        var result = await target.Engine.ImportCreatingAsync(file, "Moved", MoveId, Opens(key), null, Ct);
+
+        Assert.Equal(withSetup, result.Links is not null);
+        Assert.NotEqual(0, result.Import.TeamId);
+    }
+
+    [Fact]
+    public async Task APackageWithoutSetupJson_SealsTheWordNone_AndComparesAsEqualOnlyWithoutSetupJson()
+    {
+        var source = await Source();
+        var key = SecretSeal.NewRecipient();
+        var file = await Export(source, key, withSetup: false);
+        var payload = SecretSeal.OpenPayloadFromRecipient(Encoding.UTF8.GetString(Bytes(file, "secrets.sealed")), key.PrivateKey, MoveId);
+        Assert.Equal("none", payload.Hashes!.SetupSha256);
+        Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(file, Opens(key)));
+
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+            using (var w = zip.CreateEntry("setup.json").Open()) w.Write("{}"u8);
+        Assert.Equal(HashCheck.Different, TeamPackageImport.CheckBinding(file, Opens(key)));
+    }
+
+    private static byte[] Bytes(string file, string entry)
+    {
+        using var zip = ZipFile.OpenRead(file);
+        using var s = zip.GetEntry(entry)!.Open();
+        using var m = new MemoryStream();
+        s.CopyTo(m);
+        return m.ToArray();
     }
 
     [Fact]

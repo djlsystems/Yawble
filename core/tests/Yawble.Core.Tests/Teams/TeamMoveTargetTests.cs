@@ -126,8 +126,8 @@ public class TeamMoveTargetTests : IDisposable
         return new Setup(target, cloud, move, stateDir, file, key, hash, uid, parts) { Source = source, TargetDb = tdb };
     }
 
-    private static Task<bool> Start(Setup s, bool goAheadAnyway = false) =>
-        s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), s.Cloud.Parts.Values.Sum(p => (long)p.Length), s.Parts, s.Hash, goAheadAnyway: goAheadAnyway);
+    private static Task<bool> Start(Setup s, bool goAheadAnyway = false, string? name = null) =>
+        s.Move.ImportAsync(MoveId, Convert.ToBase64String(s.Key), s.Cloud.Parts.Values.Sum(p => (long)p.Length), s.Parts, s.Hash, goAheadAnyway: goAheadAnyway, name: name);
 
     /// <summary>The agent CLIs team Alpha's members use: what the target's fake computer lacks until a test installs them.</summary>
     private static List<string> ClisOf(Setup s) =>
@@ -310,11 +310,26 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_ATakenName_IsRefused_WithNoOtherNameAndNoMergeIntoTheOtherTeam()
+    public async Task Import_ATakenName_WithNoNameSent_GetsTheFreeOneSuggested_AndNoMergeIntoTheOtherTeam()
     {
         var s = await NewTarget();
         var other = await s.Target.CreateTeamAsync("Alpha", ct: Ct);
         await Start(s);
+        await s.Move.WaitAsync(MoveId);
+
+        var ready = s.Cloud.Readies.Single();
+        Assert.True(ready.Ok, string.Join(", ", ready.Failed));
+        var teams = await s.Target.TeamsAsync(Ct);
+        Assert.Equal(["Alpha", "Alpha (2)"], teams.Select(t => t.Name).Order(StringComparer.Ordinal));
+        Assert.Equal("Alpha", teams.Single(t => t.Id == other).Name);
+    }
+
+    [Fact]
+    public async Task Import_ATakenName_WithTheNameSent_IsRefused_WithNoOtherNameAndNoMergeIntoTheOtherTeam()
+    {
+        var s = await NewTarget();
+        var other = await s.Target.CreateTeamAsync("Alpha", ct: Ct);
+        await Start(s, name: "Alpha");
         await s.Move.WaitAsync(MoveId);
 
         var ready = s.Cloud.Readies.Single();

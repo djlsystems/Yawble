@@ -104,7 +104,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         {
             if (!allowed()) throw new MoveRefusal("not_allowed", "Team moves is off on this computer");
             // links: this move creates Connections and integrations. Checked here, before anything is read or changed, whatever the cloud thinks was confirmed.
-            var links = type is PreviewType or ExportType or ImportType && Flag(message, "links");
+            var links = type is PreviewType or ExportType or ImportType or KeyCheckType && Flag(message, "links");
             if (links && linksAllowed?.Invoke() != true)
                 throw new MoveRefusal("not_allowed", "what Team moves covers now is not confirmed on this computer, so a move creates nothing here and reads no Connections");
             switch (type)
@@ -120,7 +120,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     break;
                 case KeyCheckType:
                     // ok says "shown", not "confirmed"; the cloud asks again every few seconds until the person answers, and only the first is logged.
-                    logged = await source.KeyCheckAsync(moveId, Text(message, "secretsKey"), Text(message, "teamUid") ?? "", Text(message, "target"), ct);
+                    logged = await source.KeyCheckAsync(moveId, Text(message, "secretsKey"), Text(message, "teamUid") ?? "", Text(message, "target"), ct, links);
                     break;
                 case ExportType:
                     // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it when the person confirmed it, without it none go.
@@ -153,7 +153,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
                                  Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null,
-                                 NameOf(message)))
+                                 NameOf(message), links))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:

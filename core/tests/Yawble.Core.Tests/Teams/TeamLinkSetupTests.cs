@@ -494,17 +494,15 @@ public class TeamLinkSetupTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task WithTwoAliases_TheFirstIsWritten_AndTheOtherIsNamedAsNotCarried()
+    public async Task WithTwoAliases_TheFirstIsTheName_AndEveryNameTheScriptsUseIsCarried()
     {
         await Start();
         var api = Api("Twilio (2)", "https://api.twilio.com");
         Alias("Twilio", "api", api);
         Alias("Twilio SMS", "api", api);
         var (_, data) = Roundtrip();
-        Assert.Equal("api", Named(data, "Twilio").Type);
-        var skipped = Assert.Single(data.Skipped);
-        Assert.Equal("Twilio SMS", skipped.Name);
-        Assert.Contains("not carried", skipped.Why);
+        Assert.Equal(["Twilio", "Twilio SMS", "Twilio (2)"], Named(data, "Twilio").Calls);
+        Assert.Empty(data.Skipped);
     }
 
     [Fact]
@@ -575,7 +573,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     {
         await Start();
         var huge = Api("Huge", "https://huge.example.com");
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         Actions(huge, 600, schema);
         Api("Small", "https://small.example.com");
         var (_, data) = Roundtrip();
@@ -587,7 +585,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     public async Task AFileWouldPass8MiB_EntriesThatDoNotFitAreNotCreated()
     {
         await Start();
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         for (var n = 0; n < 12; n++)
         {
             var api = Api($"Api{n:D2}", $"https://a{n}.example.com");

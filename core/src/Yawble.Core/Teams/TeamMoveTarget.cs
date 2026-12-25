@@ -76,7 +76,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     // The one-time key pair of each move that carries secrets, by move id: in memory only, never written to disk or logged. A key is
     // dropped when its move ends (the import ends, finishes, fails or is cancelled), and a restart of the process loses them all.
     // Source and Team are the names the cloud sent, for showing beside the key's code only.
-    private readonly Dictionary<string, (SecretRecipient Key, DateTimeOffset At, string? Source, string? Team)> _secretKeys = [];
+    private readonly Dictionary<string, (SecretRecipient Key, DateTimeOffset At, string? Source, string? Team, bool Creates)> _secretKeys = [];
 
     /// <summary>How many moves may hold a secrets key here at a time; one more drops the oldest, whose move then carries no secrets.</summary>
     public const int MaxSecretsKeys = 8;
@@ -93,7 +93,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// The move's key pair, made at the first call for its id and the same one after that, so its code does not change while the person
     /// compares it. Kept in memory; the ones that outlived <see cref="SecretsKeyLife"/> are dropped, and the oldest over <see cref="MaxSecretsKeys"/>.
     /// </summary>
-    private SecretRecipient SecretsKeyFor(string moveId, string? sourceName, string? teamName)
+    private SecretRecipient SecretsKeyFor(string moveId, string? sourceName, string? teamName, bool creates)
     {
         lock (_lock)
         {
@@ -101,12 +101,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             foreach (var old in _secretKeys.Where(k => now - k.Value.At > SecretsKeyLife).Select(k => k.Key).ToList()) _secretKeys.Remove(old);
             if (_secretKeys.TryGetValue(moveId, out var held))
             {
+                if (held.Creates != creates) throw KindChanged();
                 _secretKeys[moveId] = held with { Source = held.Source ?? sourceName, Team = held.Team ?? teamName };
                 return held.Key;
             }
             while (_secretKeys.Count >= MaxSecretsKeys) _secretKeys.Remove(_secretKeys.MinBy(k => k.Value.At).Key);
             var key = SecretSeal.NewRecipient();
-            _secretKeys[moveId] = (key, now, sourceName, teamName);
+            _secretKeys[moveId] = (key, now, sourceName, teamName, creates);
             return key;
         }
     }
@@ -125,9 +126,19 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 ["moveId"] = k.Key,
                 ["source"] = TeamMoveCheck.DisplayName(k.Value.Source, UnknownComputer),
                 ["team"] = TeamMoveCheck.DisplayName(k.Value.Team, "a team"),
-                ["code"] = TeamMoveCheck.KeyCode(k.Key, Convert.FromBase64String(k.Value.Key.PublicKey)),
+                ["code"] = TeamMoveCheck.KeyCode(k.Key, Convert.FromBase64String(k.Value.Key.PublicKey), k.Value.Creates),
             })];
         }
+    }
+
+    internal static MoveRefusal KindChanged() => new(TeamMoveSource.MoveChanged,
+        "The kind of this move changed after its key code was shown. Nothing was downloaded or written. Cancel the move and start it again.");
+
+    /// <summary>Refuses a step of a move whose key is held here when the step is of another kind than the key's code was made for. Nothing is changed.</summary>
+    private void RequireKind(string moveId, bool creates)
+    {
+        lock (_lock)
+            if (_secretKeys.TryGetValue(moveId, out var held) && held.Creates != creates) throw KindChanged();
     }
 
     private SecretRecipient? SecretsKeyOf(string moveId)
@@ -170,6 +181,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     private const string UnknownComputer = "another computer";
     private const string SettingsChanged = "settings_changed";
+    private const string SecretsNotTied = "secrets_not_tied";
 
     /// <summary>The clock of the time a move became active; tests set it.</summary>
     public TimeProvider Clock { get; set; } = TimeProvider.System;
@@ -300,9 +312,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false,
         TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null,
-        string? name = null)
+        string? name = null, bool creates = false)
     {
-        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName, name).ConfigureAwait(false);
+        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName, name, creates).ConfigureAwait(false);
         var deciding = string.IsNullOrEmpty(moveId);
         if (needs is not null && deciding)
         {
@@ -328,8 +340,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     internal Func<string, long> FreeBytesOf { get; set; } = folder => new DriveInfo(Path.GetPathRoot(Path.GetFullPath(folder))!).AvailableFreeSpace;
 
     private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets,
-        string? sourceName, string? teamName, string? name)
+        string? sourceName, string? teamName, string? name, bool creates)
     {
+        if (!string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId)) RequireKind(moveId, creates);
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
         // The team's own copy here (archived or not) takes neither its name nor its key: that it is here is what uidPresent says.
@@ -350,7 +363,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
         if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
-            answer["secretsKey"] = SecretsKeyFor(moveId, sourceName, teamName).PublicKey;
+            answer["secretsKey"] = SecretsKeyFor(moveId, sourceName, teamName, creates).PublicKey;
         return answer;
     }
 
@@ -366,6 +379,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         bool links = false, string? name = null)
     {
         CheckId(moveId);
+        RequireKind(moveId, links);
         if (links && created is null) throw new MoveRefusal("not_allowed", "this computer creates no Connections in a move");
         byte[] key;
         try { key = Convert.FromBase64String(contentKey); }
@@ -410,7 +424,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             Directory.CreateDirectory(stateDir);
             if (rec.Uid is not null)
             {
-                rec = SaveUndone(await UndoAsync(rec).ConfigureAwait(false));
+                rec = SaveUndone(await UndoAsync(rec, keepChanged: true).ConfigureAwait(false));
                 if (rec.TeamId is null) rec = Change(rec, r => r with { Team = null, Uid = null });
             }
             cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
@@ -436,9 +450,15 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
             rec = SetState(rec, Importing);
             cloud.Progress(rec.MoveId, "importing", 0, 100, null);
-            var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: true).ConfigureAwait(false);
+            // A cloud that sends no name cannot ask the person for another: such a move goes as it always did, a taken name gets the suggested free one
+            // and a taken key gives the team a new key. With a name, a taken name or key is refused and the move takes no other one.
+            var lenient = chosen is null;
+            var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: !lenient).ConfigureAwait(false);
             if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
-            // A taken name or key is one of these: the move takes no other one. The import asks again before it writes the team.
+            if (lenient && !preview.CanImport && preview.SuggestedName is { Length: > 0 } suggested
+                && preview.Issues.Where(i => i.Blocking).All(i => i.Code is "name_taken" or "branch_part_taken"))
+                preview = await engine.ImportPreviewAsync(package, suggested, ct).ConfigureAwait(false);
+            // The import asks again before it writes the team.
             if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } why) throw new MoveRefusal(why.Code, why.Message);
             var name = preview.FinalName;
             if (!goAheadAnyway && await engine.ImportDependenciesAsync(preview, ct).ConfigureAwait(false) is { Ready: false } dependencies)
@@ -460,18 +480,23 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             void Mine(long id, Guid? uid) => TeamMade(rec, id, uid, teamUid);
             if (links)
             {
-                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, Mine, ct).ConfigureAwait(false);
+                var made = await engine.ImportCreatingAsync(package, name ?? preview.Team.Name, rec.MoveId, secrets, Mine, ct, lenient: lenient).ConfigureAwait(false);
                 if (made.Links is { } entries)
                 {
                     lists = made.Lists;
                     if (secrets is not null) counts = MoveLinkLists.Count(made.Import.Secrets, entries);
-                    var tested = await TestMadeAsync(rec.MoveId, entries, ct).ConfigureAwait(false);
-                    result = tested.Count == 0 ? made.Import : made.Import with { Needs = [.. tested, .. made.Import.Needs] };
+                    // Nothing is called here: what the move made stays untested until the person presses Test.
+                    result = made.Import;
                 }
                 // A package without settings was imported as a move without links is, and its sign-ins are tried as there.
                 else result = secrets is null ? made.Import : await engine.TestRestoredSignInsAsync(made.Import, ct).ConfigureAwait(false);
             }
-            else result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine).ConfigureAwait(false);
+            else
+            {
+                // The same check as for a move that creates: also a plain move's secrets are sealed to the settings, before the first row is written.
+                BusEngine.RequireMoveBinding(package, secrets);
+                result = await engine.ImportTeamAsync(package, name, ct, secrets, goAheadAnyway: true, linking: ImportLinking.None, byMove: rec.MoveId, teamMade: Mine, lenient: lenient).ConfigureAwait(false);
+            }
             DropSecretsKey(rec.MoveId);
             // The lines are kept with the move: the person may open this computer long after the import.
             rec = Change(rec, r => r with { Team = result.Name, At = DateTimeOffset.UtcNow, Lines = PackageOps.LimitNeeds(result.Needs) });
@@ -502,7 +527,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // What is wrong with a package is this computer's to say, in its audit and log; the cloud is told that the team did not check out.
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
             // The ones the cloud keeps and has a sentence for.
-            var reason = code is SettingsChanged or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
+            var reason = code is SettingsChanged or SecretsNotTied or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
             log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? e.GetType().Name : code)}");
             SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
@@ -676,7 +701,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// teams.moveCancel: stops a running download or import, removes the staged team and the package. Safe to repeat; a move
     /// this computer never saw answers restored. A move already active is the person's team now and is refused.
     /// </summary>
-    public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
+    public Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default) => CancelAsync(moveId, keepChanged: false, ct);
+
+    /// <param name="keepChanged">As in <see cref="UndoAsync"/>: true when it is not the cloud that cancels, but a connect that finds a move cut off or unknown to the cloud.</param>
+    private async Task<string> CancelAsync(string moveId, bool keepChanged, CancellationToken ct)
     {
         CheckId(moveId);
         // The move ends here whatever else happens: its secrets key is gone (an active team has no use for it either).
@@ -696,7 +724,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 await run.Cts.CancelAsync().ConfigureAwait(false);
                 try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }
-            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec).ConfigureAwait(false), Restored);
+            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec, keepChanged: keepChanged).ConfigureAwait(false), Restored);
         }
         finally { lock (_lock) _undoing.Remove(moveId); }
         DeletePackage(moveId);
@@ -705,7 +733,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     /// <summary>
     /// Called on a link connect: a download or import a stopped process left (its content key is gone) is removed and its ids
-    /// returned, so the cloud is told; a staged move the cloud no longer knows is removed too. Then the undo of a move that already ended is
+    /// returned, so the cloud is told; a staged move the cloud no longer knows is removed too. An entry that was changed since stays. Then the undo of a move that already ended is
     /// finished when it could not be before (<see cref="FinishUndoAsync"/>); the cloud knows how that move ended.
     /// </summary>
     public async Task<IReadOnlyList<string>> RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
@@ -726,7 +754,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (running || Load(id) is not { } rec) continue;
             if (rec.State is Downloading or Importing || !await cloudKnowsIt(id).ConfigureAwait(false))
             {
-                await CancelAsync(id, "gone", ct).ConfigureAwait(false);
+                await CancelAsync(id, keepChanged: true, ct).ConfigureAwait(false);
                 dropped.Add(id);
             }
         }

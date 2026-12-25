@@ -54,7 +54,7 @@ public sealed partial class IntegrationService
             name = settings.Address;
             for (var i = 2; taken.Contains(name); i++) name = $"{settings.Address} {i}";
         }
-        var saved = Conns.Save(id, name, EmailConnection.Fields(settings), secrets, EmailConnection.Kind);
+        var saved = Conns.Save(id, name, EmailConnection.Fields(settings), secrets, EmailConnection.Kind, takeOver: true);
         if (before is not null && secrets.Count == 0 && old != settings && saved.Status != "untested")
         {
             Conns.MarkStatus(saved.Id, "untested", null);

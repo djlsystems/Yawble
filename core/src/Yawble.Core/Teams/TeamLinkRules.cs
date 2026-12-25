@@ -131,7 +131,7 @@ internal static class TeamLinkRules
         foreach (var decision in Order)
             foreach (var r in final.Where(r => r.Decision == decision))
             {
-                try { svc.RuleFromImport(e.Type, id, teamId, r.Pattern, decision); written++; }
+                try { svc.RuleFromImport(e.Type, id, teamId, r.Pattern, decision, byMove: true); written++; }
                 catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or SqliteException)
                 {
                     // A deny or ask that is not written must not leave the allows after it standing: the call that must ask or be refused could run.

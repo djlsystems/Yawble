@@ -313,9 +313,10 @@ public sealed partial class BusEngine
     /// </summary>
     /// <param name="byMove">The cloud move whose own import this is; null: the person's. The other open moves learn that the team is not theirs. A move's import is refused when the name or key is taken here (<see cref="ImportContext.Moving"/>).</param>
     /// <param name="teamMade">As in <see cref="ImportCreatingAsync"/>.</param>
+    /// <param name="lenient">A move that was given no name by an older cloud: its taken key gives the team a new one, as an import of a file does (the name is chosen by the caller).</param>
     public Task<ImportResult> ImportTeamAsync(string file, string? newName, CancellationToken ct = default, ImportSecrets? secrets = null, bool goAheadAnyway = false, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
-        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking, byMove, teamMade);
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false) =>
+        ImportCoreAsync(file, newName, ct, null, goAheadAnyway, secrets, newKey, asCopy, linking, byMove, teamMade, lenient);
 
     /// <summary>
     /// Checks a passphrase against the sealed secrets of the package at <paramref name="file"/> (teams.importCheckPassphrase): nothing is
@@ -329,11 +330,11 @@ public sealed partial class BusEngine
         }, ct);
 
     private async Task<ImportResult> ImportCoreAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, bool goAheadAnyway, ImportSecrets? secrets, string? newKey = null, bool asCopy = false, ImportLinking? linking = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null)
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false)
     {
         // The probe may start a CLI: checked off the caller's thread and outside the gate, before anything is written.
         var needs = await Task.Run(() => CheckArrival(file, goAheadAnyway, linking), ct);
-        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy, null, byMove, teamMade);
+        var result = await ImportGatedAsync(file, newName, ct, op, secrets, newKey, asCopy, null, byMove, teamMade, lenient);
         await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
@@ -342,6 +343,27 @@ public sealed partial class BusEngine
         var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
         return signIn.Count == 0 ? result
             : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
+    }
+
+    /// <summary>The sentence of <c>secrets_not_tied</c>: shown to the person, so it says what to do.</summary>
+    internal const string SecretsNotTiedText = "The old computer's Yawble is older and does not tie its secrets to the package, so they cannot be trusted. Nothing was changed. Update Yawble there, or move the team without Include secrets.";
+
+    /// <summary>
+    /// For every move import with sealed secrets, creating or plain, before the first row is written: the secrets must be sealed to the settings the package
+    /// holds now. Different is <c>settings_changed</c>; a list with no hashes is <c>secrets_not_tied</c>. Nothing is written. No check without secrets, and none for a
+    /// package that holds no sealed secrets.
+    /// </summary>
+    public static void RequireMoveBinding(string file, ImportSecrets? secrets)
+    {
+        if (secrets is not { WithoutSecrets: false } || !TeamPackageImport.HasSealedSecrets(file)) return;
+        HashCheck check;
+        try { check = TeamPackageImport.CheckBinding(file, secrets); }
+        catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
+        switch (check)
+        {
+            case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
+            case HashCheck.HashMissing: throw new BusRefusal("secrets_not_tied", SecretsNotTiedText);
+        }
     }
 
     /// <summary>What a move that creates keeps between the import and the creation: the secrets the import left for it.</summary>
@@ -354,18 +376,18 @@ public sealed partial class BusEngine
     public TeamLinkCreate? LinkCreator { get; set; }
 
     /// <summary>
-    /// The target's one call for a move that creates the team's Connections and integrations (part B calls it, then owns the Test, <c>move.ready</c> and
+    /// The target's one call for a move that creates the team's Connections and integrations (the caller then owns the Test, <c>move.ready</c> and
     /// the undoing). In this order: (1) the hashes of the sealed secrets are compared with the package's <c>setup.json</c> and <c>manifest.json</c> before
     /// the first row is written (refusal <c>settings_changed</c>); (2) the import, with <see cref="ImportContext.Creating"/> (no carried approval or pin;
     /// bindings keep the package's key), which restores only the team's variables; (3) <see cref="TeamLinkCreate.Apply"/>, which gets the other secrets
     /// and writes them only into the entries it made; (4) <see cref="TeamProgramBindings.BindThroughIds"/> with the ids the creation answers. A package
     /// without a <c>setup.json</c> (an older source, or one that did not create) is imported as today and <see cref="CreatingImportResult.Links"/> is null.
-    /// With secrets, a package whose sealed list is the bare one (no hashes) and that holds a <c>setup.json</c> is refused (<c>package_incomplete</c>).
+    /// With secrets, a package whose sealed list is the bare one (no hashes) is refused (<c>secrets_not_tied</c>), as is any other move import (<see cref="RequireMoveBinding"/>).
     /// Without secrets no hash is compared.
     /// </summary>
     /// <param name="teamMade">Told as soon as the import has committed, with the new team's id and uid, before the creation starts and before anything else can look at the team (under the engine's gate, so it must not call the engine). When a later step throws, the exception reaches the caller unchanged, and this is how the caller knows which team to take back.</param>
     public async Task<CreatingImportResult> ImportCreatingAsync(string file, string newName, string moveId, ImportSecrets? secrets, Action<long, Guid?>? teamMade = null,
-        CancellationToken ct = default, string? newKey = null, bool asCopy = false)
+        CancellationToken ct = default, string? newKey = null, bool asCopy = false, bool lenient = false)
     {
         SetupData? setup;
         IReadOnlyList<LinkEntryData> links;
@@ -375,21 +397,14 @@ public sealed partial class BusEngine
             links = TeamPackageImport.LinksOfFile(file).Entries;
             // Before any row is written: the secrets are sealed to the settings the package holds now.
             // Also when the package names no setup: a file whose setup was taken out must not get its secrets restored by name.
-            if (secrets is { WithoutSecrets: false } && TeamPackageImport.HasSealedSecrets(file))
-            {
-                switch (TeamPackageImport.CheckBinding(file, secrets))
-                {
-                    case HashCheck.Different: throw new BusRefusal("settings_changed", "The settings changed on the way; nothing was changed.");
-                    case HashCheck.HashMissing when setup is not null: throw new BusRefusal("package_incomplete", "The package is incomplete: its secrets are not tied to its settings. Nothing was changed.");
-                }
-            }
+            RequireMoveBinding(file, secrets);
         }
         catch (PackageRefusal e) { throw new BusRefusal(e.Code, e.Message); }
         var creating = setup is null ? null : new CreatingImport();
 
         var needs = await Task.Run(() => CheckArrival(file, true, ImportLinking.None), ct);
         // teamMade is told before the notes and the checklist, so a failure in them also finds the team to take back.
-        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating, moveId, teamMade);
+        var imported = await ImportGatedAsync(file, newName, ct, null, secrets, newKey, asCopy, creating, moveId, teamMade, lenient);
         await ForgetOlderMoveNotesAsync(imported);
         var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None, creating: setup is not null), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
@@ -438,7 +453,7 @@ public sealed partial class BusEngine
     }
 
     private Task<ImportResult> ImportGatedAsync(string file, string? newName, CancellationToken ct, PackageOps.Entry? op, ImportSecrets? secrets, string? newKey, bool asCopy, CreatingImport? creating = null,
-        string? byMove = null, Action<long, Guid?>? teamMade = null) =>
+        string? byMove = null, Action<long, Guid?>? teamMade = null, bool lenient = false) =>
         WithGate(() =>
         {
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to import into");
@@ -468,7 +483,7 @@ public sealed partial class BusEngine
                 Cancel = ct,
                 Secrets = secrets,
                 Creating = creating is not null,
-                Moving = byMove is not null,
+                Moving = byMove is not null && !lenient,
                 RestoreSecrets = creating is not null && secrets is not null
                     // A move that creates restores only the team's variables here; a Connection's secret and an MCP variable are written by the creation,
                     // into the entries it made, and never by name into a Connection that was here before.

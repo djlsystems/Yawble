@@ -2,11 +2,13 @@ using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
+using Yawble.Core.Connections;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
 using Yawble.Core.Ipc;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Connections;
 using Yawble.Core.Tests.Teams;
 using Xunit;
 
@@ -309,6 +311,115 @@ public class CommitShapeTests
         Assert.StartsWith("asked:", await rig.Gh(FastForward(rig.Commit("two"))));
     }
 
+    // ------------------------------------------------------------------ after a team move: an ask of the old computer holds
+
+    private const string MasterShape = "api -X PATCH " + RefPath + " -f sha=<commit> -F force=false";
+
+    /// <summary>What a move writes for the rig's team, by the code of the move: gh is here already and is reused with the old computer's rules.</summary>
+    private static LinkRules Move(Rig rig, params SetupRule[] rules)
+    {
+        var gh = new SetupEntry("cli:1", TeamLinks.Cli, "gh", null) { Rules = rules };
+        var made = new TeamLinkCreate(rig.Db.ConnectionString, new ConnectionService(new MemoryCredentialStore(), rig.Db.ConnectionString), integrations: rig.Integrations)
+            .Apply(new LinkCreateRequest("move-commit-1", rig.Alpha, new SetupData([gh], []), [], null));
+        Assert.Equal("gh", Assert.Single(made.Reused).Name);
+        return Assert.Single(made.Rules);
+    }
+
+    private static Task Save(Rig rig, long? team, string pattern, string decision) => rig.Integrations.DispatchAsync("integrations.saveRule",
+        new JsonObject { ["name"] = "gh", ["teamId"] = team, ["pattern"] = pattern, ["decision"] = decision }, Ct);
+
+    [Theory]
+    [InlineData(null, null, false)]              // the old computer had no rule: it asked by default
+    [InlineData("api *", "ask", false)]
+    [InlineData("api *", "ask", true)]           // a rule for all teams there
+    [InlineData("api -X PATCH *", "ask", false)]
+    [InlineData("repo delete *", "deny", false)] // a deny there turns the copy of the rule here into a deny
+    public async Task AMovedTeam_StillAsks_WhenACommitRuleForAllTeamsIsHere(string? pattern, string? decision, bool allTeams)
+    {
+        await using var rig = await Rig.Make(Origin);
+        await Save(rig, null, MasterShape, "allow");
+        Assert.Contains("gh ran api", await rig.Gh(FastForward(rig.Commit("one"))));   // a team that never moved: the rule lets it run
+
+        Move(rig, pattern is null ? [] : [new SetupRule(pattern, decision!, allTeams)]);
+        Assert.StartsWith("asked:", await rig.Gh(FastForward(rig.Commit("two"))));
+        Assert.Single(rig.Pending);
+    }
+
+    [Fact]
+    public async Task APersonsOwnAsk_OfATeamThatNeverMoved_DoesNotStopTheRuleForAllTeams()
+    {
+        await using var rig = await Rig.Make(Origin);
+        await Save(rig, null, MasterShape, "allow");
+        await Save(rig, rig.Alpha, "api *", "ask");
+        Assert.Contains("gh ran api", await rig.Gh(FastForward(rig.Commit("one"))));
+        Assert.Empty(rig.Pending);
+    }
+
+    [Fact]
+    public async Task AMovedAsk_HoldsAlso_WhenAnotherAskDecidesTheCall()
+    {
+        await using var rig = await Rig.Make(Origin);
+        await Save(rig, null, MasterShape, "allow");
+        Move(rig, new SetupRule("api *", "ask"));
+        await Save(rig, rig.Alpha, "api -X PATCH *", "ask");   // the person's own, longer: it decides
+        Assert.StartsWith("asked:", await rig.Gh(FastForward(rig.Commit("one"))));
+        // a call no moved rule is about is not held
+        Assert.True(CliRules.HeldByMove([new CliRule("api *", "ask", "team") { Moved = true }], FastForward("abc1234")));
+        Assert.False(CliRules.HeldByMove([new CliRule("pr *", "ask", "team") { Moved = true }, new CliRule("api *", "ask", "team")], FastForward("abc1234")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheMovedTeam_RunsAgain_AfterThePersonsOwnAlwaysAllowAnyCommit_ForThisTeam(bool withRule)
+    {
+        await using var rig = await Rig.Make(Origin);
+        await Save(rig, null, MasterShape, "allow");
+        Move(rig, withRule ? [new SetupRule("api *", "ask")] : []);
+        Assert.StartsWith("asked:", await rig.Gh(FastForward(rig.Commit("one"))));
+        await rig.Integrations.DispatchAsync("integrations.approve", new JsonObject { ["id"] = Assert.Single(rig.Pending).Id, ["remember"] = "always-commit" }, Ct);
+        Assert.Contains("gh ran api", await rig.Gh(FastForward(rig.Commit("two"))));
+        Assert.Empty(rig.Pending);
+    }
+
+    [Fact]
+    public async Task TheMark_StaysWhenTheRuleIsSavedAsItWas_AndGoesWhenThePersonChangesIt()
+    {
+        await using var rig = await Rig.Make(Origin);
+        await Save(rig, null, MasterShape, "allow");
+        Move(rig, new SetupRule("api *", "ask"), new SetupRule("pr list *", "allow"));
+        Assert.Equal(1, rig.Sql("SELECT count(*) FROM integration_rules WHERE moved = 1 AND team_id IS NOT NULL AND decision = 'ask'"));
+        Assert.Equal(1, rig.Sql("SELECT count(*) FROM integration_rules WHERE moved IS NOT NULL"));   // no allow, no rule for all teams
+
+        await Save(rig, rig.Alpha, "API *", "ask");
+        Assert.StartsWith("asked:", await rig.Gh(FastForward(rig.Commit("one"))));
+        rig.Resolve();
+        await Save(rig, rig.Alpha, "api *", "deny");
+        await Save(rig, rig.Alpha, "api *", "ask");   // the person's own now
+        Assert.Contains("gh ran api", await rig.Gh(FastForward(rig.Commit("two"))));
+        Assert.Equal(0, rig.Sql("SELECT count(*) FROM integration_rules WHERE moved IS NOT NULL"));
+    }
+
+    [Fact]
+    public async Task ASecondMove_KeepsTheAsk_AndTheTeamsOwnCommitRule()
+    {
+        const string other = "api -X PATCH repos/djlsystems/DJLWebsites/git/refs/heads/release -f sha=<commit> -F force=false";
+        await using var second = await Rig.Make(Origin);
+        await using var third = await Rig.Make(Origin);
+        await Save(second, null, MasterShape, "allow");
+        Move(second, new SetupRule("api *", "ask"));
+        await Save(second, second.Alpha, other, "allow");   // the person's own on the second computer
+
+        await Save(third, null, MasterShape, "allow");
+        using (var c = Yawble.Core.Storage.Db.Open(second.Db.ConnectionString))
+        {
+            var packed = Assert.Single(TeamLinkSetup.Read(TeamLinkSetup.Collect(c, second.Alpha).Bytes).Entries, e => e.Type == TeamLinks.Cli);
+            Move(third, [.. packed.Rules]);
+        }
+        Assert.StartsWith("asked:", await third.Gh(FastForward(third.Commit("one"))));
+        Assert.Contains("gh ran api", await third.Gh(FastForward(third.Commit("two"), path: "repos/djlsystems/DJLWebsites/git/refs/heads/release")));
+    }
+
     // ------------------------------------------------------------------ the rig
 
     private sealed class Rig : IAsyncDisposable
@@ -379,6 +490,8 @@ public class CommitShapeTests
             foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
             return Convert.ToInt64(cmd.ExecuteScalar() ?? 0L, System.Globalization.CultureInfo.InvariantCulture);
         }
+
+        public long Sql(string sql) => Exec(sql);
 
         /// <summary>A pending ask stored as is (as an older version or another kind of integration left it).</summary>
         public long InsertAsk(string integration, string[] args) => Exec(
