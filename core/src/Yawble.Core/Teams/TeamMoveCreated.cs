@@ -213,7 +213,11 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// deleted only after its delete is committed, by <see cref="ConnectionService.RemoveIf"/>.
     /// </summary>
     /// <param name="ownTeamId">The moved team when it is still here: its own link is not "another team", and the aliases made for it go with the entries. Null when the team is already deleted.</param>
-    public MoveRollback Rollback(string moveId, long? ownTeamId = null)
+    /// <param name="keepChanged">
+    /// For a try long after the move ended, when a person may have edited what it left: an entry that is not as the move made it is kept too, by the checks of
+    /// <see cref="Remove"/>, and each kept one says <see cref="KeptChanged"/> or <see cref="KeptUsed"/>. Its record is dropped all the same: it is the person's now.
+    /// </param>
+    public MoveRollback Rollback(string moveId, long? ownTeamId = null, bool keepChanged = false)
     {
         var removed = new List<string>();
         var kept = new List<MoveKept>();
@@ -221,12 +225,11 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         using (var c = Db.Open(connectionString)) rows = ReadRows(c, null, moveId);
         foreach (var row in rows.Reverse())
         {
-            var outcome = row.Type == TeamLinks.Connection ? RollbackConnection(row, ownTeamId) : RollbackEntry(row, ownTeamId);
-            switch (outcome)
-            {
-                case Outcome.Removed: removed.Add(row.Name); break;
-                case Outcome.Kept: kept.Add(new MoveKept(row.Type, row.Name, UsedByOtherTeam)); break;
-            }
+            string? Keep(SqliteConnection c, SqliteTransaction tx) =>
+                keepChanged ? Verdict(c, tx, row, ownTeamId) : Used(c, tx, row, ownTeamId) ? UsedByOtherTeam : null;
+            var why = row.Type == TeamLinks.Connection ? RollbackConnection(row, Keep) : RollbackEntry(row, ownTeamId, Keep);
+            if (why is null) removed.Add(row.Name);
+            else if (why != KeptGone) kept.Add(new MoveKept(row.Type, row.Name, why));
         }
         return new MoveRollback(removed, kept);
     }
@@ -309,7 +312,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     }
 
     /// <summary>The first of the four conditions that does not hold for the row, as <see cref="KeptChanged"/> or <see cref="KeptUsed"/>; null when all hold.</summary>
-    private static string? Verdict(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long team)
+    private static string? Verdict(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long? team)
     {
         if (row.Type == TeamLinks.Connection && row.RowUid is { } uid)
         {
@@ -393,24 +396,24 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         return true;
     }
 
-    private enum Outcome { Removed, Kept, Gone }
-
-    private Outcome RollbackConnection(MoveCreatedRow row, long? own)
+    /// <returns>Null when it was removed; else why not, <see cref="KeptGone"/> when it is not here any more.</returns>
+    private string? RollbackConnection(MoveCreatedRow row, Func<SqliteConnection, SqliteTransaction, string?> keep)
     {
-        var used = false;
-        var gone = connections.RemoveIf(row.RowId, tx =>
+        string? why = null;
+        var removed = connections.RemoveIf(row.RowId, tx =>
         {
-            if (Used(tx.Connection!, tx, row, own)) { used = true; return false; }
-            DropRecord(tx.Connection!, tx, row);
-            return true;
+            why = keep(tx.Connection!, tx);
+            if (why is null) DropRecord(tx.Connection!, tx, row);
+            return why is null;
         });
-        if (gone) return Outcome.Removed;
+        if (removed) return null;
         using var c = Db.Open(connectionString);
         c.InTransaction(tx => DropRecord(c, tx, row));
-        return used ? Outcome.Kept : Outcome.Gone;
+        return why ?? KeptGone;
     }
 
-    private Outcome RollbackEntry(MoveCreatedRow row, long? own)
+    /// <returns>As <see cref="RollbackConnection"/>.</returns>
+    private string? RollbackEntry(MoveCreatedRow row, long? own, Func<SqliteConnection, SqliteTransaction, string?> keep)
     {
         var table = TableOf(row.Type);
         using var c = Db.Open(connectionString);
@@ -420,22 +423,23 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             if (c.Exec(tx, $"UPDATE {table} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0)
             {
                 DropRecord(c, tx, row);
-                return Outcome.Gone;
+                return KeptGone;
             }
-            var used = Used(c, tx, row, own);
+            var why = keep(c, tx);
+            var kept = why is not null;
             if (own is { } team)
             {
                 var kind = AliasKind(row.Type);
                 if (kind is not null) c.Exec(tx, "DELETE FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i;", ("$t", team), ("$k", kind), ("$i", row.RowId));
-                if (used && LinkTable(row.Type) is { } link) c.Exec(tx, $"DELETE FROM {link.Table} WHERE {link.Column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
-                // An entry that stays (another team uses it) keeps none of the rules or the policy the move wrote for the moved team.
-                if (used)
+                if (kept && LinkTable(row.Type) is { } link) c.Exec(tx, $"DELETE FROM {link.Table} WHERE {link.Column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
+                // An entry that stays keeps none of the rules or the policy the move wrote for the moved team.
+                if (kept)
                     foreach (var (ruleTable, column) in RuleTables(row.Type))
                         c.Exec(tx, $"DELETE FROM {ruleTable} WHERE {column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
             }
-            if (!used) c.Exec(tx, $"DELETE FROM {table} WHERE id = $i;", ("$i", row.RowId));
+            if (!kept) c.Exec(tx, $"DELETE FROM {table} WHERE id = $i;", ("$i", row.RowId));
             DropRecord(c, tx, row);
-            return used ? Outcome.Kept : Outcome.Removed;
+            return why;
         });
     }
 

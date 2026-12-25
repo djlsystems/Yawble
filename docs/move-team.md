@@ -333,7 +333,7 @@ What it means for you:
   A move the cloud no longer knows goes back: the old computer puts its team back, and the new computer removes its
   copy. A copy that was still being received or unpacked cannot go on, because the key to the package lived only in
   memory, so the move fails and is put back. A put-back that did not finish is tried again each time the computer
-  connects.
+  connects. An entry that you changed in the meantime is then kept, and the audit names it.
 - **The cloud keeps nothing afterwards.** However a move ends, the cloud deletes every part of the package. A
   transfer not finished within 7 days is stopped and deleted.
 
