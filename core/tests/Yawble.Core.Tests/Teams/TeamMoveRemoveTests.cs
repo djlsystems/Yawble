@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Xunit;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
@@ -260,6 +261,104 @@ public class TeamMoveRemoveTests
         var second = Remove(r);
         Assert.Empty(second.Removed);
         Assert.Empty(second.Kept);
+    }
+
+    // ---- a field or variable that came without a value and is typed here
+
+    private static string? Keep(MoveRig r, string type, string name) =>
+        r.Created.Preview(MoveRig.MoveId, r.TargetTeam).Single(i => i.Type == type && i.Name == name).Keep;
+
+    private static JsonObject Plain(string nameKey, string name, string value) => new() { [nameKey] = name, ["label"] = name, ["secret"] = false, ["value"] = value };
+
+    private static Task SaveConnection(MoveRig r, string name, string region, string zone, string? newName = null) =>
+        r.TargetIntegrations.DispatchAsync("integrations.connectionSave", new JsonObject
+        {
+            ["id"] = r.TargetCount("SELECT id FROM connections WHERE name = $n", ("$n", name)), ["name"] = newName ?? name,
+            ["fields"] = new JsonArray(Plain("key", "region", region), Plain("key", "zone", zone), new JsonObject { ["key"] = "token", ["label"] = "token", ["secret"] = true }),
+            ["secrets"] = new JsonObject { ["token"] = TokenValue },
+        }, Ct);
+
+    private static Task SaveServer(MoveRig r, string mode, string zone) =>
+        r.TargetIntegrations.DispatchAsync("integrations.mcpSave", new JsonObject
+        {
+            ["name"] = "files", ["command"] = "npx", ["secrets"] = new JsonObject(),
+            ["env"] = new JsonArray(Plain("name", "MODE", mode), Plain("name", "ZONE", zone)),
+        }, Ct);
+
+    /// <summary>A Connection and an MCP server, each with a plain value that came and one that is <paramref name="empty"/>.</summary>
+    private static async Task<MoveRig> WithEmpty(string empty)
+    {
+        var r = await MoveRig.Start(Ct);
+        r.SrcApi("Key API", "https://key.example.com", r.SrcConn("Key", "secret", MoveRig.FieldsJson(("region", false, "us"), ("zone", false, empty), ("token", true, null))));
+        r.SrcMcp("files", "npx", "[\"x\"]", env: new JsonArray(Plain("name", "MODE", "fast"), Plain("name", "ZONE", empty)).ToJsonString());
+        return r;
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task APlainFieldOrVariableThatCameEmptyOrWithOnlySpaces_AndIsTypedHere_IsNotAChange_AndTheEntryIsRemoved(string empty)
+    {
+        await using var r = await WithEmpty(empty);
+        var made = r.Apply();
+        // only the record names it: the row holds what came, and nothing is listed as left out
+        Assert.Equal(["zone"], r.Created.Rows(MoveRig.MoveId).Single(x => x.Type == TeamLinks.Connection).OpenFields);
+        Assert.Equal(["ZONE"], r.Created.Rows(MoveRig.MoveId).Single(x => x.Type == TeamLinks.Mcp).OpenFields);
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections WHERE json_extract(fields, '$[1].value') = $v", ("$v", empty)));
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM mcp_servers WHERE json_extract(env, '$[1].value') = $v", ("$v", empty)));
+        Assert.Empty(Assert.Single(made.Missing).OpenFields);
+        Assert.Empty(made.SecretsDropped);
+
+        await SaveConnection(r, "Key", "us", "typed-zone");
+        await SaveServer(r, "fast", "typed-zone");
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections WHERE json_extract(fields, '$[1].value') = 'typed-zone'"));
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM mcp_servers WHERE json_extract(env, '$[1].value') = 'typed-zone'"));
+
+        Assert.Null(Keep(r, TeamLinks.Connection, "Key"));
+        Assert.Null(Keep(r, TeamLinks.Mcp, "files"));
+        var result = Remove(r);
+        Assert.Empty(result.Kept);
+        Assert.Equal(0, Count(r, "connections") + Count(r, "mcp_servers"));
+        Assert.Empty(r.TargetStore.Keys);
+    }
+
+    [Fact]
+    public async Task APlainValueThatCameAndIsEdited_AndARenamedConnection_AreStillChanged()
+    {
+        await using var r = await WithEmpty("");
+        r.SrcApi("Named API", "https://named.example.com", r.SrcConn("Named", "secret", MoveRig.FieldsJson(("region", false, "us"), ("zone", false, ""), ("token", true, null))));
+        r.Apply();
+        MoveRig.Sql(r.TargetDb, "DELETE FROM apis");   // so that no use of the Connections is the reason
+        await SaveConnection(r, "Key", "eu", "typed-zone");
+        await SaveConnection(r, "Named", "us", "", newName: "Renamed");
+        await SaveServer(r, "slow", "typed-zone");
+
+        Assert.Equal(TeamMoveCreated.KeptChanged, Keep(r, TeamLinks.Connection, "Key"));
+        Assert.Equal(TeamMoveCreated.KeptChanged, Keep(r, TeamLinks.Connection, "Named"));
+        Assert.Equal(TeamMoveCreated.KeptChanged, Keep(r, TeamLinks.Mcp, "files"));
+        var result = Remove(r);
+        Assert.Empty(result.Removed);
+        Assert.Equal(2, Count(r, "connections"));
+        Assert.Equal(1, Count(r, "mcp_servers"));
+    }
+
+    [Fact]
+    public async Task AMailboxThatCameWithoutAUserName_WhosePasswordIsTyped_IsNotAChange()
+    {
+        await using var r = await MoveRig.Start(Ct);
+        r.SrcMailbox("Mail", r.SrcConn("Mail", "email", MoveRig.MailFields().Replace("\"key\":\"user\",\"label\":\"user\",\"secret\":false,\"value\":\"me@example.com\"", "\"key\":\"user\",\"label\":\"user\",\"secret\":false,\"value\":\"\"", StringComparison.Ordinal)));
+        r.Apply();
+        Assert.Equal(["user"], r.Created.Rows(MoveRig.MoveId).Single(x => x.Type == TeamLinks.Connection).OpenFields);
+        // the save fills the user name in with the address
+        await r.TargetIntegrations.DispatchAsync("integrations.connectionSave", new JsonObject
+        {
+            ["kind"] = "email", ["id"] = r.TargetCount("SELECT id FROM connections"), ["password"] = "mail-app-value-0014",
+        }, Ct);
+        Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections, json_each(fields) f WHERE json_extract(f.value, '$.key') = 'user' AND json_extract(f.value, '$.value') = 'me@example.com'"));
+
+        Assert.Null(Keep(r, TeamLinks.Connection, "Mail"));
+        Assert.Empty(Remove(r).Kept);
+        Assert.Equal(0, Count(r, "connections"));
     }
 
     // ---- the confirmation

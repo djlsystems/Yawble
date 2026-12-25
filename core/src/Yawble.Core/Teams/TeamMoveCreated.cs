@@ -11,7 +11,7 @@ namespace Yawble.Core.Teams;
 
 /// <summary>A row of <c>move_created</c>: one entry a team move made on this computer.</summary>
 /// <param name="RowUid">The Connection's uid; null for every other kind.</param>
-/// <param name="OpenFields">The names of the non-secret fields the move left open (the fingerprint takes them by name only).</param>
+/// <param name="OpenFields">The names of the non-secret fields the move made without a value (the fingerprint takes them by name only).</param>
 public sealed record MoveCreatedRow(long Id, string MoveId, string Type, long RowId, byte[]? RowUid, string Name, string MadeAt, string Fingerprint, IReadOnlyList<string> OpenFields);
 
 /// <summary>An entry the rollback did not remove, by name and reason.</summary>
@@ -114,7 +114,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
 
     /// <summary>
     /// The fingerprint of an entry as it is in the database now: the columns the entry's kind keeps (nothing a test, a refresh, a discovery or a
-    /// sign-in writes, and no secret). <paramref name="openFields"/>: a non-secret field or variable whose value the cleaning dropped is taken by
+    /// sign-in writes, and no secret). <paramref name="openFields"/>: a non-secret field or variable that was made without a value is taken by
     /// name only, so typing it in afterwards does not change the fingerprint. Null when the row is not there.
     /// </summary>
     public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields)

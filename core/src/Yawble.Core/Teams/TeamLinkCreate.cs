@@ -230,7 +230,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         var fields = e.Fields.Select(f => new ConnectionField(f.Key, f.Label.Length > 0 ? f.Label : f.Key, f.Secret, f.Secret ? null : f.Open ? "" : f.Value ?? "")).ToList();
         var open = e.Fields.Where(f => f.Open && !f.Secret).Select(f => f.Key).ToList();
         if (kind == EmailConnection.Kind && open.Count == 0) CheckMailboxFields(e);
-        var (id, name, _) = MakeEntry(req, e, Suffix, open, (c, tx, n) =>
+        var (id, name, _) = MakeEntry(req, e, Suffix, WithoutValue(e.Fields), (c, tx, n) =>
         {
             var made = connections.CreateForMove(tx, n, kind, fields);
             return made is null ? null : (made.Value.Id, made.Value.Uid);
@@ -304,9 +304,8 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         var remote = e.Transport == "http";
         var (command, args, env, url, authText) = McpParts(e);
         var connectionId = ConnectionOf(e, madeConnections, ids, unbound, k => ConnectionFits(e.Type, k));
-        var open = e.Env.Where(v => v.Open && !v.Secret).Select(v => v.Key).ToList();
         // The name rule of a save by hand has no room for " (2)": a taken name gets "-2".
-        var (id, name, _) = MakeEntry(req, e, McpSuffix, open, (c, tx, n) =>
+        var (id, name, _) = MakeEntry(req, e, McpSuffix, WithoutValue(e.Env), (c, tx, n) =>
         {
             c.Exec(tx, "INSERT INTO mcp_servers (name, command, args, transport, url, auth, env, connection_id, created_at, updated_at) VALUES ($n, $c, $a, $t, $u, $au, $e, $cid, $now, $now);",
                 ("$n", n), ("$c", command), ("$a", args), ("$t", remote ? "http" : "stdio"), ("$u", url), ("$au", authText), ("$e", env), ("$cid", connectionId), ("$now", Now()));
@@ -378,6 +377,13 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     private static string SuffixForApi(string name, int n) => name + " " + n.ToString(CultureInfo.InvariantCulture);
 
     private string Now() => _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The fields or variables that are not secret and are made without a value: left open by the cleaning, or empty or only spaces in the package. The
+    /// checklist asks the person to type them, so the record takes them by name only: a value typed later is not a change of the entry.
+    /// </summary>
+    private static List<string> WithoutValue(IEnumerable<SetupField> fields) =>
+        [.. fields.Where(f => !f.Secret && (f.Open || string.IsNullOrWhiteSpace(f.Value))).Select(f => f.Key)];
 
     /// <summary>
     /// Makes the row and its <c>move_created</c> record in one transaction, under the first free name ("name", then "name (2)", "name (3)"...). The names of
