@@ -699,12 +699,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     /// <summary>
     /// teams.moveCancel: stops a running download or import, removes the staged team and the package. Safe to repeat; a move
-    /// this computer never saw answers restored. A move already active is the person's team now and is refused.
+    /// this computer never saw answers restored. A move already active is the person's team now and is refused. It can come long
+    /// after the import, so an entry that was changed or taken over since stays (<see cref="UndoAsync"/>).
     /// </summary>
-    public Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default) => CancelAsync(moveId, keepChanged: false, ct);
-
-    /// <param name="keepChanged">As in <see cref="UndoAsync"/>: true when it is not the cloud that cancels, but a connect that finds a move cut off or unknown to the cloud.</param>
-    private async Task<string> CancelAsync(string moveId, bool keepChanged, CancellationToken ct)
+    public async Task<string> CancelAsync(string moveId, string reason, CancellationToken ct = default)
     {
         CheckId(moveId);
         // The move ends here whatever else happens: its secrets key is gone (an active team has no use for it either).
@@ -724,7 +722,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 await run.Cts.CancelAsync().ConfigureAwait(false);
                 try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }
-            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec, keepChanged: keepChanged).ConfigureAwait(false), Restored);
+            if (Load(moveId) is { } rec && Open(rec.State)) SaveUndone(await UndoAsync(rec, keepChanged: true).ConfigureAwait(false), Restored);
         }
         finally { lock (_lock) _undoing.Remove(moveId); }
         DeletePackage(moveId);
@@ -754,7 +752,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (running || Load(id) is not { } rec) continue;
             if (rec.State is Downloading or Importing || !await cloudKnowsIt(id).ConfigureAwait(false))
             {
-                await CancelAsync(id, keepChanged: true, ct).ConfigureAwait(false);
+                await CancelAsync(id, "gone", ct).ConfigureAwait(false);
                 dropped.Add(id);
             }
         }
