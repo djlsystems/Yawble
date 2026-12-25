@@ -471,7 +471,8 @@ public class TeamMoveTargetTests : IDisposable
         var key = (await s.Target.TeamKeysAsync(Ct)).Single().Key;
         var after = await s.Move.PreviewAsync(s.Uid, key, Ct);
         Assert.True(after["uidPresent"]!.GetValue<bool>());
-        Assert.False(after["keyFree"]!.GetValue<bool>());
+        // Its own key is not taken by its own copy.
+        Assert.True(after["keyFree"]!.GetValue<bool>());
     }
 
     [Fact]

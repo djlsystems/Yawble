@@ -151,7 +151,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     foreach (var (k, v) in await target.PreviewAsync(message["teamUid"]?.GetValue<string>() ?? "", message["teamKey"]?.GetValue<string>(), ct,
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
-                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null))
+                                 Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null,
+                                 NameOf(message)))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
@@ -179,6 +180,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     }
 
     private static string? Text(JsonObject message, string field) => message[field] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+
+    /// <summary>The message's name for the team on the new computer; null when it has none, or one that is no text or no valid Unicode.</summary>
+    private static string? NameOf(JsonObject message)
+    {
+        try { return Text(message, "name"); }
+        catch (InvalidOperationException) { return null; }
+    }
 
     private static bool Flag(JsonObject message, string field) => message[field] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
 

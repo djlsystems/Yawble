@@ -294,11 +294,13 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
     /// With the source's <paramref name="linkPlan"/> (the move creates Connections) also <c>links</c>: what would be created, reused and left
     /// out here, by name. It is advice, so it is left out when there is no plan or none that can be used, and the rest is answered.
+    /// With <paramref name="name"/>, the name the team is to have here, also <c>name</c>: whether it is free (<see cref="TeamMoveName.Check"/>).
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, string? teamKey, CancellationToken ct = default, string? moveId = null, bool includeSecrets = false,
-        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null)
+        TeamNeeds? needs = null, IReadOnlyList<string>? repoNames = null, string? sourceName = null, string? teamName = null, JsonNode? linkPlan = null,
+        string? name = null)
     {
-        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName).ConfigureAwait(false);
+        var answer = await PlacePreviewAsync(teamUid, teamKey, ct, moveId, includeSecrets, sourceName, teamName, name).ConfigureAwait(false);
         answer["dependencies"] = needs is null ? null
             : (await engine.ArrivalDependenciesAsync(needs, (repoNames ?? []).Select(n => new PackageRepoInfo(n, n == "main" ? "team" : "extra", null)), ct)
                 .ConfigureAwait(false)).ToJson();
@@ -307,12 +309,15 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     }
 
     private async Task<JsonObject> PlacePreviewAsync(string teamUid, string? teamKey, CancellationToken ct, string? moveId, bool includeSecrets,
-        string? sourceName, string? teamName)
+        string? sourceName, string? teamName, string? name)
     {
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         var keys = await engine.TeamKeysAsync(ct).ConfigureAwait(false);
-        var uidPresent = keys.Any(k => Guid.TryParse(k.Uid, out var g) && g == uid);
-        var keyFree = string.IsNullOrEmpty(teamKey) || !keys.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase));
+        // The team's own copy here (archived or not) takes neither its name nor its key: that it is here is what uidPresent says.
+        var others = keys.Where(k => !(Guid.TryParse(k.Uid, out var g) && g == uid)).ToList();
+        var uidPresent = others.Count < keys.Count;
+        var keyFree = string.IsNullOrEmpty(teamKey) || !others.Any(k => string.Equals(k.Key, teamKey, StringComparison.OrdinalIgnoreCase)
+            || k.Aliases.Contains(teamKey, StringComparer.OrdinalIgnoreCase));
         long free = 0;
         try
         {
@@ -321,6 +326,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
         var answer = new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free, ["agents"] = new JsonArray() };
+        if (name is not null) answer["name"] = TeamMoveName.Check(name, [.. others.Select(k => k.Name)]).ToJson();
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
         if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
