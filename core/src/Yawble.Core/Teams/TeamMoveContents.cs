@@ -21,13 +21,19 @@ public sealed record MoveSize(long DbBytes, long FileBytes, long EstimateBytes)
 internal static class TeamMoveContents
 {
     public const int MaxMembers = 200, MaxRepositories = 100, MaxScripts = 100, MaxTriggers = 10;
-    public const int MaxName = 100, MaxRole = 40, MaxRepository = 200, MaxTriggerText = 100;
+    public const int MaxName = 100, MaxRole = 40, MaxVersion = 40, MaxRepository = 200, MaxTriggerText = 100;
 
     private const string Off = " (off)";
 
     /// <summary>At most <paramref name="max"/> characters, never cut through the middle of a character of two halves.</summary>
     public static string Cut(string text, int max) =>
         text.Length <= max ? text : text[..(char.IsHighSurrogate(text[max - 1]) ? max - 1 : max)];
+
+    /// <summary>
+    /// The preview's <c>app</c>: this computer's version and that it answers what the Move dialog asks. With <c>dialog</c> the cloud stops a move early for
+    /// a name or a key that is taken, or a full disk, so both sides answer it only together with those fields.
+    /// </summary>
+    public static JsonObject App(string? version = null) => new() { ["version"] = Cut(version ?? CoreInfo.Version, MaxVersion), ["dialog"] = 1 };
 
     /// <summary>The team's agents, each with the role it was hired for, else manager or member. Scripts have a list of their own.</summary>
     public static JsonObject Members(SqliteConnection c, long teamId) =>

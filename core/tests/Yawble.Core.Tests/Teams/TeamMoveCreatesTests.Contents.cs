@@ -334,6 +334,29 @@ public partial class TeamMoveCreatesTests
         Assert.ThrowsAny<OperationCanceledException>(() => TeamDataDiagnostics.FolderBytes(folder, stop.Token));
     }
 
+    // ------------------------------------------------------------------ the version
+
+    [Fact]
+    public async Task BothComputers_SayTheirVersion_AndThatTheyAnswerTheDialog()
+    {
+        var m = await NewMove();
+        m.SourceConfirmed = m.TargetConfirmed = false;
+        foreach (var answer in new[] { await AskSource(m), await AskFits(m, null) })
+        {
+            var app = answer["app"]!.AsObject();
+            Assert.Equal(["dialog", "version"], app.Select(p => p.Key).Order(StringComparer.Ordinal));
+            Assert.Equal(1, app["dialog"]!.GetValue<int>());
+            Assert.StartsWith(Text(app["version"]), CoreInfo.Version);
+            Assert.InRange(Text(app["version"]).Length, 1, 40);
+        }
+        Assert.Equal(new string('v', 40), Text(TeamMoveContents.App(new string('v', 40))["version"]));
+        Assert.Equal(new string('v', 40), Text(TeamMoveContents.App(new string('v', 41))["version"]));
+
+        // A team that is not here: nothing but that.
+        var gone = await m.SourceLink.HandleAsync(new JsonObject { ["type"] = "teams.movePreview", ["id"] = "r2", ["role"] = "source", ["teamUid"] = Guid.NewGuid().ToString("D") }, Ct);
+        Assert.Equal(["found", "id", "ok", "type"], gone.Select(p => p.Key).Order(StringComparer.Ordinal));
+    }
+
     // ------------------------------------------------------------------ Team moves off
 
     [Theory]

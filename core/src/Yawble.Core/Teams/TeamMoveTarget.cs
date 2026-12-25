@@ -292,7 +292,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <paramref name="needs"/> (the source preview's needs, with the repositories it will carry, <paramref name="repoNames"/>),
     /// or null when the message brought no needs, or no <paramref name="moveId"/>: the names and fixes in it are for a running move, and that check
     /// takes the time it takes. Without a move id the needs give <c>agent</c> and <c>signIn</c> instead (<see cref="ArrivalAgents"/>), states only, and
-    /// "unknown" when they take too long. <c>disk</c> is the free space again, absent when it cannot be read. It runs before the source pauses anything; "Check again" is this preview asked again.
+    /// "unknown" when they take too long. <c>app</c> is <see cref="TeamMoveContents.App"/>. <c>disk</c> is the free space again, absent when it cannot be read. It runs before the source pauses anything; "Check again" is this preview asked again.
     /// <paramref name="sourceName"/> and <paramref name="teamName"/> are shown beside the secrets key's code and decide nothing.
     /// With the source's <paramref name="linkPlan"/> (the move creates Connections) also <c>links</c>: what would be created, reused and left
     /// out here, by name. It is advice, so it is left out when there is no plan or none that can be used, and the rest is answered.
@@ -344,7 +344,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             free = FreeBytesOf(stateDir);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
-        var answer = new JsonObject { ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free ?? 0, ["agents"] = new JsonArray() };
+        var answer = new JsonObject { ["app"] = TeamMoveContents.App(), ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free ?? 0, ["agents"] = new JsonArray() };
         if (free is { } bytes) answer["disk"] = new JsonObject { ["freeBytes"] = bytes };
         if (name is not null) answer["name"] = TeamMoveName.Check(name, [.. others.Select(k => k.Name)]).ToJson();
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A

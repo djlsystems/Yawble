@@ -166,7 +166,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// dependency check needs (the manifest's <c>needs</c>) and repoNames (the repositories the package will carry). Changes
     /// nothing: nothing is paused before the target has checked. With <paramref name="links"/> (the move creates Connections) also
     /// <c>linkEntries</c>, for the page, and <c>linkPlan</c>, for the target; a plan over its limits is left out.
-    /// For the person who decides: teamName (the present name, uncut), size (<see cref="MoveSize"/>, left out when it takes too long) and what comes
+    /// For the person who decides: app (<see cref="TeamMoveContents.App"/>), teamName (the present name, uncut), size (<see cref="MoveSize"/>, left out when it takes too long) and what comes
     /// along (<see cref="TeamMoveContents"/>).
     /// </summary>
     public async Task<JsonObject> PreviewAsync(string teamUid, CancellationToken ct = default, bool links = false)
@@ -175,7 +175,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (await engine.MovePreviewAsync(uid, ct).ConfigureAwait(false) is not { } p) return new JsonObject { ["found"] = false };
         var answer = new JsonObject
         {
-            ["found"] = true, ["teamName"] = p.TeamName, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
+            ["found"] = true, ["app"] = TeamMoveContents.App(), ["teamName"] = p.TeamName, ["bytesEstimate"] = p.BytesEstimate, ["runsNow"] = p.RunsNow, ["repos"] = p.Repos, ["tables"] = p.Tables,
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
         // The size is measured beside the rest: both are waited for together.

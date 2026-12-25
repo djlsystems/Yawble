@@ -254,11 +254,11 @@ public partial class TeamMoveCreatesTests : IDisposable
         {
             var source = await m.ToSource("teams.movePreview", ("role", "source"), ("links", links?.DeepClone()));
             Assert.True(source["ok"]!.GetValue<bool>());
-            Assert.Equal(["bytesEstimate", "found", "id", "members", "membersTotal", "needs", "ok", "repoNames", "repos", "repositories", "repositoriesTotal", "runsNow", "scripts", "scriptsTotal",
+            Assert.Equal(["app", "bytesEstimate", "found", "id", "members", "membersTotal", "needs", "ok", "repoNames", "repos", "repositories", "repositoriesTotal", "runsNow", "scripts", "scriptsTotal",
                 "size", "tables", "teamName", "type", "work"], source.Select(p => p.Key).Order(StringComparer.Ordinal));
             var target = await m.ToTarget("teams.movePreview", ("role", "target"), ("links", links?.DeepClone()), ("linkPlan", new JsonArray()));
             Assert.True(target["ok"]!.GetValue<bool>());
-            Assert.Equal(["agents", "dependencies", "disk", "freeBytes", "id", "keyFree", "ok", "type", "uidPresent"], target.Select(p => p.Key).Order(StringComparer.Ordinal));
+            Assert.Equal(["agents", "app", "dependencies", "disk", "freeBytes", "id", "keyFree", "ok", "type", "uidPresent"], target.Select(p => p.Key).Order(StringComparer.Ordinal));
         }
     }
 
