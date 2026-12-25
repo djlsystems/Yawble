@@ -129,6 +129,30 @@ public partial class TeamMoveCreatesTests
     }
 
     [Fact]
+    public async Task AMovedApi_WhosePathParameterIsBoundToASecretField_NeverFillsItFromThatField()
+    {
+        var m = await WholeMove();
+        // Bound by hand in the database (a save refuses it): the package carries it, and the new computer still never fills a path from a secret.
+        m.Source.Sql("UPDATE apis SET auth = $a WHERE name = 'Twilio'", ("$a", """{"type":"basic","chosen":true,"pathParams":{"AccountSid":"password"}}"""));
+        await Send(m, secrets: true);
+        var ready = await Receive(m);
+        Assert.True(ready!.Ok, string.Join(", ", ready.Failed) + "\n" + m.Target.AllLog);
+        m.Target.Engine.MovesIn = m.In;
+        m.In.Activate(MoveId);
+        Assert.Equal(1, m.Target.Count("SELECT count(*) FROM apis WHERE name = 'Twilio' AND auth LIKE '%\"AccountSid\":\"password\"%'"));
+        var host = new WholeScriptHost(m.Target, new ScriptStore(m.Target.Db.ConnectionString));
+        m.Target.Engine.ScriptMembers = host;
+        m.Target.Http.Add(MessagesUrl, _ => new HttpResponseMessage(HttpStatusCode.Created) { Content = new StringContent("{}", Encoding.UTF8, "application/json") });
+        await m.Target.Engine.ResumeTeamAsync("Alpha", Ct);
+
+        var refused = await Assert.ThrowsAsync<ScriptApiRefusedException>(() => m.Target.Integrations.CallForScriptAsync(new ScriptCaller("Alpha", "Texter", 1, DryRun: false), "Twilio", "CreateMessage",
+            new JsonObject { ["To"] = "+15550100", ["From"] = "+15550101", ["Body"] = "x" }, Ct));
+        Assert.Contains("AccountSid", refused.Message);
+        Assert.DoesNotContain(m.Target.Http.Requests, r => r.RequestUri!.AbsoluteUri.Contains(TwilioToken, StringComparison.Ordinal));
+        Assert.Empty(m.Target.Http.Requests);
+    }
+
+    [Fact]
     public async Task TheWholeCase_ScriptOnATrigger_GmailAndTwilio_MovedWithSecrets_ThenResumed()
     {
         var m = await WholeMove();

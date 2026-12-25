@@ -297,11 +297,18 @@ public sealed partial class IntegrationService
         var clean = new JsonObject();
         foreach (var (param, value) in map)
         {
-            var field = value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : null;
-            if (param.Trim().Length is 0 or > 100 || param.IndexOfAny(['{', '}', '/']) >= 0 || field is not { Length: > 0 and <= 100 }) throw new ArgumentException(Shape);
-            clean[param.Trim()] = field;
+            if (!PathParamEntry(param, value, out var name, out var field)) throw new ArgumentException(Shape);
+            clean[name] = field;
         }
         return clean.Count == 0 ? null : clean;
+    }
+
+    /// <summary>The rule for one path parameter binding: a name of 1 to 100 characters without { } /, bound to the key (1 to 100 characters) of a Connection field. Gives both trimmed.</summary>
+    internal static bool PathParamEntry(string param, JsonNode? value, out string name, out string field)
+    {
+        name = param.Trim();
+        field = value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
+        return name.Length is > 0 and <= 100 && param.IndexOfAny(['{', '}', '/']) < 0 && field.Length is > 0 and <= 100;
     }
 
     /// <summary>Refuses a path parameter bound to a secret field of the API's Connection (a secret never goes into a URL).</summary>
