@@ -69,6 +69,10 @@ public sealed partial class TeamLinkCreate
         _ => Suffix,
     };
 
+    /// <summary>Whether <paramref name="name"/> is what a move calls an entry of this type when <paramref name="first"/> is taken ("Notes (2)" for "Notes").</summary>
+    internal static bool IsNumbered(string type, string first, string name) => name.Length > first.Length
+        && Enumerable.Range(2, MaxNameTries - 1).Any(n => string.Equals(SuffixOf(type)(first, n), name, StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Whether a created entry needs a password or a sign-in typed on this computer, and which: the Connection it would be given, or its own variables.</summary>
     private static (bool Needs, string Auth) Needs(SetupEntry e, bool created, SetupEntry? connection)
     {

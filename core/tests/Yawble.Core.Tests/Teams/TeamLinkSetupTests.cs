@@ -494,17 +494,15 @@ public class TeamLinkSetupTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task WithTwoAliases_TheFirstIsWritten_AndTheOtherIsNamedAsNotCarried()
+    public async Task WithTwoAliases_TheFirstIsTheName_AndEveryNameTheScriptsUseIsCarried()
     {
         await Start();
         var api = Api("Twilio (2)", "https://api.twilio.com");
         Alias("Twilio", "api", api);
         Alias("Twilio SMS", "api", api);
         var (_, data) = Roundtrip();
-        Assert.Equal("api", Named(data, "Twilio").Type);
-        var skipped = Assert.Single(data.Skipped);
-        Assert.Equal("Twilio SMS", skipped.Name);
-        Assert.Contains("not carried", skipped.Why);
+        Assert.Equal(["Twilio", "Twilio SMS", "Twilio (2)"], Named(data, "Twilio").Calls);
+        Assert.Empty(data.Skipped);
     }
 
     [Fact]

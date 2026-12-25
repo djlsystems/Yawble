@@ -139,8 +139,8 @@ For each entry the move does one of these:
   joined to a Connection that was already there.
 - **Renamed.** Names are unique on a computer. When a name is taken, the new entry gets a free name: a Connection or a
   mailbox "Twilio (2)", an API or a website "Twilio 2", an MCP server "Twilio-2". A CLI is never renamed: one with the
-  same command name is reused. The team's scripts go on working under the old name: for that team, the old name now
-  reads the new entry. See [Names in scripts](connections-and-integrations.md#names-in-scripts-after-a-move). Instructions
+  same command name is reused. The team's scripts go on working: each name that led them to an entry on the old computer
+  leads them to the same entry here, also after a move back, when two entries had the same name. See [Names in scripts](connections-and-integrations.md#names-in-scripts-after-a-move). Instructions
   that name the old entry must be changed to say the new name: the dialog lists each one when the move is done.
 - **Left off until you allow it.** An MCP server and a CLI are made but not turned on for the team, and a program of the
   team arrives asking before each run. Each is listed in **Ready on this computer** with its exact command and an

@@ -95,7 +95,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
                 if (e.Type != TeamLinks.Connection)
                 {
                     // linked to the moved team only; under another name here, the team's scripts reach it by the old one (an alias row, in the same transaction)
-                    if (LinkReused(e, same, req.TeamId) is not { } hereName)
+                    if (LinkReused(req, e, same) is not { } hereName)
                     {
                         notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, "it is here, but it could not be linked to this team"));
                         continue;
@@ -127,6 +127,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             }
             checkpoint?.Invoke("row:" + created[^1].Name);
         }
+        WriteRefused(req);
         checkpoint?.Invoke("rows");
 
         // The rules and the send policy, for the moved team only, under the entry's name here; after every row, before the secrets.
@@ -191,7 +192,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         {
             yield return e.Name; yield return e.BaseUrl; yield return e.DocsUrl; yield return e.SpecUrl; yield return e.Title;
             yield return e.Command; yield return e.Url; yield return e.AuthHeader; yield return e.Transport; yield return e.ConnectionKind;
-            foreach (var a in e.Args) yield return a;
+            foreach (var a in e.Args.Concat(e.Calls)) yield return a;
             foreach (var f in e.Fields.Concat(e.Env)) { yield return f.Key; yield return f.Label; yield return f.Value; }
             foreach (var a in e.Actions) { yield return a.Path; yield return a.Method; yield return a.Route; yield return a.Summary; yield return a.Tag; yield return a.Scopes; }
             foreach (var s in Strings(e.Auth)) yield return s;
@@ -388,7 +389,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     /// <summary>
     /// Makes the row and its <c>move_created</c> record in one transaction, under the first free name ("name", then "name (2)", "name (3)"...). The names of
     /// the integrations (APIs, websites, mailboxes, MCP servers, CLIs) share one list; a Connection's name is only checked against the Connections.
-    /// An API or mailbox made under another name gets an alias row for the moved team: its scripts still call it by the old name.
+    /// An API or mailbox gets its alias rows for the moved team in the same transaction (<see cref="WriteAliases"/>).
     /// </summary>
     private (long Id, string Name, byte[]? Uid) MakeEntry(LinkCreateRequest req, SetupEntry e, Func<string, int, string> suffix, IReadOnlyCollection<string> open,
         Func<SqliteConnection, SqliteTransaction, string, (long Id, byte[]? Uid)?> insert, string? firstName = null)
@@ -407,11 +408,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             if (row is null) continue;
             var fingerprint = TeamMoveCreated.Fingerprint(c, tx, e.Type, row.Value.Id, open) ?? throw new InvalidOperationException("the entry is not there");
             TeamMoveCreated.Record(c, tx, req.MoveId, e.Type, row.Value.Id, row.Value.Uid, name, Now(), fingerprint, open);
-            if (!string.Equals(name, e.Name, StringComparison.OrdinalIgnoreCase) && TeamMoveCreated.AliasKind(e.Type) is { } kind)
-                c.Exec(tx, """
-                    INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
-                    ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0;
-                    """, ("$t", req.TeamId), ("$a", e.Name), ("$k", kind), ("$i", row.Value.Id), ("$now", Now()));
+            WriteAliases(c, tx, req, e, row.Value.Id, name);
             tx.Commit();
             return (row.Value.Id, name, row.Value.Uid);
         }
@@ -527,11 +524,11 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     }
 
     /// <summary>
-    /// Links a reused API, website or mailbox to the moved team, and gives the team an alias row when the entry has another name here than the package
-    /// gave it, in one transaction. Returns the entry's name here, or null when it could not be written. A CLI and an MCP server are never linked by
+    /// Links a reused API, website or mailbox to the moved team, and gives the team the alias rows for the names its scripts call it by
+    /// (<see cref="WriteAliases"/>), in one transaction. Returns the entry's name here, or null when it could not be written. A CLI and an MCP server are never linked by
     /// the move: they are not touched and keep their name.
     /// </summary>
-    private string? LinkReused(SetupEntry e, LinkCandidateMatch same, long teamId)
+    private string? LinkReused(LinkCreateRequest req, SetupEntry e, LinkCandidateMatch same)
     {
         var (table, link) = e.Type switch
         {
@@ -546,16 +543,50 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             using var tx = c.BeginTransaction();
             var here = c.Query(tx, $"SELECT name FROM {table} WHERE id = $i;", r => r.GetString(0), ("$i", same.Id)).FirstOrDefault();
             if (here is null) return null;
-            c.Exec(tx, link, ("$i", same.Id), ("$t", teamId));
-            if (!string.Equals(here, e.Name, StringComparison.OrdinalIgnoreCase) && TeamMoveCreated.AliasKind(e.Type) is { } kind)
-                c.Exec(tx, """
-                    INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
-                    ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0;
-                    """, ("$t", teamId), ("$a", e.Name), ("$k", kind), ("$i", same.Id), ("$now", Now()));
+            c.Exec(tx, link, ("$i", same.Id), ("$t", req.TeamId));
+            WriteAliases(c, tx, req, e, same.Id, here);
             tx.Commit();
             return here;
         }
         catch (SqliteException) { return null; }
+    }
+
+    /// <summary>
+    /// Gives the moved team an alias row for each name that led its scripts to this entry (<see cref="SetupEntry.Calls"/>) and would not lead here to it:
+    /// a name that is not the entry's here, and its own name when a script that writes it without a kind would get an entry of the other kind. An entry
+    /// that no name led to gets none, also under another name. A row of another entry is never changed.
+    /// </summary>
+    private void WriteAliases(SqliteConnection c, SqliteTransaction tx, LinkCreateRequest req, SetupEntry e, long id, string name)
+    {
+        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind) return;
+        foreach (var call in e.Calls)
+        {
+            if (TeamLinkSetup.NameKey(call) == TeamLinkSetup.NameKey(name) && !OtherKindHas(c, tx, req, kind, call)) continue;
+            c.Exec(tx, """
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
+                ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0 WHERE integration_aliases.removed = 1;
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$i", id), ("$now", Now()));
+        }
+    }
+
+    /// <summary>
+    /// Whether a name without a kind can reach the other kind first: for a mailbox, an API of the package that has the name (it may get an alias, which
+    /// comes before a mailbox's own name); for an API, a mailbox here of that name.
+    /// </summary>
+    private static bool OtherKindHas(SqliteConnection c, SqliteTransaction tx, LinkCreateRequest req, string kind, string name) => kind == "email"
+        ? req.Setup.Entries.Any(o => TeamMoveCreated.AliasKind(o.Type) == "api" && o.Calls.Any(n => TeamLinkSetup.NameKey(n) == TeamLinkSetup.NameKey(name)))
+        : c.ScalarLong(tx, "SELECT count(*) FROM email_integrations WHERE name = $n COLLATE NOCASE;", ("$n", name)) > 0;
+
+    /// <summary>The names the team's scripts were refused by on the old computer are refused here too, and never read as another entry of that name.</summary>
+    private void WriteRefused(LinkCreateRequest req)
+    {
+        if (req.Setup.Refused.Count == 0) return;
+        using var c = Db.Open(connectionString);
+        using var tx = c.BeginTransaction();
+        foreach (var r in req.Setup.Refused)
+            c.Exec(tx, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, NULL, 1, $now) ON CONFLICT (team_id, alias, kind) DO NOTHING;",
+                ("$t", req.TeamId), ("$a", r.Name), ("$k", r.Kind), ("$now", Now()));
+        tx.Commit();
     }
 
     // ------------------------------------------------------------------ the secrets

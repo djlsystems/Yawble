@@ -326,6 +326,11 @@ The team's scripts go on working under the old name. For the moved team, the old
   teams is not used instead.
 - `api:Twilio` and `email:Twilio` look at that kind only. A name without a prefix is a mailbox's alias first, then an API's.
 - The alias follows the entry, not its name: renaming it by hand changes nothing.
+- An entry can have several such names. After a second move, "Twilio" and "Twilio 2" both lead to the entry they led to
+  before, also when the move goes back to the first computer. An entry that none of the team's names led to, because
+  another entry's alias has its name, gets no alias.
+- A name that was refused on the old computer because its entry was removed, or is not turned on for the team, is
+  refused here too.
 - When the entry is removed, a call by the old name fails with "'Twilio' was removed". It never goes to another entry of
   that name. A mailbox's removed alias also stops a call for an API alias of the same name.
 - A watch looks up its CLI first, because a move never renames a CLI.
