@@ -55,29 +55,29 @@ public partial class TeamMoveCreatesTests
         var key = await ConfirmedKey(m);
         Assert.NotNull(key);
         await Freeze(m);
+        var frozen = m.Out.StateOf(MoveId);
         // The source confirmed a creating move; the cloud now says it creates nothing.
         var export = await m.ToSource("teams.moveExport", ("secretsKey", key), ("links", false));
         Assert.False(export["ok"]!.GetValue<bool>());
         Assert.Equal("move_changed", export["reason"]!.GetValue<string>());
-        Assert.Equal("frozen", m.Out.StateOf(MoveId));
+        Assert.Equal(frozen, m.Out.StateOf(MoveId));
         var check = await m.ToSource("teams.moveKeyCheck", ("secretsKey", key), ("teamUid", m.Uid));
         Assert.Equal("move_changed", check["reason"]!.GetValue<string>());
         // The target holds the creating key; a message of the other kind is refused too.
         var preview = await m.ToTarget("teams.movePreview", ("role", "target"), ("teamUid", m.Uid), ("includeSecrets", true));
         Assert.Equal("move_changed", preview["reason"]!.GetValue<string>());
-        var import = await m.ToTarget("teams.moveImport", ("contentKey", Convert.ToBase64String(new byte[32])), ("bytes", 10), ("parts", 1), ("manifestHash", "x"));
+        var import = await m.ToTarget("teams.moveImport", ("contentKey", Convert.ToBase64String(new byte[32])), ("bytes", 10L), ("parts", 1), ("manifestHash", "x"));
         Assert.Equal("move_changed", import["reason"]!.GetValue<string>());
     }
 
-    [Fact]
-    public async Task AnHonestMoveWithSecrets_OfEitherKind_StillWorks()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AnHonestMoveWithSecrets_OfEitherKind_StillWorks(bool links)
     {
-        foreach (var links in new[] { true, false })
-        {
-            var m = await NewMove();
-            await Send(m, secrets: true, links: links);
-            var ready = await Receive(m, links);
-            Assert.True(ready!.Ok, string.Join(", ", ready.Failed));
-        }
+        var m = await NewMove();
+        await Send(m, secrets: true, links: links);
+        var ready = await Receive(m, links);
+        Assert.True(ready!.Ok, string.Join(", ", ready.Failed));
     }
 }

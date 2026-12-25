@@ -346,10 +346,11 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Equal([(MoveId, true), (MoveId, true)], rig.Cloud.Answers);
     }
 
-    [Fact]
-    public async Task TheKindChangedBetweenKeyCheckAndExport_IsRefused_BeforeTheStateChanges_AndNothingIsSealed()
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task TheKindChangedBetweenKeyCheckAndExport_IsRefused_BeforeTheStateChanges_AndNothingIsSealed(bool checkedAs, bool exportedAs)
     {
-        foreach (var (checkedAs, exportedAs) in new[] { (false, true), (true, false) })
         {
             var rig = await NewRig();
             Assert.Equal("ok", await rig.Check(K1, links: checkedAs));
@@ -404,10 +405,11 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Empty(rig.KeyFiles());
     }
 
-    [Fact]
-    public async Task AMoveWithSecrets_OfEitherKind_StillBegins()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMoveWithSecrets_OfEitherKind_StillBegins(bool creates)
     {
-        foreach (var creates in new[] { false, true })
         {
             var rig = await NewRig();
             Assert.Equal("ok", await rig.Check(K1, links: creates));

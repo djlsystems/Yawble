@@ -150,11 +150,10 @@ public partial class TeamMoveCreatesTests
         Assert.Null(m.Cloud.Readies[^1].SecretsCarried);
     }
 
+    // A move with secrets whose two sides were told different kinds is refused (see TheKindChangedThroughTheMessages_...): only the plain one is left.
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task LinksOnOneSideOrNone_IsAMoveAsToday_AndARestoredSignInIsTestCalled(bool source, bool target)
+    public async Task LinksOnNeitherSide_IsAMoveAsToday_AndARestoredSignInIsTestCalled(bool source, bool target)
     {
         var m = await NewMove(here =>
         {

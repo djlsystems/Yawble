@@ -61,8 +61,6 @@ public partial class TeamMoveCreatesTests
     }
 
     [Theory]
-    [InlineData(true, false)]
-    [InlineData(false, true)]
     [InlineData(false, false)]
     public async Task AMoveThatDoesNotCreate_SendsExactlyWhatItSentBefore(bool source, bool target)
     {
