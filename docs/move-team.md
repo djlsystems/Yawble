@@ -126,6 +126,11 @@ When both computers have confirmed the Team moves words, the move brings the tea
 puts their settings into the package: names, addresses, actions and rules. It puts in no secret value, unless you ticked
 **Include secrets**. Nothing is started, tested or called while the package is made.
 
+An API's actions come with the description of their parameters. A default, an example or another value in it that looks
+like a secret, or that belongs to a parameter named like one, is left out, and such a part of a description reads
+"[hidden]". An action with a secret in its route, its id or a parameter's name is left out whole. To get what was left
+out, refresh the API's actions on the new computer.
+
 The new computer treats what arrives as untrusted. Each entry passes the same checks as one you add by hand. The
 dialog shows, next to each entry, its full address or exact command as the new computer reads it, so that you never
 type a secret beside a name alone. An address that held a login or a secret is shown without it. A long one is cut in the

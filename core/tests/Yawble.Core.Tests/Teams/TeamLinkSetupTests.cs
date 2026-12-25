@@ -573,7 +573,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     {
         await Start();
         var huge = Api("Huge", "https://huge.example.com");
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         Actions(huge, 600, schema);
         Api("Small", "https://small.example.com");
         var (_, data) = Roundtrip();
@@ -585,7 +585,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     public async Task AFileWouldPass8MiB_EntriesThatDoNotFitAreNotCreated()
     {
         await Start();
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         for (var n = 0; n < 12; n++)
         {
             var api = Api($"Api{n:D2}", $"https://a{n}.example.com");

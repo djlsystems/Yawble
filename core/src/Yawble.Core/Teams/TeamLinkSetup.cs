@@ -448,18 +448,26 @@ public static class TeamLinkSetup
         var count = c.ScalarLong("SELECT count(*) FROM api_commands WHERE api_id = $a AND gone = 0;", ("$a", id));
         if (count > MaxActions) return WithWhy(o, "it has more than " + MaxActions.ToString(CultureInfo.InvariantCulture) + " actions");
         var actions = new JsonArray();
+        var schemas = new TeamLinkSchema();
+        long written = 0;
         foreach (var a in c.Query("SELECT path, summary, method, route, tag, params, class, scopes FROM api_commands WHERE api_id = $a AND gone = 0 ORDER BY path;",
             r => (Path: r.GetString(0), Summary: r.IsDBNull(1) ? null : r.GetString(1), Method: r.GetString(2), Route: r.GetString(3), Tag: r.IsDBNull(4) ? null : r.GetString(4),
                 Params: r.GetString(5), Class: r.GetString(6), Scopes: r.IsDBNull(7) ? "" : r.GetString(7)), ("$a", id)))
         {
             if (HasHiddenCharacters(a.Path) || HasHiddenCharacters(a.Route) || HasHiddenCharacters(a.Method)) { hidden.Add("label"); continue; }
+            // An id, route or parameter name cannot be cleaned: a changed one would call something else. With a secret in it the action is left out.
+            var schema = schemas.Params(ParseObject(a.Params) ?? new JsonObject { ["type"] = "object" }, out var changed);
+            if (schema is null || new[] { a.Path, a.Method, a.Route, a.Scopes }.Any(schemas.NameHoldsSecret)) { hidden.Add("label"); continue; }
+            if (changed) hidden.Add("label");
             var one = new JsonObject { ["path"] = a.Path, ["method"] = a.Method, ["route"] = a.Route, ["class"] = a.Class };
             if (a.Summary is { Length: > 0 }) one["summary"] = TeamLinkClean.Cut(TeamLinkClean.Text(a.Summary, hidden, "label"), MaxText);
             if (a.Tag is { Length: > 0 }) one["tag"] = TeamLinkClean.Cut(TeamLinkClean.Text(a.Tag, hidden, "label"), MaxName);
-            // The stored params schema is carried as it is, never rewritten by the cleaning.
-            one["params"] = ParseObject(a.Params) ?? new JsonObject { ["type"] = "object" };
+            one["params"] = schema;
             if (a.Scopes.Length > 0 && !HasHiddenCharacters(a.Scopes)) one["scopes"] = a.Scopes;
             actions.Add(one);
+            // Over the limit already, so the entry is not created: the other actions need no reading.
+            written += Encoding.UTF8.GetByteCount(one.ToJsonString());
+            if (written > MaxEntryBytes) break;
         }
         o["actions"] = actions;
         // hidden may have grown while the actions were read
