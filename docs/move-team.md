@@ -40,9 +40,15 @@ when an Org Admin ticks Include secrets."
 - The computer tells the cloud whether it has confirmed. A move creates Connections and integrations only when both
   computers have confirmed and both are current versions. The dialog says so for the one that has not: "has not confirmed
   the new words of Team moves", or that its Yawble is older.
-- When one computer has not confirmed or is older, the move still works. Nothing is created. Connections are found by
-  name, one with the same name is replaced, and what is missing is to be set again, as in earlier versions.
-  See [Secrets](#secrets).
+- When one computer has not confirmed, or the **old** computer has an older Yawble, the move still works. Nothing is
+  created. Connections are found by name, one with the same name is replaced, and what is missing is to be set again, as
+  in earlier versions. See [Secrets](#secrets).
+- When the **new** computer has an older Yawble than the old one, the move is refused if the newer Yawble stores its data
+  in another way, because the new computer could not read the team. The dialog says so and **Continue** stays off:
+  "<new computer> has an older Yawble than <old computer> and cannot take the team. Update Yawble on <new computer>
+  first. Nothing was paused and nothing was changed." It is checked again before the team is paused. An older new computer
+  that stores its data in the same way and says so can still take the team; one too old to say so cannot. When the old
+  computer is too old to say how it stores its data, nothing is checked and the move goes on as before.
 - The confirmation is the computer's own. It can be given or taken back only in that computer's window, not from the
   cloud.
 
@@ -66,9 +72,10 @@ when an Org Admin ticks Include secrets."
      keeps its key and its numbers. A new computer that is too old to check a name cannot take another name: the field is
      read only and says so.
    - The new computer that gets a name refuses the move when that name is taken here, or the team's key is held by
-     another team, and takes no other name or key. A move that comes with no name (from an older cloud, which cannot
-     ask you) goes as it always did: a name that is taken becomes the free one the new computer suggests ("Alpha (2)"),
-     and a key that is taken gives the team a new key.
+     another team, and takes no other name or key. A present name that is longer than 80 characters, which the cloud
+     cannot ask about, moves as it is, and is refused in the same way when it is taken. Only a move from an older cloud,
+     which sends no name and cannot ask you, goes as it always did: a name that is taken becomes the free one the new
+     computer suggests ("Alpha (2)"), and a key that is taken gives the team a new key.
    - **What comes along.** The size of the team, its members, repositories, scripts and open work, and **What to bring**:
      - **Essentials** always come: the team, its members, skills, lessons, settings, backlog, open deliverables (pieces of
        work), documents, scripts and repositories.
@@ -210,7 +217,10 @@ compare.
 - The new computer makes a one-time key for the move. Each computer shows a code of 20 letters and digits in four groups
   of five: the old computer shows the code of the key it was given, the new computer shows the code of the key it made.
 - The code is made from the move, the key and the **kind** of the move: whether it creates Connections and integrations
-  on the new computer, or creates nothing. The kind is part of what you confirm. If the cloud tells the two computers
+  on the new computer, or creates nothing. The kind is part of what you confirm, and the notice on each computer says next
+  to the code which kind it is: "This move makes the team's Connections and integrations here: secrets go into the ones it
+  makes", or "This move creates nothing here: secrets go into your own Connections of the same name". The old computer
+  names the new one instead of "here". If the cloud tells the two computers
   different kinds, the two codes differ and you answer **Not the same**. If the kind changes after the key was shown,
   on either computer, the move is refused with "The kind of this move changed after its key code was compared" before
   anything is sealed, sent or written (`move_changed`). Cancel the move and start it again.
@@ -317,6 +327,11 @@ computer's own window and only while something can still be removed.
   lists them with the reasons. Once the reason is gone (for example, no other team uses an entry any more), **Remove**
   takes it there. Or remove it by hand if you want it gone sooner. An entry that is gone drops off the list.
   An API or website for which you chose another Connection counts as changed; signing in again does not.
+- A Connection that signs in through a provider is kept as changed when you signed in to it or saved it yourself, or when
+  its client ID or one of its addresses is another one than the move made. A token refresh or a test does not count.
+- A secret you typed into another kind of Connection does **not** keep it: when nothing else in it changed, **Remove**
+  takes the Connection and the secret. You ask for the removal here, and it is the first step when the package codes
+  differ.
 - Before it removes anything, it reads the list again. When the list changed since you opened it, nothing is removed and
   the new list is shown.
 - Another team uses an entry also when it only has rules, choices or a send policy for it, or an open item for it in
@@ -351,7 +366,8 @@ sending, deletes the package and puts the team back as it was before the move. T
 unpacking and removes the copy it had made. The move ends as **Cancelled: the team stays where it was**.
 
 On the new computer the entries the move made are taken back too: Connections, mailboxes, APIs, websites, MCP servers and
-CLIs, and their secrets. An entry is kept when another team uses it or waits for it, or it is turned on for all teams. The audit says
+CLIs, and their secrets. An entry is kept when another team uses it or waits for it, or it is turned on for all teams. An
+entry that you changed in the meantime is kept too, and so is a Connection you have taken over (below). The audit says
 what was removed and what was kept. An entry that was reused is not touched, and its rules for this team go with the team.
 The old computer deletes nothing.
 
@@ -374,7 +390,8 @@ A move that fails before **Moved** is put back the same way as a cancel. It ends
 What it means for you:
 
 - **Nothing is left half-done.** The new computer removes only the copy this move made, with the Connections and
-  integrations it made. A team that was already there is never touched. An entry that another team already uses stays.
+  integrations it made. A team that was already there is never touched. An entry that another team already uses stays, and
+  so does one you changed or took over, as said below.
   The downloaded package is deleted.
 - **The old team is archived only after the new one is active.** Until the new computer says it has switched the
   team on, the team on the old computer is only paused.
@@ -383,9 +400,12 @@ What it means for you:
   copy. A copy that was still being received or unpacked cannot go on, because the key to the package lived only in
   memory, so the move fails and is put back. A put-back that did not finish is tried again each time the computer
   connects.
-- **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, or at a
-  later try, it keeps an entry that you changed since the move made it, with its Connection and secret. The copy of the
-  team still goes, and its rules for that entry with it. The audit names what was kept. When you move the team again
+- **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, at a
+  later try, or because the move is cancelled, it keeps an entry that you changed since the move made it, with its
+  Connection and secret. It also keeps a Connection that you have taken over, with its secret: you typed a key or an open
+  field into it and saved it, or you signed in to it. The API, website, mailbox or MCP server that uses it stays with it.
+  An import that fails by itself is put back at once and keeps none of this. The copy of the team still goes, and its
+  rules for that entry with it. The audit names what was kept. When you move the team again
   with a move that creates entries, a secret is never written into a kept Connection. The move reuses a kept entry only
   when it is surely the same service and account. Otherwise it makes a new one beside it, such as "Twilio 2". A move that
   creates nothing can replace a kept Connection's secret: see **A move that creates nothing** under [Secrets](#secrets).

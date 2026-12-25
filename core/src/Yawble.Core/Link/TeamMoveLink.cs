@@ -114,7 +114,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     var options = TeamMoveSource.OptionsOf(message["profile"], message["parts"]);
                     // secrets: the cloud says secrets are to come along; without a key the person confirmed, the source then refuses before it pauses.
                     var (state, runs) = await source.BeginAsync(moveId, message["teamUid"]?.GetValue<string>() ?? "",
-                        message["targetName"]?.GetValue<string>() ?? "", ct, options, Flag(message, "secrets"));
+                        message["targetName"]?.GetValue<string>() ?? "", ct, options, Flag(message, "secrets"), SchemaOf(message));
                     answer["state"] = state;
                     answer["runsNow"] = runs;
                     break;
@@ -157,13 +157,15 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
-                    // name: the team's name here, sent only when the person chose another one. One that cannot be read is not passed over: the team would come under its old name.
+                    // name: the team's name here, the one the person chose or else its present one. One that cannot be read is not passed over: the team
+                    // would come under its old name. keepsName: the cloud has no name to send, because the present one is longer than a move may ask about or
+                    // has a '/': the team keeps it. Neither: an older cloud, which cannot ask the person for another name.
                     var name = NameOf(message);
                     if (name is null && message["name"] is not null) throw new MoveRefusal("bad_request", "the name for the moved team cannot be read");
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name);
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name, Flag(message, "keepsName"));
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);
@@ -193,6 +195,18 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     }
 
     private static bool Flag(JsonObject message, string field) => message[field] is JsonValue v && v.TryGetValue<bool>(out var on) && on;
+
+    /// <summary>
+    /// The begin's targetSchema: null when the message has no such field (an older cloud). 0, as for a computer that did not say, for anything that is
+    /// no whole number of zero or more; a whole number too large to hold is the largest one.
+    /// </summary>
+    private static long? SchemaOf(JsonObject message)
+    {
+        if (!message.ContainsKey("targetSchema")) return null;
+        if (message["targetSchema"] is not JsonValue v || v.GetValueKind() != System.Text.Json.JsonValueKind.Number) return 0;
+        var text = v.ToJsonString();
+        return !text.All(char.IsAsciiDigit) ? 0 : long.TryParse(text, System.Globalization.CultureInfo.InvariantCulture, out var n) ? n : long.MaxValue;
+    }
 
     /// <summary>A preview message's needs object, or null when it has none (an older cloud); one that cannot be read is refused.</summary>
     private static TeamNeeds? NeedsOf(JsonNode? node)

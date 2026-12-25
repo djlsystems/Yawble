@@ -366,6 +366,75 @@ public partial class TeamMoveCreatesTests
         Assert.Equal(name, Assert.Single(await m.Target.Engine.TeamsAsync(Ct)).Name);
     }
 
+    // ------------------------------------------------------------------ no name to ask about, from a cloud that says so
+
+    private static async Task<MoveReady> ReceiveKeeping(Move m, bool links, JsonNode? keepsName)
+    {
+        var message = ImportMessage(m, links, null);
+        message["keepsName"] = keepsName;
+        var answer = await m.TargetLink.HandleAsync(message, Ct);
+        Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
+        await m.In.WaitAsync(MoveId);
+        return m.Cloud.Readies[^1];
+    }
+
+    [Theory]
+    [InlineData(true, "name", "name_taken")]
+    [InlineData(false, "name", "name_taken")]
+    [InlineData(true, "key", "key_taken")]
+    [InlineData(false, "key", "key_taken")]
+    public async Task KeepsName_WithATakenNameOrKey_IsRefused_AndNoOtherOneIsMade(bool links, string what, string code)
+    {
+        var m = await NewMove();
+        var name = new string('n', 81);
+        await m.Source.Engine.RenameTeamAsync(m.TeamId, name, Ct);
+        var other = await TeamHere(m, "Quiet corner", "OTHERK");
+        Take(m, other, what, name, KeyOfAlpha(m));
+        await Send(m, secrets: false, links);
+
+        var ready = await ReceiveKeeping(m, links, true);
+
+        Assert.False(ready.Ok);
+        Assert.Equal([code], ready.Failed);
+        Assert.Equal(code, ready.Reason);
+        Assert.Equal((1, 0, 0, 0, 0), Here(m));
+        Assert.Equal(other, m.Target.Count("SELECT id FROM teams"));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task KeepsName_WithAFreeNameOverTheCap_MovesItAsItIs_WithItsKey(bool links)
+    {
+        var m = await NewMove();
+        var name = new string('n', 81);
+        await m.Source.Engine.RenameTeamAsync(m.TeamId, name, Ct);
+        var key = KeyOfAlpha(m);
+        await TeamHere(m, "Quiet corner", "OTHERK");
+        await Send(m, secrets: false, links);
+
+        Assert.True((await ReceiveKeeping(m, links, true)).Ok, m.Target.AllLog);
+
+        using var c = Db.Open(m.Target.Db.ConnectionString);
+        Assert.Equal(key, c.ScalarString("SELECT key FROM teams WHERE name = $n;", ("$n", name)));
+        Assert.Equal(2, Here(m).Teams);
+    }
+
+    [Theory]
+    [InlineData("false")]
+    [InlineData("null")]
+    [InlineData("\"true\"")]
+    [InlineData("1")]
+    public async Task KeepsNameThatIsNotTrue_IsAsFromAnOlderCloud(string keepsName)
+    {
+        var m = await NewMove();
+        await TeamHere(m, "Alpha", "OTHERS");
+        await Send(m, secrets: false);
+
+        Assert.True((await ReceiveKeeping(m, true, JsonNode.Parse(keepsName))).Ok, m.Target.AllLog);
+        Assert.Equal(["Alpha", "Alpha (2)"], (await m.Target.Engine.TeamsAsync(Ct)).Select(t => t.Name).Order(StringComparer.Ordinal));
+    }
+
     /// <summary>What takes the place of the moved team here: its name, its branch part, its key, or its key as an old key.</summary>
     private static void Take(Move m, long other, string what, string name, string key)
     {

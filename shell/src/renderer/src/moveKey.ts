@@ -21,6 +21,15 @@ export function fixedSentence(newComputer: string): string {
   return `If ${newComputer} shows no code for this move, or another code, choose Not the same.`;
 }
 
+/** Which kind of move the code is for, as the person confirms it with the code; empty when the core did not say. */
+export function kindSentence(r: MoveKeyRow): string {
+  if (typeof r.creates !== 'boolean') return '';
+  const where = isOldComputerRow(r) ? `on ${r.target}` : 'here';
+  return r.creates
+    ? `This move makes the team's Connections and integrations ${where}: secrets go into the ones it makes.`
+    : `This move creates nothing ${where}: secrets go into your own Connections of the same name.`;
+}
+
 /** What each refusal of an answer says, in plain words. Other errors say what the core said. */
 export function answerRefusalText(e: unknown): string {
   switch (errorCode(e)) {

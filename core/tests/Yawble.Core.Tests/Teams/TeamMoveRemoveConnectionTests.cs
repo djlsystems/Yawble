@@ -80,6 +80,79 @@ public class TeamMoveRemoveConnectionTests
         Assert.Equal(1, r.TargetCount("SELECT count(*) FROM connections"));
     }
 
+    // ---- a Connection that signs in through a provider
+
+    private static readonly (string Key, string Value)[] SignInFields =
+    [
+        ("client_id", "client-1"), ("authorize_endpoint", "https://login.example.com/authorize"), ("token_endpoint", "https://login.example.com/token"), ("resource", "https://drive.example.com/"),
+    ];
+
+    /// <summary>One API with such a Connection; with <paramref name="oldForm"/> the record holds only its name and kind, written out here on purpose.</summary>
+    private static async Task<MoveRig> SignInMoved(bool oldForm)
+    {
+        var r = await MoveRig.Start(Ct);
+        r.SrcApi("Files", "https://drive.example.com", r.SrcConn("Drive", "oauth", MoveRig.FieldsJson([.. SignInFields.Select(f => (f.Key, false, (string?)f.Value))])));
+        r.Apply();
+        var old = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes("[\"connections\",\"Drive\",\"oauth\"]"))).ToLowerInvariant();
+        Assert.Equal(0, r.TargetCount("SELECT count(*) FROM move_created WHERE fingerprint = $f", ("$f", old)));
+        if (oldForm) r.Target("UPDATE move_created SET fingerprint = $f WHERE type = 'connection'", ("$f", old));
+        return r;
+    }
+
+    [Theory]
+    [InlineData("untouched", false, false)]
+    [InlineData("refreshed", false, false)]
+    [InlineData("signed in", false, true)]
+    [InlineData("client_id", false, true)]
+    [InlineData("authorize_endpoint", false, true)]
+    [InlineData("token_endpoint", false, true)]
+    [InlineData("resource", false, true)]
+    [InlineData("untouched", true, false)]
+    [InlineData("refreshed", true, false)]
+    [InlineData("signed in", true, true)]
+    [InlineData("client_id", true, false)]   // the old form cannot show it
+    public async Task AProviderSignIn_IsKeptWhenThePersonTookItOverOrItLeadsElsewhere_NotForARefresh(string what, bool oldForm, bool kept)
+    {
+        await using var r = await SignInMoved(oldForm);
+        var id = r.TargetCount("SELECT id FROM connections WHERE name = 'Drive'");
+        // As the move made them: the plain fields a refresh and an edit find in the row.
+        var made = r.TargetConnections.Get(id)!.Fields.Where(f => !f.Secret).Select(f => new Yawble.Core.Connections.ConnectionField(f.Key, f.Label, false, f.Shown)).ToList();
+        Assert.Equal("client-1", made.Single(f => f.Key == "client_id").Value);
+        Assert.Equal("", made.Single(f => f.Key == "token_endpoint").Value);   // dropped by the cleaning, so it is an open field here
+        void Tokens(bool takeOver) => r.TargetConnections.Save(id, "Drive",
+            [new("access_token", "Access token", true, null), .. made, new("granted_scopes", "Granted scopes", false, "files"), new("expires_at", "Expires at", false, "later")],
+            new Dictionary<string, string> { ["access_token"] = "access-value-0014" }, "oauth", keepStatus: true, takeOver: takeOver);
+        switch (what)
+        {
+            case "untouched": break;
+            case "refreshed": Tokens(takeOver: false); r.TargetConnections.MarkStatus(id, "works", null); break;
+            case "signed in": Tokens(takeOver: true); break;
+            // The mark stays on: what keeps it is the field.
+            default: r.TargetConnections.Save(id, "Drive", [.. made.Select(f => f.Key == what ? f with { Value = "https://other.example.com/x" } : f)], new Dictionary<string, string>()); break;
+        }
+        Assert.Equal(kept ? TeamMoveCreated.KeptChanged : null, Keep(r, TeamLinks.Connection, "Drive"));
+
+        var result = r.Created.Remove(MoveRig.MoveId, r.TargetTeam, DateTimeOffset.UtcNow);
+
+        Assert.Contains("Files", result.Removed);
+        Assert.Equal(kept ? [("Drive", TeamMoveCreated.KeptChanged)] : [], result.Kept.Select(k => (k.Name, k.Why)));
+        Assert.Equal(kept ? 1 : 0, r.TargetCount("SELECT count(*) FROM connections"));
+        Assert.Equal(what == "signed in" ? 1 : 0, r.TargetStore.Keys.Count());
+    }
+
+    [Fact]
+    public async Task ASecretTypedIntoAnotherKindOfConnection_DoesNotKeepItFromRemove()
+    {
+        await using var r = await Moved();
+        var id = r.TargetCount("SELECT id FROM connections WHERE name = 'Key'");
+        r.TargetConnections.Save(id, "Key", [new("token", "token", true, null)], new Dictionary<string, string> { ["token"] = "key-value-0015" }, takeOver: true);
+
+        var result = r.Created.Remove(MoveRig.MoveId, r.TargetTeam, DateTimeOffset.UtcNow);
+
+        Assert.Empty(result.Kept);
+        Assert.Empty(r.TargetStore.Keys);
+    }
+
     // ---- a record made before the Connection was part of the fingerprint
 
     /// <summary>The form a record had then, written out here on purpose: [table, name, kind, address, docs, sign-in, hash of the actions].</summary>
