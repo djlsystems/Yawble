@@ -230,6 +230,11 @@ public sealed class ImportContext
     /// </summary>
     public bool Creating { get; init; }
 
+    /// <summary>
+    /// True for the import of a move: a name or key that is taken here refuses it (<c>name_taken</c>, <c>key_taken</c>), asked once more in the
+    /// transaction that writes the team, so the team never gets a new key. False: a file, whose taken key gives the team a new one.
+    /// </summary>
+    public bool Moving { get; init; }
 
     /// <summary>Cancels the import between steps; what it made is removed.</summary>
     public CancellationToken Cancel { get; init; }
@@ -267,10 +272,11 @@ public static class TeamPackageImport
 
     /// <summary>
     /// Reads the package at <paramref name="file"/> and says what it holds and what blocks it. <paramref name="chosenName"/>
-    /// is the name the person typed in the name step (null: the team's own name).
+    /// is the name the person typed in the name step (null: the team's own name). With <paramref name="moving"/> (<see cref="ImportContext.Moving"/>) a
+    /// taken name, branch part or key blocks, in the move's own words, and nothing is suggested.
     /// </summary>
     public static ImportPreview Preview(string file, string connectionString, string? chosenName, Func<string, string?> branchPartRefusal,
-        string? chosenKey = null, bool asCopy = false)
+        string? chosenKey = null, bool asCopy = false, bool moving = false)
     {
         PackageFile package;
         try { package = PackageFile.Open(file); }
@@ -312,7 +318,8 @@ public static class TeamPackageImport
             var finalName = TeamNames.Normalize(string.IsNullOrWhiteSpace(chosenName) ? team.Name : chosenName);
             var nameIssue = NameIssue(finalName, names, branchPartRefusal);
             string? suggestion = null;
-            if (nameIssue is not null)
+            if (moving && nameIssue is not null) issues.Add(InMove(nameIssue));
+            else if (nameIssue is not null)
             {
                 issues.Add(nameIssue);
                 suggestion = Suggest(string.IsNullOrWhiteSpace(chosenName) ? team.Name : TeamNames.Normalize(chosenName), names, branchPartRefusal);
@@ -347,6 +354,8 @@ public static class TeamPackageImport
                 finalKey = team.Key;
                 if (asCopy) suggestedKey = TeamKeys.Suggest(finalName, KeyHere);
             }
+            else if (moving && team.Key.Length > 0)
+                issues.Add(new PackageIssue(TeamMoveName.KeyTaken, TeamMoveName.KeyTakenText, true));
             else
             {
                 if (team.Key.Length > 0)
@@ -559,6 +568,37 @@ public static class TeamPackageImport
         return null;
     }
 
+    /// <summary>A name's issue as a move says it: one code for a taken name and a taken branch part, and no other team's name.</summary>
+    private static PackageIssue InMove(PackageIssue issue) => issue.Code switch
+    {
+        "name_taken" => new PackageIssue(TeamMoveName.Taken, TeamMoveName.TakenText, true),
+        "branch_part_taken" => new PackageIssue(TeamMoveName.Taken, TeamMoveName.PartTakenText, true),
+        _ => issue,
+    };
+
+    /// <summary>
+    /// The last look before a moved team is written, in the transaction that writes it, so nothing can take its name or key after it.
+    /// Refuses as <see cref="Preview"/> does for a move, the team itself first: its own copy never takes its name or key.
+    /// </summary>
+    private static void RefuseTaken(SqliteConnection main, SqliteTransaction tx, Guid uid, string name, string key, Func<string, string?> branchPartRefusal)
+    {
+        if (main.ScalarLong(tx, "SELECT count(*) FROM main.teams WHERE uid = $u;", ("$u", TeamKeys.UidBytes(uid))) > 0)
+            throw new PackageRefusal("already_here", "This team is already on this computer.");
+        var names = new List<string>();
+        using (var cmd = main.Command(tx, "SELECT name FROM main.teams;"))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read()) names.Add(r.GetString(0));
+        if (NameIssue(name, names, branchPartRefusal) is { } issue)
+        {
+            var told = InMove(issue);
+            throw new PackageRefusal(told.Code, told.Message);
+        }
+        if (main.ScalarLong(tx, """
+                SELECT (SELECT count(*) FROM main.teams WHERE key = $k COLLATE NOCASE) + (SELECT count(*) FROM main.team_key_aliases WHERE key = $k COLLATE NOCASE);
+                """, ("$k", key)) > 0)
+            throw new PackageRefusal(TeamMoveName.KeyTaken, TeamMoveName.KeyTakenText);
+    }
+
     /// <summary>"name (2)", "name (3)" ...: the first that has no clash.</summary>
     internal static string Suggest(string name, IReadOnlyList<string> existing, Func<string, string?> branchPartRefusal)
     {
@@ -586,7 +626,7 @@ public static class TeamPackageImport
         }
 
         Step("checking", 2);
-        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy);
+        var preview = Preview(file, connectionString, newName, ctx.BranchPartRefusal, newKey, asCopy, ctx.Moving);
         if (preview.Issues.FirstOrDefault(i => i.Blocking) is { } blocking) throw new PackageRefusal(blocking.Code, blocking.Message);
         // Asked again through the context's own check: the key may have been taken since the preview.
         if (preview.FinalKey is not { } chosenKey) throw new PackageRefusal("bad_key", "the file's team has no usable key");
@@ -618,14 +658,15 @@ public static class TeamPackageImport
             LoadRows(package, stagingCs, ctx.Cancel);
             Step("preparing", 35);
 
-            // Key and folder: free ones, picked now.
-            var key = !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
+            // Key and folder: free ones, picked now. A moved team keeps its key: one that was taken since the preview is refused before the write.
+            var key = ctx.Moving || !string.IsNullOrWhiteSpace(newKey) || (chosenKey.Length > 0 && !ctx.KeyTaken(chosenKey))
                 ? chosenKey
                 : TeamKeys.Suggest(finalName, ctx.KeyTaken);
             var folder = TeamFolderNames.Pick(key, ctx.FolderTaken);
             teamRoot = Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams", TeamRepos.Segment(folder));
             if (Directory.Exists(teamRoot) && Directory.EnumerateFileSystemEntries(teamRoot).Any())
-                throw new PackageRefusal("folder_taken", $"the folder {folder} is already in use");
+                // The folder is named after the key, which a move never tells.
+                throw new PackageRefusal("folder_taken", ctx.Moving ? "the folder of the moved team is already in use" : $"the folder {folder} is already in use");
 
             var renamed = !string.Equals(sourceName, finalName, StringComparison.Ordinal);
             // A folder that already holds files is never written into: a team renamed after the export leaves its old transcripts
@@ -671,7 +712,8 @@ public static class TeamPackageImport
             var attachmentNotes = new List<string>();
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
-                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes));
+                offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
+                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null);
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
@@ -1273,7 +1315,7 @@ public static class TeamPackageImport
     /// the team's new id and what was not restored.
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
-        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null)
+        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1292,6 +1334,7 @@ public static class TeamPackageImport
         try
         {
             using var tx = main.BeginTransaction();
+            beforeWrite?.Invoke(main, tx);
             // The tables to load come from the staging database's own schema, as the export planned them.
             var (tables, _) = TeamPackageSchema.Plan(main);
             var offsets = new Dictionary<string, long>(StringComparer.Ordinal);

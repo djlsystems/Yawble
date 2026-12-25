@@ -156,10 +156,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
+                    // name: the team's name here, sent only when the person chose another one. One that cannot be read is not passed over: the team would come under its old name.
+                    var name = NameOf(message);
+                    if (name is null && message["name"] is not null) throw new MoveRefusal("bad_request", "the name for the moved team cannot be read");
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links);
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);

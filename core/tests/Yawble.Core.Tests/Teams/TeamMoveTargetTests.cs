@@ -310,16 +310,20 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
-    public async Task Import_ATakenName_GetsTheSuggestedName_NotAMergeIntoTheOtherTeam()
+    public async Task Import_ATakenName_IsRefused_WithNoOtherNameAndNoMergeIntoTheOtherTeam()
     {
         var s = await NewTarget();
-        await s.Target.CreateTeamAsync("Alpha", ct: Ct);
+        var other = await s.Target.CreateTeamAsync("Alpha", ct: Ct);
         await Start(s);
         await s.Move.WaitAsync(MoveId);
 
-        Assert.True(s.Cloud.Readies.Single().Ok);
-        var names = (await s.Target.TeamsAsync(Ct)).Select(t => t.Name).Order().ToList();
-        Assert.Equal(["Alpha", "Alpha (2)"], names);
+        var ready = s.Cloud.Readies.Single();
+        Assert.False(ready.Ok);
+        Assert.Equal(["name_taken"], ready.Failed);
+        Assert.Equal("name_taken", ready.Reason);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.Equal((other, "Alpha"), (await s.Target.TeamsAsync(Ct)).Select(t => (t.Id, t.Name)).Single());
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
     }
 
     [Fact]
