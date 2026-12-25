@@ -606,8 +606,8 @@ has not confirmed the words. Every move with secrets seals a hash of the setting
 package has no `setup.json`), and `moveImport` compares it before the first row: `settings_changed` for a different one,
 `secrets_not_tied` for a package with no hash, and `secrets_wrong_key` when the key is not held or does not open them.
 The refusal is in `MoveReady`'s reason, and nothing was written. By name, a move writes a secret only into a Connection
-the person made or took over: the app marks a Connection that a move made on this computer and keeps the mark out of
-every answer and package, so such a Connection's secrets come back as secrets to set again.
+the person confirmed at this computer's own window: the app keeps that confirmation out of every answer and package, and a
+save over the link never gives it, so such a Connection's secrets come back as secrets to set again.
 
 `actionKid` is the organization key the app pinned (64 hex), or `null` before the first. `policy` is `{"version": n}`, the
 computer policy applied, or `null` when none.

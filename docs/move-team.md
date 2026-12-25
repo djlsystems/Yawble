@@ -253,21 +253,39 @@ and never saves it.
 - A secret that cannot be put in place is counted as one to set again.
 
 **A move that creates nothing** (an older or unconfirmed computer, or an older cloud) brings the secrets by name only,
-and only into **your own** Connections. A Connection's secret and an integration's sign-in token go into the Connection
-of the same name on the new computer, when you made that Connection or have taken it over. A value that Connection
+and only into Connections you have **confirmed at this computer's own window**. A Connection's secret and an
+integration's sign-in token go into the Connection of the same name on the new computer, when that Connection was made
+by you in the app's window, or saved or signed in to there since, and nothing has changed where it leads. A value that Connection
 already has there is **replaced** by the moved one, for every team that uses the Connection. The old value is not kept,
 so a move cancelled or failed after that does not bring it back. When the new computer has no Connection of that name,
 the move does not make one: its secret is one to set again. After such a move, a sign-in that was put into one of your
 own Connections is checked with the call that Connection already makes, to the address you saved there; no address from
 the package is called.
 
-A Connection that a move made, and that you have not taken over, gets no secret by name from any move. This holds
-whether or not the move that made it can still be removed: its notes may be dismissed or 14 days over, and the Connection
-stays marked. Its secrets are listed in **Ready on this computer** to set again, with the reason. You take a Connection
-over by saving it yourself (a change, or **Save** with nothing changed) or by signing in to it again. A token refresh,
-a test and the move's own write of its secret do not take it over. The mark is on the Connection on this computer only:
-it is never shown in the window and never put in a package. A file import and a copy keep their rule: a copy never
-overwrites a value the Connection already has.
+Any other Connection gets no secret by name from a move, and its secrets are listed in **Ready on this computer** to set
+again. The reason says that the Connection was made or changed outside this computer's window (or by a move), and names
+what uses it: check where it leads and what uses it, save it in the window, then enter the value. A Connection is
+confirmed by the app's own window only: a new Connection, **Save** (also with nothing changed) or a completed sign-in
+that was started there. A save, or a sign-in, from the cloud viewer, the Concierge, an external client, a trigger or an
+agent never confirms. What was saved over the cloud does not count, even when nothing in it changed.
+
+The confirmation is taken away, in the same step, by anything outside the window that changes where the Connection
+leads: its name, kind, a plain field's value, the set of its fields, or a sign-in's client ID or addresses. It is also
+taken away when an API, a website, a mailbox, an MCP server or a program's Connection binding is made or changed outside
+the window so that the Connection is newly used, or what uses it goes to another address, command or sign-in. A change
+of only a secret's value, a token refresh, a test, and a move's own write of a secret neither give nor take it. The
+write that takes it away comes before the change to the entry, so a stop in between leaves the Connection unconfirmed.
+A move that creates can bind a program to a Connection that was already here (a Connection of the same key): that
+Connection loses its confirmation. An API, mailbox or MCP server that a creating move makes is only given a Connection
+the same move made.
+
+**Connections from before this change** all start unconfirmed: nothing on a Connection says who made it, and a wrong
+guess would send a secret to a stranger's address. The cost is one **Save** in the window for each Connection that should
+take a moved secret by name.
+
+A separate mark says that a move made a Connection and you have not taken it over: any save of yours clears it, over the
+cloud too, and the removal of what a move made uses it. It is not the confirmation. Neither is shown in the window or put
+in a package. A file import and a copy keep their rule: a copy never overwrites a value the Connection already has.
 
 **The package code.** The settings and the team's data travel in a package. The cloud holds the package's key in memory
 while the move runs, and holds the encrypted package. A cloud that someone has taken over could change the package on
