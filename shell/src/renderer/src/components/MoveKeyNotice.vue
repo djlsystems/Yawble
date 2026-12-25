@@ -5,7 +5,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { setIfChanged } from '../usePoll';
 import {
   MOVE_KEY_ANSWER_LOCK_MS, MOVE_KEY_POLL_MS, answerRefusalText, answeredSentence, endedSentence, fixedSentence, groupedCode, isNewComputerRow,
-  isOldComputerRow, refusalChangedCode, refusalEndsRow,
+  isOldComputerRow, kindSentence, refusalChangedCode, refusalEndsRow,
 } from '../moveKey';
 
 // The key code of a move that waits for the person (Team moves, Include secrets). The old computer shows its code with
@@ -171,6 +171,7 @@ function dismiss(id: number) { notices.value = notices.value.filter((n) => n.id 
       <template v-if="isOldComputerRow(r) && isShown(r)">
         <p class="text">Moving the team <bdi data-test="move-key-team">{{ r.team }}</bdi> to <bdi data-test="move-key-other">{{ r.target }}</bdi>. Compare this key code with the one <bdi>{{ r.target }}</bdi> shows, in the windows of the two computers themselves.</p>
         <p class="code"><code data-test="move-key-code" aria-label="Key code">{{ groupedCode(r.code) }}</code></p>
+        <p v-if="kindSentence(r)" class="text" data-test="move-key-kind">{{ kindSentence(r) }}</p>
         <p class="text muted" data-test="move-key-fixed">{{ fixedSentence(r.target ?? '') }}</p>
         <p v-if="problems[r.moveId]" class="error" role="alert" data-test="move-key-error">{{ problems[r.moveId] }}</p>
         <div class="buttons">
@@ -188,6 +189,7 @@ function dismiss(id: number) { notices.value = notices.value.filter((n) => n.id 
       <template v-else-if="isNewComputerRow(r)">
         <p class="text">Moving the team <bdi data-test="move-key-team">{{ r.team }}</bdi> here from <bdi data-test="move-key-other">{{ r.source }}</bdi>. This is the key code of this computer for the move.</p>
         <p class="code"><code data-test="move-key-code" aria-label="Key code">{{ groupedCode(r.code) }}</code></p>
+        <p v-if="kindSentence(r)" class="text" data-test="move-key-kind">{{ kindSentence(r) }}</p>
         <p class="text muted" data-test="move-key-new-text">Compare it with the code <bdi>{{ r.source }}</bdi> shows, and answer there; nothing is asked of you here. This code stays until the move begins, is cancelled, or 6 hours have passed.</p>
       </template>
     </section>

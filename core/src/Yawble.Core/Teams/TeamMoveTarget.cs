@@ -114,7 +114,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     /// <summary>
     /// The codes of the keys this computer holds, oldest first, for its window to show while the person compares them:
-    /// <c>{moveId, source, team, code}</c>. A move whose import has begun is past the comparison and is left out.
+    /// <c>{moveId, source, team, code, creates}</c>, the last one the kind the code was made for. A move whose import has begun is past the comparison and is left out.
     /// </summary>
     public IReadOnlyList<JsonObject> PendingKeyCodes()
     {
@@ -127,6 +127,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 ["source"] = TeamMoveCheck.DisplayName(k.Value.Source, UnknownComputer),
                 ["team"] = TeamMoveCheck.DisplayName(k.Value.Team, "a team"),
                 ["code"] = TeamMoveCheck.KeyCode(k.Key, Convert.FromBase64String(k.Value.Key.PublicKey), k.Value.Creates),
+                ["creates"] = k.Value.Creates,
             })];
         }
     }

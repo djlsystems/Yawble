@@ -307,6 +307,28 @@ describe('the key code notice', () => {
     expect(w.findAll('[data-test=move-key-old]')).toHaveLength(1);
   });
 
+  it.each([
+    ['old', OLD, true, 'This move makes the team\'s Connections and integrations on Birch: secrets go into the ones it makes.'],
+    ['old', OLD, false, 'This move creates nothing on Birch: secrets go into your own Connections of the same name.'],
+    ['new', NEW, true, 'This move makes the team\'s Connections and integrations here: secrets go into the ones it makes.'],
+    ['new', NEW, false, 'This move creates nothing here: secrets go into your own Connections of the same name.'],
+  ])('the %s computer says the kind of the move next to the code (%#)', async (which, row, creates, sentence) => {
+    const f = fake([{ ...row, creates }]);
+    const w = mount(MoveKeyNotice, { props: { api: f.api, on: true } });
+    await flushPromises();
+    const n = w.get(`[data-test=move-key-${which}]`);
+    expect(n.find('[data-test=move-key-code]').exists()).toBe(true);
+    expect(n.get('[data-test=move-key-kind]').text()).toBe(sentence);
+  });
+
+  it('a row that does not say its kind, or not as true or false, shows no such sentence', async () => {
+    const f = fake([OLD, NEW, { ...NEW, moveId: 'mv-new-0003', creates: 'yes' as unknown as boolean }]);
+    const w = mount(MoveKeyNotice, { props: { api: f.api, on: true } });
+    await flushPromises();
+    expect(w.findAll('[data-test=move-key-code]')).toHaveLength(3);
+    expect(w.find('[data-test=move-key-kind]').exists()).toBe(false);
+  });
+
   it('names are text, never HTML', async () => {
     const f = fake([{ ...OLD, target: '<img src=x onerror=alert(1)>', team: '<b>Alpha</b>' }]);
     const w = mount(MoveKeyNotice, { props: { api: f.api, on: true } });

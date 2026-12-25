@@ -183,7 +183,7 @@ public sealed partial class TeamMoveSource
 
     private const string KindChangedText = "The kind of this move changed after its key code was compared. Nothing was sent. Cancel the move and start it again.";
 
-    /// <summary>The key checks that wait for the person, oldest first: <c>{moveId, team, target, code}</c>. The team's name is this computer's own.</summary>
+    /// <summary>The key checks that wait for the person, oldest first: <c>{moveId, team, target, code, creates}</c>, the last one the kind the code was made for. The team's name is this computer's own.</summary>
     public async Task<IReadOnlyList<JsonObject>> PendingKeyChecksAsync(CancellationToken ct = default)
     {
         List<KeyCheck> waiting;
@@ -191,7 +191,7 @@ public sealed partial class TeamMoveSource
         var rows = new List<JsonObject>();
         foreach (var check in waiting)
             if (await OwnTeamNameAsync(check.TeamUid, ct).ConfigureAwait(false) is { } team)
-                rows.Add(new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code });
+                rows.Add(new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code, ["creates"] = check.Creates });
         return rows;
     }
 

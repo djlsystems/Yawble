@@ -1161,7 +1161,7 @@ public class TeamSecretsPackageTests : IDisposable
             ["sourceName"] = source, ["teamName"] = team,
         }, Ct);
         var key = (await Preview(MoveId, "Maple", "Support"))["secretsKey"]!.GetValue<string>();
-        Assert.Equal($$"""{"moveId":"{{MoveId}}","source":"Maple","team":"Support","code":"{{TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key), false)}}"}""",
+        Assert.Equal($$"""{"moveId":"{{MoveId}}","source":"Maple","team":"Support","code":"{{TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key), false)}}","creates":false}""",
             Assert.Single(m.TargetMove.PendingKeyCodes()).ToJsonString());
         // Other names later do not replace the first ones, and a move without names says so.
         await Preview(MoveId, "Oak", "Sales");

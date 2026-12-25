@@ -790,7 +790,7 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Equal("ok", await rig.Ask(TeamMoveLink.KeyCheckType,
             new JsonObject { ["secretsKey"] = K1, ["teamUid"] = rig.Alpha, ["target"] = "Birch", ["teamName"] = "Not its name", ["code"] = "AAAAAAAAAAAAAAAAAAAA" }));
         var code = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1), false);
-        Assert.Equal($$"""[{"moveId":"{{MoveId}}","team":"Alpha","target":"Birch","code":"{{code}}"}]""", await Pending());
+        Assert.Equal($$"""[{"moveId":"{{MoveId}}","team":"Alpha","target":"Birch","code":"{{code}}","creates":false}]""", await Pending());
 
         Task<JsonNode?> Answer(JsonObject p) => rpc.DispatchAsAsync(Actor.Window, "teams.moveKeyAnswer", p, Ct);
         await Assert.ThrowsAsync<RpcException>(() => Answer(new JsonObject { ["moveId"] = MoveId, ["code"] = code })); // without same nothing is assumed
