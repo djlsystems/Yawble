@@ -1,4 +1,4 @@
-﻿# Move team
+# Move team
 
 **Move team** moves a whole team from one of your computers to another, through Yawble Cloud. You start it in the
 cloud web. The cloud tells the first computer to pack the team, carries the package to the second computer, and
@@ -278,6 +278,7 @@ write that takes it away comes before the change to the entry, so a stop in betw
 A move that creates can bind a program to a Connection that was already here (a Connection of the same key): that
 Connection loses its confirmation. An API, mailbox or MCP server that a creating move makes is only given a Connection
 the same move made.
+An API with no service URL that Discover then fills from its spec, or whose spec sets its sign-in, loses the confirmation of its Connection when Discover was not started at the window, and so does one whose documentation link is changed outside the window while it has no service URL.
 
 **Connections from before this change** all start unconfirmed: nothing on a Connection says who made it, and a wrong
 guess would send a secret to a stranger's address. The cost is one **Save** in the window for each Connection that should
