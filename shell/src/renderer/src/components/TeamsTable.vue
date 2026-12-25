@@ -4,7 +4,6 @@ import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import type { BackgroundOp } from '../../../shared/methods';
 import { ago } from '../board/cards';
-import { groupedCode } from '../moveKey';
 import { memberCounts, teamState } from '../teamState';
 import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
 import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
@@ -103,8 +102,7 @@ function pick(id: TeamUid, e: MouseEvent) {
             </span>
           </td>
           <td class="st"><TeamStateChip :team="t" :hold="holdOf(t)" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" />
-            <span v-if="t.archived && t.movedTo" class="muted small" data-test="teams-moved-to">Moved to {{ t.movedTo }}</span>
-            <span v-if="t.archived && t.movedTo && t.movedCode" class="muted small" data-test="teams-moved-code">Package code <code>{{ groupedCode(t.movedCode) }}</code></span></td>
+            <span v-if="t.archived && t.movedTo" class="muted small" data-test="teams-moved-to">Moved to {{ t.movedTo }}</span></td>
           <td class="nowrap" data-test="teams-members">{{ memberCounts(t) }}</td>
           <td class="num" data-test="teams-running">{{ t.running }}</td>
           <td class="num" data-test="teams-queued">{{ t.queued }}</td>

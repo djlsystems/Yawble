@@ -59,7 +59,6 @@ export const DeviceApprovalDialog = defineAsyncComponent(() => import('./compone
 export const YuriRequestDialog = defineAsyncComponent(() => import('./components/YuriRequestDialog.vue'));
 export const OrgActionPrompt = defineAsyncComponent(() => import('./components/OrgActionPrompt.vue'));
 export const TeamKeyClashDialog = defineAsyncComponent(() => import('./components/TeamKeyClashDialog.vue'));
-export const MoveKeyNotice = defineAsyncComponent(() => import('./components/MoveKeyNotice.vue'));
 export const TeamKeyNotice = defineAsyncComponent(() => import('./components/TeamKeyNotice.vue'));
 
 // ---- dialogs opened by a click

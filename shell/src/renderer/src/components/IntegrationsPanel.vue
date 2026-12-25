@@ -7,7 +7,6 @@ import { callByName, errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import ApisPanel from './ApisPanel.vue';
 import ConnectionsPanel from './ConnectionsPanel.vue';
-import RemovedAliases from './RemovedAliases.vue';
 import McpServersPanel from './McpServersPanel.vue';
 import TasksPanel from './TasksPanel.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -15,7 +14,6 @@ import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { integrationsTips } from '../settingsTips';
 import { readOnly } from '../remoteAccess';
-import { useAliases } from '../aliases';
 
 /**
  * Integrations: the person's own CLIs and MCP servers (two sub-tabs), offered to the agents of the teams they choose and run on
@@ -44,8 +42,6 @@ const remote = computed(() => readOnly.value);
 const unknownCli = computed(() => !!newCli.value.trim() && !list.value.some((i) => i.name === newCli.value.trim()));
 const mayAddCli = computed(() => !unknownCli.value || !readOnly.value);
 const loaded = ref(false); // the first integrations.list answered (or failed)
-/** The names scripts read as another entry's, for every team: a line at each entry, and the removed ones together. */
-const aliases = useAliases(api);
 
 async function load() {
   try {
@@ -100,7 +96,7 @@ const countsText = (i: IntegrationInfo) => {
 };
 function closed() { editing.value = null; void load(); }
 
-onMounted(() => { void load(); void aliases.load(); });
+onMounted(load);
 </script>
 
 <template>
@@ -111,7 +107,6 @@ onMounted(() => { void load(); void aliases.load(); });
       decided asks you first, and anything that would reveal or change your sign-in is never allowed. Requests waiting for you show on the
       team's page and in the tray.
     </p>
-    <RemovedAliases :api="api" :rows="aliases.rows.value" @changed="aliases.load()" />
     <div class="tabs" role="tablist">
       <button class="pill" :class="{ on: tab === 'cli' }" role="tab" data-test="tab-cli" @click="tab = 'cli'">CLIs ({{ shown.length }})</button>
       <button class="pill" :class="{ on: tab === 'api' }" role="tab" data-test="tab-api" @click="tab = 'api'">APIs ({{ apiCount }})</button>
@@ -151,9 +146,9 @@ onMounted(() => { void load(); void aliases.load(); });
       </div>
     </div>
 
-    <ApisPanel v-show="tab === 'api'" :api="api" :teams="teams" :aliases="aliases.rows.value" @count="apiCount = $event" @aliases-changed="aliases.load()" />
+    <ApisPanel v-show="tab === 'api'" :api="api" :teams="teams" @count="apiCount = $event" />
     <McpServersPanel v-show="tab === 'mcp'" :api="api" :teams="teams" @count="mcpCount = $event" />
-    <ConnectionsPanel v-show="tab === 'connections'" :api="api" :teams="teams" :aliases="aliases.rows.value" @count="connectionCount = $event" @aliases-changed="aliases.load()" />
+    <ConnectionsPanel v-show="tab === 'connections'" :api="api" :teams="teams" @count="connectionCount = $event" />
     <IntegrationDialog v-if="editing" :api="api" kind="cli" :name="editing" :teams="teams" :initial-scope="null" @close="closed" @saved="load" />
     <TasksPanel :api="api" :teams="teams" />
   </section>

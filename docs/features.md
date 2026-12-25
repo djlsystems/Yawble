@@ -128,11 +128,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     adds a team from one, paused ([Export team and Import team](export-import-team.md)).
   - **Move team** in the cloud web (the Move button on a team's row in the Overview) moves a team to another of your computers through Yawble Cloud,
     on Trial, Pro and Enterprise, when both computers have Team moves on; the old team is archived only after the new
-    one is active, and a cancel or failure puts everything back. When both computers have confirmed the words of Team moves,
-    the move also makes the team's Connections, integrations and allowed actions on the new computer, with the team's
-    scripts working under their old names. Secrets go only when an Org Admin ticks Include secrets and you compare a key
-    code on both computers; afterwards you compare a package code, and for 14 days you can remove what the move made
-    ([Move team](move-team.md)).
+    one is active, and a cancel or failure puts everything back ([Move team](move-team.md)).
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
     picked is never touched.
   - **Reset** clears, per member, waiting instructions, the home folder (the CLI's own history), the clone, and the

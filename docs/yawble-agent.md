@@ -122,9 +122,7 @@ The screen reads it once when Yawble Agent's card is shown, and again every few 
 `waiting` (and the window is visible).
 
 `link.status` → `allows.yawbleAgent` (boolean, on by default) is the yawble-agent item; `link.setAllows { yawbleAgent }`
-turns it on or off, from the window only. The other two fields of `allows` are not about the agent: `teamMoves` is the
-Team moves item, and `teamMovesLinks` says whether its owner confirmed the words that let a move make Connections and
-integrations ([Move team](move-team.md#the-team-moves-switch)). `link.setAllows` sets them too, from the window only.
+turns it on or off, from the window only. The other allowance in `allows` is `teamMoves` ([Move team](move-team.md)).
 
 The own key's fields (`configured`, `endpointHost`, `key`) and the device-code sign-in's fields (`userCode`,
 `verificationUrl`) are gone, and so are `credentials.startYawbleCloudSignIn` and `credentials.cancelYawbleCloudSignIn`.

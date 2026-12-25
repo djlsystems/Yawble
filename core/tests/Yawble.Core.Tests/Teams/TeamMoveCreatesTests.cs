@@ -245,33 +245,6 @@ public partial class TeamMoveCreatesTests : IDisposable
         Assert.Equal("not_allowed", (await unasked.HandleAsync(m.Message(type, ("role", role), ("links", true)), Ct))["reason"]!.GetValue<string>());
     }
 
-    // New words confirmed at ONE end only: the end that did not confirm is not allowed, whatever the other said.
-    [Theory]
-    [InlineData("teams.movePreview", "source", false)]
-    [InlineData("teams.moveExport", null, false)]
-    [InlineData("teams.movePreview", "target", true)]
-    [InlineData("teams.moveImport", null, true)]
-    public async Task LinksWithoutTheConfirmedWordsAtOneEnd_IsNotAllowed_AndNothingIsReadOrChanged(string type, string? role, bool oldComputerConfirmed)
-    {
-        var m = await NewMove();
-        m.SourceConfirmed = oldComputerConfirmed;
-        m.TargetConfirmed = !oldComputerConfirmed;
-        var toSource = role == "source" || type == "teams.moveExport";
-        if (type == "teams.moveExport") await Freeze(m);
-        var before = m.Out.StateOf(MoveId);
-
-        var answer = await (toSource ? m.SourceLink : m.TargetLink).HandleAsync(m.Message(type, ("role", role), ("links", true), ("includeSecrets", true),
-            ("contentKey", Convert.ToBase64String(new byte[32])), ("bytes", 10L), ("parts", 1), ("manifestHash", "x")), Ct);
-
-        Assert.False(answer["ok"]!.GetValue<bool>());
-        Assert.Equal("not_allowed", answer["reason"]!.GetValue<string>());
-        Assert.Equal(["id", "ok", "reason", "type"], answer.Select(p => p.Key).Order(StringComparer.Ordinal));
-        Assert.Equal(before, m.Out.StateOf(MoveId));
-        Assert.Equal("none", m.In.StateOf(MoveId));
-        Assert.False(m.In.HoldsSecretsKey(MoveId));
-        Assert.Null(m.Cloud.Told);
-    }
-
     [Fact]
     public async Task LinksThatIsAbsentOrNotABool_IsFalse_AndThePreviewIsAsToday()
     {

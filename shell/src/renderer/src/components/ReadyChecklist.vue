@@ -2,13 +2,10 @@
 import { ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
-import ReadyAllow from './ReadyAllow.vue';
-import ReadyValues from './ReadyValues.vue';
 import { errorText, resolveApi } from '../api';
 import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
 import { loadNotOffered } from '../notOffered';
 import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords } from '../readiness';
-import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
 import type { ImportLink, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -67,12 +64,10 @@ async function doLink(link: ImportLink) {
     <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span></p>
     <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; what is listed here fails until you fix it.</p>
     <ul>
-      <li v-for="(it, i) in items" :key="readyKey(it, i)" data-test="ready-item" :data-kind="it.kind" :data-what="it.what">
+      <li v-for="(it, i) in items" :key="`${it.kind}:${it.name}:${i}`" data-test="ready-item" :data-kind="it.kind">
         <span class="muted">{{ notOfferedItem(it, notOffered) ? NOT_OFFERED_WORDS : readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ notOfferedItem(it, notOffered)?.name ?? it.name }}</b>
         <div class="small" data-test="ready-fails"><template v-if="saysItAll(it)">{{ it.fails }}</template><template v-else><span class="warn">Fails until done:</span> {{ it.fails }}</template></div>
-        <ReadyValues v-if="it.what === 'connection' || it.what === 'mcpEnv' || it.what === 'signIn'" :item="it" :api="api" @saved="emit('linked')" />
-        <ReadyAllow v-if="it.what === 'integration' || it.what === 'program'" :item="it" :team-id="teamId" :api="api" @allowed="emit('linked')" />
-        <div v-if="!saysItAll(it) && !(!readOnly && (fieldsTypable(it) || it.what === 'integration' || it.what === 'program'))" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
+        <div v-if="!saysItAll(it)" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
         <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)">
           <div v-if="hasChoice(it.link)">
             <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>

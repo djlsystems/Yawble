@@ -57,30 +57,6 @@ describe('the box', () => {
 
   it('no notes: nothing', () => { expect(shown(box(null))).toBe(false); });
 
-  it('the package code is in view without unfolding, with what to do when the codes differ', () => {
-    const w = box({ from: 'LAPTOP-7', lines: ['a'], code: 'ABCDEFGHIJKLMNOPQRST' });
-    expect(w.get('[data-test=move-package-code]').text()).toBe('ABCDE FGHIJ KLMNO PQRST');
-    expect(w.get('[data-test=move-package-code]').element.closest('details')).toBeNull();
-    const text = w.get('[data-test=move-package-code-text]').text();
-    expect(text).toContain("in the two computers' own windows only");
-    expect(text).toContain('If the codes differ, do not use this team');
-    expect(text).toContain('Remove what the move made');
-    expect(text).toContain('Unarchive');
-  });
-
-  it('a code with no lines still shows the box; Dismiss is there and no fold', () => {
-    const w = box({ from: 'LAPTOP-7', lines: [], code: 'ABCDEFGHIJKLMNOPQRST' });
-    expect(shown(w)).toBe(true);
-    expect(w.find('[data-test=move-notes-fold]').exists()).toBe(false);
-    expect(w.get(dismissButton).attributes('aria-label')).toContain('package code');
-  });
-
-  it('no code: no label and no empty place', () => {
-    const w = box({ from: 'LAPTOP-7', lines: ['a'] });
-    expect(w.find('[data-test=move-package-code-box]').exists()).toBe(false);
-    expect(w.text()).not.toContain('Package code');
-  });
-
   it('a read-only viewer sees the list without Dismiss', () => {
     applyRemoteAccess('read');
     const w = box({ from: 'LAPTOP-7', lines: ['a'] });
@@ -156,29 +132,6 @@ describe("on the team's page", () => {
     await reread();
     expect(w.find('[data-test=ready-checklist]').exists()).toBe(true);
     expect(lines(w)).toEqual(['a']);
-  });
-
-  it('a package code with no lines shows the box on the page, and Dismiss clears it', async () => {
-    const { w } = page({ items: [], moveNotes: { from: 'LAPTOP-7', lines: [], code: 'ABCDEFGHIJKLMNOPQRST' } });
-    await flushPromises();
-    expect(shown(w)).toBe(true);
-    expect(w.get('[data-test=move-package-code]').text()).toBe('ABCDE FGHIJ KLMNO PQRST');
-    await w.get(dismissButton).trigger('click');
-    await flushPromises();
-    expect(shown(w)).toBe(false);
-  });
-
-  it('an archived team shows its package code beside Moved to, and none when there is none', async () => {
-    const { w } = page({ items: [] });
-    await flushPromises();
-    await w.setProps({ team: { ...(w.props('team' as never) as any), archived: true, movedTo: 'Birch', movedCode: 'ABCDEFGHIJKLMNOPQRST' } });
-    expect(w.get('[data-test=team-moved-to]').text()).toBe('Moved to Birch.');
-    expect(w.get('[data-test=team-moved-code-value]').text()).toBe('ABCDE FGHIJ KLMNO PQRST');
-    expect(w.get('[data-test=team-moved-code-text]').text()).toContain('it has an older version of Yawble or the package was changed on the way. Check its version there.');
-    expect(w.get('[data-test=team-moved-code-text]').text()).toContain("two computers' own windows only");
-    await w.setProps({ team: { ...(w.props('team' as never) as any), archived: true, movedTo: 'Birch', movedCode: undefined } });
-    expect(w.find('[data-test=team-moved-code]').exists()).toBe(false);
-    expect(w.text()).not.toContain('Package code');
   });
 
   it('nothing for null, no lines, or a core that sends no moveNotes', async () => {

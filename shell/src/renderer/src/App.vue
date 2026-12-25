@@ -4,7 +4,7 @@
 import {
   BacklogView, BoardView, CommitDialog, DeliverablesView, DeviceApprovalDialog, DocumentsView, GoalsView, HostRunDialog, LinkDialog, LogsPage, MemberSettingsDialog,
   MonitorView, ImportTeamDialog, NewTeamDialog, ScriptsView, SettingsView, TeamManageDialog, TeamsList, TeamView, TerminalPane, TimelineDialog,
-  YuriRequestDialog, OrgActionPrompt, TeamKeyClashDialog, TeamKeyNotice, MoveKeyNotice,
+  YuriRequestDialog, OrgActionPrompt, TeamKeyClashDialog, TeamKeyNotice,
 } from './lazy';
 import { skillLink } from './skillLink';
 import { withTeamId } from './teamRows';
@@ -500,8 +500,6 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       <HostChecksBanner :api="api" />
       <!-- The keys the update gave the teams already there: once, until dismissed; Change keys opens Settings > Teams. -->
       <TeamKeyNotice v-if="!api.remote" :api="api" @open="menu('teams')" />
-      <!-- The key code of a move that waits for the person to compare it: the computer's own window only, while Team moves is on. -->
-      <MoveKeyNotice v-if="!api.remote" :api="api" :on="link?.allows?.teamMoves === true" />
       <GitBanner :api="api" />
       <PolicyBanner :api="api" />
       <UpdateBanner ref="updateBanner" :api="api" />

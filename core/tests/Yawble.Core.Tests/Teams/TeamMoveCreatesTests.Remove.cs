@@ -110,62 +110,6 @@ public partial class TeamMoveCreatesTests
         Assert.Equal(TwilioToken, m.Target.SecretOf("Twilio account", "token"));
     }
 
-    private static List<string> Listed(JsonNode? list, string why) => [.. list!.AsArray().Select(i => $"{i!["kind"]} {i["name"]}: {i[why]?.GetValue<string>() ?? "-"}").Order(StringComparer.Ordinal)];
-
-    [Fact]
-    public async Task WhatRemoveKept_StaysOnTheList_UntilItCanGo_AndWhatIsGoneOrRemovedDoesNot()
-    {
-        var (m, rpc, team) = await Activated();
-        var beta = await m.Target.Engine.CreateTeamAsync("Beta", ct: Ct);
-        m.Target.Sql("INSERT INTO api_teams (api_id, team_id) SELECT id, $t FROM apis WHERE name = 'Twilio'", ("$t", beta));
-        m.Target.Sql("UPDATE apis SET base_url = 'https://moved.example' WHERE name = 'Calendar'");
-        m.Target.Sql("DELETE FROM email_integrations");
-        string[] kept = ["api Calendar: changed", "api Twilio: used", "connection Calendar account: used", "connection Twilio account: used"];
-
-        var first = await Call(rpc, RemoveCall, team);
-        Assert.Equal(["connection Gmail: -"], Listed(first["removed"], "why"));
-        Assert.Equal(kept, Listed(first["kept"], "why"));
-
-        // The preview lists exactly what was kept, with the reason and the end of the days; the mailbox that was gone is not there.
-        var preview = await Call(rpc, PreviewCall, team);
-        Assert.Equal(kept, Listed(preview["items"], "keep"));
-        Assert.NotNull(preview["until"]);
-        Assert.Equal(4, m.Target.Count("SELECT count(*) FROM move_created"));
-
-        // A second Remove answers the same and removes nothing.
-        var second = await Call(rpc, RemoveCall, team);
-        Assert.Empty(second["removed"]!.AsArray());
-        Assert.Equal(first["kept"]!.ToJsonString(), second["kept"]!.ToJsonString());
-
-        // The other team stops using the API: it and its Connection can go now, the rest stays.
-        m.Target.Sql("DELETE FROM api_teams WHERE team_id = $t", ("$t", beta));
-        Assert.Equal(["api Calendar: changed", "api Twilio: -", "connection Calendar account: used", "connection Twilio account: -"], Listed((await Call(rpc, PreviewCall, team))["items"], "keep"));
-        var third = await Call(rpc, RemoveCall, team);
-        Assert.Equal(["api Twilio: -", "connection Twilio account: -"], Listed(third["removed"], "why"));
-        Assert.Equal(["api Calendar: changed", "connection Calendar account: used"], Listed(third["kept"], "why"));
-        Assert.Equal(0, m.Target.Count("SELECT count(*) FROM connections WHERE name = 'Twilio account'"));
-        Assert.Equal(["api Calendar: changed", "connection Calendar account: used"], Listed((await Call(rpc, PreviewCall, team))["items"], "keep"));
-
-        // A Dismiss at the window ends the list.
-        await Call(rpc, "teams.moveNotesDismiss", team);
-        Assert.Equal("""{"items":[]}""", (await Call(rpc, PreviewCall, team)).ToJsonString());
-        Assert.Empty((await Call(rpc, RemoveCall, team))["kept"]!.AsArray());
-        Assert.Equal(0, m.Target.Count("SELECT count(*) FROM move_created"));
-    }
-
-    [Fact]
-    public async Task WhatRemoveKept_IsOfferedNoMoreAfter14Days()
-    {
-        var (m, rpc, team) = await Activated();
-        m.Target.Sql("UPDATE apis SET base_url = 'https://moved.example' WHERE name = 'Calendar'");
-        await Call(rpc, RemoveCall, team);
-        ActiveDaysAgo(m, 13.9);
-        Assert.NotEmpty((await Call(rpc, PreviewCall, team))["items"]!.AsArray());
-        ActiveDaysAgo(m, 14.1);
-        Assert.Equal("""{"items":[]}""", (await Call(rpc, PreviewCall, team)).ToJsonString());
-        Assert.Equal("remove_expired", (await Assert.ThrowsAsync<RpcException>(() => Call(rpc, RemoveCall, team))).Code);
-    }
-
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

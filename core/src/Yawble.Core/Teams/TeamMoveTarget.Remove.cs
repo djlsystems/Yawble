@@ -57,7 +57,7 @@ public sealed partial class TeamMoveTarget
         }
     }
 
-    /// <summary>Removes what those moves made, by <see cref="TeamMoveCreated.Remove"/>'s rules. Both lists are empty when nothing is left to remove or keep; an entry kept before is kept again, with its reason, until it can be removed.</summary>
+    /// <summary>Removes what those moves made, by <see cref="TeamMoveCreated.Remove"/>'s rules. Both lists are empty when there is nothing (more) to remove.</summary>
     /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>: the 14 days are over for every move that brought this team here.</exception>
     public MoveRemoveResult RemoveCreated(string teamUid, long teamId)
     {

@@ -11,12 +11,9 @@ import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldD
 import OldQuestions from './OldQuestions.vue';
 import ReadyChecklist from './ReadyChecklist.vue';
 import MoveNotesBox from './MoveNotes.vue';
-import RemovedAliases from './RemovedAliases.vue';
-import { useAliases } from '../aliases';
 import { answerReopening } from '../oldQuestions';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { groupedCode } from '../moveKey';
 import { tellErrorText } from '../tellErrors';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
@@ -61,8 +58,6 @@ import { memberNoun } from '../teamState';
 const props = defineProps<{ team: TeamSummary; api?: YawbleApi; pollMs?: number }>();
 const emit = defineEmits<{ settings: [memberId: number]; changed: []; deleted: []; discuss: [decision: Decision] }>();
 const api = resolveApi(props.api);
-/** This team's renamed integrations (only the removed ones are shown here), read like the Ready list. */
-const teamAliases = useAliases(api, () => props.team.id);
 /** The member whose activity the Logs dialog shows ("Team/Name"), opened from its card. */
 const logsFor = ref<string | null>(null);
 const agentOptions = useAgentOptions(api);
@@ -152,8 +147,7 @@ function refreshReady(id: TeamUid): Promise<void> {
       if (mine <= notesAfter) return;
       notesAfter = mine;
       const notes = r?.moveNotes;
-      // Lines, or only a package code: either one shows the box.
-      setIfChanged(moveNotes, notes && Array.isArray(notes.lines) && (notes.lines.length || (typeof notes.code === 'string' && notes.code)) ? notes : null);
+      setIfChanged(moveNotes, Array.isArray(notes?.lines) && notes.lines.length ? notes : null);
     },
     () => { /* no checklist */ });
 }
@@ -180,7 +174,6 @@ function refreshOldIfDue(id: TeamUid) {
   oldReadAt = now;
   void refreshOld(id);
   void refreshReady(id);
-  void teamAliases.load();
 }
 /** An old question answered (its deliverable reopened): read the team again, as after any answer. */
 const oldAnswered = () => act(() => Promise.resolve());
@@ -495,7 +488,7 @@ watch(() => props.team.id, () => {
   agentBatch.value = null;
   deleteBatch.value = null;
   told.value = null; tellTarget.value = ''; openOnes.value = []; void loadOpenOnes();
-  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; readyItems.value = []; teamAliases.rows.value = []; clearMoveNotes(); asks.value = []; bottleneck.value = null;
+  loaded.value = false; error.value = null; refreshError.value = null; cards.value = []; decisions.value = []; oldDecisions.value = []; readyItems.value = []; clearMoveNotes(); asks.value = []; bottleneck.value = null;
   oldStale = true;
   void refresh();
 });
@@ -555,12 +548,7 @@ defineExpose({ refresh, openDocuments });
       </div>
     </header>
     <p v-if="team.archived" class="paused" data-test="team-archived">This team is archived: it does no work and takes no instructions. Unarchive it from Settings.
-      <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}.</span>
-      <span v-if="team.movedTo && team.movedCode" data-test="team-moved-code">
-        Package code: <code data-test="team-moved-code-value" aria-label="Package code">{{ groupedCode(team.movedCode) }}</code>.
-        <span data-test="team-moved-code-text">Compare it with the code in Move notes of this team on <bdi>{{ team.movedTo }}</bdi>, in the two computers' own windows only: a page of the cloud can show any text.
-          If <bdi>{{ team.movedTo }}</bdi> shows no code, it has an older version of Yawble or the package was changed on the way. Check its version there.</span>
-      </span></p>
+      <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}.</span></p>
     <p v-else-if="team.paused" class="paused" data-test="team-paused">
       This team is paused: what it is told waits and runs when you resume it.
       <span v-if="team.killHeld" data-test="team-kill-held">The organization's Kill Switch is on. An Org Admin must switch it back to ON in Yawble Cloud.</span>
@@ -582,9 +570,7 @@ defineExpose({ refresh, openDocuments });
     <p v-if="bottleneck" class="bottleneck" role="status" :title="bottleneck" data-test="team-bottleneck">{{ bottleneck }}</p>
     <!-- Keyed by the team: a choice made for one team's item never stands for another's. -->
     <ReadyChecklist :key="team.id" :items="readyItems" :team-id="team.id" :api="api" @linked="readyLinked" />
-    <!-- Only this team's renamed integrations whose entry was removed, also when the Ready list is empty. -->
-    <RemovedAliases :key="`aliases-${team.id}`" :api="api" :rows="teamAliases.rows.value" title="Removed integrations that this team's scripts still name" @changed="teamAliases.load()" />
-    <MoveNotesBox :key="`move-${team.id}`" :notes="moveNotes" :dismiss="dismissMoveNotes" :api="api" :team-id="team.id" :changed="readyLinked" />
+    <MoveNotesBox :key="`move-${team.id}`" :notes="moveNotes" :dismiss="dismissMoveNotes" />
 
     <div class="tell row">
       <input v-model="tell" class="grow" :placeholder="phone ? TellShort : 'Tell the Manager… (paste an image to attach it)'" data-test="tell-text"
