@@ -437,6 +437,14 @@ public sealed partial class BusEngine
     public Task<long?> ActiveRunOfAsync(long memberId, CancellationToken ct = default) =>
         WithGate(() => _active.Values.FirstOrDefault(a => a.Context.Member.Id == memberId)?.Context.RunId, ct);
 
+    /// <summary>
+    /// Why a member's clone may still move: a run of it, or an interactive session that is queued or admitted (it may show no
+    /// output yet, so the terminal does not know it; <see cref="HasSession"/> does). Null when neither.
+    /// </summary>
+    public Task<string?> MemberBusyWhyAsync(long memberId, CancellationToken ct = default) =>
+        WithGate(() => _active.Values.FirstOrDefault(a => a.Context.Member.Id == memberId) is { } active ? $"run {active.Context.RunId}"
+            : HasSession(memberId) ? "an interactive session is queued or open" : null, ct);
+
     /// <summary>Whether a member ("team/name", as a message's source) has a run going in this process now.</summary>
     public Task<bool> IsRunningAsync(string qualified, CancellationToken ct = default) =>
         WithGate(() => _active.Values.Any(a => string.Equals(a.Context.Member.Qualified, qualified, StringComparison.OrdinalIgnoreCase)), ct);

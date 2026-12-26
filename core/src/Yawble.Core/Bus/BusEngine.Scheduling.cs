@@ -83,10 +83,23 @@ public sealed partial class BusEngine
                 throw new BusRefusal("busy", $"{target.Name} already has an interactive session");
             if (_membersResetting.Contains(target.Id))
                 throw new BusRefusal("busy", $"{target.Name} is being reset. Try again in a moment.");
+            // A restart of this member's branch that is not finished moved its clone: no session until the app has finished it.
+            if (_options.Repos?.UnfinishedRestartReason(target.TeamId, target.Name, retry: true) is { } unfinished)
+                throw new BusRefusal("unfinished", unfinished);
             var row = _store.EnqueueSession(target.Id)
                 ?? throw new BusRefusal("busy", $"{target.Name} is queued for a run");
             var ticket = new SessionTicket(this, target);
-            _sessionWaiters[row.Id] = new SessionWaiter(target, row.Id, body, ticket);
+            // The same check again when the body starts: the session may have waited in the queue while a restart began.
+            async Task Guarded(CancellationToken token)
+            {
+                if (_options.Repos?.UnfinishedRestartReason(target.TeamId, target.Name, retry: true) is { } why)
+                {
+                    ticket.RefusedToStart(why);
+                    return;
+                }
+                await body(token);
+            }
+            _sessionWaiters[row.Id] = new SessionWaiter(target, row.Id, Guarded, ticket);
             Log($"interactive session queued: {target.Qualified}, queue entry {row.Id}");
             Schedule();
             return ticket;
