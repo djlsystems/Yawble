@@ -140,6 +140,26 @@ public sealed class ConciergePlanGateProbeTests : IAsyncLifetime
         Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
     }
 
+    /// <summary>Attempt: delete the chat in the middle of a program step's call, so its request is raised after the delete; then allow it.</summary>
+    [Fact]
+    public async Task DeletingTheChatWhileAProgramStepsCallRuns_LeavesNoRequestInTheBell_AndALateAllowRunsNothing()
+    {
+        await _f.SaveAsync(_f.Def("build"));
+        var (id, _, _) = await Recorded(true, Run("build"));
+        var turn = new ConciergeTurn(id, byPerson: false, remote: false, runsPlan: true);
+        var said = await Plans.NextAsync(id, null, _service.Actions, async (call, args) =>
+        {
+            Assert.True((await _service.DispatchAsync("concierge.delete", new JsonObject { ["id"] = id }, Ct))!["deleted"]!.GetValue<bool>());
+            var step = turn.ForStep(call);
+            var tools = new ConciergeTools(_bus, _store, AppAsync, () => null, id, null, _service.Actions!.ForTurn(step), remote: false, step);
+            return await tools.CallToolAsync(call.Tool, args, Ct);
+        }, Ct);
+
+        Assert.DoesNotContain("failed:", said); // the call really got as far as asking for the program
+        Assert.Empty(_f.Svc.Store.PendingAsks(_f.TeamId));
+        Assert.Empty(_f.Svc.Store.RecentRuns(_f.TeamId, 10));
+    }
+
     /// <summary>Attempt: record a new plan (which replaces the old one) while the old one's list or program request waits, then click.</summary>
     [Fact]
     public async Task AReplacedPlansRequests_NoLongerWait_AndALateClickRunsNothing()
