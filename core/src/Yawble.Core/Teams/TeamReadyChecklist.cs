@@ -443,7 +443,7 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         return items;
     }
 
-    /// <summary>The credential store could not be asked (it is locked, or its file cannot be read): nothing is known about the item, and the others are still listed.</summary>
+    /// <summary>The credential store could not be asked (its file cannot be read, for example): nothing is known about the item, and the others are still listed.</summary>
     internal static bool StoreFailed(Exception e) => e is IOException or UnauthorizedAccessException or Credentials.CredentialStoreException;
 
     private const string NotCheckedText = "This could not be checked now", NotCheckedFix = "open this page again later: it is checked each time the list is read";
