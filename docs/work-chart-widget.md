@@ -25,7 +25,6 @@ copies `widgets/` with the screens and serves the module at `/remote-ui/widgets/
       el.bucket = 'week';
       el.breakdowns = [{ label: 'Desk PC', buckets: deskPc.buckets }, { label: 'Laptop', buckets: laptop.buckets }];
       el.footnote = '2 of 3 computers';
-      el.tipNote = 'Computers that were off are not counted';
       el.storageKey = 'cloud-workgroup';
       el.addEventListener('bucket-change', (e) => askAgain(e.detail[0]));
     </script>
@@ -36,14 +35,8 @@ Loading the module defines the element (once; loading it twice does not throw). 
 
 ### Properties
 
-Set them as JavaScript properties (arrays and objects cannot be attributes). `bucket`, `footnote`, `tip-note` and `storage-key`
+Set them as JavaScript properties (arrays and objects cannot be attributes). `bucket`, `footnote` and `storage-key`
 also work as attributes.
-
-A page tells whether the widget knows `tipNote` on the connected element: `'tipNote' in el` after `el` is in the page
-(true for this widget, false for an older one). On a new element that is not connected yet,
-`'tipNote' in document.createElement('yawble-work-chart')` is false even for this widget: Vue adds a custom element's
-property accessors when it connects, and the widget has no static list of its properties. Setting `tipNote` before the
-element connects is fine: the value is kept and used when it connects.
 
 | Property | Type | What |
 |---|---|---|
@@ -51,7 +44,6 @@ element connects is fine: the value is kept and used when it connects.
 | `bucket` | `'day' \| 'week' \| 'month' \| 'quarter' \| 'year'` | The period the buckets are in: the switch shows it and the labels use it. |
 | `breakdowns` | `{ label, buckets }[]` (optional) | Per-point split for the tooltip (per computer, per workgroup), matched to a period by `start`; a part without that period says "no data". |
 | `footnote` | `string` (optional) | A line under the chart ("2 of 3 computers"). |
-| `tipNote` | `string` (optional) | A note as the popover's last line, under the breakdown, and under the table (above the footnote) in "Show as table". Plain text, never markup; empty or not given: no line. |
 | `storageKey` | `string` (optional) | The page's key: the chosen period is remembered in `localStorage` under `yawble.workChart.bucket:<key>`. |
 
 ### Event

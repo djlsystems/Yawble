@@ -155,68 +155,6 @@ describe('the chart', () => {
     expect(w.find('[data-test=work-chart-tooltip]').exists()).toBe(false);
   });
 
-  describe('tipNote', () => {
-    const open = async (w: ReturnType<typeof chart>) => {
-      const svg = w.find('[data-test=work-chart-svg]');
-      await svg.trigger('keydown', { key: 'ArrowRight' });
-      return w.find('[data-test=work-chart-tooltip]');
-    };
-    it('none (not given, or empty): no element in the popover or the table', async () => {
-      for (const props of [{}, { tipNote: '' }]) {
-        const w = chart(props);
-        const tip = await open(w);
-        expect(tip.find('[data-test=work-chart-tooltip-note]').exists()).toBe(false);
-        await w.find('[data-test=work-chart-table-toggle]').trigger('click');
-        expect(w.find('[data-test=work-chart-table-note]').exists()).toBe(false);
-      }
-    });
-    it('one name: the popover\'s last line, after the breakdown', async () => {
-      const w = chart({ tipNote: 'Desk PC', breakdowns: [{ label: 'Laptop', buckets: [] }] });
-      const tip = await open(w);
-      const note = tip.find('[data-test=work-chart-tooltip-note]');
-      expect(note.text()).toBe('Desk PC');
-      expect(tip.element.lastElementChild).toBe(note.element);
-    });
-    it('a long text, and one long name without spaces, stays in the popover and may wrap', async () => {
-      const long = 'x'.repeat(400);
-      const w = chart({ tipNote: `${long} and a long sentence that goes on and on` });
-      const tip = await open(w);
-      expect(tip.find('[data-test=work-chart-tooltip-note]').text()).toContain(long);
-      const { readFileSync } = await import('node:fs');
-      const css = readFileSync(join(__dirname, '../../src/renderer/src/charts/workChart.css'), 'utf8');
-      const rule = /\.wc-tip-note \{([^}]*)\}/.exec(css)![1];
-      expect(rule).toContain('overflow-wrap: anywhere');
-      expect(rule).toContain('var(--muted');
-      expect(/\.wc-tip \{[^}]*max-width/.test(css)).toBe(true);
-    });
-    it('markup in a note shows as text; no element is made', async () => {
-      const w = chart({ tipNote: '<img src=x onerror=alert(1)><b>bold</b>' });
-      const tip = await open(w);
-      const note = tip.find('[data-test=work-chart-tooltip-note]');
-      expect(note.text()).toBe('<img src=x onerror=alert(1)><b>bold</b>');
-      expect(note.element.children).toHaveLength(0);
-      expect(w.find('.wc-plot img, .wc-plot b').exists()).toBe(false);
-    });
-    it('the table view: the text under the table, outside its scrolling box, above the footnote', async () => {
-      const w = chart({ tipNote: '<i>one</i> note', footnote: 'foot' });
-      await w.find('[data-test=work-chart-table-toggle]').trigger('click');
-      const note = w.find('[data-test=work-chart-table-note]');
-      expect(note.text()).toBe('<i>one</i> note');
-      expect(note.element.children).toHaveLength(0);
-      expect(w.find('.wc-table-wrap').element.contains(note.element)).toBe(false);
-      expect(w.find('.wc-table-wrap').element.nextElementSibling).toBe(note.element);
-      expect(note.element.nextElementSibling).toBe(w.find('[data-test=work-chart-footnote]').element);
-      expect(w.find('[data-test=work-chart-tooltip-note]').exists()).toBe(false);
-    });
-    it('no title in the plot (svg, lines, points, popover); the legend buttons keep theirs', async () => {
-      const w = chart({ tipNote: 'a note' });
-      await open(w);
-      expect(w.find('.wc-plot').findAll('[title]')).toHaveLength(0);
-      expect(w.find('.wc-plot').findAll('title')).toHaveLength(0);
-      expect(w.findAll('.wc-legend button[title]')).toHaveLength(5);
-    });
-  });
-
   it('a period with no busy time says "no agent ran"', async () => {
     const w = chart();
     const svg = w.find('[data-test=work-chart-svg]');
@@ -431,35 +369,6 @@ describe('<yawble-work-chart>', () => {
     await nextTick();
     expect(got).toEqual([['week']]);
     expect(rememberedBucket('cloud-wg')).toBe('week');
-    el.remove();
-  });
-
-  it('tipNote is a property once connected (not on a new element), and a set value (or the tip-note attribute) shows inside the shadow root', async () => {
-    const { defineWorkChart } = await import('../../src/renderer/src/charts/widget');
-    defineWorkChart();
-    // Vue defines a custom element's property accessors when the element is connected, not when it is created: before
-    // that `'tipNote' in el` is false (so it cannot tell a widget that knows the property from one that does not).
-    // A page asks a connected element instead.
-    const probe = document.createElement('yawble-work-chart');
-    expect('tipNote' in probe).toBe(false);
-    (probe as HTMLElement & Record<string, unknown>).buckets = buckets;
-    (probe as HTMLElement & Record<string, unknown>).bucket = 'day';
-    document.body.appendChild(probe);
-    await nextTick();
-    expect('tipNote' in probe).toBe(true);
-    probe.remove();
-    const el = document.createElement('yawble-work-chart') as HTMLElement & Record<string, unknown>;
-    el.buckets = buckets; el.bucket = 'day'; el.tipNote = 'Set as a property';
-    document.body.appendChild(el);
-    await nextTick(); await nextTick();
-    const root = el.shadowRoot!;
-    const svg = root.querySelector('[data-test=work-chart-svg]') as SVGSVGElement;
-    svg.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
-    await nextTick();
-    expect(root.querySelector('[data-test=work-chart-tooltip-note]')?.textContent).toBe('Set as a property');
-    el.setAttribute('tip-note', 'From the attribute');
-    await nextTick();
-    expect(root.querySelector('[data-test=work-chart-tooltip-note]')?.textContent).toBe('From the attribute');
     el.remove();
   });
 });
