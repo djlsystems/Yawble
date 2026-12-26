@@ -813,6 +813,9 @@ public https sites that are not on their allowlist, without a network request fo
   meanwhile, nothing happens and it shows the new plan. It refuses while the member runs or its terminal is open, as
   realigning a branch does. A paired companion app lists the backups at the `read` level; the changes are at the
   `destructive` level, each approved by you in the window. Agents and Managers do not have these tools.
+- When GitHub refused a member's branch because of a secret in an old commit, the Concierge names the branch and
+  points to starting it again, when you ask what needs you or ask to tidy branches. It stops once the branch is pushed
+  or started again. A branch refused for another reason is not listed there.
 - It keeps notes across conversations, and can watch teams and review their updates. In a turn you did not start it
   reads and recommends. It acts in such a turn in two cases only: the next step of a plan you agreed to (below), and the
   next program of what you asked for, after a program's result (see "A program on this computer" under
