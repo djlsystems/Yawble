@@ -148,6 +148,33 @@ public sealed class ConciergeTools(
                string.Join("\n", plan.Steps.Select(s => $"{s.N}. {s.Team}: {s.Text}{(s.Needs is null ? "" : " (the person is asked first)")}"));
     }
 
+    private bool HasPlan() => conversationId is not null && Plans?.Active(conversationId) is not null;
+
+    /// <summary>
+    /// plan_next: in a plan's own turn, or the turn of the person's message written in the app's window on this computer. The
+    /// app makes the recorded call through these same tools, in a turn that may make that one call only.
+    /// </summary>
+    private async Task<string> PlanNextAsync(JsonObject args, CancellationToken ct)
+    {
+        const string name = ConciergePlans.NextTool;
+        if (companion || conversationId is null || _actingFor.Via == Provenance.Actor.External)
+            throw new ArgumentException($"refused: {name} is only for the person's own chats in the app's window. Nothing was changed.");
+        if (_fromElsewhere)
+            throw new ArgumentException($"refused: {name} works only when the person wrote their message in the app's window on this computer, not through the Cloud Link. Nothing was changed.");
+        if (_turn.Approved is not null || _turn.Step is not null || !(_turn.RunsPlan || (_turn.ByPerson && PersonMessageId is not null)))
+            throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
+        if (args.Count > 0) throw new ArgumentException($"{name} takes no arguments: the step runs exactly as it was recorded. Nothing was changed.");
+        if (Plans is not { } plans) throw new ArgumentException($"refused: {name} is not available here. Nothing was changed.");
+        return await plans.NextAsync(conversationId, _turn.ByPerson ? PersonMessageId : null, actions, async (call, recorded) =>
+        {
+            var step = _turn.ForStep(call);
+            var tools = new ConciergeTools(bus, store, ui, teamInFocus, conversationId, clock, actions?.ForTurn(step), remote: false, step, _actingFor);
+            var answer = await tools.CallToolAsync(call.Tool, recorded, CancellationToken.None);
+            AskedForProgram |= tools.AskedForProgram;
+            return answer;
+        }, ct);
+    }
+
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
         JsonNode? parsed;
@@ -228,10 +255,14 @@ public sealed class ConciergeTools(
         try
         {
             await TeamNames.NameUidAsync(bus, args, ct); // a team named by its uid is the team by that name
-            if (!_turn.ByPerson && Acting.Contains(name) && !(_turn.CarriesOn && CarryOn.Contains(name))) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
+            if (Acting.Contains(name) && _turn.Refuses(name, HasPlan) is { } refusal) throw new ArgumentException(refusal);
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
+            // The person's own turn may do anything they ask, but not a step of their plan beside the plan: it would be done twice.
+            if (_turn is { ByPerson: true, Step: null, Approved: null } && conversationId is not null && Plans is { } plans && await plans.StepLikeAsync(conversationId, name, args, actions, ct) is { } n)
+                throw new ArgumentException($"refused: this is step {n} of the plan: use plan_next. Nothing was changed. (To do it on its own instead, stop the plan first, when the person says so.)");
             var text = name switch
             {
+                ConciergePlans.NextTool => await PlanNextAsync(args, ct),
                 ConciergePlans.RecordTool or ConciergePlans.StopTool => await PlanAsync(name, args, ct),
                 "team_list" => await TeamListAsync(ct),
                 "team_current" => teamInFocus() is { } t ? $"The person has team '{t}' in focus in this conversation." : "No team is in focus; the conversation is about all teams.",
@@ -456,7 +487,8 @@ public sealed class ConciergeTools(
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return TeamNames.Find(teams, t => t.Name, name)
+        // A plan's step is for the team it was recorded for, by its id: never for another one that has its name now.
+        return (_turn.Step is { } step ? teams.FirstOrDefault(t => t.Id == step.TeamId) : TeamNames.Find(teams, t => t.Name, name))
                ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
@@ -607,6 +639,7 @@ public sealed class ConciergeTools(
         // blocked or needs a decision, so the person hears back without asking.
         if (conversationId is null || ConciergeIds.Number(r?["deliverable"]) is not { } deliverable)
             return said + " Check on it with team_status.";
+        if (_turn.Step is { } step) step.Deliverable = deliverable;
         var since = ConciergeIds.Number(r?["seq"]) ?? deliverable;
         var w = store.AddWatch(conversationId, team.Name, deliverable, Clip(FirstLine(instruction), 120), followUp, since, Now() + ConciergeWatcher.DefaultLife);
         return said + $" The app now watches this deliverable (watch {w.Id}) and posts updates in this chat when it finishes, fails, " +
@@ -842,6 +875,7 @@ public sealed class ConciergeTools(
             ("follow_up", "boolean", "true to be woken to review the outcome when an update arrives (an extra agent turn); default false: the person just sees the update.", false),
             ("images", "string", ImagesParameter, false)),
         Tool("answer", "Answer an open decision of a team (question number from team_status) for the person, once they have told you the answer. " +
+                       "Say in it who really does the work: the team, the person or you, and you only for what you do in this turn or what is a recorded step of a plan. " +
                        "An old question (its deliverable has ended) is refused with reopen_needed and a question: ask the person exactly that, and only after their yes call again with reopen true.",
             ("team", "string", "The team's name.", true), ("question", "integer", "The question's number.", true),
             ("answer", "string", "The answer, as the person gave it.", true),

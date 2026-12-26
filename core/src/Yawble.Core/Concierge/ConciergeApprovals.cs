@@ -44,6 +44,8 @@ public sealed class ConciergeApprovals(ConfirmationBook book, TimeProvider? cloc
         /// <summary>For <see cref="State.Changed"/>: the request that waits with the new list.</summary>
         public string? NextId { get; set; }
         public DateTimeOffset? FinishedAt { get; set; }
+        /// <summary>The plan whose step this request was for, once it was approved; null for a request of its own.</summary>
+        public long? PlanId { get; set; }
     }
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -108,6 +110,18 @@ public sealed class ConciergeApprovals(ConfirmationBook book, TimeProvider? cloc
                 closed |= _entries.Remove(e.Id);
         }
         if (closed) Changed?.Invoke();
+    }
+
+    /// <summary>Takes back one request that still waits: what asked for it no longer wants it (its plan ended). Nobody is told.</summary>
+    public void Drop(string id)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(id, out var e) || e.State != State.Pending) return;
+            if (e.Token is { } token) book.Withdraw(token);
+            _entries.Remove(id);
+        }
+        Changed?.Invoke();
     }
 
     /// <summary>The requests of a deleted chat: nobody is left to tell, so they are dropped.</summary>
