@@ -254,6 +254,175 @@ public sealed class RunTimeLimitTests
         Assert.Equal(S(530), time.WorkLeft(Start.AddSeconds(100)));
     }
 
+    // ------------------------------------------------------------------ the reason a run ended
+
+    private static string Reason(SupervisedExit exit, int limitSec) =>
+        SandboxLauncher.ReasonFor(exit.End, exit, new ComputeLimits { WallTimeoutSec = limitSec })!;
+
+    [Fact]
+    public async Task TheLimitReachedWithNoWait_KeepsTodaysText()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Advance(600);
+        var exit = await rig.EndedAsync();
+        Assert.False(exit.TimeHit!.UpperBound);
+        Assert.Equal(TimeSpan.Zero, exit.TimeHit.Queued);
+        Assert.Equal("timeout: ended at the 600 s wall-clock limit", Reason(exit, 600));
+    }
+
+    [Fact]
+    public async Task TheLimitReachedAfterWaits_SaysHowLongTheRunWaited()
+    {
+        using var rig = new Rig(7200);
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Lease.Lease(rig.Me, "acquire", "tests");
+        rig.Advance(6300); // 1 h 45 min queued
+        rig.Lease.Lease(rig.Hog, "release", null);
+        rig.Advance(7199);
+        Assert.True(await rig.StillRunningAsync());
+        rig.Advance(1);
+        var exit = await rig.EndedAsync();
+        Assert.Equal("timeout: ended at the 7200 s wall-clock limit; it also waited 1 h 45 min for the heavy-work lease", Reason(exit, 7200));
+    }
+
+    [Fact]
+    public async Task TheUpperBoundReached_SaysItWasTheBoundItsLengthAndTheWait_AndTheQueueLeftLaterChangesNothing()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Lease.Lease(rig.Me, "acquire", "tests");
+        rig.Advance(2400);
+        var exit = await rig.EndedAsync();
+        // The run's end clears its place in the queue and the clock moves on: the exit already carries what was decided.
+        rig.Active.Remove(2);
+        rig.Lease.ReleaseLeaseOf(2);
+        rig.Advance(5000);
+        Assert.Equal(S(2400), rig.Time.Queued(rig.Clock.Now));
+        Assert.True(exit.TimeHit!.UpperBound);
+        Assert.Equal(S(2400), exit.TimeHit.Queued);
+        var reason = Reason(exit, 600);
+        Assert.Equal("timeout: ended at the upper bound of 40 min from its start, before its 600 s limit of work time was used; it waited 40 min for the heavy-work lease", reason);
+        Assert.StartsWith("timeout", reason);
+    }
+
+    [Fact]
+    public async Task BothLimitsReachedAtTheSamePoll_NameTheWorkTimeLimit()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Lease.Lease(rig.Me, "acquire", "tests");
+        rig.Advance(1800); // 30 min queued
+        rig.Lease.Lease(rig.Hog, "release", null);
+        rig.Advance(599);
+        Assert.True(await rig.StillRunningAsync());
+        rig.Advance(1); // work 600 s and 2400 s from the start in one step
+        var exit = await rig.EndedAsync();
+        Assert.False(exit.TimeHit!.UpperBound);
+        Assert.Equal("timeout: ended at the 600 s wall-clock limit; it also waited 30 min for the heavy-work lease", Reason(exit, 600));
+    }
+
+    [Fact]
+    public async Task TheSandboxEndingTheRunAtItsOwnTimeout_IsTheUpperBound_WhenTheRunWaited()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Lease.Lease(rig.Me, "acquire", "tests");
+        rig.Advance(2399); // the sandbox's timeout (the bound) fires a moment before the supervisor sees it
+        rig.Process.ExitWith(new SandboxExit(-1, true));
+        var exit = await rig.EndedAsync();
+        Assert.True(exit.SandboxTimedOut);
+        Assert.Equal(RunEnd.Timeout, exit.End);
+        Assert.True(exit.TimeHit!.UpperBound);
+        Assert.Equal("timeout: ended at the upper bound of 40 min from its start, before its 600 s limit of work time was used; it waited 40 min for the heavy-work lease", Reason(exit, 600));
+    }
+
+    [Fact]
+    public async Task TheSandboxEndingARunThatNeverWaited_GivesTheLimitText()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Advance(599);
+        rig.Process.ExitWith(new SandboxExit(-1, true));
+        var exit = await rig.EndedAsync();
+        Assert.False(exit.TimeHit!.UpperBound);
+        Assert.Equal("timeout: ended at the 600 s wall-clock limit", Reason(exit, 600));
+    }
+
+    [Fact]
+    public async Task ARunWithoutRunTime_KeepsTodaysTextsForEveryTimeout()
+    {
+        using var rig = new Rig(600, withTime: false);
+        await rig.StartedAsync();
+        rig.Advance(600);
+        var exit = await rig.EndedAsync();
+        Assert.Null(exit.TimeHit);
+        Assert.Equal("timeout: ended at the 600 s wall-clock limit", Reason(exit, 600));
+    }
+
+    [Theory]
+    [InlineData(0, "0 s")]
+    [InlineData(45, "45 s")]
+    [InlineData(60, "1 min")]
+    [InlineData(2700, "45 min")]
+    [InlineData(14400, "4 h")]
+    [InlineData(6300, "1 h 45 min")]
+    [InlineData(86400, "24 h")]
+    public void ALengthReadsInHoursAndMinutes(int seconds, string text) => Assert.Equal(text, RunTimeTexts.Length(S(seconds)));
+
+    // ------------------------------------------------------------------ the lease answers
+
+    [Fact]
+    public async Task AQueuedRunWithLittleBoundLeft_IsWarned_AndNotToldNotToEndItsTurn()
+    {
+        using var rig = new Rig(600); // a bound of 40 min
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Advance(1499); // 15 min and 1 s left: not yet
+        Assert.Equal("queued, position 1; Alpha/Ada holds it for \"build\" since 09:00 UTC (24 min). Call lease with action wait (repeat it until you hold the lease); do not end your turn or start a timer.",
+            rig.Lease.Lease(rig.Me, "acquire", "tests"));
+        rig.Advance(1); // 15 min left
+        var queued = rig.Lease.Lease(rig.Me, "acquire", "tests");
+        Assert.Equal("queued, position 1; Alpha/Ada holds it for \"build\" since 09:00 UTC (25 min). Only 15 min are left before this run reaches its upper bound, and waiting uses them up. " +
+            "Hand back what you have now, naming the step not run, unless the step fits in the time left. If it fits, call lease with action wait.", queued);
+        Assert.DoesNotContain("do not end your turn", queued);
+    }
+
+    [Fact]
+    public async Task AGrantedRunWithLittleWorkTimeLeft_IsWarned_AndSoIsTheNoticeItIsGiven()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Lease.Lease(rig.Hog, "acquire", "build");
+        rig.Lease.Lease(rig.Me, "acquire", "tests");
+        rig.Advance(1500);
+        rig.Lease.Lease(rig.Hog, "release", null); // handed to the run: 10 min of work time, 15 min to the bound
+        Assert.Equal("You now hold the heavy-work lease for \"tests\"; run it, then release. Only 10 min of work time are left; the run ends then. " +
+            "Hand back what you have now, naming the step not run, unless the step fits in the time left.", rig.Lease.TakeLeaseNotice(2));
+        var granted = rig.Lease.Lease(rig.Me, "status");
+        Assert.EndsWith("Run it, then call lease with action release as soon as it finishes. Only 10 min of work time are left; the run ends then. " +
+            "Hand back what you have now, naming the step not run, unless the step fits in the time left.", granted);
+        Assert.DoesNotContain("do not end your turn", granted);
+    }
+
+    [Fact]
+    public async Task AGrantedRunWithTimeToSpare_AndARunWithNoRunTime_GetTodaysTexts()
+    {
+        using var rig = new Rig(600);
+        await rig.StartedAsync();
+        rig.Advance(60);
+        var mine = rig.Lease.Lease(rig.Me, "acquire", "tests");
+        Assert.Equal("ok: you hold the heavy-work lease for \"tests\" (since 09:01 UTC, at most 30 minutes). Run it, then call lease with action release as soon as it finishes.", mine);
+        rig.Advance(1500); // the hog has no run time: its answers never carry the warning, however late
+        Assert.StartsWith("queued, position 1; Alpha/Bo holds it", rig.Lease.Lease(rig.Hog, "acquire", "build"));
+        Assert.EndsWith("do not end your turn or start a timer.", rig.Lease.Lease(rig.Hog, "acquire", "build"));
+        Assert.DoesNotContain("Only", rig.Lease.Lease(rig.Hog, "status"));
+    }
+
     // ------------------------------------------------------------------ the bound, and what follows it
 
     [Theory]

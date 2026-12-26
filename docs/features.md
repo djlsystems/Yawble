@@ -609,7 +609,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
 - Files: each member reads and writes only its own clone, home and temp folders. The app's data, the credential
   store, and other members and teams are denied.
 - **Settings > Guardrails** is the global policy in five sub-tabs: Check (the Guardrail check card, shown first and
-  on opening), Limits (idle and wall-clock timeouts), Network (allowed hosts, package restore for .NET, npm and
+  on opening), Limits (idle and wall-clock timeouts; the wall-clock limit counts work time, with the time waited in the heavy-work queue left out up to an upper bound of four times the limit), Network (allowed hosts, package restore for .NET, npm and
   Python), Files and folders and Desktop. Its **Save global policy** bar
   shows at the end of the page, after the last card, only while there are unsaved changes (or a save's error), so it
   never covers a field.
