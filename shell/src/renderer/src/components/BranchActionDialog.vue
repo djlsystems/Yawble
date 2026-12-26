@@ -130,9 +130,9 @@ onMounted(async () => { await nextTick(); cancelBtn.value?.focus(); void loadPla
 
           <ul class="copies" data-test="restart-copies">
             <li v-for="c in copies" :key="c.key" :data-test="`restart-copy-${c.key}`">
-              <strong>{{ c.label }}:</strong>
-              <template v-if="c.to"> <code>{{ short(c.from) || 'none' }}</code> → <code>{{ short(c.to) }}</code></template>
-              <template v-else> <code v-if="c.from">{{ short(c.from) }}</code><span v-else>none</span></template>
+              <strong>{{ c.label }}:</strong>{{ ' ' }}
+              <template v-if="c.to"><code>{{ short(c.from) || 'none' }}</code> → <code>{{ short(c.to) }}</code></template>
+              <template v-else><code v-if="c.from">{{ short(c.from) }}</code><span v-else>none</span></template>
               <span v-if="c.note" class="muted"> ({{ c.note }})</span>
             </li>
           </ul>
