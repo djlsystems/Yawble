@@ -4,8 +4,8 @@ import type { MoveKeyRow } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { setIfChanged } from '../usePoll';
 import {
-  MOVE_KEY_ANSWER_LOCK_MS, MOVE_KEY_POLL_MS, answerRefusalText, answeredSentence, endedSentence, fixedSentence, groupedCode, isNewComputerRow,
-  isOldComputerRow, kindSentence, refusalChangedCode, refusalEndsRow,
+  CHANGED_AFTER_UNKNOWN_TEXT, MOVE_KEY_ANSWER_LOCK_MS, MOVE_KEY_POLL_MS, answerFateUnknown, answerRefusalText, answeredSentence, endedSentence,
+  fixedSentence, groupedCode, isNewComputerRow, isOldComputerRow, kindSentence, refusalChangedCode, refusalEndsRow, unknownAnswerSentence,
 } from '../moveKey';
 
 // The key code of a move that waits for the person (Team moves, Include secrets). The old computer shows its code with
@@ -34,6 +34,11 @@ let lockTimer: ReturnType<typeof setTimeout> | null = null;
 const seenMoves = new Set<string>();
 const seenTeams = new Set<string>();
 const revealed = new Set<string>();
+/**
+ * The first answer per move and code whose call failed without a code: it may have arrived. Kept until the end of that code is
+ * told or a later answer for it is accepted; a refusal that leaves the row says nothing about the earlier answer.
+ */
+const unknownAnswers = new Map<string, boolean>();
 
 let timer: ReturnType<typeof setInterval> | null = null;
 let reading = false;
@@ -65,13 +70,24 @@ function drop(moveId: string) {
   shown.value = g;
 }
 
-/** Sorts the old computer's rows into on screen and hidden, and says what went without an answer. */
+/** Says, once, that the fate of an earlier answer for this code is not known; false when there was no such answer. */
+function noteUnknown(r: { moveId: string; code: string; team: string }): boolean {
+  const same = unknownAnswers.get(keyOf(r));
+  if (same === undefined) return false;
+  unknownAnswers.delete(keyOf(r));
+  // The error under the row was about that answer, never about a code that comes later for the same move.
+  problems.value = { ...problems.value, [r.moveId]: '' };
+  note('ended', unknownAnswerSentence(r.team, same));
+  return true;
+}
+
+/** Sorts the old computer's rows into on screen and hidden, and says what went without an answer, or with one that may not have arrived. */
 function sort(list: MoveKeyRow[]) {
   const old = list.filter(isOldComputerRow);
   for (const [moveId, s] of Object.entries(shown.value)) {
     if (old.some((r) => r.moveId === moveId && r.code === s.code)) continue;
     drop(moveId);
-    note('ended', endedSentence(s.team));
+    if (!noteUnknown({ moveId, ...s })) note('ended', endedSentence(s.team));
   }
   for (const r of old) {
     if (isShown(r)) continue;
@@ -109,7 +125,7 @@ watch(() => props.on && !props.api.remote, (go) => {
   stop();
   if (!go) {
     rows.value = []; problems.value = {}; shown.value = {}; notices.value = [];
-    seenMoves.clear(); seenTeams.clear(); revealed.clear();
+    seenMoves.clear(); seenTeams.clear(); revealed.clear(); unknownAnswers.clear();
     return;
   }
   void read();
@@ -129,18 +145,23 @@ async function answer(row: MoveKeyRow, same: boolean) {
     // An answered check is gone from the core's list: say what was answered, once.
     rows.value = rows.value.filter((r) => r.moveId !== row.moveId);
     drop(row.moveId);
+    unknownAnswers.delete(keyOf(row));
     note('answered', answeredSentence(row.team, same));
     lock();
   } catch (e) {
     if (refusalEndsRow(e)) {
       rows.value = rows.value.filter((r) => r.moveId !== row.moveId);
       drop(row.moveId);
-      note('ended', `${answerRefusalText(e)} (Team ${row.team}.)`);
+      if (!noteUnknown(row)) note('ended', `${answerRefusalText(e)} (Team ${row.team}.)`);
       lock();
     } else {
-      problems.value = { ...problems.value, [row.moveId]: answerRefusalText(e) };
       // The code changed: what the core holds now is hidden until the person asks to see it, and nothing is answered for it.
-      if (refusalChangedCode(e)) drop(row.moveId);
+      const changed = refusalChangedCode(e);
+      if (changed) drop(row.moveId);
+      const afterUnknown = changed && noteUnknown(row);
+      problems.value = { ...problems.value, [row.moveId]: afterUnknown ? CHANGED_AFTER_UNKNOWN_TEXT : answerRefusalText(e) };
+      // Not when the notice was turned off meanwhile: then the code is no longer on screen and nothing of it is kept.
+      if (answerFateUnknown(e) && isShown(row) && !unknownAnswers.has(keyOf(row))) unknownAnswers.set(keyOf(row), same);
       // The row stays and its refusal shows: a click meant for the row below it must not land on this one.
       lock();
     }
