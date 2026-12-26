@@ -281,7 +281,6 @@ public class SchemaMigratorTests
         "0126_moved_rules",
         "0127_connection_confirmed",
         "0128_integration_alias_kind_only",
-        "0129_host_task_runs_at_once_16",
     ];
 
     [Fact]
