@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeliverableRow } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
-import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
+import { DefaultFilters, deliverablesRequest, saveFilters } from '../../src/renderer/src/deliverables/page';
 import { screensLoaded } from './screens-loaded';
 
 function row(id: string, p: Partial<DeliverableRow> = {}): DeliverableRow {
@@ -49,16 +49,15 @@ async function page(f: ReturnType<typeof fake>, request: { teamId?: string | nul
 const selectedRows = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').filter((r) => r.classes().includes('sel')).map((r) => r.attributes('data-wf'));
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); deliverablesRequest.value = null; });
+beforeEach(() => { saveFilters(DefaultFilters); localStorage.clear(); history.replaceState(null, '', '/'); deliverablesRequest.value = null; });
 
 describe('the Deliverables page opened at a deliverable', () => {
-  it('one among the loaded rows: selected, its pane open, its team the filter, All; no extra read for the row', async () => {
+  it('one among the loaded rows: selected, its pane open, its team the filter; no extra read for the row', async () => {
     const f = fake();
     const w = await page(f, { teamId: PAY, deliverable: 'ENG-D32' });
     expect(selectedRows(w)).toEqual(['ENG-D32']);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D32');
     expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe(PAY);
-    expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect(f.gets().every((id) => id === 'ENG-D32')).toBe(true); // the pane's own reads only
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
   });

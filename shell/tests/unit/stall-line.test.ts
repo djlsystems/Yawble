@@ -79,7 +79,7 @@ describe('the deliverable', () => {
 
   it('shows the line on a stalled deliverable row only', () => {
     const w = mount(DeliverablesTable, { props: {
-      rows, q: '', chip: 'all', sort: { key: 'last', desc: true }, selected: null, cursor: null, fresh: new Set(), picked: new Set(),
+      rows, q: '', sort: { key: 'last', desc: true }, selected: null, cursor: null, fresh: new Set(), picked: new Set(),
       allPicked: false, somePicked: false, api: quietApi, backlog: true, goals: [], narrow: false, loading: false, loaded: true, filteredOut: false,
     } as any });
     const shown = w.findAll('[data-test=deliverables-row]');

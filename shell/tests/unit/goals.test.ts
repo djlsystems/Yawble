@@ -380,11 +380,11 @@ describe('the Deliverables page', () => {
     w.unmount();
   });
 
-  it('a goal with no deliverables: "Nothing matches these filters" with Show all, not the empty-app message', async () => {
+  it('a goal with no deliverables: "No deliverables that match" with Clear filters, not the empty-app message', async () => {
     const c = paneCore(() => [], { extra: { 'goals.list': () => ({ goals: [goal(2, 'Docs')], unassigned: unassigned(), now: '2026-11-20T12:00:00Z' }) } });
     const w = mount(DeliverablesView, { props: { teams: [] as never, api: c.api, pollMs: 600_000, request: { goal: { id: 2, name: 'Docs' }, seq: 6 } }, attachTo: document.body });
     await flushPromises();
-    expect(w.get('[data-test=deliverables-empty]').text()).toContain('Nothing matches these filters.');
+    expect(w.get('[data-test=deliverables-empty]').text()).toContain('No deliverables that match');
     expect(w.find('[data-test=deliverables-empty-clear]').exists()).toBe(true);
     expect(w.find('[data-test=deliverables-empty-backlog]').exists()).toBe(false);
   });
