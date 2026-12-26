@@ -26,7 +26,8 @@ $poshExe = Join-Path $PSHOME "$posh.exe"
 if (-not (Test-Path -LiteralPath $poshExe)) { $poshExe = (Get-Command $posh -ErrorAction Stop).Source }
 
 $names = 'YAWBLE_HOST_TASK', 'YAWBLE_TEAM', 'YAWBLE_TEST_RUN_BY', 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUNS',
-    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK', 'FAKE_LOCK_MARK', 'FAKE_E2E_JSON', 'YAWBLE_RUN_LINES_BY_CALLER'
+    'YAWBLE_TEST_REF_NPM_CI', 'FAKE_EXIT', 'FAKE_CI_EXIT', 'FAKE_CI_MARK', 'FAKE_LOCK_MARK', 'FAKE_E2E_JSON', 'YAWBLE_RUN_LINES_BY_CALLER',
+    'YAWBLE_TEST_REF_FETCH_SECONDS', 'FAKE_FETCH', 'FAKE_FETCH_MARK', 'FAKE_LINES'
 $saved = @{}
 foreach ($name in $names) {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -56,8 +57,15 @@ if ($env:FAKE_E2E_JSON) {
 Write-Host "FAKE only=[$($Only -join ',')] filter=[$Filter]"
 Write-Host "FAKE tree=$PSScriptRoot"
 Write-Host "FAKE by=[$env:YAWBLE_TEST_RUN_BY] dir=[$env:YAWBLE_TEST_RUN_DIR]"
+$toolchain = Join-Path (Split-Path -Parent $PSScriptRoot) '.toolchain'
+if (Test-Path -LiteralPath $toolchain) {
+    foreach ($f in Get-ChildItem -LiteralPath $toolchain -Recurse -File) {
+        Write-Host "FAKE wxc=[$($f.FullName.Substring($toolchain.Length + 1))] [$([IO.File]::ReadAllText($f.FullName))]"
+    }
+}
+if ($env:FAKE_LINES) { foreach ($line in $env:FAKE_LINES -split '\|') { Write-Host $line } }
 Write-Host "FAKE summary line"
-exit ([int]$env:FAKE_EXIT)
+exit([int]$env:FAKE_EXIT)
 '@
 
 function Invoke-Git([string]$Repo, [string[]]$GitArgs) {
@@ -257,6 +265,171 @@ process.exit(Number(process.env.FAKE_CI_EXIT || 0));
     $run = Get-Content -Raw -LiteralPath (Join-Path $runDir 'run.json') | ConvertFrom-Json
     Check 'recorded with -Filter: run.json carries the filter and the chosen steps' "$($run.filter) $($run.only -join ',')" 'A.B.C|D.E.F core'
     $env:YAWBLE_TEST_RUN_DIR = $null
+
+    # --- the sandbox's wxc-exec.exe: copied from the checkout, or fetched by the commit's own script -----------------
+    # The throwaway commit pins a small text file as wxc-exec.exe, and its fetch script is a fake that notes its
+    # arguments and process id, then writes the file, fails on stderr or hangs ($env:FAKE_FETCH). Nothing is downloaded
+    # and no sandbox starts.
+    $rid = 'win-' + [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $pin = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::ASCII.GetBytes('pinned'))) -replace '-', '').ToLowerInvariant()
+    $sha.Dispose()
+    $fakeFetch = @'
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_FETCH_MARK, `${process.pid} ${args.join(' ')};`);
+if (process.env.FAKE_FETCH === 'hang') {
+  setTimeout(() => {}, 120000);
+} else if (process.env.FAKE_FETCH === 'fail') {
+  console.error(`FAILED  wxc-exec.exe ${args[1]}: no network here`);
+  console.error('a second line on stderr');
+  process.exitCode = 1;
+} else {
+  const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+  const dir = path.join(root, '.toolchain', args[1], 'sandbox', '2.0.0');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, 'wxc-exec.exe'), process.env.FAKE_FETCH === 'wrong' ? 'other' : 'pinned');
+}
+'@
+    $wxc = New-FakeRepo 'wxc' $false
+    $noLock = $wxc.New
+    function Add-Commit([string]$Message) {
+        Invoke-Git $wxc.Path @('add', '-A') | Out-Null
+        Invoke-Git $wxc.Path @('commit', '--quiet', '-m', $Message) | Out-Null
+        return (Invoke-Git $wxc.Path @('rev-parse', 'HEAD') | Select-Object -First 1).Trim()
+    }
+    Set-Content -LiteralPath (Join-Path $wxc.Path '.gitignore') -Value '.toolchain/' -Encoding ASCII
+    $lockPath = Join-Path $wxc.Path 'sandbox.lock.json'
+    Set-Content -LiteralPath $lockPath -Encoding ASCII -Value "{ `"release`": { `"version`": `"2.0.0`" }, `"wxcExec`": { `"files`": { `"win-other`": { `"sha256`": `"$pin`" } } } }"
+    $noPin = Add-Commit 'a lock without a pin for this platform'
+    Set-Content -LiteralPath $lockPath -Encoding ASCII -Value "{ `"release`": { `"version`": `"2.0.0`" }, `"wxcExec`": { `"files`": { `"$rid`": { `"sha256`": `"$pin`" } } } }"
+    $noFetch = Add-Commit 'a lock, no fetch script'
+    New-Item -ItemType Directory -Path (Join-Path $wxc.Path 'toolchain') | Out-Null
+    Set-Content -LiteralPath (Join-Path $wxc.Path 'toolchain/fetch-wxc-exec.mjs') -Value $fakeFetch -Encoding ASCII
+    $pinned = Add-Commit 'a lock and a fetch script'
+
+    $checkoutTools = Join-Path $wxc.Path '.toolchain'
+    $fetchMark = Join-Path $tmp 'fetch-mark.txt'
+    $env:FAKE_FETCH_MARK = $fetchMark
+    $rightFile = "FAKE wxc=[$rid\sandbox\2.0.0\wxc-exec.exe] [pinned]"
+    $skipText = 'The real Windows sandbox tests '
+    # Every folder's name, every file's name, time and content. Not a folder's time: Windows lists it late.
+    function Get-ToolsState {
+        if (-not (Test-Path -LiteralPath $checkoutTools)) { return 'none' }
+        return (@(Get-ChildItem -LiteralPath $checkoutTools -Recurse | ForEach-Object { "$($_.FullName) $(if (-not $_.PSIsContainer) { "$($_.LastWriteTimeUtc.Ticks) $([IO.File]::ReadAllText($_.FullName))" })" }) -join "`n")
+    }
+    # The checkout holds only this version with this content ('' for no .toolchain at all).
+    function Set-CheckoutTools([string]$Version, [string]$Content) {
+        if (Test-Path -LiteralPath $checkoutTools) { Remove-Item -LiteralPath $checkoutTools -Recurse -Force }
+        if (-not $Version) { return }
+        $dir = Join-Path $checkoutTools "$rid\sandbox\$Version"
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $dir 'wxc-exec.exe'), $Content)
+    }
+    $changedTools = @()
+    $wrongEnds = @()
+    function Invoke-Wxc([string]$Case, [string]$Commit, [string]$Only = 'core') {
+        if (Test-Path -LiteralPath $fetchMark) { Remove-Item -LiteralPath $fetchMark -Force }
+        $before = Get-ToolsState
+        $run = Invoke-TestRef $wxc @('-Ref', $Commit, '-Only', $Only)
+        if ((Get-ToolsState) -cne $before) { $script:changedTools += $Case }
+        if ($run.Lines[-1] -cne 'FAKE summary line' -or $run.Worktrees -ne 1) { $script:wrongEnds += $Case }
+        $run.Fetch = if (Test-Path -LiteralPath $fetchMark) { (Get-Content -Raw -LiteralPath $fetchMark).Trim() } else { '' }
+        $run.Notices = @($run.Lines | Where-Object { $_.StartsWith($skipText) })
+        $run.Reports = @($run.Lines | Where-Object { $_ -like '::yawble*' })
+        return $run
+    }
+    # One plain line with this reason, and the same text as the summary.
+    function Test-Said($Run, [string]$Reason) {
+        return $Run.Notices.Count -eq 1 -and $Run.Notices[0].Contains($Reason) -and $Run.Reports.Count -eq 1 -and $Run.Reports[0] -ceq "::yawble summary $($Run.Notices[0])"
+    }
+
+    Set-CheckoutTools '2.0.0' 'pinned'
+    $r = Invoke-Wxc 'copied' $pinned
+    Check 'wxc-exec: the pinned file in the checkout is copied, not fetched' "$($r.Lines -ccontains $rightFile) [$($r.Fetch)]" 'True []'
+    Check 'wxc-exec: copied: one line says so, before test.ps1 starts, and no notice' "$(@($r.Lines | Where-Object { $_ -like 'wxc-exec.exe 2.0.0*copied*' }).Count) $([array]::IndexOf($r.Lines, $rightFile) -gt 1) $($r.Notices.Count) $($r.Reports.Count)" '1 True 0 0'
+
+    Set-CheckoutTools '1.0.0' 'pinned'
+    $r = Invoke-Wxc 'other version' $pinned
+    Check 'wxc-exec: only another version in the checkout: fetched for this platform' "$($r.Fetch -match "^\d+ --platform $rid;$") $($r.Lines -ccontains $rightFile) $($r.Notices.Count)" 'True True 0'
+
+    Set-CheckoutTools '2.0.0' 'other'
+    $r = Invoke-Wxc 'wrong sha256' $pinned
+    Check 'wxc-exec: the right version with another sha256 is fetched, not copied' "$($r.Fetch -match "^\d+ --platform $rid;$") $($r.Lines -ccontains $rightFile) $($r.Out -match 'sha256 differs')" 'True True True'
+
+    Set-CheckoutTools '' ''
+    $env:FAKE_FETCH = 'wrong'
+    $r = Invoke-Wxc 'wrong fetch' $pinned
+    Check 'wxc-exec: a fetched file that is not the pinned one: said' (Test-Said $r 'the fetched file is not the pinned one') 'True'
+    $env:FAKE_FETCH = 'fail'
+    $env:FAKE_EXIT = '6'
+    # A skip that follows is not said a second time.
+    $env:FAKE_LINES = 'skipped A.B.C|  the sandbox refused a proxy-mode request: wxc-exec.exe is missing at X'
+    $r = Invoke-Wxc 'failed fetch' $pinned
+    Check 'wxc-exec: the fetch fails: test.ps1 runs and its exit code passes through' "$($r.Code) $($r.Out -match 'FAKE wxc=')" '6 False'
+    Check 'wxc-exec: the fetch fails: the plain line and the summary give the reason, once' (Test-Said $r "FAILED wxc-exec.exe ${rid}: no network here") 'True'
+    $env:FAKE_LINES = $null
+    $env:YAWBLE_RUN_LINES_BY_CALLER = '1'
+    $r = Invoke-Wxc 'caller reports' $pinned
+    $env:YAWBLE_RUN_LINES_BY_CALLER = $null
+    Check 'wxc-exec: the caller reports the run: the plain line, no ::yawble line' "$($r.Notices.Count) $($r.Reports.Count)" '1 0'
+
+    # All output redirected inside PowerShell, as a caller that keeps a log does.
+    $log = Join-Path $tmp 'redirected.log'
+    & $poshExe -NoProfile -Command "& '$(Join-Path $wxc.Path 'scripts/test-ref.ps1')' -Ref $pinned -Only core *> '$log'; exit `$LASTEXITCODE"
+    $redirectedCode = $LASTEXITCODE
+    $logLines = @(Get-Content -LiteralPath $log)
+    # Windows PowerShell 5.1 wraps long lines in such a log: compared without white space. The plain line and the summary.
+    $said = [regex]::Matches((($logLines -join '') -replace '\s', ''), 'TherealWindowssandboxtestswillbeskipped:.*?nonetworkhere').Count
+    Check 'wxc-exec: the fetch fails with all output redirected: the same' "$redirectedCode $said $($logLines[-1])" '6 2 FAKE summary line'
+    $env:FAKE_EXIT = $null
+
+    $env:FAKE_FETCH = 'hang'
+    $env:YAWBLE_TEST_REF_FETCH_SECONDS = '5'
+    $r = Invoke-Wxc 'slow fetch' $pinned
+    $env:YAWBLE_TEST_REF_FETCH_SECONDS = $null
+    $env:FAKE_FETCH = $null
+    Check 'wxc-exec: the fetch goes over its time limit: said, and the run goes on' "$(Test-Said $r 'longer than 5 seconds') $($r.Code)" 'True 0'
+    $fetchPid = if ($r.Fetch -match '^(\d+) ') { [int]$Matches[1] } else { 0 }
+    Check 'wxc-exec: the fetch over its time limit is stopped' "$($fetchPid -gt 0) $($null -eq (Get-Process -Id $fetchPid -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -eq 'node' }))" 'True True'
+
+    $r = Invoke-Wxc 'no lock' $noLock
+    Check 'wxc-exec: a commit without sandbox.lock.json: said' "$(Test-Said $r 'has no sandbox.lock.json') $($r.Code)" 'True 0'
+    $r = Invoke-Wxc 'no pin' $noPin
+    Check 'wxc-exec: a commit without a pin for this platform: said' "$(Test-Said $r "pins no wxc-exec.exe for $rid") $($r.Code)" 'True 0'
+    $r = Invoke-Wxc 'no fetch script' $noFetch
+    Check 'wxc-exec: a commit without the fetch script: said' "$(Test-Said $r 'has no toolchain\fetch-wxc-exec.mjs') $($r.Code)" 'True 0'
+    $savedPath = $env:PATH
+    $env:PATH = "$(Split-Path -Parent (Get-Command git -CommandType Application | Select-Object -First 1).Source);$env:SystemRoot\System32"
+    try { $r = Invoke-Wxc 'no node' $pinned } finally { $env:PATH = $savedPath }
+    Check 'wxc-exec: no node: said' "$(Test-Said $r 'node was not found') $($r.Code)" 'True 0'
+
+    Set-CheckoutTools '2.0.0' 'pinned'
+    $r = Invoke-Wxc 'no core step' $pinned 'build,bridge'
+    Check 'wxc-exec: a step choice without core: nothing copied, fetched or said' "$($r.Out -match 'wxc-exec|FAKE wxc') [$($r.Fetch)] $($r.Notices.Count) $($r.Reports.Count)" 'False [] 0 0'
+
+    # --- wxc-exec.exe is there and the sandbox still refuses to start ----------------------------------------------
+    $env:FAKE_LINES = 'skipped A.B.One|  claude is installed and signed in, but the sandbox cannot run here: the sandbox refused a proxy-mode request: no rights|skipped A.B.Two|  the probe exited 5 in the proxy-mode sandbox'
+    $r = Invoke-Wxc 'refused' $pinned
+    Check 'sandbox refused: the first reason is said, once' "$(Test-Said $r 'the sandbox did not start: the sandbox refused a proxy-mode request: no rights')" 'True'
+    Check 'sandbox refused: test.ps1''s own lines all pass through in order' (@($r.Lines | Where-Object { $_ -match '^(skipped |  )' }) -join '|') $env:FAKE_LINES
+    $env:FAKE_LINES = '    A.B.Three [SKIP]|      the proxy-mode sandbox did not finish its probe in 30 s'
+    $r = Invoke-Wxc 'refused, xunit runner' $pinned
+    Check 'sandbox refused: xunit''s own runner lines are read too' (Test-Said $r 'did not finish its probe in 30 s') 'True'
+    # Other skips, a Linux-only test's "cannot run here", and the refusal's text where it is not a skip reason.
+    $env:FAKE_LINES = @('skipped A.B.One|  a real model call on the person''s account: set YAWBLE_REAL_SIGNIN_PROMPT=1 to run it',
+        'skipped A.B.Two|  claude is not installed on this host', 'skipped A.B.Three|  claude is not signed in on this host (SignedOut): none',
+        'skipped A.B.Four|  Linux (bubblewrap) only', 'skipped A.B.Five|  the real-sandbox tests have not been run on macOS yet',
+        'skipped A.B.Six|  claude (native, X) detected, but the sandbox cannot run here: these real-sandbox tests are written for the sandbox''s Linux (bubblewrap) backend',
+        'failed A.B.Seven (1ms)|  the sandbox refused a proxy-mode request: in a failure message') -join '|'
+    $r = Invoke-Wxc 'other skips' $pinned
+    Check 'other skip reasons: nothing is said' "$($r.Notices.Count) $($r.Reports.Count)" '0 0'
+    $env:FAKE_LINES = $null
+
+    Check 'wxc-exec: the checkout''s .toolchain is unchanged in every case' ($changedTools -join ', ') ''
+    Check 'wxc-exec: the last line is test.ps1''s and the worktree is gone in every case' ($wrongEnds -join ', ') ''
 
     # --- a file in the worktree is held open when git removes it: the folder is removed on a retry ------------------
     # This test process holds shell\keep.txt open with no sharing (as a virus scanner or an editor would) from the
