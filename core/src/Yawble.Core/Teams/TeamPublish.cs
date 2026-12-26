@@ -20,12 +20,15 @@ public enum TeamPublishResult
     /// end tries again. <see cref="TeamPublishReport.Branches"/> names what did NOT reach origin.</summary>
     PushFailed,
 
-    /// <summary>Origin refused branches that do not extend its copy (amended or rebased after a push). Not retryable;
+    /// <summary>Branches were refused: they do not extend origin's copy (amended or rebased after a push), a commit holds
+    /// something shaped like a secret (GitHub push protection), another rule of the repository refused them, or a branch on
+    /// origin is in their way. <see cref="TeamPublishReport.Reason"/> says which, for each. Trying again does not help;
     /// the others were still pushed (<see cref="TeamPublishReport.Published"/>).</summary>
     Rejected,
 }
 
-/// <param name="Reason">git's own words, credentials redacted; set for PushFailed and Rejected.</param>
+/// <param name="Reason">One line, set for PushFailed and Rejected. A failure: git's own words, cleaned and shortened. A
+/// refusal: each refused branch with its reason (<see cref="PushRefusal.ReasonOf"/>), never git's raw block.</param>
 public sealed record TeamPublishReport(TeamPublishResult Result, IReadOnlyList<string> Branches, string? Reason = null, IReadOnlyList<string>? Published = null)
 {
     public static readonly TeamPublishReport None = new(TeamPublishResult.NoRepository, []);
@@ -120,8 +123,133 @@ public sealed class PersonGitPush(TimeSpan? timeout = null, string? globalConfig
     /// <summary>Removes a credential git may quote from a remote URL (https://user:token@host).</summary>
     public static string Redact(string text) => Regex.Replace(text, @"(?i)\b([a-z][a-z0-9+.-]*://)[^/\s@]+@", "$1***@");
 
-    /// <summary>Whether origin refused the ref itself (not a fast-forward), as opposed to the transport failing.</summary>
+    /// <summary>Whether origin refused the ref itself (<see cref="PushRefusal.WhyOf"/> says why), as opposed to the transport failing.</summary>
     public static bool IsRefused(string output) =>
         output.Contains("[rejected]", StringComparison.Ordinal) || output.Contains("[remote rejected]", StringComparison.Ordinal)
         || output.Contains("non-fast-forward", StringComparison.Ordinal) || output.Contains("fetch first", StringComparison.Ordinal);
+}
+
+/// <summary>
+/// Why origin refused a push, in one short line. The remote's text is untrusted: what is taken from it is one line,
+/// without control characters or links, with secrets masked and its length limited.
+/// </summary>
+public static class PushRefusal
+{
+    public const string Rewritten = "rewritten after it was pushed";
+    public const string Unrecognised = "origin refused it without a reason the app recognises";
+
+    private const int PlacesNamed = 3;
+    private const int PlaceChars = 120;
+    private const int RemoteReasonChars = 200;
+    private const int StoredChars = 4000;
+
+    /// <summary>git's output of one refused push as one line. Never the secret's value, never GitHub's unblock link.</summary>
+    public static string WhyOf(string output)
+    {
+        var remote = new List<string>(); // what the server said, without git's "remote:"
+        string? status = null; // the words git puts in brackets after "[rejected]" or "[remote rejected]"
+        foreach (var raw in output.ReplaceLineEndings("\n").Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.StartsWith("remote:", StringComparison.Ordinal)) remote.Add(line["remote:".Length..].Trim());
+            else status ??= StatusOf(line);
+        }
+
+        // GH013 is any rule of the repository; only this rule is push protection.
+        if (remote.Any(l => l.Contains("Push cannot contain secrets", StringComparison.Ordinal)))
+            return "GitHub refused it because a commit holds something shaped like a secret" + PlacesOf(remote)
+                + "; a later commit does not help, since every commit is checked: the person must sort out that commit";
+
+        if (status is "non-fast-forward" or "fetch first"
+            || (status is null && (output.Contains("non-fast-forward", StringComparison.Ordinal) || output.Contains("fetch first", StringComparison.Ordinal))))
+            return Rewritten;
+
+        var said = Said(remote);
+        var reason = Short(said ?? status ?? "", RemoteReasonChars);
+        if (reason.Length == 0) return Unrecognised;
+        var rule = remote.Any(l => IsRuleHeader(l) || l.Contains("protected branch", StringComparison.OrdinalIgnoreCase))
+            || (status is not null && (status.Contains("protected branch", StringComparison.OrdinalIgnoreCase)
+                || status.Contains("rule violations", StringComparison.OrdinalIgnoreCase)));
+        return (rule ? "a rule of the repository refused it: " : "origin refused it: ") + reason;
+    }
+
+    /// <summary>
+    /// The refused branches of one repository, each with its own reason; branches refused for the same reason are named
+    /// together ("a, b: why"). A null branch is a sentence of the app's own that names its branch, kept as it is.
+    /// </summary>
+    public static string ReasonOf(IReadOnlyList<(string? Branch, string Why)> refusals) =>
+        string.Join("; ", refusals.GroupBy(r => (Own: r.Branch is null, r.Why)).Select(g =>
+            (g.Key.Own ? "" : string.Join(", ", g.Select(r => r.Branch)) + ": ") + g.Key.Why.TrimEnd('.')));
+
+    /// <summary>A stored reason as it may be shown, or null when there is none. Older versions stored git's raw output (several lines).</summary>
+    public static string? Shown(string? stored)
+    {
+        if (string.IsNullOrWhiteSpace(stored)) return null;
+        var text = stored.Contains('\n') && PersonGitPush.IsRefused(stored) ? WhyOf(stored) : OneLine(stored, StoredChars);
+        return text.TrimEnd('.') is { Length: > 0 } shown ? shown : null;
+    }
+
+    /// <summary>Untrusted text as one line: no control or invisible formatting characters, secrets masked, at most <paramref name="max"/> characters.</summary>
+    public static string OneLine(string text, int max)
+    {
+        var sb = new StringBuilder(text.Length);
+        foreach (var c in Regex.Replace(text, @"\x1b\[[0-9;?]*[ -/]*[@-~]", ""))
+        {
+            var blank = char.IsWhiteSpace(c) || char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format;
+            if (!blank) sb.Append(c);
+            else if (sb.Length > 0 && sb[^1] != ' ') sb.Append(' ');
+        }
+        var line = DeliverableDigest.Mask(sb.ToString().Trim());
+        if (line.Length <= max) return line;
+        var end = max - 3;
+        if (char.IsHighSurrogate(line[end - 1])) end--;
+        return line[..end] + "...";
+    }
+
+    private static string Short(string text, int max) =>
+        OneLine(Regex.Replace(text, @"(?i)\S*(?:https?://|unblock-secret)\S*", ""), max).TrimEnd('.', ' ');
+
+    private static string? StatusOf(string line)
+    {
+        var at = line.IndexOf("[rejected]", StringComparison.Ordinal);
+        if (at < 0) at = line.IndexOf("[remote rejected]", StringComparison.Ordinal);
+        if (at < 0) return null;
+        // "[rejected] a -> b (why)", or with --porcelain "[rejected] (why)". A branch name has no space.
+        var open = line.IndexOf(" (", at, StringComparison.Ordinal);
+        return open >= 0 && line.EndsWith(')') ? line[(open + 2)..^1].Trim() : null;
+    }
+
+    private static bool IsRuleHeader(string line) => Regex.IsMatch(line, @"^error: GH\d{3}: ");
+
+    /// <summary>What the server gave as its reason: the lines after GitHub's "error: GHnnn:" header, or GitLab's own line.</summary>
+    private static string? Said(List<string> remote)
+    {
+        var header = remote.FindIndex(IsRuleHeader);
+        if (header < 0)
+            return remote.Find(l => l.StartsWith("GitLab: ", StringComparison.Ordinal))?["GitLab: ".Length..];
+        var reasons = remote.Skip(header + 1)
+            .Select(l => l.StartsWith("- ", StringComparison.Ordinal) ? l[2..] : l.StartsWith("error: ", StringComparison.Ordinal) ? l["error: ".Length..] : "")
+            .Select(l => l.Trim().TrimEnd('.')).Where(l => l.Length > 0).Take(2).ToList();
+        return reasons.Count == 0 ? null : string.Join(", ", reasons);
+    }
+
+    /// <summary>The places GitHub names ("- commit: ..." then "path: file:line"): the first few, then how many more.</summary>
+    private static string PlacesOf(List<string> remote)
+    {
+        var places = new List<string>();
+        string? commit = null;
+        foreach (var line in remote)
+        {
+            if (Regex.Match(line, "^- commit: ([0-9a-f]{7,64})$") is { Success: true } m) commit = m.Groups[1].Value;
+            else if (commit is not null && line.StartsWith("path: ", StringComparison.Ordinal))
+            {
+                places.Add($"commit {commit[..Math.Min(10, commit.Length)]} at {Short(line["path: ".Length..], PlaceChars)}");
+                commit = null;
+            }
+        }
+        places = places.Distinct(StringComparer.Ordinal).ToList();
+        if (places.Count == 0) return "";
+        var more = places.Count - PlacesNamed;
+        return ": " + string.Join(", ", places.Take(PlacesNamed)) + (more > 0 ? $" and {more} more" : "");
+    }
 }

@@ -1278,6 +1278,10 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - When the team repository has an origin, branches are pushed with your own git setup at each run's end. Pushes are
   never forced. The origin can be on any git host, or there can be none: a team repository with no origin keeps
   every branch on this computer.
+- When origin refuses a branch, the Manager's message about the ended run says why, for each refused branch: it was
+  rewritten after it was pushed, GitHub's push protection found something shaped like a secret in a commit (with the
+  commit and the file and line GitHub names, never the value or the link that allows it), or another rule of the
+  repository, in the repository's own short words. The other branches are still pushed.
 - Which branches the push takes: every local branch in the team's repository that has commits origin lacks, except
   `main`, `master` and the repository's base branch. When the team works on a folder you picked, that includes your own
   branches in it. The one exception is a main repository whose **Pull requests** setting is **Never**: the app then
