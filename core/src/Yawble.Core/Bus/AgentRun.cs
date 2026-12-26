@@ -591,6 +591,11 @@ public sealed class SessionTicket
     /// <summary>The person closes the window before the session started.</summary>
     public Task WithdrawAsync() => _engine.WithdrawSessionAsync(this);
 
+    /// <summary>Why the session was admitted but never started (a restart of the member's branch began while it waited); null when it started.</summary>
+    public string? StartRefusal { get; private set; }
+
+    internal void RefusedToStart(string why) => StartRefusal = why;
+
     internal void Admitted() => _admitted.TrySetResult(true);
 
     internal void Withdrawn()

@@ -134,6 +134,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "agents.notOffered",
         // The tidy plan (what Tidy would do; doing it is audited).
         "git.tidyPlan",
+        // The backups of restarted branches as listed (starting again, putting back and deleting are audited).
+        "git.branchBackups",
         // A web link only reads the repository's refs. The commit view reads a commit and a file's diff.
         "git.webLink", "git.commitShow", "git.commitDiff",
         // Resolving a batch of hex words to commits only reads.

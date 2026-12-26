@@ -700,7 +700,7 @@ public sealed class ConciergeActions(
         var member = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(m => string.Equals(m.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
                      ?? throw new ArgumentException($"{team.Name} has no member '{memberName}'");
         var repoName = args.OptText("repo", trim: false);
-        async Task<string?> Running(CancellationToken token) => await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}" : null;
+        Task<string?> Running(CancellationToken token) => bus.MemberBusyWhyAsync(member.Id, token);
         try
         {
             var plan = await teamRepos.GitBranchRealignAsync(team.Id, team.Name, repoName, member.Name, Running, planOnly: true, ct: ct);
@@ -959,9 +959,11 @@ public sealed class ConciergeActions(
             // Every team's clones of the repository count for what is checked out, not only this team's.
             List<string> With(string repoPath, IEnumerable<string> own) => own.Concat(teamRepos.RepoUsers(repoPath).Select(u => u.ClonePath)).Distinct().ToList();
             if (teamRepos.RepoOf(team.Id) is { } main)
-                list.Add(new ActionRepo("main", main.Path, main.BaseBranch, With(main.Path, members.Select(m => Path.Combine(teamRepos.MemberRoot(team.Name, m), "repo")))));
+                list.Add(new ActionRepo("main", main.Path, main.BaseBranch, With(main.Path, members.Select(m => Path.Combine(teamRepos.MemberRoot(team.Name, m), "repo"))),
+                    b => teamRepos.UnfinishedRestartOfBranch(team.Id, b)));
             foreach (var e in teamRepos.ExtrasOf(team.Id))
-                list.Add(new ActionRepo(e.Name, e.Path, e.BaseBranch, With(e.Path, members.Select(m => teamRepos.ExtraClonePath(team.Name, m, e.Name)))));
+                list.Add(new ActionRepo(e.Name, e.Path, e.BaseBranch, With(e.Path, members.Select(m => teamRepos.ExtraClonePath(team.Name, m, e.Name))),
+                    b => teamRepos.UnfinishedRestartOfBranch(team.Id, b)));
             return list;
         }, Shared, HostGh.RunAsync, audit, ConciergeTurn.None, PullRequestProviders.RunOnHostAsync);
 

@@ -285,7 +285,12 @@ public sealed partial class TeamRepos
         var teamBefore = await RevAsync(path, "refs/heads/" + teamBranch, ct);
         if (teamBefore is not null) branches.Add(teamBranch);
         // This team's member branches only (members/<team>/*, and an old-style one a member is still on).
-        branches.AddRange((await TeamMemberBranchesAsync(repo.TeamId, team, path, legacyInUseOnly: true, ct)).Select(b => b.Branch));
+        // A branch whose restart is not finished is left as it is: a merge commit on it would carry the old commits back.
+        foreach (var (memberBranch, _) in await TeamMemberBranchesAsync(repo.TeamId, team, path, legacyInUseOnly: true, ct))
+        {
+            if (UnfinishedRestartOfBranch(repo.TeamId, memberBranch) is { } open) _log?.Invoke($"team {team}: {memberBranch} is not synced: {open}");
+            else branches.Add(memberBranch);
+        }
 
         var checkedOut = await CurrentBranchAsync(path, ct);
         var moved = new List<string>();

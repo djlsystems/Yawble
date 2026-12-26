@@ -477,6 +477,34 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     tidy.realigned.add(p?.member);
     return { oldSha: TIDY_TEAM_SHA, newSha: TIDY_CLONE_SHA };
   },
+  // "Start again from main" and its backups (git.branchRestart, git.branchBackups, git.branchRestore, git.branchBackupDelete),
+  // shaped as the core's RestartPlan / BranchBackup. DeveloperAda runs, so her restart is refused; TesterBen's goes through.
+  // With setRestartStale(true) the next confirm answers the stale plan (a normal answer, not an error).
+  'git.branchRestart': (p) => {
+    if (p?.member === 'DeveloperAda') throw Object.assign(new Error('DeveloperAda is running (run 12), so its clone may still move: start again when the run ends. Nothing changed.'), { code: 'running' });
+    if (!p?.confirm) return { plan: restartPlan(restart.generation), token: `restart-${restart.generation}` };
+    if (restart.staleNext) { restart.staleNext = false; restart.generation++; return { stale: true, plan: restartPlan(restart.generation), token: `restart-${restart.generation}` }; }
+    if (p.confirm !== `restart-${restart.generation}`) throw Object.assign(new Error('That plan is not the current one.'), { code: 'git_failed' });
+    restart.done.add(String(p.member));
+    return { result: { message: `Started members/payments/testerben again from main. The old clone and its commits are in the backup ${RESTART_BACKUP_ID}.`, backupId: RESTART_BACKUP_ID, originUpdated: true, finished: !restart.unfinishedResult } };
+  },
+  'git.branchBackups': () => ({ backups: backupList() }),
+  'git.branchRestore': (p) => {
+    const b = backupList().find((x) => x.id === p?.backupId);
+    if (!b) throw Object.assign(new Error('There is no such backup.'), { code: 'no_such_backup' });
+    if (!b.canRestore) throw Object.assign(new Error(b.whyNot ?? 'It cannot be put back.'), { code: b.state === 'unfinished' ? 'unfinished' : 'no_way_back' });
+    if (!p?.confirm) return { plan: { ...restartPlan(0), branch: b.branch, member: b.member, repo: b.repo, alsoIn: [], restoreTo: { cloneSha: b.cloneSha, teamSha: b.teamSha, originSha: b.originSha }, cloneSha: RESTART_NEW_SHA, teamSha: RESTART_NEW_SHA, originSha: RESTART_NEW_SHA, lostCount: 2, lostCommits: [{ sha: '99aa88bb77cc66dd', subject: 'A commit made since the restart' }, { sha: '55ee44dd33cc22bb', subject: 'Another one' }] }, token: `restore-${b.id}` };
+    restart.restored.add(b.id);
+    return { result: { message: `Put members/payments/testerben back to its old commits.`, backupId: b.id, originUpdated: true, finished: true } };
+  },
+  'git.branchBackupDelete': (p) => {
+    const b = backupList().find((x) => x.id === p?.backupId);
+    if (!b) throw Object.assign(new Error('There is no such backup.'), { code: 'no_such_backup' });
+    if (!b.canDelete) throw Object.assign(new Error(b.whyNot ?? 'It cannot be deleted now.'), { code: 'unfinished' });
+    if (!p?.confirm) return { plan: { text: `Delete the backup of ${b.member}'s ${b.branch} (${b.path}). Its old clone folder and old commits are gone for good.`, sizeBytes: b.sizeBytes }, token: `delete-${b.id}` };
+    restart.deletedBackups.add(b.id);
+    return { result: { message: `Deleted the backup ${b.id}.` } };
+  },
   'updates.status': () => ({ state: 'idle', current: '0.0.0+dev.fake', available: null, auto: false }),
   // yawbleAgent: its access over the Cloud Link (no sign-in methods: the core has none).
   'credentials.status': () => ({ mode: 'subscription', claude: { connected: true, addedAt: iso(1000), expiresAt: null, lastUsedAt: iso(5), renewSoon: false, problem: null },
@@ -505,6 +533,47 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
 
 /** What Tidy… deleted and realigned (resetTidy puts the plan back). */
 const tidy = { deleted: new Set<string>(), realigned: new Set<string>() };
+/** What "Start again" did (resetTidy clears it): the plan's generation (a stale answer makes a new one), the members started
+ * again, and the backups put back or deleted. */
+const restart = { generation: 1, staleNext: false, unfinishedResult: false, done: new Set<string>(), restored: new Set<string>(), deletedBackups: new Set<string>() };
+const RESTART_NEW_SHA = '3c9d1e07a5b2f84d6e10';
+const RESTART_BACKUP_ID = '20261226-181900-testerben';
+const RESTART_BACKUP_PATH = 'C:\\Users\\someone-with-a-long-name\\AppData\\Local\\Yawble\\data\\branch-restarts';
+/** The plan of a restart of TesterBen's branch: the clone, the team's copy and GitHub's, 53 commits with no equivalent (3 listed),
+ * and the branches that still hold them. Generation 2 (after a stale answer) has one more commit. */
+function restartPlan(generation: number) {
+  const listed = [{ sha: 'aa11bb22cc33dd44ee55', subject: 'Retry the upload three times' }, { sha: '1f2e3d4c5b6a79881122', subject: 'Log each retry with the member name and the branch it ran on' }, { sha: '0a0b0c0d0e0f10111213', subject: 'Draft the refund limits' }];
+  return {
+    repo: 'payments', branch: 'members/payments/testerben', member: 'TesterBen', baseBranch: 'main', newSha: RESTART_NEW_SHA,
+    cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA, originChanges: true,
+    lostCommits: generation > 1 ? [{ sha: 'bb22cc33dd44ee55ff66', subject: 'A commit TesterBen made while this was open' }, ...listed] : listed,
+    lostCount: generation > 1 ? 54 : 53,
+    alsoIn: [{ member: 'DeveloperAda', branch: 'members/payments/developerada' }, { member: null, branch: 'team/payments' }],
+    backupPath: RESTART_BACKUP_PATH, sizeBytes: 148_234_567,
+    text: 'The plan in sentences.',
+  };
+}
+/** The backups list: one ready, one unfinished that cannot be deleted, one unfinished that can (its member is gone), one whose journal cannot be read, one that cannot be put back, one of a team that no longer exists; the
+ * restart just made adds one. */
+function backupList() {
+  const base = { repo: 'payments', branch: 'members/payments/testerben', member: 'TesterBen', cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA };
+  const all = [
+    ...(restart.done.has('TesterBen') ? [{ id: RESTART_BACKUP_ID, ...base, at: '2026-12-26T18:19:00', path: `${RESTART_BACKUP_PATH}\\${RESTART_BACKUP_ID}`, sizeBytes: 148_234_567, state: 'ready', canRestore: true, canDelete: true }] : []),
+    { id: '20261220-101500-developerada', ...base, member: 'DeveloperAda', branch: 'members/payments/developerada-and-a-very-long-suffix-that-must-wrap-on-a-phone', at: '2026-12-20T10:15:00',
+      path: `${RESTART_BACKUP_PATH}\\20261220-101500-developerada`, sizeBytes: 2_345_678, state: 'ready', canRestore: true, canDelete: true },
+    { id: '20261225-090000-testerben', ...base, at: '2026-12-25T09:00:00', path: `${RESTART_BACKUP_PATH}\\20261225-090000-testerben`, sizeBytes: 90_000_000, state: 'unfinished', canRestore: false, canDelete: false,
+      whyNot: 'the restart is not finished (it stopped at moving the clone); it is tried again when the app starts, when the next run of TesterBen starts and when a session of TesterBen is refused because of it' },
+    { id: '20261222-140000-mara', ...base, member: 'Mara', branch: 'members/payments/mara', at: '2026-12-22T14:00:00', path: `${RESTART_BACKUP_PATH}\\20261222-140000-mara`, sizeBytes: 31_000_000, state: 'unfinished', canRestore: false, canDelete: true,
+      whyNot: 'Mara is no longer a member of team Payments, so the restart cannot be finished; delete this backup when its old clone and commits are not needed' },
+    { id: '20261224-120000-broken', repo: '', branch: '', member: '', at: '', path: `${RESTART_BACKUP_PATH}\\20261224-120000-broken`, sizeBytes: 4096, cloneSha: null, teamSha: null, originSha: null,
+      state: 'unfinished', canRestore: false, canDelete: false, whyNot: 'Its journal (manifest.json) cannot be read: the file is damaged. Nothing was changed by it.' },
+    { id: '20261201-080000-kofi', ...base, member: 'Kofi', branch: 'members/payments/kofi', at: '2026-12-01T08:00:00', path: `${RESTART_BACKUP_PATH}\\20261201-080000-kofi`, sizeBytes: 12_000_000,
+      state: 'ready', canRestore: false, canDelete: true, whyNot: 'The old clone folder is no longer in the backup and none of its commits can be found.' },
+    { id: '20261110-100000-oldteam', repo: 'billing', branch: 'members/billing/lena', member: 'Lena', at: '2026-11-10T10:00:00', path: `${RESTART_BACKUP_PATH}\\20261110-100000-oldteam`, sizeBytes: 5_000_000, cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA,
+      state: 'ready', canRestore: false, canDelete: true, orphan: true, whyNot: 'team Billing no longer exists' },
+  ];
+  return all.filter((b) => !restart.deletedBackups.has(b.id));
+}
 const TIDY_TEAM_SHA = '5bbb6ba450df8fe26f82';
 const TIDY_CLONE_SHA = 'e0f2a18c0ffee1234567';
 /** Shaped as the core's GitRoutes.TidyPlanJson: repo, baseBranch, branches (commits on moved, own-work and origin-only rows;
@@ -698,7 +767,11 @@ export function createFakeCore() {
     /** The expiring and expired deliverables listed (off: only #10), Extend forgotten, deliverableExpiryDays back to 3. */
     setExpiry(on: boolean) { expiry.on = on; expiry.extended.clear(); expiry.days.clear(); },
     /** Put the Tidy… plan back (nothing deleted or realigned). */
-    resetTidy() { tidy.deleted.clear(); tidy.realigned.clear(); },
+    resetTidy() { tidy.deleted.clear(); tidy.realigned.clear(); restart.generation = 1; restart.staleNext = false; restart.unfinishedResult = false; restart.done.clear(); restart.restored.clear(); restart.deletedBackups.clear(); },
+    /** The next "Start again" confirm answers a stale plan (one more commit), as the core does when the facts moved. */
+    setRestartStale(on: boolean) { restart.staleNext = on; },
+    /** The next "Start again" ends with finished: false (the restart stopped; the app tries again later). */
+    setRestartUnfinished(on: boolean) { restart.unfinishedResult = on; },
     /** The Git previews fixture: the Git dialog's repository with an origin, counts and previews (off: the plain status); resets what moved. */
     setGitPreview(on: boolean) { gitPreview.on = on; gitPreview.merged = false; gitPreview.broughtCurrent = false; gitPreview.synced = false; gitPreview.deleted.clear(); },
     answer(text: string): string | null {
