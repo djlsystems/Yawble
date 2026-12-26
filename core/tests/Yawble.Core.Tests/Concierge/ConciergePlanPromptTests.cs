@@ -29,7 +29,7 @@ public sealed class ConciergePlanPromptTests
         Assert.Contains("Never say you will do something later: nothing happens by itself after your answer. Say what the person has to write or click, and when.", role);
         Assert.Contains("call plan_record in that same turn, then tell them what its answer says is recorded", role);
         Assert.Contains("Never record a release or a deploy, whatever its name.", role);
-        Assert.Contains("Before you give the person commands to paste, check whether program_request can do the same with one approval", role);
+        Assert.Contains("Before you give commands to paste, check whether program_request can do it with one approval, and offer that.", role);
         Assert.Contains("says who really does the work: the team, the person or you", role);
         Assert.Contains("Two exceptions: a recorded plan's step (plan_next only), and the next of several below.", role);
         Assert.DoesNotContain("I'll post", role);

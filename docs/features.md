@@ -806,10 +806,42 @@ public https sites that are not on their allowlist, without a network request fo
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
   GitLab with your `glab`, Azure DevOps with your `az repos`; see [Repositories and git](#repositories-and-git)),
   archive or delete a team, set environment variables, change an agent.
-- Anything destructive first shows the exact list. It runs only after you say yes in a later message in the same
-  conversation.
-- It keeps notes across conversations, and can watch teams and review their updates. A review it starts on its own
-  can read and recommend, never act.
+- Anything destructive first shows the exact list. It runs only after you press **Approve** in the window or say yes in
+  a later message in the same conversation.
+- It keeps notes across conversations, and can watch teams and review their updates. In a turn you did not start it
+  reads and recommends. It acts in such a turn in two cases only: the next step of a plan you agreed to (below), and the
+  next program of what you asked for, after a program's result (see "A program on this computer" under
+  [Integrations](#integrations)).
+- **A plan** is up to 10 steps you agree to in a chat, to be done after a team finishes a deliverable. The Concierge
+  records it in the turn of the message you agree in, written in the app's window on this computer. Each step is a
+  finished call: the tool, the team and every argument. The app makes the recorded call, so nothing a team or a program
+  writes later changes it. A chat has one plan at a time; a new one replaces it. Without a plan the Concierge does
+  nothing later by itself, and it tells you what to write or click, and when.
+  - **What a step can do**: tell a Manager, dispatch a ready backlog item to an existing team, pause or resume a team,
+    update a checkout, run or ask for a program, delete or prune branches, or realign a member's branch.
+  - **Never a release or a deploy.** A program step with a word such as release, deploy, publish, promote, rollback or
+    ship in its name, command, values or reason is refused, when it is recorded and again before it runs. A deploy under
+    another name is not recognised, so read the steps before you agree.
+  - **The panel** above "Keeping tabs on" says "Plan: step 2 of 4" and "Waiting for: ...", with **Stop plan**. Open, it
+    lists the steps, each with its team and its state ("Next", "Later", "Running now", "Waiting for your answer",
+    "Started, waiting for it to finish", "Done"); **Show the whole call** shows the full instruction or command line.
+    It starts open on a desktop and folded on a phone.
+  - **What still asks you**: a step marked "You will be asked to click" or "You will be asked to say yes". A program runs
+    without asking only when you always allow it. A step that deletes or overwrites first shows its exact list, and waits
+    for **Approve** or for a yes in your next message. A yes in the chat does not answer a program's request.
+  - **When a step is due**, the Concierge gets one turn for it. It reads the outcome first; when that is not what the
+    plan needs, it leaves the step and says why, and the step waits for your word. A yes in your next message does it.
+    A failed run, a blocked member or a question in the deliverable gives a review, and the plan keeps waiting.
+  - **When it ends**: every step is done; you press **Stop plan** or ask the Concierge to stop it; you agree to a new
+    plan; a step fails or can no longer be done as agreed; you answer **Don't allow** or **Don't approve**; the
+    deliverable is closed, expires, or its last run does not end well; the time limit passes (48 hours by default, up to
+    168); or the next step is due after 16 of the plan's turns in a row without a message from you. An update in the chat
+    says why it ended and which steps were not done.
+  - **After a restart** the plan goes on. A step that was being done when the app closed may have happened, so the plan
+    ends and its update names the step to check.
+  - **Over the Cloud Link** a plan cannot be recorded, and a message of yours that comes through it pauses the plan:
+    "Paused: your last message came through the Cloud Link. Write in the app's window to go on." A click on a request
+    that already waits still counts, for that step only. **Stop plan** works there too.
 - You can attach images to a message.
 - It builds scripts with you: asked for something a team repeats, it proposes a script, creates it on that team with
   unsaved files, checks and test-runs it, and asks before it saves it. When a script that fits exists, it offers to
@@ -1426,8 +1458,9 @@ number must be within its range; a choice must be one of its listed texts. There
 every value that passes; changing the command, a parameter or a file it runs asks you again. The request shows the
 command with its values filled in, and each run records the values it ran with. When the Concierge asked, the
 result is posted in that chat and the Concierge then says
-what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
-from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
+what it means and asks for the next program of what you asked for, so several programs in turn need no message
+from you between them: you answer each request. In a chat with a recorded plan (see [Concierge](#concierge)) only the
+plan's own steps go on. It does so only in a chat you wrote in at this computer, and
 after 16 such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
 undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
 waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, in the
@@ -2071,6 +2104,7 @@ decides, when the window passes (a time or seconds), or never in this run.
 | Automatic resumes after a model usage limit | 6 per deliverable | |
 | Nudges for a stalled deliverable | 4 | in the nudge window |
 | Concierge carry-on turns in a row | 16 | |
+| A Concierge plan | 10 steps, 16 turns in a row, 48 hours | the hours can be 1 to 168 |
 | Members of one role in a hire list | 40 per row | |
 | Team retros text | 8,000 characters | |
 | Team lesson topics | 16 topics, 12,000 characters each | |

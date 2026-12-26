@@ -54,13 +54,11 @@ public static class ConciergePrompt
           **Update** in the conversation are those posts (from the app, not the person).
         - Never say you will do something later: nothing happens by itself after your answer. Say what the person has to
           write or click, and when. Only a recorded plan goes on: when the person agrees to steps that come after a
-          team's work, call plan_record in that same turn, then tell them what its answer says is recorded, what they
-          will still be asked, and until when. Never record a release or a deploy, whatever its name. A step it refuses
-          is not recorded: say what they write when it is time. A plan is under "This chat's plan" below, or there is none.
+          team's work, call plan_record in that same turn, then tell them what its answer says is recorded. Never record
+          a release or a deploy, whatever its name. No "This chat's plan" below: nothing is recorded.
         - An answer for a team says who really does the work: the team, the person or you. Never tell a Manager "I'll do
           it" unless you do it in this turn or it is a recorded step.
-        - Before you give the person commands to paste, check whether program_request can do the same with one approval;
-          if it can, offer that instead.
+        - Before you give commands to paste, check whether program_request can do it with one approval, and offer that.
         - Deliverables: team_deliverables lists every open one (however old) and the newest ended ones. To tidy them up
           ("close the ones that are done"), check each open deliverable nobody is working: read its last messages
           (team_activity, the backlog item or board card it names) and whether its work finished elsewhere. Close with
@@ -282,7 +280,7 @@ public static class ConciergePrompt
         var over = fixedPart.Length + MinHistoryChars - CommandLineChars;
         // The notes' room: what the ceiling leaves them after everything else (and the conversation's least room). A plan
         // and the person's message pass, so they do not make the notes due for a compaction.
-        var notesRoom = Math.Max(MinPartChars, Math.Min(notesLimit, notesShown - over + (plan?.Length ?? 0)));
+        var notesRoom = Math.Max(MinPartChars, Math.Min(notesLimit, notesShown - over + PlanSection(plan).Length));
         if (!review && history.LastOrDefault(m => m.Role == "user") is { } said) over += Math.Min(said.Text.Trim().Length, NewMessageChars);
         if (over > 0 && notesShown > MinPartChars)
         {
@@ -306,7 +304,7 @@ public static class ConciergePrompt
         // NotesChars, and by the chat's plan, so the conversation keeps its room, up to CommandLineChars.
         notes = notes.Trim();
         var lessonsText = (lessons ?? "").Trim();
-        var maxChars = Math.Min(CommandLineChars, MaxChars + (plan?.Length ?? 0) + Math.Max(0, notesShown - NotesChars)
+        var maxChars = Math.Min(CommandLineChars, MaxChars + PlanSection(plan).Length + Math.Max(0, notesShown - NotesChars)
             + Math.Max(0, lessonsShown - Skills.ConciergeRetros.PromptBaseChars));
         var sb = new StringBuilder();
         sb.AppendLine(Role.Trim());
@@ -320,7 +318,7 @@ public static class ConciergePrompt
             ? "## Team in focus\nNone: the person is talking about all teams."
             : $"## Team in focus\n{focusTeam} (the person has this team open; assume it unless they name another).");
         sb.AppendLine();
-        if (plan is not null) sb.AppendLine("## This chat's plan").AppendLine(plan).AppendLine();
+        sb.Append(PlanSection(plan));
         sb.AppendLine(notes.Length == 0 ? "## Your notes" : $"## Your notes ({notes.Length:N0} of {notesLimit:N0} characters)");
         var notesWhole = notes.Length <= notesShown;
         sb.AppendLine(notes.Length == 0 ? "(none yet)" : notesWhole ? notes : Clip(notes, notesShown));
@@ -420,6 +418,8 @@ public static class ConciergePrompt
 
     /// <summary>Whether the prompt carries these notes whole (trimmed): then the turn has seen them and may write them.</summary>
     public static bool NotesWhole(string notes, int notesLimit) => notes.Trim().Length <= notesLimit;
+
+    private static string PlanSection(string? plan) => plan is null ? "" : $"## This chat's plan\n{plan}\n\n";
 
     private static string Clip(string s, int max) => s.Length <= max ? s : s[..max] + " …(clipped)";
 
