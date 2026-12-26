@@ -263,8 +263,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct, keepCode: !IsTheWindow);
             return new JsonObject { ["ok"] = true };
         });
-        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code }, on the new one
-        // { moveId, source, team, code }. The code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
+        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code, creates }, on the new one
+        // { moveId, source, team, code, creates }. The code is 20 characters (A-Z, 2-7) without separators; creates is the kind of move it was made for. At this computer's window only.
         routes.Read("teams.moveKeyPending", async (_, ct) =>
         {
             AtTheWindow();
@@ -285,14 +285,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         });
         // What Remove would do with the Connections and integrations a move made for this team, for its confirmation: { teamId } -> { until, items: [{ kind, name,
         // holdsSecret, scripts, watches, programs, keep }] }, names only, newest first. keep is "changed", "used" or "gone", absent for one that would be removed.
-        // items is [] and until (ISO UTC) absent when there is nothing to remove or the 14 days are over. At this computer's window only.
+        // items is [] and until (ISO UTC) absent when nothing is left (removed or gone) or the 14 days are over; kept entries are listed with keep. At this computer's window only.
         routes.Read("teams.moveRemovePreview", async (p, ct) =>
         {
             AtTheWindow();
             return (await bus.MoveRemovePreviewAsync(await TeamIdAsync(p, ct), ct)).ToJson();
         });
-        // { teamId } -> { removed: [{ kind, name }], kept: [{ kind, name, why }] }, or refused: remove_expired. Both lists are [] when there is nothing
-        // (more) to remove. The package's code stays until it is dismissed. At this computer's window only.
+        // { teamId } -> { removed: [{ kind, name }], kept: [{ kind, name, why }] }, or refused: remove_expired. Both lists are [] when nothing is left to remove or keep. What was kept stays on the list (and in the preview with keep)
+        // until it can be removed, the notes are dismissed or the 14 days are over, so a second Remove answers the same kept. The package's code stays until it is dismissed. At this computer's window only.
         routes.Change("teams.moveRemoveCreated", async (p, ct) =>
         {
             AtTheWindow();

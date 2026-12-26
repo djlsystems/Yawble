@@ -24,6 +24,23 @@ public sealed partial class TeamReadyChecklist
     /// <summary>The link entry of a notLinked item that a move that creates wrote: only it gets the command read from the row.</summary>
     internal const string MoveMark = "{\"move\":true}";
 
+    /// <summary>
+    /// The link entry of an item about fields or variables: <see cref="MoveMark"/> with the names of the plain ones the move left open. Another plain one
+    /// without a value had none on the old computer either, so nothing waits for it.
+    /// </summary>
+    private static string OpenMark(IEnumerable<string> open) => new JsonObject { ["move"] = true, ["open"] = new JsonArray([.. open.Select(o => (JsonNode?)o)]) }.ToJsonString();
+
+    /// <summary>Whether the item waits for a plain field that has no value. An item written before the open ones were kept with it cannot tell: it waits for each.</summary>
+    private static Func<string, bool> WaitsFor(ReadyItem item)
+    {
+        JsonNode? mark = null;
+        try { mark = item.LinkEntry.Length == 0 ? null : JsonNode.Parse(item.LinkEntry); }
+        catch (JsonException) { /* as an item without the names */ }
+        if (mark is not JsonObject o || o["open"] is not JsonArray list) return _ => true;
+        var open = list.Select(TextOf).ToHashSet(StringComparer.Ordinal);
+        return open.Contains;
+    }
+
     private static bool IsMoveSubject(string subject) => subject is MadeConnection or MadeSignIn or MadeMcpEnv or AsksEachRun;
 
     private static ReadyItem Mine(string kind, string name, string subject, long id, string linkEntry = "") =>
@@ -75,8 +92,8 @@ public sealed partial class TeamReadyChecklist
             Part(m.Name, () =>
             {
                 if (!made.Ids.TryGetValue(m.Key, out var id) || !types.TryGetValue(m.Key, out var type)) return;
-                if (type == TeamLinks.Connection) items.Add(Mine(Secret, m.Name, MadeConnection, id));
-                else if (type == TeamLinks.Mcp) items.Add(Mine(Secret, m.Name, MadeMcpEnv, id));
+                if (type == TeamLinks.Connection) items.Add(Mine(Secret, m.Name, MadeConnection, id, OpenMark(m.OpenFields)));
+                else if (type == TeamLinks.Mcp) items.Add(Mine(Secret, m.Name, MadeMcpEnv, id, OpenMark(m.OpenFields)));
             });
         foreach (var name in made.NeedsReconnect)
             Part(name, () =>
@@ -116,7 +133,7 @@ public sealed partial class TeamReadyChecklist
             {
                 MadeConnection => MadeConnectionNow(c, teamId, item, id),
                 MadeSignIn => MadeSignInNow(c, teamId, item, id),
-                MadeMcpEnv => MadeMcpEnvNow(c, item, id),
+                MadeMcpEnv => MadeMcpEnvNow(c, teamId, item, id),
                 _ => AsksEachRunNow(c, teamId, item, id),
             };
         }
@@ -129,12 +146,13 @@ public sealed partial class TeamReadyChecklist
         if (row.Name is null) return null;
         var fields = new JsonArray();
         var labels = new List<string>();
+        var waitsFor = WaitsFor(item);
         foreach (var f in (JsonNode.Parse(row.Fields) as JsonArray ?? []).OfType<JsonObject>())
         {
             var key = TextOf(f["key"]);
             var label = TextOf(f["label"]) is { Length: > 0 } l ? l : key;
             var secret = f["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s;
-            var missing = secret ? Probe.ConnectionStateOf(teamId, row.Name, [key]) != ConnectionState.Ready : TextOf(f["value"]).Trim().Length == 0;
+            var missing = secret ? Probe.ConnectionStateOf(teamId, row.Name, [key]) != ConnectionState.Ready : TextOf(f["value"]).Trim().Length == 0 && waitsFor(key);
             if (!missing) continue;
             fields.Add(new JsonObject { ["key"] = key, ["label"] = label, ["secret"] = secret });
             labels.Add(label);
@@ -157,24 +175,29 @@ public sealed partial class TeamReadyChecklist
         return text with { Detail = new JsonObject { ["what"] = "signIn", ["id"] = id, ["connectionKind"] = row.Kind, ["usedBy"] = UsedBy(c, id) } };
     }
 
-    private ReadyItem? MadeMcpEnvNow(SqliteConnection c, ReadyItem item, long id)
+    private ReadyItem? MadeMcpEnvNow(SqliteConnection c, long teamId, ReadyItem item, long id)
     {
         var row = c.Query("SELECT name, command, args, transport, url, env, connection_id FROM mcp_servers WHERE id = $i;",
             r => (Name: r.GetString(0), Command: r.GetString(1), Args: r.GetString(2), Transport: r.GetString(3), Url: r.IsDBNull(4) ? null : r.GetString(4), Env: r.GetString(5), Connection: r.IsDBNull(6) ? (long?)null : r.GetInt64(6)),
             ("$i", id)).FirstOrDefault();
         if (row.Name is null) return null;
-        // A secret variable is read from a field of the server's Connection: it is open only when that Connection has no field of the name.
-        var own = row.Connection is { } cid ? c.Query("SELECT fields FROM connections WHERE id = $i;", r => r.GetString(0), ("$i", cid)).FirstOrDefault() : null;
-        var ownKeys = (own is null ? [] : (JsonNode.Parse(own) as JsonArray ?? []).OfType<JsonObject>().Select(f => TextOf(f["key"]))).ToList();
+        // A variable is open in its own right when it is plain, empty and one the move left open, or secret with no secret field of its name in the server's Connection.
+        // With none open in its own right there is no item: the Connection's own item asks. With one, the item also lists each secret variable
+        // whose field is in the Connection but has no stored value, because saving the server is refused while any secret has none.
+        var own = row.Connection is { } cid ? c.Query("SELECT name, fields FROM connections WHERE id = $i;", r => (Name: r.GetString(0), Fields: r.GetString(1)), ("$i", cid)).FirstOrDefault() : default;
+        var ownSecrets = (own.Fields is null ? [] : (JsonNode.Parse(own.Fields) as JsonArray ?? []).OfType<JsonObject>()
+            .Where(f => f["secret"] is JsonValue fv && fv.TryGetValue<bool>(out var fs) && fs).Select(f => TextOf(f["key"]))).ToList();
+        var vars = (JsonNode.Parse(row.Env) as JsonArray ?? []).OfType<JsonObject>()
+            .Select(v => (Name: TextOf(v["name"]), Secret: v["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s, Value: TextOf(v["value"]))).ToList();
+        var waitsFor = WaitsFor(item);
+        var openOwn = vars.Where(v => v.Secret ? !ownSecrets.Contains(v.Name, StringComparer.Ordinal) : v.Value.Trim().Length == 0 && waitsFor(v.Name)).Select(v => v.Name).ToHashSet(StringComparer.Ordinal);
+        if (openOwn.Count == 0) return null;
         var fields = new JsonArray();
-        foreach (var v in (JsonNode.Parse(row.Env) as JsonArray ?? []).OfType<JsonObject>())
+        foreach (var v in vars)
         {
-            var name = TextOf(v["name"]);
-            var secret = v["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var s) && s;
-            var missing = secret ? !ownKeys.Contains(name, StringComparer.Ordinal) : TextOf(v["value"]).Trim().Length == 0;
-            if (missing) fields.Add(new JsonObject { ["key"] = name, ["label"] = name, ["secret"] = secret });
+            var listed = openOwn.Contains(v.Name) || (v.Secret && Probe.ConnectionStateOf(teamId, own.Name, [v.Name]) != ConnectionState.Ready);
+            if (listed) fields.Add(new JsonObject { ["key"] = v.Name, ["label"] = v.Name, ["secret"] = v.Secret });
         }
-        if (fields.Count == 0) return null;
         var where = McpWhere(row.Transport, row.Command, row.Args, row.Url);
         return item with
         {

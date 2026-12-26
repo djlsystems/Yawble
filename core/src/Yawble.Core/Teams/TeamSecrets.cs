@@ -40,6 +40,9 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
     public const string ViaFile = "file";
     public const string ViaMove = "move";
 
+    /// <summary>Why a move leaves a secret for the person to set again: its Connection is not confirmed at this computer's window.</summary>
+    public const string ConfirmReason = "this Connection was made or changed outside this computer's window (or by a move): check where it leads and what uses it, save it in this window, then enter the value.";
+
     /// <summary>The test call of an OAuth Connection through the real integration client: it asks for a token that works (refreshing an expired one).</summary>
     public static Func<long, CancellationToken, Task> OAuthTokenTest(OAuthFlow flow) =>
         async (id, ct) => { _ = await flow.AccessTokenAsync(id, ct).ConfigureAwait(false); };
@@ -98,10 +101,11 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
         var againItems = new List<SecretToSet>();
         var handled = new List<SecretToSet>();
         void Done(SecretItem i) { restored.Add(i.Label); handled.Add(new SecretToSet(i.Kind, i.Name, i.Ref)); Line("restored", i, carriedBy, computer, via, teamId); }
-        void Again(SecretItem i, string why)
+        void Again(SecretItem i, string why) => AgainWhy(i, why, false);
+        void AgainWhy(SecretItem i, string why, bool plain)
         {
             again.Add(i.Label);
-            var item = new SecretToSet(i.Kind, i.Name, i.Ref);
+            var item = new SecretToSet(i.Kind, i.Name, i.Ref) { Why = plain ? why : "" };
             againItems.Add(item);
             handled.Add(item);
             Line("set again (" + why + ")", i, carriedBy, computer, via, teamId);
@@ -122,6 +126,14 @@ public sealed class TeamSecrets(BusStore store, TeamEnvVault vault, ConnectionSe
         {
             var list = group.ToList();
             if (!byName.TryGetValue(group.Key, out var view)) { foreach (var i in list) Again(i, "no such connection here"); continue; }
+            // A move writes a secret by name only into a Connection confirmed at this computer's own window (a save, a sign-in or a new
+            // Connection made there, with nothing since that changed where it leads). Any other may have been planted or pointed elsewhere.
+            if (via == ViaMove && !connections.IsConfirmed(view.Id))
+            {
+                var uses = view.UsedBy.Count == 0 ? "" : " It is used by: " + string.Join(", ", view.UsedBy.Select(u => TeamLinkCreate.CleanText(u, TeamLinkCreate.MaxWireName))) + ".";
+                foreach (var i in list) AgainWhy(i, ConfirmReason + uses, true);
+                continue;
+            }
             var secretKeys = view.Fields.Where(f => f.Secret).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var good = new List<SecretItem>();
             foreach (var i in list)

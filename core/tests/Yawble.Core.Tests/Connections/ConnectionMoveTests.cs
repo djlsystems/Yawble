@@ -25,7 +25,7 @@ public class ConnectionMoveTests : IDisposable
     {
         using var c = Db.Open(_db.ConnectionString);
         using var tx = c.BeginTransaction();
-        var made = _svc.CreateForMove(tx, name, kind, fields ?? Twilio) ?? throw new InvalidOperationException("name taken");
+        var made = _svc.CreateForMove(tx, "move1",name, kind, fields ?? Twilio) ?? throw new InvalidOperationException("name taken");
         tx.Commit();
         return made;
     }
@@ -67,10 +67,10 @@ public class ConnectionMoveTests : IDisposable
         Create("Twilio");
         using var c = Db.Open(_db.ConnectionString);
         using var tx = c.BeginTransaction();
-        var first = _svc.CreateForMove(tx, "Other", "secret", Twilio);
+        var first = _svc.CreateForMove(tx, "move1","Other", "secret", Twilio);
         Assert.NotNull(first);
-        Assert.Null(_svc.CreateForMove(tx, "TWILIO", "secret", Twilio));   // names are compared without case
-        Assert.NotNull(_svc.CreateForMove(tx, "Twilio (2)", "secret", Twilio));
+        Assert.Null(_svc.CreateForMove(tx, "move1","TWILIO", "secret", Twilio));   // names are compared without case
+        Assert.NotNull(_svc.CreateForMove(tx, "move1","Twilio (2)", "secret", Twilio));
         tx.Commit();
         Assert.Equal(3, Count("SELECT count(*) FROM connections;"));
     }
@@ -81,7 +81,7 @@ public class ConnectionMoveTests : IDisposable
         using (var c = Db.Open(_db.ConnectionString))
         using (var tx = c.BeginTransaction())
         {
-            Assert.NotNull(_svc.CreateForMove(tx, "Twilio", "secret", Twilio));
+            Assert.NotNull(_svc.CreateForMove(tx, "move1","Twilio", "secret", Twilio));
             tx.Rollback();
         }
         Assert.Equal(0, Count("SELECT count(*) FROM connections;"));
@@ -92,9 +92,9 @@ public class ConnectionMoveTests : IDisposable
     {
         using var c = Db.Open(_db.ConnectionString);
         using var tx = c.BeginTransaction();
-        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "x", "nope", Twilio));
-        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "  ", "secret", Twilio));
-        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "x", "secret", [new("a", "A", false, "1"), new("a", "A", false, "2")]));
+        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "move1","x", "nope", Twilio));
+        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "move1","  ", "secret", Twilio));
+        Assert.Throws<ArgumentException>(() => _svc.CreateForMove(tx, "move1","x", "secret", [new("a", "A", false, "1"), new("a", "A", false, "2")]));
     }
 
     [Fact]
@@ -115,11 +115,11 @@ public class ConnectionMoveTests : IDisposable
         // CreateForMove must not ask for that lock, or the two would wait for each other.
         using var c = Db.Open(_db.ConnectionString);
         using var tx = c.BeginTransaction();
-        Assert.NotNull(_svc.CreateForMove(tx, "First", "secret", Twilio));
+        Assert.NotNull(_svc.CreateForMove(tx, "move1","First", "secret", Twilio));
         var save = Task.Run(() => _svc.Save(null, "Typed", Twilio, new Dictionary<string, string> { ["token"] = "typed-value-1234" }), Ct);
         await Task.Delay(400, Ct);
         Assert.False(save.IsCompleted);
-        var second = Task.Run(() => _svc.CreateForMove(tx, "Second", "secret", Twilio), Ct);
+        var second = Task.Run(() => _svc.CreateForMove(tx, "move1","Second", "secret", Twilio), Ct);
         Assert.NotNull(await second.WaitAsync(TimeSpan.FromSeconds(3), Ct));
         tx.Commit();
         Assert.Equal("Typed", (await save.WaitAsync(TimeSpan.FromSeconds(10), Ct)).Name);

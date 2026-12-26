@@ -24,6 +24,15 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     public const string Moved = "moved";
     public const string Failed = "failed";
 
+    /// <summary>The new computer's app has an older database than this one, so it could not read the package.</summary>
+    public const string TargetOlderSchema = "target_older_schema";
+
+    private static string OlderSchemaText(string target, string source) =>
+        $"{target} has an older Yawble than {source} and cannot take the team. Update Yawble on {target} first. Nothing was paused and nothing was changed.";
+
+    /// <summary>This computer's name as the link tells it to the cloud; tests set it.</summary>
+    public string ComputerName { get; set; } = Environment.MachineName;
+
     [GeneratedRegex("^[A-Za-z0-9_-]{8,64}$")]
     private static partial Regex MoveIdShape();
 
@@ -224,10 +233,13 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     /// takes it (null: essentials); its home files are checked before the team is paused (<c>bad_parts</c>). A repeat keeps
     /// the options the first begin recorded. With <paramref name="secrets"/> (the cloud's word that secrets come along) it is
     /// refused before anything is paused, unless the person confirmed the new computer's key (<c>key_not_confirmed</c>); so is
-    /// another team than the one of the move's key check (<c>key_changed</c>).
+    /// another team than the one of the move's key check (<c>key_changed</c>). With a <paramref name="targetSchema"/> lower than this app's own
+    /// (<see cref="Storage.SchemaMigrator.Newest"/>) it is refused too (<see cref="TargetOlderSchema"/>), because the new computer would refuse the
+    /// package once the team is paused and sent; 0: the new computer did not say. Null: the cloud is an older one and says nothing, so nothing is
+    /// checked. A move that has begun is not checked again.
     /// </summary>
     public async Task<(string State, int RunsNow)> BeginAsync(string moveId, string teamUid, string targetName, CancellationToken ct = default, ExportOptions? options = null,
-        bool secrets = false)
+        bool secrets = false, long? targetSchema = null)
     {
         CheckId(moveId);
         var existing = Load(moveId);
@@ -242,6 +254,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 ?? throw new MoveRefusal("not_found", "this computer holds no team with that uid");
             if (OpenMoveOf(found.Id) is { } other)
                 throw new MoveRefusal("move_open", $"the team is already in move {other.MoveId}");
+            if (targetSchema < Storage.SchemaMigrator.Newest)
+                throw new MoveRefusal(TargetOlderSchema, OlderSchemaText(string.IsNullOrWhiteSpace(targetName) ? "The new computer" : targetName, ComputerName));
             options ??= ExportOptions.Essentials;
             Directory.CreateDirectory(stateDir);
             try
@@ -284,7 +298,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         if (secretsKey is not null)
         {
             key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "The destination's key for the secrets is not valid.");
-            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = links, LeaveOutSignIns = links };
+            secrets = new ExportSecrets(null, secretsKey, moveId) { BindsHashes = true, LeaveOutSignIns = links };
         }
         lock (_lock)
         {
@@ -293,7 +307,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
-            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key); }
+            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key, links); }
             catch (MoveRefusal e) when (again)
             {
                 // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".

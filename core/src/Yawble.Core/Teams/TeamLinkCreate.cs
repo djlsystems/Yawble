@@ -23,7 +23,11 @@ public sealed record LinkMade(string Key, string Type, string Name, long Id)
 public sealed record LinkRenamed(string Key, string Type, string Name, string As);
 
 /// <summary>An entry that was not made, and why. An empty <paramref name="Key"/> is an entry the file left out.</summary>
-public sealed record LinkNotCreated(string Key, string Type, string Name, string Why);
+public sealed record LinkNotCreated(string Key, string Type, string Name, string Why)
+{
+    /// <summary>The names the team's scripts called it by that another entry has here: they are refused for the team, so no call falls to that other entry.</summary>
+    public IReadOnlyList<string> NamesRefused { get; init; } = [];
+}
 
 /// <summary>What a Connection the move made still needs: the names of its secret fields and of its non-secret fields that were left open. Never a value.</summary>
 public sealed record LinkMissing(string Key, string Name, IReadOnlyList<string> SecretFields, IReadOnlyList<string> OpenFields);
@@ -37,9 +41,6 @@ public sealed record LinkCreateResult(
     IReadOnlyList<LinkMissing> Missing, IReadOnlyList<LinkUnbound> Unbound, IReadOnlyList<string> NeedsReconnect, IReadOnlyList<string> SecretsDropped,
     IReadOnlyDictionary<string, long> Ids, IReadOnlyList<LinkRules> Rules)
 {
-    /// <summary>The Connections made here that have a secret field and got a value for every field that needs one; never a sign-in.</summary>
-    public IReadOnlyList<LinkMade> Filled { get; init; } = [];
-
     /// <summary>How many values that came with the move were written into entries made here.</summary>
     public int ValuesWritten { get; init; }
 }
@@ -49,8 +50,8 @@ public sealed record LinkCreateResult(
 /// <c>same</c> is reused; every other state makes a new one. Each entry and its <c>move_created</c> record are one transaction; an entry that fails the
 /// checks of a save by hand for its kind is "not created: reason", never a failed move. Nothing is started, probed or called; an MCP server or a CLI
 /// is never linked to a team; an API, website or mailbox, made or reused, is linked to the moved team only. Secrets are written after every row is
-/// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. The Test of the Connections
-/// that got all their secrets is not run here: the move does it (<see cref="LinkCreateResult.Filled"/>).
+/// committed, through <see cref="ConnectionService.Save"/>, and only to a Connection this move made. No Connection is tested here or by
+/// the move: the person presses Test.
 /// </summary>
 public sealed partial class TeamLinkCreate(string connectionString, ConnectionService connections, TimeProvider? clock = null, IntegrationService? integrations = null)
 {
@@ -83,11 +84,18 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         foreach (var m in matches) matchOf.TryAdd(m.Entry.Key, m);
 
         foreach (var s in req.Setup.Skipped) notCreated.Add(new LinkNotCreated("", "", s.Name, s.Why));
+        // the entries that are not created, each with its place in the list and its own row when it is here all the same
+        var lost = new List<(int At, SetupEntry Entry, long? Here)>();
+        void Not(SetupEntry e, string why, long? here = null)
+        {
+            lost.Add((notCreated.Count, e, here));
+            notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, why));
+        }
         // Connections first: an integration is given only a Connection that this move made, so those must be there.
         foreach (var e in req.Setup.Entries.Where(e => e.Type == TeamLinks.Connection).Concat(req.Setup.Entries.Where(e => e.Type != TeamLinks.Connection)))
         {
-            if (e.NotCreated is not null) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, e.NotCreated)); continue; }
-            if (HiddenWhy(e) is { } hidden) { notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, hidden)); continue; }
+            if (e.NotCreated is not null) { Not(e, e.NotCreated); continue; }
+            if (HiddenWhy(e) is { } hidden) { Not(e, hidden); continue; }
 
             // A match counts only for an entry of its own type: a key is the same text for a Connection of the manifest and an API of the setup.
             if (matchOf.TryGetValue(e.Key, out var match) && match.Entry.Type == e.Type && SameOf(match, e.Name) is { } same)
@@ -95,9 +103,9 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
                 if (e.Type != TeamLinks.Connection)
                 {
                     // linked to the moved team only; under another name here, the team's scripts reach it by the old one (an alias row, in the same transaction)
-                    if (LinkReused(e, same, req.TeamId) is not { } hereName)
+                    if (LinkReused(req, e, same) is not { } hereName)
                     {
-                        notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, "it is here, but it could not be linked to this team"));
+                        Not(e, "it is here, but it could not be linked to this team", same.Id);
                         continue;
                     }
                     ids[e.Key] = same.Id;
@@ -122,11 +130,14 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             }
             catch (Exception ex) when (ex is CreateFailure or ArgumentException or SqliteException)
             {
-                notCreated.Add(new LinkNotCreated(e.Key, e.Type, e.Name, ex is SqliteException ? "it could not be saved here" : ex.Message));
+                Not(e, ex is SqliteException ? "it could not be saved here" : ex.Message);
                 continue;
             }
             checkpoint?.Invoke("row:" + created[^1].Name);
         }
+        WriteRefused(req);
+        foreach (var (at, e, here) in lost)
+            if (RefuseTaken(req, e, here) is { Count: > 0 } names) notCreated[at] = notCreated[at] with { NamesRefused = names };
         checkpoint?.Invoke("rows");
 
         // The rules and the send policy, for the moved team only, under the entry's name here; after every row, before the secrets.
@@ -146,10 +157,9 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         }
         checkpoint?.Invoke("rules");
 
-        var (missing, dropped, reconnect, filled, valuesWritten) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
+        var (missing, dropped, reconnect, valuesWritten) = WriteSecrets(req, madeConnections, madeMcp, checkpoint);
         return new LinkCreateResult(created, reused, renamed, notCreated, missing, unbound, reconnect, dropped, ids, rules)
         {
-            Filled = [.. created.Where(m => m.Type == TeamLinks.Connection && filled.Contains(m.Id))],
             ValuesWritten = valuesWritten,
         };
     }
@@ -191,7 +201,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         {
             yield return e.Name; yield return e.BaseUrl; yield return e.DocsUrl; yield return e.SpecUrl; yield return e.Title;
             yield return e.Command; yield return e.Url; yield return e.AuthHeader; yield return e.Transport; yield return e.ConnectionKind;
-            foreach (var a in e.Args) yield return a;
+            foreach (var a in e.Args.Concat(e.Calls)) yield return a;
             foreach (var f in e.Fields.Concat(e.Env)) { yield return f.Key; yield return f.Label; yield return f.Value; }
             foreach (var a in e.Actions) { yield return a.Path; yield return a.Method; yield return a.Route; yield return a.Summary; yield return a.Tag; yield return a.Scopes; }
             foreach (var s in Strings(e.Auth)) yield return s;
@@ -232,7 +242,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         if (kind == EmailConnection.Kind && open.Count == 0) CheckMailboxFields(e);
         var (id, name, _) = MakeEntry(req, e, Suffix, WithoutValue(e.Fields), (c, tx, n) =>
         {
-            var made = connections.CreateForMove(tx, n, kind, fields);
+            var made = connections.CreateForMove(tx, req.MoveId, n, kind, fields);
             return made is null ? null : (made.Value.Id, made.Value.Uid);
         });
         madeConnections[e.Key] = new ConnectionMade(id, name, e);
@@ -388,7 +398,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     /// <summary>
     /// Makes the row and its <c>move_created</c> record in one transaction, under the first free name ("name", then "name (2)", "name (3)"...). The names of
     /// the integrations (APIs, websites, mailboxes, MCP servers, CLIs) share one list; a Connection's name is only checked against the Connections.
-    /// An API or mailbox made under another name gets an alias row for the moved team: its scripts still call it by the old name.
+    /// An API or mailbox gets its alias rows for the moved team in the same transaction (<see cref="WriteAliases"/>).
     /// </summary>
     private (long Id, string Name, byte[]? Uid) MakeEntry(LinkCreateRequest req, SetupEntry e, Func<string, int, string> suffix, IReadOnlyCollection<string> open,
         Func<SqliteConnection, SqliteTransaction, string, (long Id, byte[]? Uid)?> insert, string? firstName = null)
@@ -407,11 +417,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             if (row is null) continue;
             var fingerprint = TeamMoveCreated.Fingerprint(c, tx, e.Type, row.Value.Id, open) ?? throw new InvalidOperationException("the entry is not there");
             TeamMoveCreated.Record(c, tx, req.MoveId, e.Type, row.Value.Id, row.Value.Uid, name, Now(), fingerprint, open);
-            if (!string.Equals(name, e.Name, StringComparison.OrdinalIgnoreCase) && TeamMoveCreated.AliasKind(e.Type) is { } kind)
-                c.Exec(tx, """
-                    INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
-                    ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0;
-                    """, ("$t", req.TeamId), ("$a", e.Name), ("$k", kind), ("$i", row.Value.Id), ("$now", Now()));
+            WriteAliases(c, tx, req, e, row.Value.Id, name);
             tx.Commit();
             return (row.Value.Id, name, row.Value.Uid);
         }
@@ -527,11 +533,11 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     }
 
     /// <summary>
-    /// Links a reused API, website or mailbox to the moved team, and gives the team an alias row when the entry has another name here than the package
-    /// gave it, in one transaction. Returns the entry's name here, or null when it could not be written. A CLI and an MCP server are never linked by
+    /// Links a reused API, website or mailbox to the moved team, and gives the team the alias rows for the names its scripts call it by
+    /// (<see cref="WriteAliases"/>), in one transaction. Returns the entry's name here, or null when it could not be written. A CLI and an MCP server are never linked by
     /// the move: they are not touched and keep their name.
     /// </summary>
-    private string? LinkReused(SetupEntry e, LinkCandidateMatch same, long teamId)
+    private string? LinkReused(LinkCreateRequest req, SetupEntry e, LinkCandidateMatch same)
     {
         var (table, link) = e.Type switch
         {
@@ -546,26 +552,82 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             using var tx = c.BeginTransaction();
             var here = c.Query(tx, $"SELECT name FROM {table} WHERE id = $i;", r => r.GetString(0), ("$i", same.Id)).FirstOrDefault();
             if (here is null) return null;
-            c.Exec(tx, link, ("$i", same.Id), ("$t", teamId));
-            if (!string.Equals(here, e.Name, StringComparison.OrdinalIgnoreCase) && TeamMoveCreated.AliasKind(e.Type) is { } kind)
-                c.Exec(tx, """
-                    INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
-                    ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0;
-                    """, ("$t", teamId), ("$a", e.Name), ("$k", kind), ("$i", same.Id), ("$now", Now()));
+            c.Exec(tx, link, ("$i", same.Id), ("$t", req.TeamId));
+            WriteAliases(c, tx, req, e, same.Id, here);
             tx.Commit();
             return here;
         }
         catch (SqliteException) { return null; }
     }
 
+    /// <summary>
+    /// Gives the moved team an alias row for each name that led its scripts to this entry (<see cref="SetupEntry.Calls"/>) and would not lead here to it:
+    /// a name that is not the entry's here, and its own name when a script that writes it without a kind would get an entry of the other kind. An entry
+    /// that no name led to gets none, also under another name. A row of another entry is never changed.
+    /// </summary>
+    private void WriteAliases(SqliteConnection c, SqliteTransaction tx, LinkCreateRequest req, SetupEntry e, long id, string name)
+    {
+        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind) return;
+        foreach (var call in e.Calls)
+        {
+            if (TeamLinkSetup.NameKey(call) == TeamLinkSetup.NameKey(name) && !OtherKindHas(c, tx, req, kind, call)) continue;
+            c.Exec(tx, """
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
+                ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0 WHERE integration_aliases.removed = 1;
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$i", id), ("$now", Now()));
+        }
+    }
+
+    /// <summary>
+    /// Whether a name without a kind can reach the other kind first: for a mailbox, an API of the package that has the name (it may get an alias, which
+    /// comes before a mailbox's own name); for an API, a mailbox here of that name.
+    /// </summary>
+    private static bool OtherKindHas(SqliteConnection c, SqliteTransaction tx, LinkCreateRequest req, string kind, string name) => kind == "email"
+        ? req.Setup.Entries.Any(o => TeamMoveCreated.AliasKind(o.Type) == "api" && o.Calls.Any(n => TeamLinkSetup.NameKey(n) == TeamLinkSetup.NameKey(name)))
+        : c.ScalarLong(tx, "SELECT count(*) FROM email_integrations WHERE name = $n COLLATE NOCASE;", ("$n", name)) > 0;
+
+    /// <summary>The names the team's scripts were refused by on the old computer are refused here too, and never read as another entry of that name.</summary>
+    private void WriteRefused(LinkCreateRequest req)
+    {
+        if (req.Setup.Refused.Count == 0) return;
+        using var c = Db.Open(connectionString);
+        using var tx = c.BeginTransaction();
+        foreach (var r in req.Setup.Refused)
+            c.Exec(tx, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, NULL, 1, $now) ON CONFLICT (team_id, alias, kind) DO NOTHING;",
+                ("$t", req.TeamId), ("$a", r.Name), ("$k", r.Kind), ("$now", Now()));
+        tx.Commit();
+    }
+
+    /// <summary>
+    /// Refuses the moved team each name of an entry that was not created when another API, website or mailbox here has that name: the team's scripts
+    /// would call that one instead. Both kinds count, because a name written without a kind can reach either. A name that nothing here has gets no
+    /// row, so the entry can be added by hand under it. <paramref name="here"/>: the entry's own row, which is not another entry. Answers the names.
+    /// </summary>
+    private List<string> RefuseTaken(LinkCreateRequest req, SetupEntry e, long? here)
+    {
+        var names = new List<string>();
+        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind || e.Calls.Count == 0) return names;
+        using var c = Db.Open(connectionString);
+        using var tx = c.BeginTransaction();
+        foreach (var call in e.Calls)
+            if (c.Exec(tx, """
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at)
+                SELECT $t, $a, $k, NULL, 1, $now
+                WHERE EXISTS (SELECT 1 FROM apis WHERE name = $a COLLATE NOCASE AND NOT ($k = 'api' AND id IS $h))
+                   OR EXISTS (SELECT 1 FROM email_integrations WHERE name = $a COLLATE NOCASE AND NOT ($k = 'email' AND id IS $h))
+                ON CONFLICT (team_id, alias, kind) DO NOTHING;
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$h", here), ("$now", Now())) > 0) names.Add(call);
+        tx.Commit();
+        return names;
+    }
+
     // ------------------------------------------------------------------ the secrets
 
-    private (List<LinkMissing> Missing, List<string> Dropped, List<string> NeedsReconnect, HashSet<long> Filled, int Written) WriteSecrets(LinkCreateRequest req, Dictionary<string, ConnectionMade> madeConnections,
+    private (List<LinkMissing> Missing, List<string> Dropped, List<string> NeedsReconnect, int Written) WriteSecrets(LinkCreateRequest req, Dictionary<string, ConnectionMade> madeConnections,
         List<McpMade> madeMcp, Action<string>? checkpoint)
     {
         var missing = new List<LinkMissing>();
         var reconnect = new List<string>();
-        var filled = new HashSet<long>();
         var written = 0;
         var used = new HashSet<SecretItem>();
         var items = req.Secrets ?? [];
@@ -600,7 +662,6 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
             var stillSecret = secretKeys.Where(k => !secrets.ContainsKey(k)).ToList();
             var stillOpen = openKeys.Where(k => !values.ContainsKey(k)).ToList();
             if (stillSecret.Count > 0 || stillOpen.Count > 0) missing.Add(new LinkMissing(key, made.Name, stillSecret, stillOpen));
-            else if (secretKeys.Count > 0) filled.Add(made.Id);
             written += secrets.Count + values.Count;
         }
         // The variables of the MCP servers this move made: a value the cleaning dropped is written into the row (never into a reused server); a variable
@@ -631,6 +692,6 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         }
         // A secret for a Connection that was neither made nor reused is dropped; so is one for a reused Connection (it is never written) or a sign-in.
         var dropped = items.Where(i => !used.Contains(i)).Select(i => i.Label).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        return (missing, dropped, reconnect, filled, written);
+        return (missing, dropped, reconnect, written);
     }
 }

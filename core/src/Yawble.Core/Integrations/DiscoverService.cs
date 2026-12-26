@@ -327,6 +327,8 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             // unticked: an explicit ask if something else (the preset, a rule for every team) would allow it; else nothing
             var inherited = CliRules.Decide(n.Path.Split(' '), entry, [], globalRules).Decision == Decisions.Allow;
             var ownRule = rules.FirstOrDefault(r => r.TeamId == teamId && DiscoverStore.IsPatternOf(r.Pattern, n.Path));
+            // an ask a team move wrote already says what unticked says: it stays, with its mark
+            if (ownRule is { Moved: true, Decision: Decisions.Ask }) continue;
             // a node that shows ticked by default must say so when unticked, or it would show ticked again
             var byDefault = n.Class == CommandClass.ReadOnly && n.Source is ClassSource.Verb or ClassSource.Preset && (n.Badge != "new" || firstRun);
             if (inherited || byDefault)
@@ -504,9 +506,10 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
         using (var c = _store.Open())
         {
             using var tx = c.BeginTransaction();
+            var moved = DiscoverStore.MovedMark(c, tx, id, teamId, line, decision);
             c.Exec(tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", line));
-            c.Exec(tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
-                ("$i", id), ("$t", teamId), ("$p", line), ("$d", decision), ("$now", now));
+            c.Exec(tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at, moved) VALUES ($i, $t, $p, $d, $now, $m);",
+                ("$i", id), ("$t", teamId), ("$p", line), ("$d", decision), ("$now", now), ("$m", moved));
             tx.Commit();
         }
         return null;

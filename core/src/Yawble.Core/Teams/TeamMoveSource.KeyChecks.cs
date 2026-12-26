@@ -16,6 +16,9 @@ public sealed partial class TeamMoveSource
     public const string KeyChanged = "key_changed";
     public const string TooManyKeyChecks = "too_many_key_checks";
 
+    /// <summary>The kind of the move (whether it creates Connections) is not the one its key was compared for.</summary>
+    public const string MoveChanged = "move_changed";
+
     /// <summary>
     /// How many key checks may wait for the person. One more is refused; the oldest is never dropped for it, because that would let
     /// the cloud unpin a key and pin its own.
@@ -41,7 +44,8 @@ public sealed partial class TeamMoveSource
 
     /// <param name="KeyHash">SHA-256 (hex) of the first key that came for the move id.</param>
     /// <param name="At">When the key came; once confirmed, when the person confirmed it.</param>
-    private sealed record KeyCheck(string MoveId, string KeyHash, Guid TeamUid, bool Confirmed, DateTimeOffset At)
+    /// <param name="Creates">The kind of the move the key was compared for: it creates Connections. Part of the key's code.</param>
+    private sealed record KeyCheck(string MoveId, string KeyHash, Guid TeamUid, bool Confirmed, DateTimeOffset At, bool Creates)
     {
         /// <summary>The code the window shows; null for a confirmed key read back after a restart.</summary>
         public string? Code { get; init; }
@@ -88,7 +92,8 @@ public sealed partial class TeamMoveSource
             var id = o["moveId"]!.GetValue<string>();
             if (!MoveIdShape().IsMatch(id) || !string.Equals(Path.GetFileNameWithoutExtension(file), id, StringComparison.Ordinal)) return null;
             return new KeyCheck(id, o["keyHash"]!.GetValue<string>(), Guid.Parse(o["teamUid"]!.GetValue<string>()), o["confirmed"]!.GetValue<bool>(),
-                DateTimeOffset.Parse(o["at"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind));
+                DateTimeOffset.Parse(o["at"]!.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind),
+                CreatesOf(o["kind"]!.GetValue<string>()));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException or FormatException)
         {
@@ -105,11 +110,19 @@ public sealed partial class TeamMoveSource
         File.WriteAllText(tmp, new JsonObject
         {
             ["moveId"] = check.MoveId, ["keyHash"] = check.KeyHash, ["teamUid"] = check.TeamUid.ToString("D"), ["confirmed"] = check.Confirmed,
-            ["at"] = check.At.ToString("O", CultureInfo.InvariantCulture),
+            ["at"] = check.At.ToString("O", CultureInfo.InvariantCulture), ["kind"] = TeamMoveCheck.KindOf(check.Creates),
         }.ToJsonString());
         File.Move(tmp, KeyCheckFileOf(check.MoveId), true);
         _keyChecks![check.MoveId] = check;
     }
+
+    /// <summary>The kind a file holds; anything but the two kinds makes the file unreadable, so its key is not confirmed.</summary>
+    private static bool CreatesOf(string kind) => kind switch
+    {
+        TeamMoveCheck.KindCreates => true,
+        TeamMoveCheck.KindPlain => false,
+        _ => throw new FormatException("not a kind of move"),
+    };
 
     private static void DeleteKeyCheckFile(string file)
     {
@@ -138,7 +151,7 @@ public sealed partial class TeamMoveSource
     /// nothing, and once confirmed the cloud is told so again. True when this call made a new check.
     /// </summary>
     /// <param name="target">The new computer's name, shown and never part of the code.</param>
-    public async Task<bool> KeyCheckAsync(string moveId, string? secretsKey, string teamUid, string? target, CancellationToken ct = default)
+    public async Task<bool> KeyCheckAsync(string moveId, string? secretsKey, string teamUid, string? target, CancellationToken ct = default, bool links = false)
     {
         CheckId(moveId);
         var key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "the new computer's key for the secrets is not valid");
@@ -153,21 +166,24 @@ public sealed partial class TeamMoveSource
             {
                 if (checks.Values.Count(c => !c.Confirmed) >= MaxKeyChecks)
                     throw new MoveRefusal(TooManyKeyChecks, $"{MaxKeyChecks} key codes already wait to be compared on this computer");
-                KeepKeyCheck(new KeyCheck(moveId, HashOf(key), uid, false, Clock.GetUtcNow())
+                KeepKeyCheck(new KeyCheck(moveId, HashOf(key), uid, false, Clock.GetUtcNow(), links)
                 {
-                    Code = TeamMoveCheck.KeyCode(moveId, key), Target = TeamMoveCheck.DisplayName(target, "another computer"),
+                    Code = TeamMoveCheck.KeyCode(moveId, key, links), Target = TeamMoveCheck.DisplayName(target, "another computer"),
                 });
                 return true;
             }
             if (held.MoveId != moveId || held.TeamUid != uid || held.KeyHash != HashOf(key))
                 throw new MoveRefusal(KeyChanged, "another key or team came for a move whose key is already here");
+            if (held.Creates != links) throw new MoveRefusal(MoveChanged, KindChangedText);
             confirmed = held.Confirmed;
         }
         if (confirmed) cloud.KeyAnswered(moveId, true);
         return false;
     }
 
-    /// <summary>The key checks that wait for the person, oldest first: <c>{moveId, team, target, code}</c>. The team's name is this computer's own.</summary>
+    private const string KindChangedText = "The kind of this move changed after its key code was compared. Nothing was sent. Cancel the move and start it again.";
+
+    /// <summary>The key checks that wait for the person, oldest first: <c>{moveId, team, target, code, creates}</c>, the last one the kind the code was made for. The team's name is this computer's own.</summary>
     public async Task<IReadOnlyList<JsonObject>> PendingKeyChecksAsync(CancellationToken ct = default)
     {
         List<KeyCheck> waiting;
@@ -175,7 +191,7 @@ public sealed partial class TeamMoveSource
         var rows = new List<JsonObject>();
         foreach (var check in waiting)
             if (await OwnTeamNameAsync(check.TeamUid, ct).ConfigureAwait(false) is { } team)
-                rows.Add(new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code });
+                rows.Add(new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code, ["creates"] = check.Creates });
         return rows;
     }
 
@@ -209,7 +225,7 @@ public sealed partial class TeamMoveSource
     /// Refuses a step of a move whose team is not the one of its key check (<c>key_changed</c>), and, when the step is about secrets,
     /// one without a confirmed key or with another <paramref name="key"/> (<c>key_not_confirmed</c>). Under no claim of the cloud is this left out.
     /// </summary>
-    private void RequireConfirmedKey(string moveId, Guid teamUid, bool secrets, byte[]? key = null)
+    private void RequireConfirmedKey(string moveId, Guid teamUid, bool secrets, byte[]? key = null, bool? links = null)
     {
         lock (_lock)
         {
@@ -218,6 +234,7 @@ public sealed partial class TeamMoveSource
                 throw new MoveRefusal(KeyChanged, "the key of this move was compared for another team");
             if (secrets && (held is not { Confirmed: true } || key is not null && held.KeyHash != HashOf(key)))
                 throw new MoveRefusal(KeyNotConfirmed, NotConfirmedText);
+            if (secrets && links is { } kind && held!.Creates != kind) throw new MoveRefusal(MoveChanged, KindChangedText);
         }
     }
 }

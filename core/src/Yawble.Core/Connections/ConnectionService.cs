@@ -108,9 +108,19 @@ public sealed class ConnectionService
     /// <param name="kind">'secret' (the default for a new one), 'oauth' (a browser sign-in), 'website' (a login kept in the app window's own session; no secret here)
     /// or 'email' (a mailbox over IMAP and SMTP, Email/EmailConnection.cs); null on an edit keeps the kind it has.</param>
     /// <param name="keepStatus">New secret values normally reset the status to untested; a refreshed sign-in keeps it.</param>
+    /// <param name="takeOver">
+    /// True only for the person's own save and a completed sign-in: the move's mark on the row is cleared in the same transaction. Every other
+    /// save (a token refresh, the move's own secret write, a restore) keeps it, so a caller that forgets this stays on the safe side.
+    /// </param>
+    /// <param name="atWindow">
+    /// Whether the save (or the sign-in that started it) came from this computer's own window; null reads the current actor. Only a person's save
+    /// (<paramref name="takeOver"/>) or a new Connection counts: at the window it confirms the Connection (<see cref="IsConfirmed"/>); anywhere else
+    /// a save that changes where the Connection leads clears the confirmation, and one that changes nothing, or only a secret, leaves it as it is.
+    /// </param>
     public ConnectionView Save(long? id, string name, IReadOnlyList<ConnectionField> fields, IReadOnlyDictionary<string, string> secrets,
-        string? kind = null, bool keepStatus = false)
+        string? kind = null, bool keepStatus = false, bool takeOver = false, bool? atWindow = null)
     {
+        var window = (takeOver || id is null) && (atWindow ?? AtWindow);
         if (kind is not (null or "secret" or "oauth" or "website" or "email")) throw new ArgumentException($"unknown connection kind '{kind}'");
         name = name.Trim();
         if (name.Length == 0) throw new ArgumentException("a connection needs a name");
@@ -144,15 +154,20 @@ public sealed class ConnectionService
             {
                 foreach (var f in fields.Where(f => f.Secret))
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
-                c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at, uid) VALUES ($n, $k, $kind, $f, 'untested', $t, $t, $u);",
+                c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, created_at, updated_at, uid, confirmed_at) VALUES ($n, $k, $kind, $f, 'untested', $t, $t, $u, $cf);",
                     ("$n", name), ("$kind", kind ?? "secret"), ("$k", Guid.NewGuid().ToString("N")), ("$f", storedJson), ("$t", now),
-                    ("$u", ConnectionUids.Bytes(ConnectionUids.New(_clock.GetUtcNow()))));
+                    ("$u", ConnectionUids.Bytes(ConnectionUids.New(_clock.GetUtcNow()))), ("$cf", window ? now : null));
                 id = c.ScalarLong(tx, "SELECT last_insert_rowid();");
             }
             else
             {
-                var old = c.Scalar(tx, "SELECT fields FROM connections WHERE id = $i;", ("$i", id)) as string
-                    ?? throw new ArgumentException("no such connection");
+                var oldRow = c.Query(tx, "SELECT fields, name, kind FROM connections WHERE id = $i;", r => (Fields: r.GetString(0), Name: r.GetString(1), Kind: r.GetString(2)), ("$i", id))
+                    .Cast<(string Fields, string Name, string Kind)?>().FirstOrDefault() ?? throw new ArgumentException("no such connection");
+                var old = oldRow.Fields;
+                var newKind = kind ?? oldRow.Kind;
+                // Stored fields that cannot be read say nothing about where the Connection led, so they count as a change.
+                var oldLead = TryLeadSignature(oldRow.Kind, old);
+                var leadsChanged = oldRow.Name != name || oldRow.Kind != newKind || oldLead is null || oldLead != LeadSignature(newKind, storedJson);
                 // A connection that could not be loaded is saved as a new one: every secret comes with its value again.
                 if (!_broken.Contains(id.Value)) oldSecretKeys = Fields(old).Where(f => f.Secret).Select(f => f.Key).ToList();
                 // A secret field added by an edit has nothing stored yet, so it must come with a value.
@@ -160,6 +175,9 @@ public sealed class ConnectionService
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
                 c.Exec(tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
                     ("$n", name), ("$f", storedJson), ("$kind", kind), ("$t", now), ("$i", id));
+                if (takeOver) c.Exec(tx, "UPDATE connections SET made_by_move = NULL WHERE id = $i;", ("$i", id));
+                if (window) c.Exec(tx, "UPDATE connections SET confirmed_at = $t WHERE id = $i;", ("$t", now), ("$i", id));
+                else if (takeOver && leadsChanged) c.Exec(tx, "UPDATE connections SET confirmed_at = NULL WHERE id = $i;", ("$i", id));
                 if (newSecrets.Count > 0 && !keepStatus)
                     c.Exec(tx, "UPDATE connections SET status = 'untested', status_reason = NULL, tested_at = NULL WHERE id = $i;", ("$i", id));
             }
@@ -195,8 +213,9 @@ public sealed class ConnectionService
     /// caller's transaction has committed; the caller raises <see cref="Changed"/> after its commit.
     /// </summary>
     /// <returns>The new row's id and uid, or null when a Connection of that name is already here (the unique name refused the insert).</returns>
-    public (long Id, byte[] Uid)? CreateForMove(SqliteTransaction tx, string name, string kind, IReadOnlyList<ConnectionField> fields)
+    public (long Id, byte[] Uid)? CreateForMove(SqliteTransaction tx, string moveId, string name, string kind, IReadOnlyList<ConnectionField> fields)
     {
+        if (string.IsNullOrWhiteSpace(moveId)) throw new ArgumentException("a move id is needed", nameof(moveId));
         if (kind is not ("secret" or "oauth" or "website" or "email")) throw new ArgumentException($"unknown connection kind '{kind}'");
         name = name.Trim();
         if (name.Length == 0) throw new ArgumentException("a connection needs a name");
@@ -213,8 +232,8 @@ public sealed class ConnectionService
         var uid = ConnectionUids.Bytes(ConnectionUids.New(now));
         try
         {
-            c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, status_reason, created_at, updated_at, uid) VALUES ($n, $k, $kind, $f, $s, $r, $t, $t, $u);",
-                ("$n", name), ("$kind", kind), ("$k", Guid.NewGuid().ToString("N")), ("$f", stored.ToJsonString()),
+            c.Exec(tx, "INSERT INTO connections (name, store_key, kind, fields, status, status_reason, created_at, updated_at, uid, made_by_move) VALUES ($n, $k, $kind, $f, $s, $r, $t, $t, $u, $m);",
+                ("$n", name), ("$kind", kind), ("$m", moveId), ("$k", Guid.NewGuid().ToString("N")), ("$f", stored.ToJsonString()),
                 ("$s", kind == "oauth" ? "needs_reconnect" : "untested"), ("$r", kind == "oauth" ? "sign in again on this computer" : null),
                 ("$t", now.ToString("O")), ("$u", uid));
         }
@@ -258,6 +277,71 @@ public sealed class ConnectionService
         }
         Changed?.Invoke();
         return true;
+    }
+
+    /// <summary>
+    /// True when a team move made this Connection and the person has not taken it over (their own save or a completed sign-in). Read from the
+    /// row, never from the record of what a move made. It is not part of <see cref="ConnectionView"/>: it never reaches the page or a package.
+    /// </summary>
+    public bool MadeByMove(long id)
+    {
+        using var c = Open();
+        return c.Scalar("SELECT made_by_move FROM connections WHERE id = $i;", ("$i", id)) is string { Length: > 0 };
+    }
+
+    /// <summary>True when the current actor is this computer's own window (not the cloud viewer, the Concierge, an agent, a trigger, or nobody).</summary>
+    public static bool AtWindow => Provenance.Actor.Current?.Via == Provenance.Actor.App;
+
+    /// <summary>
+    /// True when the Connection was confirmed at this computer's own window and nothing since has changed where it leads. A team move writes a
+    /// secret by name only into such a Connection. Read from the row; never part of <see cref="ConnectionView"/>, a package or an RPC result.
+    /// </summary>
+    public bool IsConfirmed(long id)
+    {
+        using var c = Open();
+        return c.Scalar("SELECT confirmed_at FROM connections WHERE id = $i;", ("$i", id)) is string { Length: > 0 };
+    }
+
+    /// <summary>
+    /// Clears the confirmation of a Connection an entry (an API, an MCP server, a mailbox, a website, a host task) was saved to use, when that
+    /// entry was made or changed anywhere but this computer's window. Called BEFORE the entry is written, so a stop in between leaves the
+    /// Connection unconfirmed, never the entry pointing elsewhere with the confirmation intact.
+    /// </summary>
+    /// <param name="atWindow">Null reads the current actor.</param>
+    public void EntryChanged(long? connectionId, bool? atWindow = null)
+    {
+        if (connectionId is not { } id || (atWindow ?? AtWindow)) return;
+        using var c = Open();
+        c.Exec("UPDATE connections SET confirmed_at = NULL WHERE id = $i AND confirmed_at IS NOT NULL;", ("$i", id));
+    }
+
+    /// <summary>Same as <see cref="EntryChanged(long?, bool?)"/>, inside the caller's transaction (a team move's own writes).</summary>
+    public static void EntryChanged(SqliteConnection c, SqliteTransaction tx, long? connectionId, bool atWindow)
+    {
+        if (connectionId is not { } id || atWindow) return;
+        c.Exec(tx, "UPDATE connections SET confirmed_at = NULL WHERE id = $i AND confirmed_at IS NOT NULL;", ("$i", id));
+    }
+
+    /// <summary>
+    /// What says where a Connection leads: each field's key and secret flag, and the value of each plain one, in key order. A sign-in's tokens,
+    /// their expiry and the granted scopes come and go with every sign-in and are left out.
+    /// </summary>
+    private static string? TryLeadSignature(string kind, string fieldsJson)
+    {
+        try { return LeadSignature(kind, fieldsJson); }
+        catch (Exception e) when (IsLoadFailure(e)) { return null; }
+    }
+
+    private static string LeadSignature(string kind, string fieldsJson)
+    {
+        var parts = new List<string>();
+        foreach (var f in Fields(fieldsJson))
+        {
+            if (kind == "oauth" && f.Key is "access_token" or "refresh_token" or "expires_at" or "granted_scopes") continue;
+            parts.Add(f.Key + (f.Secret ? "\u0001S" : "\u0001P" + f.Value));
+        }
+        parts.Sort(StringComparer.Ordinal);
+        return string.Join('\u0002', parts);
     }
 
     public IReadOnlyList<ConnectionView> List() => Rows().Select(View).ToList();
@@ -353,12 +437,16 @@ public sealed class ConnectionService
     {
         foreach (var f in fields.Where(f => f.Secret))
         {
-            try { _store.Delete(Key(storeKey, f.Key)); }
+            try
+            {
+                _store.Delete(Key(storeKey, f.Key));
+                // Only a delete that succeeded is forgotten: a key left in the store stays in the ledger, so Health still finds it.
+                try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
+            }
             catch (Exception e) when (e is not OutOfMemoryException)
             {
                 try { _log($"connections: the stored value of field '{f.Key}' of connection '{connectionName}' could not be deleted ({e.GetType().Name})"); } catch (Exception) { }
             }
-            try { _ledger?.Forget(Key(storeKey, f.Key)); } catch (Exception) { }
         }
     }
 

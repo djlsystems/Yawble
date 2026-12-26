@@ -512,8 +512,12 @@ public partial class TeamMoveCreatesTests
         foreach (var answer in new[] { await AskSource(m), await AskFits(m, null) })
         {
             var app = answer["app"]!.AsObject();
-            Assert.Equal(["dialog", "version"], app.Select(p => p.Key).Order(StringComparer.Ordinal));
+            Assert.Equal(["dialog", "schema", "version"], app.Select(p => p.Key).Order(StringComparer.Ordinal));
             Assert.Equal(1, app["dialog"]!.GetValue<int>());
+            // The number of the newest migration that this app has, which its own database holds too.
+            using var c = Db.Open(m.Source.Db.ConnectionString);
+            var newest = c.ScalarString("SELECT max(name) FROM schema_migrations;")!;
+            Assert.Equal(newest[..4], app["schema"]!.GetValue<int>().ToString("0000", System.Globalization.CultureInfo.InvariantCulture));
             Assert.StartsWith(Text(app["version"]), CoreInfo.Version);
             Assert.InRange(Text(app["version"]).Length, 1, 40);
         }

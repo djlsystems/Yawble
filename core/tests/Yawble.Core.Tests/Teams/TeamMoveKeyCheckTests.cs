@@ -85,7 +85,7 @@ public class TeamMoveKeyCheckTests : IDisposable
         public void Restart()
         {
             Source = new TeamMoveSource(Engine, Cloud, StateDir) { ProgressInterval = TimeSpan.Zero, Clock = Clock };
-            Link = new TeamMoveLink(Source, () => true, Log.Add);
+            Link = new TeamMoveLink(Source, () => true, Log.Add, null, () => true);
             Engine.MovesOut = Source;
         }
 
@@ -99,8 +99,12 @@ public class TeamMoveKeyCheckTests : IDisposable
             return answer["ok"]!.GetValue<bool>() ? "ok" : answer["reason"]!.GetValue<string>();
         }
 
-        public Task<string> Check(string key, string moveId = MoveId, string? team = null, string target = "Birch") =>
-            Ask(TeamMoveLink.KeyCheckType, new JsonObject { ["secretsKey"] = key, ["teamUid"] = team ?? Alpha, ["target"] = target }, moveId);
+        public Task<string> Check(string key, string moveId = MoveId, string? team = null, string target = "Birch", bool links = false)
+        {
+            var more = new JsonObject { ["secretsKey"] = key, ["teamUid"] = team ?? Alpha, ["target"] = target };
+            if (links) more["links"] = true;
+            return Ask(TeamMoveLink.KeyCheckType, more, moveId);
+        }
 
         public Task<string> Begin(bool? secrets, string? team = null, JsonObject? claims = null)
         {
@@ -311,12 +315,115 @@ public class TeamMoveKeyCheckTests : IDisposable
         await rig.Freeze(secrets: true);
     }
 
+    // ------------------------------------------------------------------ the kind of the move
+
+    private static readonly JsonObject Creates = new() { ["links"] = true };
+
+    [Fact]
+    public async Task TwoSidesToldDifferentKinds_GiveDifferentCodes()
+    {
+        var rig = await NewRig();
+        Assert.Equal("ok", await rig.Check(K1, links: true));
+        var creating = await rig.CodeShown();
+        Assert.Equal(TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1), true), creating);
+        Assert.NotEqual(TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1), false), creating);
+        // The person comparing it with the plain code of the other computer is told "not the same": nothing is confirmed.
+        Assert.Equal("key_changed", Refused(() => rig.Source.AnswerKeyCheck(MoveId, true, TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1), false))).Code);
+        Assert.Empty(rig.Cloud.Answers);
+    }
+
+    [Fact]
+    public async Task TheKindChangedBetweenKeyCheckAndKeyCheck_IsRefused_BeforeAndAfterTheAnswer()
+    {
+        var rig = await NewRig();
+        Assert.Equal("ok", await rig.Check(K1));
+        var code = await rig.CodeShown();
+        Assert.Equal("move_changed", await rig.Check(K1, links: true));
+        Assert.Equal(code, await rig.CodeShown());
+        await rig.Same();
+        Assert.Equal("move_changed", await rig.Check(K1, links: true));
+        Assert.Equal("ok", await rig.Check(K1));
+        Assert.Equal([(MoveId, true), (MoveId, true)], rig.Cloud.Answers);
+    }
+
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task TheKindChangedBetweenKeyCheckAndExport_IsRefused_BeforeTheStateChanges_AndNothingIsSealed(bool checkedAs, bool exportedAs)
+    {
+        {
+            var rig = await NewRig();
+            Assert.Equal("ok", await rig.Check(K1, links: checkedAs));
+            await rig.Same();
+            await rig.Freeze(secrets: true);
+            Assert.Equal("move_changed", await rig.Export(K1, exportedAs ? Creates : null));
+            Assert.Equal(TeamMoveSource.Frozen, rig.Source.StateOf(MoveId));
+            await rig.Source.WaitAsync(MoveId);
+            rig.NothingSealed();
+            Assert.Contains(rig.Engine.Audit!.Recent(50), r => r.Method == "teams.moveFailed");
+        }
+    }
+
+    [Fact]
+    public async Task TheKindChangedWhileTheExportRuns_IsRefused_AndTheMoveGoesOnAsItWas()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1);
+        await rig.Same();
+        await rig.Freeze(secrets: true);
+        rig.Cloud.HoldTransfer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Assert.Equal("ok", await rig.Export(K1));
+        await rig.Cloud.Transferring.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var state = rig.Source.StateOf(MoveId);
+        Assert.Equal("move_changed", await rig.Export(K1, Creates));
+        Assert.Equal(state, rig.Source.StateOf(MoveId));
+        Assert.DoesNotContain(rig.Engine.Audit!.Recent(50), r => r.Method == "teams.moveFailed");
+        rig.Cloud.HoldTransfer.SetResult();
+        await rig.Source.WaitAsync(MoveId);
+        Assert.Equal(TeamMoveSource.Uploaded, rig.Source.StateOf(MoveId));
+        Assert.Equal("move_changed", await rig.Export(K1, Creates));
+        Assert.Equal("ok", await rig.Export(K1));
+    }
+
+    [Fact]
+    public async Task TheKindOfAConfirmedKey_SurvivesARestart_AndAFileWithoutOneIsNotConfirmed()
+    {
+        var rig = await NewRig();
+        await rig.Check(K1, links: true);
+        await rig.Same();
+        rig.Restart();
+        Assert.Equal("move_changed", await rig.Check(K1));
+        Assert.Equal("ok", await rig.Check(K1, links: true));
+        // A file of an older form has no kind: its key is not confirmed.
+        var file = Assert.Single(rig.KeyFiles());
+        var o = JsonNode.Parse(await File.ReadAllTextAsync(file, Ct))!.AsObject();
+        Assert.Equal("creates", o["kind"]!.GetValue<string>());
+        o.Remove("kind");
+        await File.WriteAllTextAsync(file, o.ToJsonString(), Ct);
+        rig.Restart();
+        Assert.Equal("key_not_confirmed", await rig.Begin(secrets: true));
+        Assert.Empty(rig.KeyFiles());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMoveWithSecrets_OfEitherKind_StillBegins(bool creates)
+    {
+        {
+            var rig = await NewRig();
+            Assert.Equal("ok", await rig.Check(K1, links: creates));
+            await rig.Same();
+            await rig.Freeze(secrets: true);
+        }
+    }
+
     [Fact]
     public async Task AnswersWithAnotherCode_AreRefused_AndConfirmNothing()
     {
         var rig = await NewRig();
         await rig.Check(K1);
-        var other = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K2));
+        var other = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K2), false);
         foreach (var same in new[] { true, false })
         {
             Assert.Equal("key_changed", Refused(() => rig.Source.AnswerKeyCheck(MoveId, same, other)).Code);
@@ -682,8 +789,8 @@ public class TeamMoveKeyCheckTests : IDisposable
 
         Assert.Equal("ok", await rig.Ask(TeamMoveLink.KeyCheckType,
             new JsonObject { ["secretsKey"] = K1, ["teamUid"] = rig.Alpha, ["target"] = "Birch", ["teamName"] = "Not its name", ["code"] = "AAAAAAAAAAAAAAAAAAAA" }));
-        var code = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1));
-        Assert.Equal($$"""[{"moveId":"{{MoveId}}","team":"Alpha","target":"Birch","code":"{{code}}"}]""", await Pending());
+        var code = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K1), false);
+        Assert.Equal($$"""[{"moveId":"{{MoveId}}","team":"Alpha","target":"Birch","code":"{{code}}","creates":false}]""", await Pending());
 
         Task<JsonNode?> Answer(JsonObject p) => rpc.DispatchAsAsync(Actor.Window, "teams.moveKeyAnswer", p, Ct);
         await Assert.ThrowsAsync<RpcException>(() => Answer(new JsonObject { ["moveId"] = MoveId, ["code"] = code })); // without same nothing is assumed
@@ -720,7 +827,7 @@ public class TeamMoveKeyCheckTests : IDisposable
         await rig.Check(K1);
         await rig.Check(K2);
         var code = await rig.CodeShown();
-        var other = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K2));
+        var other = TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(K2), false);
         foreach (var c in new[] { other, code })
             try { await rpc.DispatchAsAsync(Actor.Window, "teams.moveKeyAnswer", new JsonObject { ["moveId"] = MoveId, ["same"] = true, ["code"] = c }, Ct); }
             catch (RpcException e) { said.Add(e.ToString()); }

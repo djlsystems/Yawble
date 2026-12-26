@@ -80,6 +80,7 @@ public class TeamSecretsPackageTests : IDisposable
         /// <summary>A Connection offered to every team through an API, so the team reaches it.</summary>
         public long AddConnection(string name, string kind, string field, string value)
         {
+            using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);   // made by the person here
             var id = Conns.Save(null, name, [new(field, field, true, null), new("user", "User", false, "bob")], new Dictionary<string, string> { [field] = value }, kind).Id;
             using var c = new SqliteConnection(Db.ConnectionString);
             c.Open();
@@ -758,7 +759,11 @@ public class TeamSecretsPackageTests : IDisposable
         var view = pc.Conns.List().SingleOrDefault(c => c.Name == name);
         var fields = new List<ConnectionField> { new(field, field, true, null) };
         var kind = field == "access_token" ? "oauth" : "secret";
-        if (view is null) pc.Conns.Save(null, name, fields, new Dictionary<string, string> { [field] = value ?? "placeholder" }, kind);
+        if (view is null)
+        {
+            using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);   // made by the person here
+            pc.Conns.Save(null, name, fields, new Dictionary<string, string> { [field] = value ?? "placeholder" }, kind);
+        }
         else if (value is not null) pc.Conns.Save(view.Id, name, fields, new Dictionary<string, string> { [field] = value }, keepStatus: true);
         if (value is null) pc.Creds.Delete(ConnectionService.Key(pc.Conns.Index().Single(c => c.Name == name).StoreKey, field));
     }
@@ -1161,7 +1166,7 @@ public class TeamSecretsPackageTests : IDisposable
             ["sourceName"] = source, ["teamName"] = team,
         }, Ct);
         var key = (await Preview(MoveId, "Maple", "Support"))["secretsKey"]!.GetValue<string>();
-        Assert.Equal($$"""{"moveId":"{{MoveId}}","source":"Maple","team":"Support","code":"{{TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key))}}"}""",
+        Assert.Equal($$"""{"moveId":"{{MoveId}}","source":"Maple","team":"Support","code":"{{TeamMoveCheck.KeyCode(MoveId, Convert.FromBase64String(key), false)}}","creates":false}""",
             Assert.Single(m.TargetMove.PendingKeyCodes()).ToJsonString());
         // Other names later do not replace the first ones, and a move without names says so.
         await Preview(MoveId, "Oak", "Sales");

@@ -83,7 +83,7 @@ public sealed partial class IntegrationService
             for (var i = 2; taken.Contains(name); i++) name = $"{baseName} {i}";
         }
         if (before is not null && before.Kind != "website") throw new ArgumentException("that connection is not a website login");
-        var saved = Conns.Save(id, name, [new ConnectionField("site", "Site", false, site.AbsoluteUri)], new Dictionary<string, string>(), "website");
+        var saved = Conns.Save(id, name, [new ConnectionField("site", "Site", false, site.AbsoluteUri)], new Dictionary<string, string>(), "website", takeOver: true);
         // a new address is not the one the person signed in to
         if (before?.Fields.FirstOrDefault(f => f.Key == "site")?.Shown is { } old && old != site.AbsoluteUri)
         {
@@ -260,6 +260,8 @@ public sealed partial class IntegrationService
         }
 
         var now = Now();
+        if (existing is null || existing.ConnectionId != connectionId || existing.BaseUrl != site.AbsoluteUri)
+            Conns.EntryChanged(connectionId);
         if (existing is null)
             Exec("INSERT INTO apis (name, kind, base_url, connection_id, created_at, updated_at) VALUES ($n, 'website', $b, $c, $now, $now);",
                 ("$n", name), ("$b", site.AbsoluteUri), ("$c", connectionId), ("$now", now));

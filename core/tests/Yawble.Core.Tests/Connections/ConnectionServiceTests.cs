@@ -227,6 +227,48 @@ public class ConnectionServiceTests
         public bool Delete(string key) => Inner.Delete(key);
     }
 
+    private sealed class DeleteFailingStore(string failOn) : Yawble.Core.Credentials.ICredentialStore
+    {
+        public readonly MemoryCredentialStore Inner = new();
+        public string Kind => "delete-failing";
+        public string? Get(string key) => Inner.Get(key);
+        public void Set(string key, string value) => Inner.Set(key, value);
+        public bool Delete(string key) => key.EndsWith(failOn, StringComparison.Ordinal)
+            ? throw new Yawble.Core.Credentials.CredentialStoreException("the store refused")
+            : Inner.Delete(key);
+    }
+
+    /// <summary>A secret whose delete failed stays in the ledger, so Health still offers it; the one that was deleted is forgotten. Remove and RemoveIf alike.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Remove_AFailedDelete_KeepsItsKeyInTheLedger_AndTheDeletedOneIsForgotten(bool viaRemoveIf)
+    {
+        using var db = new TempDb();
+        var dir = Path.Combine(Path.GetTempPath(), "ledger-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var store = new DeleteFailingStore("/second");
+            var ledger = new Yawble.Core.Credentials.FileIssuedKeyLedger(dir);
+            var log = new List<string>();
+            var svc = new ConnectionService(store, db.ConnectionString, log: log.Add, ledger: ledger);
+            var fields = new List<ConnectionField> { new("first", "First", true, null), new("second", "Second", true, null) };
+            var v = svc.Save(null, "Two", fields, new Dictionary<string, string> { ["first"] = "first-secret-value-1", ["second"] = "second-secret-value-2" });
+            Assert.Equal(2, ledger.Keys().Count);
+
+            Assert.True(viaRemoveIf ? svc.RemoveIf(v.Id, _ => true) : svc.Remove(v.Id));
+
+            var left = Assert.Single(ledger.Keys());
+            Assert.EndsWith("/second", left);
+            Assert.NotNull(store.Inner.Get(left)); // the secret is still there, and Health can find it
+            Assert.Null(store.Inner.Get(left.Replace("/second", "/first", StringComparison.Ordinal)));
+            Assert.Contains(log, l => l.Contains("'second'", StringComparison.Ordinal) && l.Contains("could not be deleted", StringComparison.Ordinal));
+            Assert.All(log, l => Assert.DoesNotContain("secret-value", l));
+        }
+        finally { try { Directory.Delete(dir, true); } catch (IOException) { } }
+    }
+
     /// <summary>A connection whose secret cannot be read, or whose fields are corrupt, is skipped and logged without its value; the rest load.</summary>
     [Fact]
     public void Construction_SkipsAConnectionThatFailsToLoad()

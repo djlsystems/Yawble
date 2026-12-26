@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
+using Yawble.Core.Connections;
 using Yawble.Core.Storage;
 using static Yawble.Core.Ipc.ToolDefinition;
 
@@ -63,7 +64,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         var name = Str(p, "name");
         var mcp = IsMcp(p);
         var api = IsApi(p);
-        var started = api ? Discover.StartApi(name, ct => ReadApiSpecAsync(name, ct)) : mcp ? Discover.StartMcp(name, ct => ListAndStoreToolsAsync(name, ct)) : Discover.Start(name);
+        var atWindow = ConnectionService.AtWindow; // read here, before the background hand-over
+        var started = api ? Discover.StartApi(name, ct => ReadApiSpecAsync(name, atWindow, ct), atWindow) : mcp ? Discover.StartMcp(name, ct => ListAndStoreToolsAsync(name, ct)) : Discover.Start(name);
         var status = DiscoverService.ToJson(api ? Discover.ApiStatus(name) : mcp ? Discover.McpStatus(name) : Discover.Status(name));
         status["started"] = started;
         return status;
@@ -333,14 +335,20 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         return new JsonObject { ["ok"] = true };
     }
 
-    private JsonNode SaveRule(string name, long? teamId, string pattern, string decision)
+    /// <param name="byMove">A team move writes the rule: an ask or deny is marked, so a commit rule for all teams does not loosen it (<see cref="CommitAllowAsync"/>).</param>
+    private JsonNode SaveRule(string name, long? teamId, string pattern, string decision, bool byMove = false)
     {
         if (CliRules.Problem(pattern, decision) is { } why) throw new ArgumentException(why);
         if (!Decisions.All.Contains(decision)) throw new ArgumentException("decision is allow, ask or deny");
         var id = Ensure(AddableEntry(name).Name);
-        Exec("DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", pattern.Trim()));
-        Exec("INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
-            ("$i", id), ("$t", teamId), ("$p", pattern.Trim()), ("$d", decision), ("$now", Now()));
+        using var c = Open();
+        c.InTransaction(tx =>
+        {
+            var moved = byMove && decision != Decisions.Allow ? 1 : DiscoverStore.MovedMark(c, tx, id, teamId, pattern.Trim(), decision);
+            Exec(c, tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", pattern.Trim()));
+            Exec(c, tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at, moved) VALUES ($i, $t, $p, $d, $now, $m);",
+                ("$i", id), ("$t", teamId), ("$p", pattern.Trim()), ("$d", decision), ("$now", Now()), ("$m", moved));
+        });
         return new JsonObject { ["ok"] = true };
     }
 
@@ -1078,8 +1086,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     private IReadOnlyList<(CliRule Rule, long? TeamId)> Rules(long integrationId)
     {
         using var c = Open();
-        return c.Query("SELECT id, team_id, pattern, decision FROM integration_rules WHERE integration_id = $i ORDER BY id;",
-            r => (new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)), r.LongOrNull(1)),
+        return c.Query("SELECT id, team_id, pattern, decision, moved IS NOT NULL FROM integration_rules WHERE integration_id = $i ORDER BY id;",
+            r => (new CliRule(r.GetString(2), r.GetString(3), "", r.GetInt64(0)) { Moved = r.GetInt64(4) == 1 }, r.LongOrNull(1)),
             ("$i", integrationId));
     }
 

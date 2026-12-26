@@ -131,7 +131,8 @@ public sealed partial class DiscoverService
             var teamRules = teamId is null ? [] : rules.Where(r => r.TeamId == teamId && r.Id != mine?.RuleId && r.Id != ownRule.Id)
                 .Select(r => new CliRule(r.Pattern, r.Decision, "team", r.Id)).ToList();
             var reset = state is RowStates.Default or RowStates.Undecided
-                || (teamId is not null && RowStates.ToDecision(state) == CliRules.Decide(path.Split(' '), entry, teamRules, globalRules).Decision);
+                // a rule a team move wrote holds more than the row says (no commit rule for all teams loosens it): saved as it was, it stays
+                || (teamId is not null && !(ownRule.Moved && ownRule.Decision == RowStates.ToDecision(state)) && RowStates.ToDecision(state) == CliRules.Decide(path.Split(' '), entry, teamRules, globalRules).Decision);
             if (reset)
             {
                 if (mine is not null) { _store.RemoveChoice(c, tx, mine); removed++; }

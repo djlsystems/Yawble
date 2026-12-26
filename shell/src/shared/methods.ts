@@ -51,6 +51,7 @@ export interface BackgroundOp {
    * core. A line can hold text from the team file: plain text only. */
   needs?: string[];
 }
+import type { IntegrationAlias, MoveKeyRow, MoveRemovePreview, MoveRemoveResult } from './coreTypes';
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
 import type { AlertRef, NeedsYouList } from './coreTypes';
@@ -441,6 +442,10 @@ export const CORE_METHODS = {
   'integrations.discover': m<Omit<DiscoverTarget, 'teamId'>, DiscoverJobData>(),
   'integrations.discoverCancel': m<Omit<DiscoverTarget, 'teamId'>, { ok: boolean }>(),
   'integrations.discoverStatus': m<Omit<DiscoverTarget, 'teamId'>, DiscoverJobData>(),
+  // The names a team's scripts read as another entry's (after a move), for one team or all; [] when none. Readable wherever integrations.list is.
+  'integrations.aliases': m<{ teamId?: TeamUid }, IntegrationAlias[]>(),
+  // Ends one alias: `name` is "<kind>:<alias>" ("api:Twilio", "email:Twilio"). The computer's own window only.
+  'integrations.aliasRemove': m<{ name: string; teamId: TeamUid }, { ok: true }>(),
   'integrations.emailEnable': m<IntegrationEnableParams, IntegrationOk>(),
   'integrations.emailList': m<None, EmailIntegration[]>(),
   'integrations.emailPolicy': m<{ name: string; teamId: TeamUid }, EmailSendPolicy>(),
@@ -718,6 +723,15 @@ export const CORE_METHODS = {
   'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
   // Clears the checklist's moveNotes for good; safe to repeat.
   'teams.moveNotesDismiss': m<{ teamId: TeamUid }, { ok: true }>(),
+  // The key codes of moves that wait for a comparison, at the computer's own window only: [] when none. The old computer's
+  // rows have `target`, the new computer's have `source`; one computer can have both.
+  'teams.moveKeyPending': m<None, MoveKeyRow[]>(),
+  // The answer of the old computer's person: same or not, with the code the window showed. Refused: key_changed, not_found, not_legal, bad_request, forbidden.
+  'teams.moveKeyAnswer': m<{ moveId: string; same: boolean; code: string }, { ok: true }>(),
+  // What "Remove what the move made" would remove and keep now, at the computer's own window only; items [] when nothing.
+  'teams.moveRemovePreview': m<{ teamId: TeamUid }, MoveRemovePreview>(),
+  // Removes the entries the move made that are unchanged and unused; refused with remove_expired after the 14 days. Window only.
+  'teams.moveRemoveCreated': m<{ teamId: TeamUid }, MoveRemoveResult>(),
   // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
   'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),

@@ -384,4 +384,68 @@ public class OAuthFlowTests
         Assert.Empty(r.Browser.Opened);
         Assert.Empty(r.Conns.List());
     }
+
+    [Fact]
+    public async Task ASignInStartedAtTheWindow_ConfirmsTheConnection_WhenItEndsLater_AndOneStartedOverTheLink_DoesNot()
+    {
+        using var r = Rig.Make();
+        Task<long> started;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window)) started = r.SignIn(Rig.Client(scopes: ["repo"]));
+        var mine = await started; // the call has returned its task; the sign-in ends outside the actor's scope
+        Assert.True(r.Conns.IsConfirmed(mine));
+
+        Task<long> over;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("viewer"))) over = r.SignIn(Rig.Client(scopes: ["repo"]) with { ClientId = "other-app" }, existing: null);
+        var theirs = await over;
+        Assert.NotEqual(mine, theirs);
+        Assert.False(r.Conns.IsConfirmed(theirs));
+
+        // a token refresh keeps what the sign-in gave
+        r.Clock.Now = r.Clock.Now.AddHours(2);
+        Assert.Equal(At2, await r.Flow.AccessTokenAsync(mine, Ct));
+        Assert.True(r.Conns.IsConfirmed(mine));
+    }
+
+    [Fact]
+    public async Task ASignInOverTheLink_IntoAConfirmedConnection_WithAnotherClientOrAddress_ClearsIt_WithTheSameOnesKeepsIt()
+    {
+        using var r = Rig.Make();
+        long id;
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window)) id = await r.SignIn(Rig.Client(scopes: ["repo"]));
+        Assert.True(r.Conns.IsConfirmed(id));
+
+        using (Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.CloudViewer("viewer")))
+        {
+            Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]), existing: id));
+            Assert.True(r.Conns.IsConfirmed(id)); // the same app and addresses, new tokens: neither gives nor takes it
+            Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]) with { ClientId = "another-app" }, existing: id));
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task ATokenRefreshKeepsTheMovesMark_AndACompletedSignInClearsIt()
+    {
+        using var r = Rig.Make();
+        var id = await r.SignIn(Rig.Client(scopes: ["repo"]));
+        string? Mark()
+        {
+            using var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString);
+            return Yawble.Core.Storage.DbCommands.Scalar(c, "SELECT made_by_move FROM connections WHERE id = $i;", ("$i", id)) as string;
+        }
+        // a Connection a move made (the row as the move's insert leaves it)
+        using (var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString))
+            Yawble.Core.Storage.DbCommands.Exec(c, "UPDATE connections SET made_by_move = 'move-a' WHERE id = $i;", ("$i", id));
+        Assert.True(r.Conns.MadeByMove(id));
+
+        // the token runs out and is refreshed in the background: the mark stays
+        r.Clock.Now = r.Clock.Now.AddHours(2);
+        Assert.Equal(At2, await r.Flow.AccessTokenAsync(id, Ct));
+        Assert.Equal("move-a", Mark());
+
+        // the person signs in again into it: taken over
+        Assert.Equal(id, await r.SignIn(Rig.Client(scopes: ["repo"]), existing: id));
+        Assert.Null(Mark());
+        Assert.False(r.Conns.MadeByMove(id));
+    }
 }

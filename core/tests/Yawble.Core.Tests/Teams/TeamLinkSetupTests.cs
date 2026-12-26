@@ -494,17 +494,15 @@ public class TeamLinkSetupTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task WithTwoAliases_TheFirstIsWritten_AndTheOtherIsNamedAsNotCarried()
+    public async Task WithTwoAliases_TheFirstIsTheName_AndEveryNameTheScriptsUseIsCarried()
     {
         await Start();
         var api = Api("Twilio (2)", "https://api.twilio.com");
         Alias("Twilio", "api", api);
         Alias("Twilio SMS", "api", api);
         var (_, data) = Roundtrip();
-        Assert.Equal("api", Named(data, "Twilio").Type);
-        var skipped = Assert.Single(data.Skipped);
-        Assert.Equal("Twilio SMS", skipped.Name);
-        Assert.Contains("not carried", skipped.Why);
+        Assert.Equal(["Twilio", "Twilio SMS", "Twilio (2)"], Named(data, "Twilio").Calls);
+        Assert.Empty(data.Skipped);
     }
 
     [Fact]
@@ -575,7 +573,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     {
         await Start();
         var huge = Api("Huge", "https://huge.example.com");
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         Actions(huge, 600, schema);
         Api("Small", "https://small.example.com");
         var (_, data) = Roundtrip();
@@ -587,7 +585,7 @@ public class TeamLinkSetupTests : IAsyncDisposable
     public async Task AFileWouldPass8MiB_EntriesThatDoNotFitAreNotCreated()
     {
         await Start();
-        var schema = "{\"type\":\"object\",\"description\":\"" + new string('x', 2000) + "\"}";
+        var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         for (var n = 0; n < 12; n++)
         {
             var api = Api($"Api{n:D2}", $"https://a{n}.example.com");
@@ -612,6 +610,105 @@ public class TeamLinkSetupTests : IAsyncDisposable
 
     private static byte[] Crafted(params JsonObject[] entries) =>
         Encoding.UTF8.GetBytes(new JsonObject { ["version"] = 1, ["entries"] = new JsonArray(entries.Select(e => (JsonNode?)e).ToArray()) }.ToJsonString());
+
+    // ---- the sign-in of an API: every field the product writes into apis.auth
+
+    private static JsonObject WithoutNulls(JsonObject o)
+    {
+        var copy = new JsonObject();
+        foreach (var (k, v) in o)
+            if (v is not null) copy[k] = v is JsonObject inner ? WithoutNulls(inner) : v.DeepClone();
+        return copy;
+    }
+
+    private JsonObject WrittenEntry(string name) =>
+        JsonNode.Parse(Collect().Bytes)!["entries"]!.AsArray().Select(n => n!.AsObject()).Single(e => e["name"]!.GetValue<string>() == name);
+
+    [Fact]
+    public async Task AnApisAuth_WithEveryFieldTheProductWrites_IsTheSameAfterTheMove_ExceptWhatIsDroppedOnPurpose()
+    {
+        await Start();
+        // type, name, description, chosen, pathParams: a hand save; authorizeUrl, tokenUrl, scopes, openIdConnectUrl: an OAuth 2 description read from a spec.
+        // "Token" and "Secret" are names a secret test would flag: as the NAME of a path parameter they must stay.
+        var auth = JsonNode.Parse("""
+            {"type":"oauth2","name":null,"description":"Sign in with the account","chosen":true,
+             "authorizeUrl":"https://auth.example/authorize","tokenUrl":"https://auth.example/token","openIdConnectUrl":"https://auth.example/.well-known/openid-configuration",
+             "scopes":{"read":"Read the account","write":"Change the account","empty":""},
+             "pathParams":{"AccountSid":"username","Token":"user_id","Secret":"tenant"}}
+            """)!.AsObject();
+        var stored = (JsonObject)auth.DeepClone();
+        stored["apiKey"] = "dropped-on-purpose"; // a secret-named key is dropped on purpose, as before
+        Api("Rich", "https://rich.example", auth: stored.ToJsonString());
+
+        var entry = Named(TeamLinkSetup.Read(Collect().Bytes), "Rich");
+        Assert.Null(entry.NotCreated);
+        Assert.True(JsonNode.DeepEquals(WithoutNulls(auth), WithoutNulls(entry.Auth!)), entry.Auth!.ToJsonString());
+        Assert.False(entry.Auth!.ContainsKey("apiKey"));
+        Assert.Contains("label", WrittenEntry("Rich")["hidden"]!.AsArray().Select(h => h!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task APathParameter_WrittenToThePackage_KeepsTheGoodEntries_AndLeavesTheBadOnesOutWithTheLabelNote()
+    {
+        await Start();
+        var bad = new JsonObject
+        {
+            ["Good"] = "username", ["Fine"] = "  trimmed  ", [""] = "x", ["a/b"] = "x", ["{x}"] = "y", ["Number"] = 5, ["Nested"] = new JsonObject(), ["NoField"] = "",
+            [new string('n', 101)] = "x", ["LongField"] = new string('f', 101), ["Hid\u202Eden"] = "x", ["HidField"] = "us\u200Ber", ["Space"] = "has\nbreak",
+        };
+        Api("Mixed", "https://mixed.example", auth: new JsonObject { ["type"] = "basic", ["pathParams"] = bad }.ToJsonString());
+        var written = WrittenEntry("Mixed");
+        Assert.Equal(["Fine", "Good"], written["auth"]!["pathParams"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("trimmed", written["auth"]!["pathParams"]!["Fine"]!.GetValue<string>());
+        Assert.Contains("label", written["hidden"]!.AsArray().Select(h => h!.GetValue<string>()));
+        Assert.Null(written["notCreated"]);
+        // and the whole of it reads back with the same two
+        Assert.Equal(["Fine", "Good"], Named(TeamLinkSetup.Read(Collect().Bytes), "Mixed").Auth!["pathParams"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+
+        Api("NoneGood", "https://none.example", auth: """{"type":"basic","pathParams":{"a/b":"x","N":7}}""");
+        Api("NotAMap", "https://notamap.example", auth: """{"type":"basic","pathParams":"username"}""");
+        foreach (var name in new[] { "NoneGood", "NotAMap" })
+        {
+            var one = WrittenEntry(name);
+            Assert.False(one["auth"]!.AsObject().ContainsKey("pathParams"), name);
+            Assert.Equal("basic", one["auth"]!["type"]!.GetValue<string>());
+            Assert.Null(one["notCreated"]);
+        }
+    }
+
+    [Fact]
+    public void APathParameter_ReadFromAChangedPackage_GoesThroughTheSameRule_AndTheEntryIsStillCreated()
+    {
+        var long101 = new string('x', 101);
+        var auth = JsonNode.Parse($$$"""
+            {"type":"basic","chosen":true,"pathParams":{"Good":"username","a/b":"x","{x}":"y","":"x","Num":5,"Obj":{"a":1},"Nul":null,"Hid\u202Eden":"x","HidField":"a\u200Bb","{{{long101}}}":"x","LongField":"{{{long101}}}"}}
+            """)!.AsObject();
+        var entry = Assert.Single(TeamLinkSetup.Read(Crafted(Entry("api:1", "api", "Changed", ("baseUrl", "https://changed.example.com"), ("auth", auth)))).Entries);
+        Assert.Null(entry.NotCreated);
+        Assert.Equal(["Good"], entry.Auth!["pathParams"]!.AsObject().Select(p => p.Key));
+        Assert.Equal("username", entry.Auth["pathParams"]!["Good"]!.GetValue<string>());
+        Assert.Equal("basic", entry.Auth["type"]!.GetValue<string>());
+        Assert.True(entry.Auth["chosen"]!.GetValue<bool>());
+
+        foreach (var bad in new JsonNode?[] { "username", 5, true, new JsonArray("a"), new JsonObject { ["a/b"] = "x" } })
+        {
+            var one = Assert.Single(TeamLinkSetup.Read(Crafted(Entry("api:1", "api", "Changed", ("baseUrl", "https://changed.example.com"), ("auth", new JsonObject { ["type"] = "basic", ["pathParams"] = bad?.DeepClone() })))).Entries);
+            Assert.Null(one.NotCreated);
+            Assert.NotNull(one.Auth);
+            Assert.False(one.Auth!.ContainsKey("pathParams"), bad!.ToJsonString());
+            Assert.Equal("basic", one.Auth["type"]!.GetValue<string>());
+        }
+    }
+
+    [Fact]
+    public async Task TheScopesOfAnOAuthSignIn_AreKeptAsText_AndAScopeThatIsNotTextIsLeftOutWithTheLabelNote()
+    {
+        await Start();
+        Api("Scoped", "https://scoped.example", auth: """{"type":"oauth2","scopes":{"a":"Read","b":5,"c\u202E":"x"}}""");
+        var written = WrittenEntry("Scoped");
+        Assert.Equal(["a"], written["auth"]!["scopes"]!.AsObject().Select(s => s.Key));
+        Assert.Contains("label", written["hidden"]!.AsArray().Select(h => h!.GetValue<string>()));
+    }
 
     [Fact]
     public void TheReader_RefusesAFileThatIsNotUsable()

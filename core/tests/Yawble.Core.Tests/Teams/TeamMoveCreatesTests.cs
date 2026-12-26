@@ -67,8 +67,12 @@ public partial class TeamMoveCreatesTests : IDisposable
         public long Sql(string sql, params (string, object?)[] args) => MoveRig.Sql(Db, sql, args);
         public long Count(string sql, params (string, object?)[] args) => MoveRig.Scalar(Db, sql, args);
 
-        public long Connection(string name, string kind, IReadOnlyList<ConnectionField> fields, params (string Key, string Value)[] secrets) =>
-            Connections.Save(null, name, fields, secrets.ToDictionary(s => s.Key, s => s.Value), kind).Id;
+        public long Connection(string name, string kind, IReadOnlyList<ConnectionField> fields, params (string Key, string Value)[] secrets)
+        {
+            // the person made it here, at the window: only such a Connection takes a secret by name from a move
+            using var window = Yawble.Core.Provenance.Actor.Use(Yawble.Core.Provenance.Actor.Window);
+            return Connections.Save(null, name, fields, secrets.ToDictionary(s => s.Key, s => s.Value), kind).Id;
+        }
 
         public string? SecretOf(string connection, string field) =>
             Connections.List().SingleOrDefault(c => c.Name == connection) is { } c ? Connections.Secrets(c.Id).GetValueOrDefault(field) : null;
@@ -112,15 +116,15 @@ public partial class TeamMoveCreatesTests : IDisposable
     ];
 
     /// <summary>Team Alpha with a variable, a mailbox "Gmail", an API "Twilio" with its actions and an allowed one, and an API "Calendar" with a sign-in.</summary>
-    private async Task<(Pc Pc, long TeamId, string Uid)> Source()
+    private async Task<(Pc Pc, long TeamId, string Uid)> Source(string pcName = "source", string valueSuffix = "", string teamName = "Alpha")
     {
-        var pc = await NewPc("source");
-        var team = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
-        await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
-        await pc.Engine.SetTeamEnvAsync("Alpha", [new("DB_PASSWORD", VariableValue)], Ct);
-        var mail = pc.Connection("Gmail", "email", MailFields(), ("password", MailPassword));
-        var twilio = pc.Connection("Twilio account", "secret", [new("region", "Region", false, "us"), new("token", "Token", true, null)], ("token", TwilioToken));
-        var calendar = pc.Connection("Calendar account", "oauth", [new("access_token", "Token", true, null)], ("access_token", SignInToken));
+        var pc = await NewPc(pcName);
+        var team = await pc.Engine.CreateTeamAsync(teamName, ct: Ct);
+        await pc.Engine.AddMemberAsync(teamName, "Ada", ct: Ct);
+        await pc.Engine.SetTeamEnvAsync(teamName, [new("DB_PASSWORD", VariableValue)], Ct);
+        var mail = pc.Connection("Gmail", "email", MailFields(), ("password", MailPassword + valueSuffix));
+        var twilio = pc.Connection("Twilio account", "secret", [new("region", "Region", false, "us"), new("token", "Token", true, null)], ("token", TwilioToken + valueSuffix));
+        var calendar = pc.Connection("Calendar account", "oauth", [new("access_token", "Token", true, null)], ("access_token", SignInToken + valueSuffix));
         pc.Sql($"INSERT INTO email_integrations (name, connection_id, created_at, updated_at) VALUES ('Gmail', {mail}, {MoveRig.At})");
         pc.Sql("INSERT INTO email_integration_teams (email_id, team_id) SELECT id, $t FROM email_integrations", ("$t", team));
         pc.Sql($"INSERT INTO apis (name, base_url, kind, connection_id, created_at, updated_at) VALUES ('Twilio', 'https://api.twilio.example', 'http', {twilio}, {MoveRig.At})");
@@ -162,6 +166,11 @@ public partial class TeamMoveCreatesTests : IDisposable
         public required long TeamId { get; init; }
         public required string Uid { get; init; }
         public required Cloud Cloud { get; init; }
+        public string Id { get; init; } = MoveId;
+        public string TargetName { get; init; } = "Birch";
+
+        /// <summary>The name the person chose for the new team in the import; null: the package's own.</summary>
+        public string? ImportName { get; init; }
         public required TeamMoveSource Out { get; init; }
         public required TeamMoveTarget In { get; set; }
         public required TeamMoveLink SourceLink { get; init; }
@@ -175,7 +184,7 @@ public partial class TeamMoveCreatesTests : IDisposable
 
         public JsonObject Message(string type, params (string, JsonNode?)[] more)
         {
-            var m = new JsonObject { ["type"] = type, ["id"] = "r1", ["moveId"] = MoveId, ["teamUid"] = Uid, ["targetName"] = "Birch", ["sourceName"] = "Maple" };
+            var m = new JsonObject { ["type"] = type, ["id"] = "r1", ["moveId"] = Id, ["teamUid"] = Uid, ["targetName"] = TargetName, ["sourceName"] = "Maple" };
             foreach (var (k, v) in more) m[k] = v;
             return m;
         }
@@ -245,6 +254,33 @@ public partial class TeamMoveCreatesTests : IDisposable
         Assert.Equal("not_allowed", (await unasked.HandleAsync(m.Message(type, ("role", role), ("links", true)), Ct))["reason"]!.GetValue<string>());
     }
 
+    // New words confirmed at ONE end only: the end that did not confirm is not allowed, whatever the other said.
+    [Theory]
+    [InlineData("teams.movePreview", "source", false)]
+    [InlineData("teams.moveExport", null, false)]
+    [InlineData("teams.movePreview", "target", true)]
+    [InlineData("teams.moveImport", null, true)]
+    public async Task LinksWithoutTheConfirmedWordsAtOneEnd_IsNotAllowed_AndNothingIsReadOrChanged(string type, string? role, bool oldComputerConfirmed)
+    {
+        var m = await NewMove();
+        m.SourceConfirmed = oldComputerConfirmed;
+        m.TargetConfirmed = !oldComputerConfirmed;
+        var toSource = role == "source" || type == "teams.moveExport";
+        if (type == "teams.moveExport") await Freeze(m);
+        var before = m.Out.StateOf(MoveId);
+
+        var answer = await (toSource ? m.SourceLink : m.TargetLink).HandleAsync(m.Message(type, ("role", role), ("links", true), ("includeSecrets", true),
+            ("contentKey", Convert.ToBase64String(new byte[32])), ("bytes", 10L), ("parts", 1), ("manifestHash", "x")), Ct);
+
+        Assert.False(answer["ok"]!.GetValue<bool>());
+        Assert.Equal("not_allowed", answer["reason"]!.GetValue<string>());
+        Assert.Equal(["id", "ok", "reason", "type"], answer.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(before, m.Out.StateOf(MoveId));
+        Assert.Equal("none", m.In.StateOf(MoveId));
+        Assert.False(m.In.HoldsSecretsKey(MoveId));
+        Assert.Null(m.Cloud.Told);
+    }
+
     [Fact]
     public async Task LinksThatIsAbsentOrNotABool_IsFalse_AndThePreviewIsAsToday()
     {
@@ -270,7 +306,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         var state = "";
         for (var i = 0; i < 300 && state != "frozen"; i++)
         {
-            state = (await m.Out.BeginAsync(MoveId, m.Uid, "Birch", Ct)).State;
+            state = (await m.Out.BeginAsync(m.Id, m.Uid, m.TargetName, Ct)).State;
             if (state != "frozen") await Task.Delay(20, Ct);
         }
         Assert.Equal("frozen", state);
@@ -385,23 +421,23 @@ public partial class TeamMoveCreatesTests : IDisposable
     // ------------------------------------------------------------------ the export
 
     /// <summary>The target makes its key (or the test gives one of its own, to open the package) and the person confirms it on the source; the key.</summary>
-    private static async Task<string> ConfirmedKey(Move m, string? own = null)
+    private static async Task<string> ConfirmedKey(Move m, string? own = null, bool links = true)
     {
-        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, MoveId, includeSecrets: true))["secretsKey"]!.GetValue<string>();
-        await m.Out.KeyCheckAsync(MoveId, key, m.Uid, "Birch", Ct);
-        m.Out.AnswerKeyCheck(MoveId, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
+        var key = own ?? (await m.In.PreviewAsync(m.Uid, null, Ct, m.Id, includeSecrets: true, creates: links))["secretsKey"]!.GetValue<string>();
+        await m.Out.KeyCheckAsync(m.Id, key, m.Uid, m.TargetName, Ct, links);
+        m.Out.AnswerKeyCheck(m.Id, true, Assert.Single(await m.Out.PendingKeyChecksAsync(Ct))["code"]!.GetValue<string>());
         return key;
     }
 
     /// <summary>The source's half, through the message the cloud sends, up to the upload.</summary>
     private static async Task Send(Move m, bool secrets, bool links = true, string? ownKey = null)
     {
-        var key = secrets ? await ConfirmedKey(m, ownKey) : null;
+        var key = secrets ? await ConfirmedKey(m, ownKey, links) : null;
         await Freeze(m);
         var answer = await m.ToSource("teams.moveExport", ("secretsKey", key), ("links", links));
         Assert.True(answer["ok"]!.GetValue<bool>(), answer.ToJsonString());
-        await m.Out.WaitAsync(MoveId);
-        Assert.Equal("uploaded", m.Out.StateOf(MoveId));
+        await m.Out.WaitAsync(m.Id);
+        Assert.Equal("uploaded", m.Out.StateOf(m.Id));
     }
 
     private static byte[] PackageBytes(Move m)
@@ -424,7 +460,7 @@ public partial class TeamMoveCreatesTests : IDisposable
     [InlineData(true, false)]
     [InlineData(false, true)]
     [InlineData(false, false)]
-    public async Task TheExport_CarriesTheSettingsAndTiesTheSecretsToThem_OnlyWithLinks(bool links, bool secrets)
+    public async Task TheExport_CarriesTheSettingsOnlyWithLinks_AndTiesTheSecretsToThemAlways(bool links, bool secrets)
     {
         var m = await NewMove();
         var own = SecretSeal.NewRecipient();
@@ -442,7 +478,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         {
             var file = Path.Combine(_dir, "sent.zip");
             File.WriteAllBytes(file, bytes);
-            Assert.Equal(links ? HashCheck.Equal : HashCheck.HashMissing, TeamPackageImport.CheckBinding(file, new ImportSecrets(null, false, own.PrivateKey, MoveId)));
+            Assert.Equal(HashCheck.Equal, TeamPackageImport.CheckBinding(file, new ImportSecrets(null, false, own.PrivateKey, MoveId)));
         }
 
         // The recorded options are the person's choices only.

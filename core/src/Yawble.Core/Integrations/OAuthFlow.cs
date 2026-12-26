@@ -62,6 +62,8 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
         IReadOnlyList<ConnectionField> extraFields, CancellationToken ct)
     {
         CheckClient(connectionName, client, extraFields);
+        // The sign-in ends long after its call: whether it started at this computer's window is read now, not when the tokens are saved.
+        var atWindow = ConnectionService.AtWindow;
         var redirectUri = receiver.RedirectUri.AbsoluteUri;
         var verifier = B64Url(RandomNumberGenerator.GetBytes(32));
         var challenge = B64Url(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
@@ -129,12 +131,12 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
         try
         {
             if (existingConnectionId is { } id && conns.Get(id) is { } view)
-                return conns.Save(id, view.Name, fields, secrets, kind: "oauth").Id;
+                return conns.Save(id, view.Name, fields, secrets, kind: "oauth", takeOver: true, atWindow: atWindow).Id;
             var baseName = connectionName.Trim();
             var taken = conns.List().Select(c => c.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var pick = baseName;
             for (var i = 2; taken.Contains(pick); i++) pick = $"{baseName} {i}";
-            return conns.Save(null, pick, fields, secrets, kind: "oauth").Id;
+            return conns.Save(null, pick, fields, secrets, kind: "oauth", atWindow: atWindow).Id;
         }
         finally { gate?.Release(); }
     }

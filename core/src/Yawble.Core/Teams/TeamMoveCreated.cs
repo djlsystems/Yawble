@@ -116,8 +116,37 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// The fingerprint of an entry as it is in the database now: the columns the entry's kind keeps (nothing a test, a refresh, a discovery or a
     /// sign-in writes, and no secret). <paramref name="openFields"/>: a non-secret field or variable that was made without a value is taken by
     /// name only, so typing it in afterwards does not change the fingerprint. Null when the row is not there.
+    /// <para>An API or website is taken with the Connection it uses, but not with one that is a sign-in through a provider: signing in, which the checklist asks
+    /// for, can put a new one in its place. For the same reason an MCP server is taken without its Connection (typing its secret makes one). A CLI's path is
+    /// left out: only looking for the program writes it, and that is what Allow does first.</para>
+    /// <para>A sign-in through a provider is taken with its client ID and addresses only: its other fields are rewritten by every refresh.</para>
     /// </summary>
-    public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields)
+    public static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields) =>
+        Fingerprint(c, tx, type, id, openFields, oldForm: false);
+
+    /// <summary>
+    /// Whether the entry is still as the move made it. A record written before an API's Connection, or a provider sign-in's client ID and addresses, were part
+    /// of the fingerprint holds the form without them: it is compared in that form, and what it cannot show is not taken for an edit. The two forms never give
+    /// the same hash.
+    /// </summary>
+    private static bool Unchanged(SqliteConnection c, SqliteTransaction? tx, MoveCreatedRow row) =>
+        Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) == row.Fingerprint
+        || (row.Type is TeamLinks.Api or TeamLinks.Website or TeamLinks.Connection && Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields, oldForm: true) == row.Fingerprint);
+
+    /// <summary>The fields that say which app a provider sign-in is for and where it goes. A refresh keeps them as they are.</summary>
+    private static readonly string[] SignInIdentity = ["client_id", "authorize_endpoint", "token_endpoint", "resource"];
+
+    /// <summary>
+    /// The values of <see cref="SignInIdentity"/>, in that order; null for one that is missing or empty. Open fields too, by their value: the cleaning drops
+    /// a token address because of its name, the move never writes a dropped value of a sign-in, and so a value there is one that was put in later.
+    /// </summary>
+    private static JsonArray SignInIdentityOf(string json)
+    {
+        var fields = FieldsOf(json, "key", "secret", "value", []).OfType<JsonArray>().ToList();
+        return [.. SignInIdentity.Select(key => (JsonNode?)(fields.FirstOrDefault(f => f[0]!.GetValue<string>() == key)?[2]?.GetValue<string>() is { Length: > 0 } v ? JsonValue.Create(v) : null))];
+    }
+
+    private static string? Fingerprint(SqliteConnection c, SqliteTransaction? tx, string type, long id, IReadOnlyCollection<string> openFields, bool oldForm)
     {
         switch (type)
         {
@@ -125,21 +154,24 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             {
                 var row = c.Query(tx, "SELECT name, kind, fields FROM connections WHERE id = $i;", r => (Name: r.GetString(0), Kind: r.GetString(1), Fields: r.GetString(2)), ("$i", id));
                 if (row.Count == 0) return null;
-                // a sign-in and the refresh a test runs rewrite the fields of an oauth Connection
-                if (row[0].Kind == "oauth") return FingerprintOf("connections", row[0].Name, row[0].Kind);
+                // the refresh a test runs rewrites the other fields of an oauth Connection
+                if (row[0].Kind == "oauth")
+                    return oldForm ? FingerprintOf("connections", row[0].Name, row[0].Kind) : FingerprintOf("connections", row[0].Name, row[0].Kind, SignInIdentityOf(row[0].Fields));
                 return FingerprintOf("connections", row[0].Name, row[0].Kind, FieldsOf(row[0].Fields, "key", "secret", "value", openFields));
             }
             case TeamLinks.Api or TeamLinks.Website:
             {
-                var row = c.Query(tx, "SELECT name, kind, base_url, docs_url, auth FROM apis WHERE id = $i;",
-                    r => (Name: r.GetString(0), Kind: r.GetString(1), Base: r.GetString(2), Docs: r.StringOrNull(3), Auth: r.StringOrNull(4)), ("$i", id));
+                var row = c.Query(tx, "SELECT name, kind, base_url, docs_url, auth, (SELECT k.id FROM connections k WHERE k.id = apis.connection_id AND k.kind <> 'oauth') FROM apis WHERE id = $i;",
+                    r => (Name: r.GetString(0), Kind: r.GetString(1), Base: r.GetString(2), Docs: r.StringOrNull(3), Auth: r.StringOrNull(4), Conn: r.LongOrNull(5)), ("$i", id));
                 if (row.Count == 0) return null;
                 var actions = new JsonArray();
                 foreach (var a in c.Query(tx, "SELECT path, method, route, class, params, scopes FROM api_commands WHERE api_id = $i AND gone = 0 ORDER BY path;",
                     r => (Path: r.GetString(0), Method: r.GetString(1), Route: r.GetString(2), Class: r.GetString(3), Params: r.GetString(4), Scopes: r.StringOrNull(5)), ("$i", id)))
                     actions.Add(new JsonArray(a.Path, a.Method, a.Route, a.Class, Canonical(a.Params), a.Scopes));
                 var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(actions.ToJsonString()))).ToLowerInvariant();
-                return FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash);
+                return oldForm
+                    ? FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash)
+                    : FingerprintOf("apis", row[0].Name, row[0].Kind, row[0].Base, row[0].Docs, Canonical(row[0].Auth), hash, row[0].Conn);
             }
             case TeamLinks.Email:
             {
@@ -197,7 +229,12 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// deleted only after its delete is committed, by <see cref="ConnectionService.RemoveIf"/>.
     /// </summary>
     /// <param name="ownTeamId">The moved team when it is still here: its own link is not "another team", and the aliases made for it go with the entries. Null when the team is already deleted.</param>
-    public MoveRollback Rollback(string moveId, long? ownTeamId = null)
+    /// <param name="keepChanged">
+    /// For a try that comes after time has passed, when a person may have edited what the move left: an entry that is not as the move made it is kept too, by the
+    /// checks of <see cref="Remove"/>, and so is a Connection the person has taken over, with its stored secret, and an entry that uses one (<see cref="TakenOver"/>).
+    /// Each kept one says <see cref="KeptChanged"/> or <see cref="KeptUsed"/>. Its record is dropped all the same: it is the person's now.
+    /// </param>
+    public MoveRollback Rollback(string moveId, long? ownTeamId = null, bool keepChanged = false)
     {
         var removed = new List<string>();
         var kept = new List<MoveKept>();
@@ -205,12 +242,11 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         using (var c = Db.Open(connectionString)) rows = ReadRows(c, null, moveId);
         foreach (var row in rows.Reverse())
         {
-            var outcome = row.Type == TeamLinks.Connection ? RollbackConnection(row, ownTeamId) : RollbackEntry(row, ownTeamId);
-            switch (outcome)
-            {
-                case Outcome.Removed: removed.Add(row.Name); break;
-                case Outcome.Kept: kept.Add(new MoveKept(row.Type, row.Name, UsedByOtherTeam)); break;
-            }
+            string? Keep(SqliteConnection c, SqliteTransaction tx) =>
+                keepChanged ? TakenOver(c, tx, row) ? KeptChanged : Verdict(c, tx, row, ownTeamId) : Used(c, tx, row, ownTeamId) ? UsedByOtherTeam : null;
+            var why = row.Type == TeamLinks.Connection ? RollbackConnection(row, Keep) : RollbackEntry(row, ownTeamId, Keep);
+            if (why is null) removed.Add(row.Name);
+            else if (why != KeptGone) kept.Add(new MoveKept(row.Type, row.Name, why));
         }
         return new MoveRollback(removed, kept);
     }
@@ -234,10 +270,11 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     /// <summary>
     /// Removes what a move made, after it is Active: each recorded entry, in reverse order (so an API that is kept keeps its Connection too), only when
     /// ALL of these hold, checked in the transaction that deletes it, whose first statement writes: its row is the one the move made (a Connection's
-    /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged; no all-teams rule or choice was added to it; no other
-    /// team, no all-teams switch and no other entry uses it. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
+    /// uid; the id of the other kinds, which is never given again); its fingerprint is unchanged, and it is not a provider sign-in the person has taken over; no
+    /// all-teams rule or choice was added to it; no other team, no all-teams switch and no other entry uses it. A secret typed into a Connection of another kind
+    /// does not keep it: the person asks for the removal here. A Connection goes through <see cref="ConnectionService.RemoveIf"/>, which deletes its stored
     /// secrets after the commit. Unlike <see cref="Rollback"/> it leaves the alias rows alone: the triggers of the alias table set an alias whose entry
-    /// went to removed, so a script never falls to another entry of the old name. The record rows of the move are dropped afterwards.
+    /// went to removed, so a script never falls to another entry of the old name. The record of each entry it removed, and of each that is gone, is dropped in the transaction of the delete; the record of an entry it kept stays, so the preview and a later Remove still list it until it is removed, the notes are dismissed or the 14 days are over.
     /// </summary>
     /// <exception cref="MoveRemoveRefused">Code <c>remove_expired</c>: more than 14 days after <paramref name="activeAt"/>.</exception>
     public MoveRemoveResult Remove(string moveId, long teamId, DateTimeOffset activeAt)
@@ -256,7 +293,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 done = connections.RemoveIf(row.RowId, tx =>
                 {
                     why = Verdict(tx.Connection!, tx, row, teamId);
-                    if (why is null) state = cleanup?.Deleting(tx.Connection!, tx, row.Type, row.RowId);
+                    if (why is null) { state = cleanup?.Deleting(tx.Connection!, tx, row.Type, row.RowId); DropRecord(tx.Connection!, tx, row); }
                     return why is null;
                 });
             else
@@ -270,6 +307,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                     if (why is not null) return false;
                     state = cleanup?.Deleting(c, tx, row.Type, row.RowId);
                     c.Exec(tx, $"DELETE FROM {TableOf(row.Type)} WHERE id = $i;", ("$i", row.RowId));
+                    DropRecord(c, tx, row);
                     return true;
                 });
             }
@@ -281,24 +319,44 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
                 removed.Add(new MoveRemoved(row.Type, row.Name));
             }
             else if (why is not null) kept.Add(new MoveKept(row.Type, row.Name, why));
+            else
+            {
+                // The entry is not here any more: its record goes, nothing is left to remove.
+                using var c = Db.Open(connectionString);
+                c.InTransaction(tx => DropRecord(c, tx, row));
+            }
         }
-        Drop(moveId);
         return new MoveRemoveResult([.. removed.Select(r => r.Name)], kept) { Entries = removed };
     }
 
     /// <summary>The first of the four conditions that does not hold for the row, as <see cref="KeptChanged"/> or <see cref="KeptUsed"/>; null when all hold.</summary>
-    private static string? Verdict(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long team)
+    private static string? Verdict(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long? team)
     {
         if (row.Type == TeamLinks.Connection && row.RowUid is { } uid)
         {
             var now = c.Query(tx, "SELECT uid FROM connections WHERE id = $i;", r => r.IsDBNull(0) ? null : (byte[])r[0], ("$i", row.RowId)).FirstOrDefault();
             if (now is null || !now.AsSpan().SequenceEqual(uid)) return KeptChanged;
         }
-        if (Fingerprint(c, tx, row.Type, row.RowId, row.OpenFields) != row.Fingerprint) return KeptChanged;
+        if (!Unchanged(c, tx, row)) return KeptChanged;
+        // The fingerprint does not show a sign-in, so for a provider sign-in the mark is asked as well.
+        if (row.Type == TeamLinks.Connection && TakenOver(c, tx, row) && c.ScalarLong(tx, "SELECT count(*) FROM connections WHERE id = $i AND kind = 'oauth';", ("$i", row.RowId)) > 0) return KeptChanged;
         foreach (var (table, column) in RuleTables(row.Type).Where(t => t.Table != "email_send_policies"))
             if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE {column} = $i AND team_id IS NULL;", ("$i", row.RowId)) > 0) return KeptChanged;
         return Used(c, tx, row, team) ? KeptUsed : null;
     }
+
+    /// <summary>
+    /// Whether the person has made the entry's Connection theirs. For a Connection: the row the move made no longer has the move's mark, so the person saved it or
+    /// signed in to it. For an entry that uses a Connection: the one it uses now does not have this move's mark, because the person took it over or put
+    /// another in its place (a move gives an entry only Connections it made itself). Asked of the entry too, because it is looked at before its Connection.
+    /// </summary>
+    private static bool TakenOver(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row) => row.Type switch
+    {
+        TeamLinks.Connection => c.ScalarLong(tx, "SELECT count(*) FROM connections WHERE id = $i AND uid IS $u AND made_by_move IS NULL;", ("$i", row.RowId), ("$u", row.RowUid)) > 0,
+        TeamLinks.Cli => false,
+        _ => c.ScalarLong(tx, $"SELECT count(*) FROM {TableOf(row.Type)} e JOIN connections k ON k.id = e.connection_id WHERE e.id = $i AND k.made_by_move IS NOT $m;",
+            ("$i", row.RowId), ("$m", row.MoveId)) > 0,
+    };
 
     /// <summary>The entry is not here any more; nothing to remove.</summary>
     public const string KeptGone = "gone";
@@ -356,7 +414,7 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         new[] { "\"", "'", "`" }.Any(q => code.Contains(q + name + q, StringComparison.OrdinalIgnoreCase)
             || code.Contains(q + "api:" + name + q, StringComparison.OrdinalIgnoreCase) || code.Contains(q + "email:" + name + q, StringComparison.OrdinalIgnoreCase));
 
-    /// <summary>Drops the record rows of a move (its notes were dismissed, or Remove has run). Answers how many rows went.</summary>
+    /// <summary>Drops the record rows of a move (its notes were dismissed, or the 14 days are over; Remove drops only the records of what it removed). Answers how many rows went.</summary>
     public int Drop(string moveId)
     {
         using var c = Db.Open(connectionString);
@@ -371,24 +429,24 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         return true;
     }
 
-    private enum Outcome { Removed, Kept, Gone }
-
-    private Outcome RollbackConnection(MoveCreatedRow row, long? own)
+    /// <returns>Null when it was removed; else why not, <see cref="KeptGone"/> when it is not here any more.</returns>
+    private string? RollbackConnection(MoveCreatedRow row, Func<SqliteConnection, SqliteTransaction, string?> keep)
     {
-        var used = false;
-        var gone = connections.RemoveIf(row.RowId, tx =>
+        string? why = null;
+        var removed = connections.RemoveIf(row.RowId, tx =>
         {
-            if (Used(tx.Connection!, tx, row, own)) { used = true; return false; }
-            DropRecord(tx.Connection!, tx, row);
-            return true;
+            why = keep(tx.Connection!, tx);
+            if (why is null) DropRecord(tx.Connection!, tx, row);
+            return why is null;
         });
-        if (gone) return Outcome.Removed;
+        if (removed) return null;
         using var c = Db.Open(connectionString);
         c.InTransaction(tx => DropRecord(c, tx, row));
-        return used ? Outcome.Kept : Outcome.Gone;
+        return why ?? KeptGone;
     }
 
-    private Outcome RollbackEntry(MoveCreatedRow row, long? own)
+    /// <returns>As <see cref="RollbackConnection"/>.</returns>
+    private string? RollbackEntry(MoveCreatedRow row, long? own, Func<SqliteConnection, SqliteTransaction, string?> keep)
     {
         var table = TableOf(row.Type);
         using var c = Db.Open(connectionString);
@@ -398,22 +456,23 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             if (c.Exec(tx, $"UPDATE {table} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0)
             {
                 DropRecord(c, tx, row);
-                return Outcome.Gone;
+                return KeptGone;
             }
-            var used = Used(c, tx, row, own);
+            var why = keep(c, tx);
+            var kept = why is not null;
             if (own is { } team)
             {
                 var kind = AliasKind(row.Type);
                 if (kind is not null) c.Exec(tx, "DELETE FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i;", ("$t", team), ("$k", kind), ("$i", row.RowId));
-                if (used && LinkTable(row.Type) is { } link) c.Exec(tx, $"DELETE FROM {link.Table} WHERE {link.Column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
-                // An entry that stays (another team uses it) keeps none of the rules or the policy the move wrote for the moved team.
-                if (used)
+                if (kept && LinkTable(row.Type) is { } link) c.Exec(tx, $"DELETE FROM {link.Table} WHERE {link.Column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
+                // An entry that stays keeps none of the rules or the policy the move wrote for the moved team.
+                if (kept)
                     foreach (var (ruleTable, column) in RuleTables(row.Type))
                         c.Exec(tx, $"DELETE FROM {ruleTable} WHERE {column} = $i AND team_id = $t;", ("$i", row.RowId), ("$t", team));
             }
-            if (!used) c.Exec(tx, $"DELETE FROM {table} WHERE id = $i;", ("$i", row.RowId));
+            if (!kept) c.Exec(tx, $"DELETE FROM {table} WHERE id = $i;", ("$i", row.RowId));
             DropRecord(c, tx, row);
-            return used ? Outcome.Kept : Outcome.Removed;
+            return why;
         });
     }
 
@@ -430,7 +489,10 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
     private static void DropRecord(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row) =>
         c.Exec(tx, "DELETE FROM move_created WHERE id = $i;", ("$i", row.Id));
 
-    /// <summary>Whether anything other than the moved team uses the entry (see <see cref="Rollback"/>).</summary>
+    /// <summary>
+    /// Whether anything other than the moved team uses the entry, or waits for it: the one check of <see cref="Rollback"/>, <see cref="Remove"/> and
+    /// <see cref="Preview"/>. A Connection is used by each entry that has it, so the one behind an entry that is kept is kept too.
+    /// </summary>
     internal static bool Used(SqliteConnection c, SqliteTransaction tx, MoveCreatedRow row, long? own)
     {
         if (row.Type == TeamLinks.Connection)
@@ -444,8 +506,13 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
         }
         var table = TableOf(row.Type);
         if (c.ScalarLong(tx, $"SELECT count(*) FROM {table} WHERE id = $i AND enabled_all = 1;", ("$i", row.RowId)) > 0) return true;
-        var link = LinkTable(row.Type)!.Value;
-        return c.ScalarLong(tx, $"SELECT count(*) FROM {link.Table} WHERE {link.Column} = $i AND ($own IS NULL OR team_id <> $own);", ("$i", row.RowId), ("$own", own)) > 0;
+        // Another team's link, rule, choice or send policy. An MCP server or CLI that another move reused has no link until the person allows it: that
+        // team's rules, or its open Ready item, are all that says it waits for the entry.
+        foreach (var (of, column) in RuleTables(row.Type).Append(LinkTable(row.Type)!.Value))
+            if (c.ScalarLong(tx, $"SELECT count(*) FROM {of} WHERE {column} = $i AND team_id IS NOT NULL AND ($own IS NULL OR team_id <> $own);", ("$i", row.RowId), ("$own", own)) > 0) return true;
+        // Such an item is done only by a link or the all-teams switch, which count above, so a stored one is an open one.
+        return c.ScalarLong(tx, "SELECT count(*) FROM team_ready_items WHERE kind = $k AND subject = $s AND ($own IS NULL OR team_id <> $own);",
+            ("$k", TeamReadyChecklist.NotLinked), ("$s", TeamReadyChecklist.NotLinkedSubject(row.Type, row.RowId)), ("$own", own)) > 0;
     }
 
     internal static string TableOf(string type) => type switch

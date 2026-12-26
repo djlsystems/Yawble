@@ -93,6 +93,8 @@ public static class TeamProgramBindings
                 if (here is not null)
                 {
                     b["connectionId"] = ids[key].ToString(System.Globalization.CultureInfo.InvariantCulture);
+                    // A move is never the window: a program that starts to read a Connection that was here before loses that Connection's confirmation.
+                    c.Exec(tx, "UPDATE main.connections SET confirmed_at = NULL WHERE id = $i AND confirmed_at IS NOT NULL;", ("$i", ids[key]));
                     b["connectionName"] = here;
                     bound.Add(item);
                 }

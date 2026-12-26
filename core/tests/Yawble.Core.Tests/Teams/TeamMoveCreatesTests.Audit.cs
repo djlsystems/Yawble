@@ -37,21 +37,25 @@ public partial class TeamMoveCreatesTests
 
         var (target, text) = Assert.Single(Audited(m.Target, "teams.moveTakenBack"));
         Assert.Contains("Alpha", target);
-        Assert.Equal("kept: Twilio (another team uses it), Twilio account (another team uses it); removed: Gmail, Calendar, Gmail, Calendar account", text);
+        Assert.Equal("kept: Twilio (something else uses it), Twilio account (something else uses it); removed: Gmail, Calendar, Gmail, Calendar account", text);
         AssertNoValue(m.Target.AllLog);
     }
 
     [Fact]
-    public async Task ARemove_SaysTheSame_AndASecondOneSaysNothing()
+    public async Task ARemove_SaysTheSame_AndASecondOneSaysOnlyWhatIsKeptAgain()
     {
         var (m, rpc, team) = await Activated();
         m.Target.Sql("UPDATE apis SET base_url = 'https://moved.example' WHERE name = 'Calendar'");
         await Call(rpc, RemoveCall, team);
         await Call(rpc, RemoveCall, team);
 
-        var (target, text) = Assert.Single(Audited(m.Target, "teams.moveRemoved"));
-        Assert.Contains("Alpha", target);
-        Assert.Equal("kept: Calendar (it was changed since the move), Calendar account (something else uses it); removed: Gmail, Twilio, Twilio account, Gmail", text);
+        // What was kept stays on the list, so the second Remove has something to say: the same kept, and nothing removed.
+        var lines = Audited(m.Target, "teams.moveRemoved").ToList();
+        Assert.Equal(2, lines.Count);
+        Assert.All(lines, l => Assert.Contains("Alpha", l.Item1));
+        Assert.Equal(["kept: Calendar (it was changed since the move), Calendar account (something else uses it)",
+            "kept: Calendar (it was changed since the move), Calendar account (something else uses it); removed: Gmail, Twilio, Twilio account, Gmail"],
+            lines.Select(l => l.Item2).Order(StringComparer.Ordinal));
         AssertNoValue(m.Target.AllLog);
     }
 

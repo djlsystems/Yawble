@@ -39,7 +39,8 @@ public static class TeamMoveNotes
         foreach (var r in made.Rules.Where(r => r.EveryActionAsks))
             first.Add($"Some rules of {C(r.Name)} could not be carried: every action asks until you check them");
         foreach (var n in made.NotCreated)
-            first.Add(n.Type.Length == 0 ? $"{C(n.Name)} was not created: {C(n.Why, 200)}" : $"{Sort(n.Type)} {C(n.Name)} was not created: {C(n.Why, 200)}");
+            first.Add((n.Type.Length == 0 ? C(n.Name) : $"{Sort(n.Type)} {C(n.Name)}") + $" was not created: {C(n.Why, 200)}"
+                + (n.NamesRefused.Count == 0 ? "" : $". Another entry here is called {C(string.Join(", ", n.NamesRefused), 120)}, so this team's scripts are refused that name; Stop doing this on the Integrations page ends that"));
         foreach (var r in made.Rules.Where(r => r.PolicyNotWritten is not null))
             first.Add($"The send policy of {C(r.Name)} was not written: {C(r.PolicyNotWritten, 200)}");
         foreach (var u in made.Unbound)
@@ -66,18 +67,6 @@ public static class TeamMoveNotes
             last.Add($"The package left out {r.SourceLeftOut.ToString(CultureInfo.InvariantCulture)} rules of {C(r.Name)}");
         return new MoveNoteLines(first, last);
     }
-
-    private const string TestAgain = "Test it in Settings > Integrations > Connections";
-
-    /// <summary>The line of a Connection that was tested after the move; null when it works or was not tested.</summary>
-    public static string? TestLine(string connection, MovedTest outcome) => outcome switch
-    {
-        MovedTest.Failed => $"The Connection {C(connection)} did not work when it was tested. {TestAgain}",
-        MovedTest.Unclear => $"The Connection {C(connection)} was tested without a clear answer. {TestAgain}",
-        _ => null,
-    };
-
-    public static string NoAnswerLine(string connection) => $"The Connection {C(connection)} gave no answer in time when it was tested. {TestAgain}";
 
     /// <summary>
     /// The one audit line of what the move made on this computer: created, reused, not created, by name, cut at <paramref name="max"/> characters

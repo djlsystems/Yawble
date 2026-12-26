@@ -102,6 +102,12 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
         var parameters = TaskParams.Json(d.Params).ToJsonString();
         var inputs = JsonSerializer.Serialize(d.Inputs);
         var reuse = JsonSerializer.Serialize(d.ReusePassedOf);
+        // From anywhere but the window, a program that starts to read a Connection, or runs something else with it, takes that Connection's
+        // confirmation away first (before the write: a stop in between leaves it unconfirmed).
+        if (!Connections.ConnectionService.AtWindow && (existing is null || !existing.Def.SameApartFromRunsAtOnce(d)))
+            foreach (var b in d.EnvFromConnections)
+                if (long.TryParse(b.ConnectionId, NumberStyles.None, CultureInfo.InvariantCulture, out var bound))
+                    Exec("UPDATE connections SET confirmed_at = NULL WHERE id = $i AND confirmed_at IS NOT NULL;", ("$i", bound));
         if (existing is null)
         {
             Exec("""

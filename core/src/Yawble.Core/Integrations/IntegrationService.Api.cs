@@ -93,7 +93,7 @@ public sealed partial class IntegrationService
             json["reused"] = true;
             return json;
         }
-        return ConnectionJson(Conns.Save(OptLong(p, "id"), Str(p, "name"), fields, secrets));
+        return ConnectionJson(Conns.Save(OptLong(p, "id"), Str(p, "name"), fields, secrets, takeOver: true));
     }
 
     private JsonNode ApiDeleteRule(long id)
@@ -262,6 +262,11 @@ public sealed partial class IntegrationService
 
         var now = Now();
         var url = baseText ?? existing?.BaseUrl ?? "";
+        // From anywhere but the window, an API that starts to use a Connection or leads elsewhere takes its confirmation away first.
+        if (existing is null || existing.ConnectionId != connectionId || existing.BaseUrl != url || existing.Auth?.ToJsonString() != auth?.ToJsonString()
+            // with no service URL yet, Discover fills it from the spec the docs link leads to
+            || (url.Length == 0 && existing.DocsUrl != docsStored))
+            Conns.EntryChanged(connectionId);
         if (existing is null)
             Exec("INSERT INTO apis (name, base_url, docs_url, connection_id, auth, created_at, updated_at) VALUES ($n, $b, $d, $c, $a, $now, $now);",
                 ("$n", name), ("$b", url), ("$d", docsStored), ("$c", connectionId), ("$a", auth?.ToJsonString()), ("$now", now));
@@ -297,11 +302,18 @@ public sealed partial class IntegrationService
         var clean = new JsonObject();
         foreach (var (param, value) in map)
         {
-            var field = value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : null;
-            if (param.Trim().Length is 0 or > 100 || param.IndexOfAny(['{', '}', '/']) >= 0 || field is not { Length: > 0 and <= 100 }) throw new ArgumentException(Shape);
-            clean[param.Trim()] = field;
+            if (!PathParamEntry(param, value, out var name, out var field)) throw new ArgumentException(Shape);
+            clean[name] = field;
         }
         return clean.Count == 0 ? null : clean;
+    }
+
+    /// <summary>The rule for one path parameter binding: a name of 1 to 100 characters without { } /, bound to the key (1 to 100 characters) of a Connection field. Gives both trimmed.</summary>
+    internal static bool PathParamEntry(string param, JsonNode? value, out string name, out string field)
+    {
+        name = param.Trim();
+        field = value is JsonValue v && v.TryGetValue<string>(out var s) ? s.Trim() : "";
+        return name.Length is > 0 and <= 100 && param.IndexOfAny(['{', '}', '/']) < 0 && field.Length is > 0 and <= 100;
     }
 
     /// <summary>Refuses a path parameter bound to a secret field of the API's Connection (a secret never goes into a URL).</summary>
@@ -443,7 +455,7 @@ public sealed partial class IntegrationService
     /// The reader Discover runs for an API: finds the spec (docs URL, then the usual places on the service URL), reads it, and keeps its
     /// address, the service URL if the person left it blank, and a status line. A failure is kept as the status too.
     /// </summary>
-    private async Task<ApiSpec> ReadApiSpecAsync(string name, CancellationToken ct)
+    private async Task<ApiSpec> ReadApiSpecAsync(string name, bool atWindow, CancellationToken ct)
     {
         var a = ApiRow(name);
         if (a.Kind == "website") return WebsiteSpec(a);
@@ -458,6 +470,8 @@ public sealed partial class IntegrationService
             var serverUrl = HttpUrl(spec.ServerUrl);
             if (fillBase && serverUrl is null)
                 throw new ArgumentException("the spec does not say where the service is: add the service URL and try again");
+            // an address the cloud chose is not one the person confirmed the Connection for
+            if (fillBase) Conns.EntryChanged(a.ConnectionId, atWindow);
             Exec("UPDATE apis SET spec_url = $s, base_url = CASE WHEN base_url = '' THEN $b ELSE base_url END, status = $st, updated_at = $now WHERE id = $id;",
                 ("$s", specUrl.AbsoluteUri), ("$b", serverUrl?.AbsoluteUri.TrimEnd('/') ?? ""), ("$st", $"read {spec.Actions.Count} action{(spec.Actions.Count == 1 ? "" : "s")} from the OpenAPI spec"),
                 ("$now", Now()), ("$id", a.Id));

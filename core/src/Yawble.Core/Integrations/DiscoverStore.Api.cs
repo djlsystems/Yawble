@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Connections;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
@@ -46,7 +47,7 @@ public sealed partial class DiscoverStore
     /// Merges a spec's operations (already classified) into api_commands, in one transaction. The first run marks nothing new; later runs
     /// mark new and changed operations. An operation that is missing is marked gone, unless it was found in use rather than listed.
     /// </summary>
-    public MergeSummary MergeApi(long apiId, ApiSpec spec)
+    public MergeSummary MergeApi(long apiId, ApiSpec spec, bool atWindow = false)
     {
         using var c = Open();
         using var tx = c.BeginTransaction();
@@ -94,6 +95,16 @@ public sealed partial class DiscoverStore
         var auth = spec.Auth is null ? null : AuthJson(spec.Auth).ToJsonString();
         // auth is kept as it is once set, except that an OAuth 2 spec replaces a spec-read sign-in while nothing is signed in yet (no Connection):
         // a working sign-in is never switched silently, and one the person chose by hand is never replaced.
+        // a spec that sets or replaces the sign-in of an API with a Connection changes where that Connection's secret goes
+        if (auth is not null && !atWindow)
+        {
+            using var cmd = c.Command(tx, "SELECT connection_id, auth FROM apis WHERE id = $s;", ("$s", apiId));
+            using var rd = cmd.ExecuteReader();
+            long? conn = null; string? oldAuth = null;
+            if (rd.Read()) { conn = rd.LongOrNull(0); oldAuth = rd.StringOrNull(1); }
+            rd.Close();
+            if (conn is not null && oldAuth is null) ConnectionService.EntryChanged(c, tx, conn, atWindow);
+        }
         c.Exec(tx, "UPDATE apis SET discover_runs = discover_runs + 1, title = COALESCE(title, $ti), updated_at = $now, " +
                    "auth = CASE WHEN auth IS NULL OR ($oa = 1 AND connection_id IS NULL AND COALESCE(json_extract(auth, '$.chosen'), 0) = 0) THEN COALESCE($au, auth) ELSE auth END WHERE id = $s;",
             ("$s", apiId), ("$ti", spec.Title), ("$au", auth), ("$oa", spec.Auth?.Type == "oauth2" ? 1 : 0), ("$now", now));
