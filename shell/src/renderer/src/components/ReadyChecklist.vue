@@ -84,11 +84,11 @@ async function keepValue(it: ReadyItem) {
 <template>
   <section v-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
     <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span></p>
-    <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; what is listed here fails until you fix it.</p>
+    <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; <template v-if="items.some(i => i.keepable)">what is listed here needs your attention, and what is not marked "To check" fails until you fix it.</template><template v-else>what is listed here fails until you fix it.</template></p>
     <ul>
       <li v-for="(it, i) in items" :key="readyKey(it, i)" data-test="ready-item" :data-kind="it.kind" :data-what="it.what">
         <span class="muted">{{ notOfferedItem(it, notOffered) ? NOT_OFFERED_WORDS : readyKindWords(it.kind) }}:</span> <b data-test="ready-name">{{ notOfferedItem(it, notOffered)?.name ?? it.name }}</b>
-        <div class="small" data-test="ready-fails"><template v-if="saysItAll(it)">{{ it.fails }}</template><template v-else><span class="warn">Fails until done:</span> {{ it.fails }}</template></div>
+        <div class="small" data-test="ready-fails"><template v-if="saysItAll(it)">{{ it.fails }}</template><template v-else><span class="warn">{{ it.keepable ? 'To check:' : 'Fails until done:' }}</span> {{ it.fails }}</template></div>
         <ReadyValues v-if="it.what === 'connection' || it.what === 'mcpEnv' || it.what === 'signIn'" :item="it" :api="api" @saved="emit('linked')" />
         <ReadyAllow v-if="it.what === 'integration' || it.what === 'program'" :item="it" :team-id="teamId" :api="api" @allowed="emit('linked')" />
         <div v-if="!saysItAll(it) && !(!readOnly && (fieldsTypable(it) || it.what === 'integration' || it.what === 'program'))" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
