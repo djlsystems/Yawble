@@ -134,6 +134,7 @@ public sealed partial class TeamRepos
     public async Task<MakeMainResult> MakeMainAsync(long teamId, string team, string name,
         Func<CancellationToken, Task<IReadOnlyList<string>>> running, CancellationToken ct = default)
     {
+        var atWindow = Connections.ConnectionService.AtWindow;
         var (main, extra) = MakeMainSubjects(teamId, team, name);
         return await WithTeamLock(teamId, async () =>
         {
@@ -206,6 +207,8 @@ public sealed partial class TeamRepos
                     else
                         c.Exec(tx, $"DELETE FROM {table} WHERE team_id = $t AND repo = $s;", ("$t", teamId), ("$s", swap));
                 }
+                // "main" and the added repository's name now lead to the other folder; the old main's new name is one no program could use before.
+                ProgramsLeadElsewhere(c, tx, teamId, atWindow, MainRepoName, extra.Name, plan.OldName);
                 tx.Commit();
             }
 
