@@ -1074,6 +1074,8 @@ export interface ReadyItem {
   kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null;
   /** What a creating move wrote this item about; absent for an item of today, which is drawn as before. `id` is the row's id. */
   what?: ReadyWhat; id?: number;
+  /** A secret a move left unwritten while a value is already here: the person may say that this value is right (teams.readyKeepValue). */
+  keepable?: boolean;
   /** A Connection's kind (what connection and signIn). */
   connectionKind?: ConnectionKind;
   /** The fields still without a value (connection, mcpEnv). Never a value. */
@@ -1118,8 +1120,9 @@ export interface MoveRemoveResult {
 /**
  * integrations.aliases: a name that a team's scripts use for an entry that has another name here (after a move). `name` is the
  * entry's present name and absent when `removed` is true. One alias can be there twice, once per kind. Names are text, never markup.
+ * `kindOnly`: only a name written with its kind ("email:Twilio") is read so; `alias` is the name without it all the same.
  */
-export interface IntegrationAlias { teamId: TeamUid; team: string; kind: 'api' | 'email'; alias: string; name?: string; removed: boolean }
+export interface IntegrationAlias { teamId: TeamUid; team: string; kind: 'api' | 'email'; alias: string; name?: string; removed: boolean; kindOnly?: boolean }
 /** What there is to know about the move that brought a team here: the computer it came from ("another computer" when unknown), a line each. */
 export interface MoveNotes {
   from: string; lines: string[];

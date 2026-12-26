@@ -65,6 +65,22 @@ public sealed partial class BusEngine
     }
 
     /// <summary>
+    /// <c>teams.readyKeepValue</c>: the person says the value that is here for the Connection <paramref name="name"/> is right, so the item a move left
+    /// for it is taken off the list. Refused with <c>no_such_item</c> (nothing is listed for it) or <c>no_value</c> (no value is here to keep). It does not
+    /// confirm the Connection: a later move still leaves its secret to the person.
+    /// </summary>
+    public Task ReadyKeepValueAsync(long teamId, string name, CancellationToken ct = default) =>
+        Task.Run(() =>
+        {
+            var item = ReadyChecklist.StoredConfirm(teamId, name) ?? throw new BusRefusal("no_such_item", "the Ready box has nothing to keep for this Connection");
+            ConnectionState state;
+            try { state = ReadyChecklist.Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
+            catch (Exception e) when (e is Credentials.CredentialStoreException) { throw new BusRefusal("no_value", "this computer cannot say whether a value is here: try again"); }
+            if (state != ConnectionState.Ready) throw new BusRefusal("no_value", $"there is no value here for {item.Name}: enter it first");
+            ReadyChecklist.RemoveConfirm(teamId, item.Name);
+        }, ct);
+
+    /// <summary>
     /// The dependency check of a team arriving here with <paramref name="needs"/> and the repositories its package carries.
     /// Run each time a preview is asked for, so "Check again" is the preview asked again. Ready when no probe is set.
     /// </summary>

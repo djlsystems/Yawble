@@ -380,9 +380,10 @@ public sealed class TeamMoveCreated(string connectionString, ConnectionService c
             {
                 string? keep;
                 // A renamed entry is called by its old name in scripts and watches: read the alias before the trial delete (its trigger clears target_id).
+                // One that is kind_only is looked for with its kind: without it the name means another entry.
                 var names = new List<string> { row.Name };
                 if (AliasKind(row.Type) is { } aliasKind)
-                    names.AddRange(c.Query(tx, "SELECT alias FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i ORDER BY alias;", r => r.GetString(0),
+                    names.AddRange(c.Query(tx, "SELECT CASE WHEN kind_only = 1 THEN kind || ':' || alias ELSE alias END FROM integration_aliases WHERE team_id = $t AND kind = $k AND target_id = $i ORDER BY alias;", r => r.GetString(0),
                         ("$t", teamId), ("$k", aliasKind), ("$i", row.RowId)));
                 if (c.Exec(tx, $"UPDATE {TableOf(row.Type)} SET id = id WHERE id = $i;", ("$i", row.RowId)) == 0) keep = KeptGone;
                 else

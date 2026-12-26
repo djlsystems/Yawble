@@ -14,6 +14,7 @@ public sealed record OpenedBindings(int Opened, IReadOnlyList<string> Working);
 /// on another computer: in a file it can be another Connection here. So an arriving binding has no Connection (its number is empty, its
 /// name stays for display and for the link) until the person links it. The one exception is a copy whose original team is on this computer
 /// and has a program of the same name that runs the same thing (everything the approval pin compares, and the folder, which the import copies as the file held it) with the very same binding: that binding keeps working, as it did before the copy.
+/// Off this computer's window, a kept binding also takes away the confirmation of the Connection it reads, since the program arrived from outside it; a binding that is opened leaves its Connection alone.
 /// The script itself is not compared here (it is in the file's repository), so such a program gets no carried approval: its first run asks.
 /// </summary>
 public static class TeamProgramBindings
@@ -23,8 +24,9 @@ public static class TeamProgramBindings
     /// a wrong one). <paramref name="originalUid"/>: the uid the file's team had; the team here with that uid, if any, is the original.
     /// Answers how many bindings were opened.
     /// </summary>
-    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid, bool keepKeys = false)
+    public static OpenedBindings Open(SqliteConnection c, SqliteTransaction tx, long teamId, Guid? originalUid, bool keepKeys = false, bool? atWindow = null)
     {
+        var window = atWindow ?? Connections.ConnectionService.AtWindow;
         var original = originalUid is { } uid
             ? c.ScalarLong(tx, "SELECT coalesce((SELECT id FROM main.teams WHERE uid = $u AND id <> $t), 0);", ("$u", TeamKeys.UidBytes(uid)), ("$t", teamId))
             : 0;
@@ -44,7 +46,14 @@ public static class TeamProgramBindings
             {
                 // In a move that creates there is no such exception: every binding opens with its key, and only the id map of the move binds it.
                 var same = !keepKeys && kept.TryGetValue(name, out var there) && there.Runs.Length > 0 && there.Runs == runs && there.Bindings.Any(o => Same(o, b));
-                if (same || Text(b, "connectionId").Length == 0) continue;
+                if (same)
+                {
+                    // A kept binding makes a program that arrived from off the window read this Connection: only the window may leave it confirmed.
+                    if (!window && long.TryParse(Text(b, "connectionId"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var keptId))
+                        Connections.ConnectionService.EntryChanged(c, tx, keptId, atWindow: false);
+                    continue;
+                }
+                if (Text(b, "connectionId").Length == 0) continue;
                 // A move that creates keeps the package's key of the Connection (as the setup names it), so it can be bound through the id map and never by name.
                 if (keepKeys) b[KeyProperty] = "connection:" + Text(b, "connectionId");
                 b["connectionId"] = "";

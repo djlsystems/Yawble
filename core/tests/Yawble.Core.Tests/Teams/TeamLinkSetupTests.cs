@@ -576,8 +576,12 @@ public class TeamLinkSetupTests : IAsyncDisposable
         var schema = "{\"type\":\"object\",\"description\":\"" + string.Concat(Enumerable.Repeat("word ", 400)) + "\"}";
         Actions(huge, 600, schema);
         Api("Small", "https://small.example.com");
+        Alias("Huge 2", "api", huge);
+        Sql("UPDATE integration_aliases SET kind_only = 1");
         var (_, data) = Roundtrip();
         Assert.Equal("it is larger than 1 MiB", Named(data, "Huge").NotCreated);
+        Assert.Equal(["Huge"], Named(data, "Huge").Calls);   // its names stay with it
+        Assert.Equal(["Huge 2"], Named(data, "Huge").KindCalls);
         Assert.Null(Named(data, "Small").NotCreated);
     }
 

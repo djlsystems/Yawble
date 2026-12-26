@@ -97,11 +97,32 @@ public sealed partial class BusEngine
     /// take the name (its folder would be the one being removed).
     /// </remarks>
     /// <returns>What could not be removed from disk (in use, say), in words; empty when everything went.</returns>
-    public async Task<IReadOnlyList<string>> DeleteTeamAsync(string team, CancellationToken ct = default)
-    {
-        var (name, folder) = await WithGate(() =>
+    public async Task<IReadOnlyList<string>> DeleteTeamAsync(string team, CancellationToken ct = default) =>
+        (await DeleteFoundTeamAsync(() => TeamRow(team), ct))!;
+
+    /// <summary>
+    /// Deletes a team as <see cref="DeleteTeamAsync"/> does, but only when it is still the very team the caller looked at: the check and the delete are one
+    /// hold of the gate, so nothing can happen to the team in between. The check comes before the quiet check.
+    /// </summary>
+    /// <param name="samePause">Also only when it is not archived and still in the pause of <paramref name="pausedAt"/>; without a value there it is never deleted.</param>
+    /// <param name="pausedAt">The pause exactly as <see cref="TeamPauseAsync"/> gave it.</param>
+    /// <returns>Whether it was deleted; false: it is another team, or there is none, and nothing at all was changed.</returns>
+    internal async Task<bool> DeleteTeamIfSameAsync(long teamId, Guid uid, bool samePause, string? pausedAt, CancellationToken ct = default) =>
+        await DeleteFoundTeamAsync(() =>
         {
-            var row = TeamRow(team);
+            if (_store.Team(teamId) is not { } row || !Guid.TryParse(_store.TeamKey(teamId)?.Uid, out var has) || has != uid) return null;
+            if (samePause && (pausedAt is null || row.Archived || !string.Equals(row.PausedAt, pausedAt, StringComparison.Ordinal))) return null;
+            return row;
+        }, ct) is not null;
+
+    /// <summary>The delete itself.</summary>
+    /// <param name="find">Under the gate, in the same hold as the delete: the team to delete, or null to change nothing.</param>
+    /// <returns>What could not be removed from disk; null when <paramref name="find"/> gave no team.</returns>
+    private async Task<IReadOnlyList<string>?> DeleteFoundTeamAsync(Func<TeamRow?> find, CancellationToken ct)
+    {
+        var found = await WithGate<(string Name, string? Folder)?>(() =>
+        {
+            if (find() is not { } row) return null;
             var quiet = Quiet(row.Id);
             if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(row.Name, quiet));
             foreach (var m in _store.TeamMembers(row.Id)) _statusLines.TryRemove(m.Id, out _);
@@ -118,7 +139,8 @@ public sealed partial class BusEngine
             Board?.ForgetTeam(row.Id);
             if (root is not null) _teamFoldersGoing.Add(row.Name);
             return (row.Name, root);
-        }, ct);
+        }, ct, nameof(DeleteTeamAsync));
+        if (found is not var (name, folder)) return null;
         // Linked: the org frees the key, old keys and branch part now. Offline or unlinked: asked again on the next link.
         try { await FlushTeamKeyDeletesAsync(CancellationToken.None); }
         catch (Exception e) { Log($"team {name}: the org was not told of the delete yet: {e.Message}"); }

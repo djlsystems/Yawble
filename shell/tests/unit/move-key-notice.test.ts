@@ -309,9 +309,9 @@ describe('the key code notice', () => {
 
   it.each([
     ['old', OLD, true, 'This move makes the team\'s Connections and integrations on Birch: secrets go into the ones it makes.'],
-    ['old', OLD, false, 'This move creates nothing on Birch: secrets go into your own Connections of the same name.'],
+    ['old', OLD, false, 'This move creates nothing on Birch: secrets go only into Connections of the same name that you confirmed at Birch\'s window; the others are listed in the Ready list there, to set again.'],
     ['new', NEW, true, 'This move makes the team\'s Connections and integrations here: secrets go into the ones it makes.'],
-    ['new', NEW, false, 'This move creates nothing here: secrets go into your own Connections of the same name.'],
+    ['new', NEW, false, 'This move creates nothing here: secrets go only into Connections of the same name that you confirmed at this computer\'s window; the others are listed in the Ready list here, to set again.'],
   ])('the %s computer says the kind of the move next to the code (%#)', async (which, row, creates, sentence) => {
     const f = fake([{ ...row, creates }]);
     const w = mount(MoveKeyNotice, { props: { api: f.api, on: true } });
@@ -422,5 +422,186 @@ describe('the key code notice', () => {
     await flushPromises();
     expect(w.text()).toContain(part);
     expect(w.text()).not.toContain('CoreRpcError');
+  });
+});
+
+describe('an answer whose fate is not known: the call failed without a code', () => {
+  const lost = () => new Error('the core closed the connection');
+  const unknownText = (label: string, team = 'Alpha') => `The connection to Yawble's core was lost while you answered ${label} for the team ${team}. `
+    + 'This window does not know whether the answer arrived. Look at the move in Yawble Cloud.';
+  const NOTHING = /nothing was (confirmed|answered)/i;
+  type Notice = ReturnType<typeof mountOn>;
+  const mountOn = (f: ReturnType<typeof fake>) => mount(MoveKeyNotice, { props: { api: f.api, on: true } });
+  const endedTexts = (w: Notice) => w.findAll('[data-test=move-key-ended] .text').map((n) => n.text());
+  async function click(w: Notice, same: boolean, move = OLD.moveId) {
+    await w.get(`[data-test=move-key-old][data-move=${move}] [data-test=${same ? 'move-key-same' : 'move-key-different'}]`).trigger('click');
+    await flushPromises();
+  }
+  async function poll(times = 1) { await vi.advanceTimersByTimeAsync(5000 * times); await flushPromises(); }
+
+  /** Every read fails from now on, as while the core restarts, until the returned function is called. */
+  function breakReads(f: ReturnType<typeof fake>) {
+    const call = f.api.call;
+    f.api.call = (async (method: string, params?: any) => {
+      if (method === 'teams.moveKeyPending') { f.calls.push({ method, params }); throw lost(); }
+      return (call as any)(method, params);
+    }) as typeof call;
+    return () => { f.api.call = call; };
+  }
+
+  describe.each([[true, 'Same'], [false, 'Not the same']])('same=%s', (same, label) => {
+    it('the next list is without the row: the window says that it does not know, once, until dismissed', async () => {
+      const f = fake([OLD], { answer: async () => { f.state.rows = []; throw lost(); } });
+      const w = mountOn(f);
+      await settle();
+      await click(w, same);
+      expect(w.find('[data-test=move-key-old]').exists()).toBe(false);
+      expect(endedTexts(w)).toEqual([unknownText(label)]);
+      expect(w.text()).not.toMatch(NOTHING);
+      expect(w.find('[data-test=move-key-answered]').exists()).toBe(false);
+      await poll(3);
+      expect(endedTexts(w)).toEqual([unknownText(label)]);
+      await w.get('[data-test=move-key-ended-dismiss]').trigger('click');
+      await poll(2);
+      expect(w.find('[data-test=move-key]').exists()).toBe(false);
+    });
+
+    it('the reads fail for a few polls, then the list is without the row', async () => {
+      let repair!: () => void;
+      const f = fake([OLD], { answer: async () => { repair = breakReads(f); f.state.rows = []; throw lost(); } });
+      const w = mountOn(f);
+      await settle();
+      await click(w, same);
+      const before = f.count('teams.moveKeyPending');
+      await poll(3);
+      expect(f.count('teams.moveKeyPending')).toBe(before + 3);
+      expect(w.get('[data-test=move-key-error]').text()).toContain('the core closed the connection');
+      expect(endedTexts(w)).toEqual([]);
+      repair();
+      await poll();
+      expect(endedTexts(w)).toEqual([unknownText(label)]);
+      expect(w.text()).not.toMatch(NOTHING);
+    });
+
+    it('the row stays for several polls and then goes', async () => {
+      const f = fake([OLD], { answer: async () => { throw lost(); } });
+      const w = mountOn(f);
+      await settle();
+      await click(w, same);
+      await poll(3);
+      expect(w.find('[data-test=move-key-old]').exists()).toBe(true);
+      f.state.rows = [];
+      await poll();
+      expect(endedTexts(w)).toEqual([unknownText(label)]);
+    });
+  });
+
+  /** The first answer is lost; the second gets what `second` gives. */
+  function lostThen(second: (f: ReturnType<typeof fake>) => unknown) {
+    let n = 0;
+    const f: ReturnType<typeof fake> = fake([OLD], { answer: async () => { if (n++ === 0) throw lost(); return second(f); } });
+    return f;
+  }
+
+  it('the row is still there: it keeps its error, can be answered again after 1 second, and an accepted answer says only that', async () => {
+    const f = lostThen(() => ({ ok: true }));
+    const w = mountOn(f);
+    await settle();
+    await click(w, true);
+    expect(w.get('[data-test=move-key-error]').text()).toContain('the core closed the connection');
+    expect((w.get('[data-test=move-key-same]').element as HTMLButtonElement).disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await click(w, true);
+    expect(f.count('teams.moveKeyAnswer')).toBe(2);
+    await poll(2);
+    expect(w.findAll('[data-test=move-key-answered]')).toHaveLength(1);
+    expect(w.get('[data-test=move-key-answered]').text()).toContain('You answered Same for the team Alpha.');
+    expect(endedTexts(w)).toEqual([]);
+  });
+
+  it('answered again and refused with not_found: the first answer, whose fate is not known, is named', async () => {
+    const f = lostThen((x) => { x.state.rows = []; throw refusal('not_found'); });
+    const w = mountOn(f);
+    await settle();
+    await click(w, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await click(w, false);
+    await poll(2);
+    expect(endedTexts(w)).toEqual([unknownText('Same')]);
+    expect(w.text()).not.toMatch(NOTHING);
+  });
+
+  it('answered again and refused with key_changed: nothing says that nothing was confirmed, and the new code is hidden until asked for', async () => {
+    const f = lostThen((x) => { x.state.rows = [{ ...OLD, code: 'ZZZZZYYYYYXXXXXWWWWW' }]; throw refusal('key_changed'); });
+    const w = mountOn(f);
+    await settle();
+    await click(w, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await click(w, true);
+    await poll();
+    expect(w.text()).not.toMatch(NOTHING);
+    expect(endedTexts(w)).toEqual([unknownText('Same')]);
+    expect(w.get('[data-test=move-key-error]').text()).toContain('compare it again');
+    expect(w.text()).not.toContain('ZZZZZ');
+    expect(w.find('[data-test=move-key-same]').exists()).toBe(false);
+    await w.get('[data-test=move-key-show]').trigger('click');
+    expect(w.get('[data-test=move-key-code]').text()).toBe('ZZZZZ YYYYY XXXXX WWWWW');
+  });
+
+  it('answered again and refused with not_legal (the secrets are on their way): the row that then goes is still not known', async () => {
+    const f = lostThen(() => { throw refusal('not_legal'); });
+    const w = mountOn(f);
+    await settle();
+    await click(w, true);
+    await vi.advanceTimersByTimeAsync(1000);
+    await click(w, false);
+    expect(w.get('[data-test=move-key-error]').text()).toContain('Cancel the move');
+    f.state.rows = [];
+    await poll();
+    expect(endedTexts(w)).toEqual([unknownText('Same')]);
+    expect(w.text()).not.toMatch(NOTHING);
+  });
+
+  it('the same move comes with another code: the old code is not known, the new one is hidden and has no part of it', async () => {
+    const f = fake([OLD], { answer: async () => { throw lost(); } });
+    const w = mountOn(f);
+    await settle();
+    await click(w, false);
+    f.state.rows = [{ ...OLD, code: 'ZZZZZYYYYYXXXXXWWWWW' }];
+    await poll();
+    expect(endedTexts(w)).toEqual([unknownText('Not the same')]);
+    expect(w.find('[data-test=move-key-old-hidden]').exists()).toBe(true);
+    expect(w.find('[data-test=move-key-error]').exists()).toBe(false);
+    expect(w.text()).not.toContain('ZZZZZ');
+    // The new code, shown and gone without any answer, has today's sentence.
+    await vi.advanceTimersByTimeAsync(1000);
+    await w.get('[data-test=move-key-show]').trigger('click');
+    f.state.rows = [];
+    await poll();
+    expect(endedTexts(w)).toEqual([unknownText('Not the same'), 'The comparison for the team Alpha ended and nothing was confirmed.']);
+  });
+
+  it('two rows, one with an answer that is not known, both go: each has its own sentence', async () => {
+    const B: MoveKeyRow = { moveId: 'mv-b', team: 'Beta', target: 'Birch', code: 'EEEEEFFFFFGGGGGHHHHH' };
+    const f = fake([OLD, B], { answer: async () => { throw lost(); } });
+    const w = mountOn(f);
+    await settle();
+    await click(w, true, 'mv-b');
+    f.state.rows = [];
+    await poll();
+    expect(endedTexts(w).sort()).toEqual(['The comparison for the team Alpha ended and nothing was confirmed.', unknownText('Same', 'Beta')].sort());
+  });
+
+  it('turned off and on again, nothing of the lost answer is kept', async () => {
+    const f = fake([OLD], { answer: async () => { throw lost(); } });
+    const w = mountOn(f);
+    await settle();
+    await click(w, true);
+    await w.setProps({ on: false });
+    await w.setProps({ on: true });
+    await settle();
+    f.state.rows = [];
+    await poll();
+    expect(endedTexts(w)).toEqual(['The comparison for the team Alpha ended and nothing was confirmed.']);
   });
 });

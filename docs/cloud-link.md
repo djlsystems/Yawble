@@ -94,7 +94,7 @@ Concierge, a paired program and an agent.
 Some calls of a team move are the window's alone as well. Over the Cloud Link they are refused at every access, a read
 among them, and are not on its allow list, because the site says who a viewer is and a code seen through the site proves
 nothing: `teams.moveKeyPending` and `teams.moveKeyAnswer` (the key code), `teams.moveRemovePreview` and
-`teams.moveRemoveCreated` (Remove what the move made), and `integrations.aliasRemove` (Stop doing this). The refusal reads
+`teams.moveRemoveCreated` (Remove what the move made), `teams.readyKeepValue` (Keep this value in Ready on this computer), and `integrations.aliasRemove` (Stop doing this). The refusal reads
 "This part of a team move is done on the computer itself: use the Yawble window there". A viewer may read
 `integrations.aliases` (names only) and may dismiss a move's notes, but the package code is never sent to a viewer, and a
 dismissal from a viewer leaves the code.

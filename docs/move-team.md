@@ -219,8 +219,8 @@ compare.
 - The code is made from the move, the key and the **kind** of the move: whether it creates Connections and integrations
   on the new computer, or creates nothing. The kind is part of what you confirm, and the notice on each computer says next
   to the code which kind it is: "This move makes the team's Connections and integrations here: secrets go into the ones it
-  makes", or "This move creates nothing here: secrets go into your own Connections of the same name". The old computer
-  names the new one instead of "here". If the cloud tells the two computers
+  makes", or "This move creates nothing here: secrets go only into Connections of the same name that you confirmed at this computer's window; the others are listed in the Ready list here, to set again". The old computer
+  names the new one instead of "here", and says "there" for the Ready list. If the cloud tells the two computers
   different kinds, the two codes differ and you answer **Not the same**. If the kind changes after the key was shown,
   on either computer, the move is refused with "The kind of this move changed after its key code was compared" before
   anything is sealed, sent or written (`move_changed`). Cancel the move and start it again.
@@ -230,6 +230,8 @@ compare.
   shows no code for this move, or another one, choose **Not the same**.
 - **Same** lets the move go on. **Not the same** ends it, and nothing has been paused or sent. When the code changes
   while you compare, nothing is confirmed: a new code is shown only when you ask for it, and you compare again.
+- When the connection to Yawble's core is lost while you answer and the code is then gone, the window says that it does
+  not know whether the answer arrived: look at the move in Yawble Cloud.
 - You have 10 minutes. A move that is not answered in that time ends, and nothing was paused. The new computer keeps its
   code until the move begins, is cancelled, or 6 hours have passed.
 - The old computer seals the secrets only to the key whose code you confirmed. Another key is refused.
@@ -279,6 +281,13 @@ confirmed by the app's own window only: a new Connection, **Save** (also with no
 that was started there. A save, or a sign-in, from the cloud viewer, the Concierge, an external client, a trigger or an
 agent never confirms. What was saved over the cloud does not count, even when nothing in it changed.
 
+Every secret a move left this way has its own entry, also when the Connection already holds a value, and the entry stays on
+each later read. When a value is there it says so: the team keeps working with the value that is here, which may be the old
+one. The entry is done when the Connection is confirmed at the window (a save or a sign-in) and has its value; confirmed
+with no value, the plain entry for a missing value takes its place. Or press **Keep this value**: that says the present
+value is right and takes the entry away, without confirming the Connection, so a later move still leaves its secret to you.
+**Keep this value** is shown at the window only and is refused with no value here. The entry never stops the team from running.
+
 The confirmation is taken away, in the same step, by anything outside the window that changes where the Connection
 leads: its name, kind, a plain field's value, the set of its fields, or a sign-in's client ID or addresses. It is also
 taken away when an API, a website, a mailbox, an MCP server or a program's Connection binding is made or changed outside
@@ -286,7 +295,10 @@ the window so that the Connection is newly used, or what uses it goes to another
 of only a secret's value, a token refresh, a test, and a move's own write of a secret neither give nor take it. The
 write that takes it away comes before the change to the entry, so a stop in between leaves the Connection unconfirmed.
 A move that creates can bind a program to a Connection that was already here (a Connection of the same key): that
-Connection loses its confirmation. An API, mailbox or MCP server that a creating move makes is only given a Connection
+Connection loses its confirmation. It is also taken away outside the window when an import keeps a program's binding
+(a copy whose original team is here, with the same program and the same binding), because that program now arrives from
+off the window. And it is taken away when a repository is added under a name a program uses, or made the main one,
+outside the window: such a program now runs something else. An API, mailbox or MCP server that a creating move makes is only given a Connection
 the same move made.
 An API with no service URL that Discover then fills from its spec, or whose spec sets its sign-in, loses the confirmation of its Connection when Discover was not started at the window, and so does one whose documentation link is changed outside the window while it has no service URL.
 
@@ -400,6 +412,9 @@ What it means for you:
   copy. A copy that was still being received or unpacked cannot go on, because the key to the package lived only in
   memory, so the move fails and is put back. A put-back that did not finish is tried again each time the computer
   connects.
+- **A connection that drops just after the upload** does not stop the move. The old computer keeps the package's key in
+  memory until the move ends and sends it to the cloud again each time it connects. If its Yawble was restarted, the key
+  is gone and cannot be sent again.
 - **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, at a
   later try, or because the move is cancelled, it keeps an entry that you changed since the move made it, with its
   Connection and secret. It also keeps a Connection that you have taken over, with its secret: you typed a key or an open

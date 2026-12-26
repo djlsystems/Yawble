@@ -188,6 +188,7 @@ public class UiRouteTests
         teams.readWeb: read, change with on
         teams.readWebSites: read
         teams.readyChecklist: read
+        teams.readyKeepValue: change
         teams.readyLink: change
         teams.releaseCheckAgain: change
         teams.releaseChecklists: read
@@ -252,7 +253,7 @@ public class UiRouteTests
     /// Routes the Cloud Link's table does not list. A method it does not list is a change to it; these are not on
     /// its allow list either (bus.deliverableExtend is the name a viewer calls; the calls of a team move are RemoteAccess.MoveWindowOnly).
     /// </summary>
-    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.moveRemoveCreated", "teams.moveRemovePreview"];
+    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.readyKeepValue"];
 
     [Fact]
     public void TheScreensMethods_AndHowTheAuditSeesEach_AreTheseExactly()

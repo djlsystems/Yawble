@@ -78,9 +78,17 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
             return id;
         }
 
-        public void Alias(long team, string alias, string kind, long? target, bool removed = false) =>
-            Sql("INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, $r, '2026-01-01')",
-                ("$t", team), ("$a", alias), ("$k", kind), ("$i", target), ("$r", removed ? 1 : 0));
+        public void Alias(long team, string alias, string kind, long? target, bool removed = false, bool kindOnly = false) =>
+            Sql("INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at) VALUES ($t, $a, $k, $i, $r, $o, '2026-01-01')",
+                ("$t", team), ("$a", alias), ("$k", kind), ("$i", target), ("$r", removed ? 1 : 0), ("$o", kindOnly ? 1 : 0));
+
+        /// <summary>The team's rows as "kind:alias", with "only" for one that counts only with its kind and "removed" for a refused one.</summary>
+        public string[] Rows(long team)
+        {
+            using var c = Yawble.Core.Storage.Db.Open(Db.ConnectionString);
+            return [.. c.Query("SELECT kind || ':' || alias || CASE kind_only WHEN 1 THEN ' only' ELSE '' END || CASE removed WHEN 1 THEN ' removed' ELSE '' END FROM integration_aliases WHERE team_id = $t ORDER BY kind, alias;",
+                r => r.GetString(0), ("$t", team))];
+        }
 
         /// <summary>What the team's scripts get by this name: the mailbox's account or the API's address; "refused" for a removed entry's name, null when nothing has it.</summary>
         public string? Leads(long team, string name)
@@ -132,7 +140,19 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
     {
         var root = JsonNode.Parse(setup)!.AsObject();
         root.Remove("refused");
-        foreach (var e in root["entries"]!.AsArray()) e!.AsObject().Remove("calls");
+        foreach (var e in root["entries"]!.AsArray())
+        {
+            e!.AsObject().Remove("calls");
+            e.AsObject().Remove("kindCalls");
+        }
+        return Json(root.ToJsonString());
+    }
+
+    /// <summary>The package as an app wrote it that listed the names, but not those that need their kind.</summary>
+    private static byte[] WithoutKindCalls(byte[] setup)
+    {
+        var root = JsonNode.Parse(setup)!.AsObject();
+        foreach (var e in root["entries"]!.AsArray()) e!.AsObject().Remove("kindCalls");
         return Json(root.ToJsonString());
     }
 
@@ -241,6 +261,199 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
         Assert.Equal(Own, a.Leads(back, "Twilio"));
         Assert.Equal(Own, a.Leads(back, "email:Twilio"));
         Assert.Equal(SharedApi, a.Leads(back, "api:Twilio"));
+    }
+
+    // ---- a mailbox whose own name is an API's alias: only "email:" leads to it
+
+    /// <summary>A computer where a move renamed the team's API to "Twilio 2", and the team has a mailbox called Twilio as well.</summary>
+    private async Task<(Pc Pc, long Team, long Api, long Mailbox)> ApiAliasAndMailbox()
+    {
+        var a = Computer();
+        var alpha = await a.Team("Alpha");
+        var api = a.Api("Twilio 2", OwnApi, alpha);
+        a.Alias(alpha, "Twilio", "api", api);
+        var mailbox = a.Mailbox("Twilio", Own, alpha);
+        TwilioLeadsToBoth(a, alpha);
+        return (a, alpha, api, mailbox);
+    }
+
+    private static void TwilioLeadsToBoth(Pc pc, long team)
+    {
+        Assert.Equal(OwnApi, pc.Leads(team, "Twilio"));
+        Assert.Equal(OwnApi, pc.Leads(team, "api:twilio"));
+        Assert.Equal(Own, pc.Leads(team, "Email:twilio"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxCalledAsAnApisAlias_IsRenamedByTheNextMove_AndItsNameWithTheKindStillLeadsToIt(bool reversed)
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        var b = Computer();
+        b.Mailbox("Twilio", Shared, null);   // on for all teams
+
+        var (onB, _) = await Move(a, alpha, b, "There", reversed);
+        Assert.Equal(1, b.Count("SELECT count(*) FROM email_integrations WHERE name = 'Twilio (2)'"));
+        TwilioLeadsToBoth(b, onB);
+        // another team there reads the name as before
+        Assert.Equal(Shared, b.Leads(await b.Team("Else"), "email:Twilio"));
+        Assert.Contains("email:Twilio only", b.Rows(onB));
+
+        // on to a third computer, and back to the first one, where both are still there
+        var third = Computer();
+        third.Mailbox("Twilio", Shared, null);
+        var (onThird, _) = await Move(b, onB, third, "Third", reversed);
+        TwilioLeadsToBoth(third, onThird);
+        var (back, _) = await Move(third, onThird, a, "Back", reversed);
+        TwilioLeadsToBoth(a, back);
+        Assert.Equal(1, a.Count("SELECT count(*) FROM email_integrations e JOIN connections c ON c.id = e.connection_id WHERE c.name = $n", ("$n", Own)));   // reused, not made again
+        Assert.DoesNotContain("email:Twilio only", a.Rows(back));   // it has that name there: no row is needed
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxCalledAsAnApisAlias_ThatIsThereAlreadyUnderAnotherName_IsReachedByItsNameWithTheKind(bool reversed)
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        var b = Computer();
+        b.Mailbox("Team mail", Own, await b.Team("Else"));
+        b.Mailbox("Twilio", Shared, null);
+
+        var (onB, made) = await Move(a, alpha, b, "There", reversed);
+        Assert.Equal("Team mail", Assert.Single(made.Reused, r => r.Type == TeamLinks.Email).Name);
+        TwilioLeadsToBoth(b, onB);
+        Assert.Contains("email:Twilio only", b.Rows(onB));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task WhenNothingThereIsCalledTwilio_PlainIsStillTheApi_AndWithTheKindTheMailbox(bool reversed, bool apiHasAnotherFirstName)
+    {
+        var a = Computer();
+        var alpha = await a.Team("Alpha");
+        var api = a.Api(apiHasAnotherFirstName ? "Texting 2" : "Twilio 2", OwnApi, alpha);
+        if (apiHasAnotherFirstName) a.Alias(alpha, "Texting", "api", api);   // then the API and the mailbox both get the name they are listed under
+        a.Alias(alpha, "Twilio", "api", api);
+        a.Mailbox("Twilio", Own, alpha);
+        TwilioLeadsToBoth(a, alpha);
+
+        var b = Computer();
+        var (onB, made) = await Move(a, alpha, b, "There", reversed);
+        TwilioLeadsToBoth(b, onB);
+        if (!apiHasAnotherFirstName) return;
+        Assert.Empty(made.Renamed);
+        Assert.Equal(["api:Texting 2", "api:Twilio"], b.Rows(onB));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxCalledAsAnApisAlias_ThatIsNotCreated_IsRefusedByItsNameWithTheKindOnly(bool another)
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        var b = Computer();
+        if (another) b.Mailbox("Twilio", Shared, null); else b.Api("Twilio", SharedApi, null);
+
+        var (team, made) = await MoveWithout(a, alpha, b, "email");
+        Assert.Equal(another ? ["email:Twilio"] : [], Assert.Single(made.NotCreated).NamesRefused);   // an API of that name is not what "email:Twilio" could reach
+        Assert.Equal(another ? "refused" : null, b.Leads(team, "email:Twilio"));
+        Assert.Equal(OwnApi, b.Leads(team, "Twilio"));
+        Assert.Equal(OwnApi, b.Leads(team, "api:Twilio"));
+        if (!another) return;
+        Assert.Contains("email:Twilio only removed", b.Rows(team));
+        Assert.Equal("'email:Twilio' was removed", b.Svc.ScriptNameFor(team, "email:Twilio").RemovedText);
+        Assert.Contains("are refused that name", Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("email:Twilio")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxCalledAsAnApisAlias_RemovedOrTurnedOffAfterTheMove_IsRefusedByItsNameWithTheKind_ThereAndAfterTheNextMove(bool turnedOff)
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        Pc b = Computer(), third = Computer();
+        b.Mailbox("Twilio", Shared, null);
+        third.Mailbox("Twilio", Shared, null);
+        var (onB, _) = await Move(a, alpha, b, "There");
+
+        b.Sql(turnedOff ? "DELETE FROM email_integration_teams WHERE email_id = (SELECT id FROM email_integrations WHERE name = 'Twilio (2)')" : "DELETE FROM email_integrations WHERE name = 'Twilio (2)'");
+        if (!turnedOff) Assert.Equal("refused", b.Leads(onB, "email:Twilio"));
+        Assert.Equal(OwnApi, b.Leads(onB, "Twilio"));
+        Assert.Equal([new SetupRefusedName("email", "Twilio", KindOnly: true)], Read(b, onB).Refused);
+
+        var (onThird, _) = await Move(b, onB, third, "Third");
+        Assert.Equal("refused", third.Leads(onThird, "email:Twilio"));
+        Assert.Equal(OwnApi, third.Leads(onThird, "Twilio"));
+        Assert.Equal(OwnApi, third.Leads(onThird, "api:Twilio"));
+    }
+
+    [Fact]
+    public async Task WhenTheApisAliasIsTakenAway_ThePlainNameDoesNotBecomeTheMailboxs()
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        Pc b = Computer(), third = Computer();
+        b.Mailbox("Twilio", Shared, null);
+        third.Mailbox("Twilio", Shared, null);
+        var (onB, _) = await Move(a, alpha, b, "There");
+
+        // the API is deleted: the plain name is refused, here and after the next move, and the mailbox keeps its own
+        b.Sql("DELETE FROM apis");
+        foreach (var name in new[] { "Twilio", "api:Twilio" }) Assert.Equal("refused", b.Leads(onB, name));
+        Assert.Equal(Own, b.Leads(onB, "email:Twilio"));
+        var (onThird, _) = await Move(b, onB, third, "Third");
+        Assert.Equal("refused", third.Leads(onThird, "Twilio"));
+        Assert.Equal(Own, third.Leads(onThird, "email:Twilio"));
+
+        // the person takes the API's row away: the plain name is read as it is written
+        b.Sql("DELETE FROM integration_aliases WHERE kind = 'api'");
+        Assert.Equal(new ScriptName("Twilio"), b.Svc.ScriptNameFor(onB, "Twilio"));
+        Assert.Equal(Own, b.Leads(onB, "email:Twilio"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AMailboxsNameThatARemovedApiAliasHas_IsListedWithItsKind_ButNotOneAnotherMailboxsAliasHas(bool removed)
+    {
+        var a = Computer();
+        var alpha = await a.Team("Alpha");
+        a.Alias(alpha, "Twilio", "api", null, removed: true);
+        a.Mailbox("Twilio", Own, alpha);
+        var entry = Assert.Single(Read(a, alpha).Entries, e => e.Type == TeamLinks.Email);
+        Assert.Empty(entry.Calls);
+        Assert.Equal(["Twilio"], entry.KindCalls);
+
+        a.Alias(alpha, "Twilio", "email", removed ? null : a.Mailbox("Else", Shared, alpha), removed);
+        entry = Read(a, alpha).Entries.Single(e => e.Type == TeamLinks.Email && e.Calls.Count == 0);
+        Assert.Empty(entry.KindCalls);
+        Assert.Equal(removed ? 1 : 0, Read(a, alpha).Refused.Count(r => r.Kind == "email"));
+    }
+
+    [Fact]
+    public async Task TheLimitOfNames_IsForBothListsTogether_AndTheListIsLeftOutWhenItIsEmpty()
+    {
+        var (a, alpha, _, mailbox) = await ApiAliasAndMailbox();
+        Assert.Equal(1, JsonNode.Parse(a.Pack(alpha).Setup)!["entries"]!.AsArray().Count(e => e!.AsObject().ContainsKey("kindCalls")));
+        for (var n = 0; n < TeamLinkSetup.MaxCalls; n++) a.Alias(alpha, "Name " + n, "email", mailbox);
+        Assert.DoesNotContain("kindCalls", Encoding.UTF8.GetString(a.Pack(alpha).Setup));
+        Assert.Equal(TeamLinkSetup.MaxCalls, Read(a, alpha).Entries.Single(e => e.Type == TeamLinks.Email).Calls.Count);
+    }
+
+    [Fact]
+    public async Task APackageWithoutTheNamesThatNeedTheirKind_IsReadAsBefore()
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        var b = Computer();
+        b.Mailbox("Twilio", Shared, null);
+        var (onB, _) = await Move(a, alpha, b, "There", change: WithoutKindCalls);
+        Assert.Equal(OwnApi, b.Leads(onB, "Twilio"));
+        Assert.Equal(Shared, b.Leads(onB, "email:Twilio"));
+        Assert.All(TeamLinkSetup.Read(Older(a.Pack(alpha).Setup)).Entries, e => Assert.Empty(e.KindCalls));
     }
 
     // ---- names that lead to nothing
@@ -364,6 +577,29 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
         Assert.Equal(TeamLinkSetup.MaxCalls, Calls(8).Length);
         Assert.Equal([new SetupRefusedName("api", "Gone")], data.Refused);
         Assert.Empty(TeamLinkSetup.Read(Json("""{"version":1,"entries":[],"refused":"x"}""")).Refused);
+    }
+
+    [Fact]
+    public void HostileKindCalls_GetTheChecksOfCalls_AndANameInBothListsIsAPlainOne()
+    {
+        static string Entry(int id, string calls, string kindCalls) => $$"""{"key":"email:{{id}}","type":"email","name":"E{{id}}","calls":{{calls}},"kindCalls":{{kindCalls}}}""";
+        static string Names(string prefix, int count) => "[" + string.Join(',', Enumerable.Range(0, count).Select(i => $"\"{prefix}{i}\"")) + "]";
+        var data = TeamLinkSetup.Read(Json($$"""
+            {"version":1,"entries":[
+              {{Entry(1, "[]", "7")}}, {{Entry(2, "[]", "null")}}, {{Entry(3, "[]", "\"E3\"")}}, {{Entry(4, "[]", "{\"0\":\"E4\"}")}},
+              {{Entry(5, "[\"Both\"]", "[1,null,{},[\"x\"],\"\",\"  \",\" pad\",\"both\",\"Good\",\"good\",\"Bad\\u202Ename\",\"\\u3164\",\"" + new string('x', 101) + "\"]")}},
+              {{Entry(6, "[\"GOOD\"]", "[\"BOTH\",\"Other\"]")}}, {{Entry(7, Names("p", 40), Names("k", 500))}}, {{Entry(8, Names("q", 500), "[\"late\"]")}}
+            ],"refused":[{"kind":"email","name":"Good","kindOnly":true},{"kind":"email","name":"Gone","kindOnly":true},{"kind":"email","name":"gone"},{"kind":"api","name":"Gone","kindOnly":"yes"}]}
+            """));
+        SetupEntry Of(int id) => data.Entries.Single(e => e.Name == "E" + id);
+        Assert.All(new[] { 1, 2, 3, 4 }, id => Assert.Empty(Of(id).KindCalls));
+        Assert.Equal(["Both"], Of(5).Calls);
+        Assert.Equal(["Good"], Of(5).KindCalls);
+        Assert.Empty(Of(6).Calls);   // the entry before it has the name
+        Assert.Equal(["Other"], Of(6).KindCalls);
+        Assert.Equal((40, TeamLinkSetup.MaxCalls - 40), (Of(7).Calls.Count, Of(7).KindCalls.Count));
+        Assert.Equal((TeamLinkSetup.MaxCalls, 0), (Of(8).Calls.Count, Of(8).KindCalls.Count));
+        Assert.Equal([new SetupRefusedName("email", "Gone", KindOnly: true), new SetupRefusedName("api", "Gone")], data.Refused);
     }
 
     [Fact]
