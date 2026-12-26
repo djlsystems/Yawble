@@ -406,7 +406,7 @@ public class BranchRestartActionTests
         Assert.False(result.Finished);
         Assert.Contains("cannot start until it is finished", result.Message);
         Assert.Contains("disk is full", result.Message);
-        Assert.Contains("when the app starts", result.Message);
+        Assert.Contains("tries again when it starts", result.Message);
         Assert.DoesNotContain("by itself", result.Message);
         Assert.Equal(r.Trunk, TeamRef(r));
         Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));
@@ -722,13 +722,13 @@ public class BranchRestartActionTests
         f.Repos.RestartPhaseReached = null;
         Assert.False(result.Finished);
         Assert.Contains("the disk went away", result.Message);
-        Assert.Contains("when the app starts", result.Message);
+        Assert.Contains("tries again when it starts", result.Message);
         Assert.Contains("next run starts", result.Message);
         Assert.Contains("is refused", result.Message);
         Assert.DoesNotContain("by itself", result.Message);
         Assert.Equal(RestartPhases.Pushing, OnlyJournal(r).Phase);
         Assert.False(File.Exists(Path.Combine(r.AdaClone, Wip)));
-        Assert.Contains("when the app starts", f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+        Assert.Contains("tries again when it starts", f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
 
         await f.Repos.RecoverRestartsAsync(null, Ct);
         Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
