@@ -405,20 +405,25 @@ public static class BatchText
                 {
                     string Names(string key) => push.TryGetProperty(key, out var a) && a.ValueKind == JsonValueKind.Array
                         ? string.Join(", ", a.EnumerateArray().Select(x => x.GetString())) : "";
-                    var reason = push.TryGetProperty("reason", out var pr) && pr.ValueKind == JsonValueKind.String ? pr.GetString() : null;
+                    var reason = push.TryGetProperty("reason", out var pr) && pr.ValueKind == JsonValueKind.String
+                        ? Teams.PushRefusal.Shown(pr.GetString()) : null;
                     switch (push.TryGetProperty("result", out var res) ? res.GetString() : null)
                     {
                         case "Published":
                             sb.Append(" The app pushed ").Append(Names("branches")).Append(" to origin.");
                             break;
                         case "Rejected":
-                            sb.Append(" Origin refused ").Append(Names("branches"))
-                                .Append(" (rewritten after it was pushed; never force-pushed, the person must sort it out)");
+                            var refused = Names("branches");
+                            // The branches are named just before: a reason that is all of theirs does not name them again.
+                            if (reason is not null && refused.Length > 0 && reason.StartsWith(refused + ": ", StringComparison.Ordinal))
+                                reason = reason[(refused.Length + 2)..];
+                            sb.Append(" Origin refused ").Append(refused).Append(" (").Append(reason ?? "no reason was recorded")
+                                .Append("; never force-pushed, the person must sort it out)");
                             if (Names("published") is { Length: > 0 } went) sb.Append("; pushed ").Append(went);
                             sb.Append('.');
                             break;
                         case "PushFailed":
-                            sb.Append(" The push to origin failed (it is tried again after the next run): ").Append(Shorten(reason ?? "")).Append('.');
+                            sb.Append(" The push to origin failed (it is tried again after the next run): ").Append(reason ?? "no reason was recorded").Append('.');
                             break;
                     }
                 }
