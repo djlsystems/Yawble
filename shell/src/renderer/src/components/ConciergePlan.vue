@@ -39,7 +39,7 @@ const title = computed(() => `Plan: step ${current.value} of ${total.value}`);
 <template>
   <section class="plan" :class="{ phone }" data-test="plan">
     <div class="head">
-      <button class="fold" type="button" data-test="plan-toggle" :aria-expanded="open" :aria-label="open ? 'Fold the plan' : 'Open the plan'" @click="open = !open">
+      <button class="fold" type="button" data-test="plan-toggle" :aria-expanded="open" @click="open = !open">
         <span class="caret" aria-hidden="true">{{ open ? '▾' : '▸' }}</span>
         <span class="title">{{ title }}</span>
       </button>
@@ -56,7 +56,7 @@ const title = computed(() => `Plan: step ${current.value} of ${total.value}`);
           <span class="team">{{ s.team }}</span>
         </div>
         <p class="text">{{ s.text }}</p>
-        <p v-if="s.needs" class="needs" data-test="plan-step-needs">You will be asked<template v-if="s.needs === 'click'"> to click</template><template v-else> to say yes</template></p>
+        <p v-if="s.needs && s.state !== 'done'" class="needs" data-test="plan-step-needs">You will be asked<template v-if="s.needs === 'click'"> to click</template><template v-else> to say yes</template></p>
         <button v-if="s.detail" class="more" type="button" data-test="plan-step-detail-toggle" :aria-expanded="details.has(s.n)" @click="toggleDetail(s.n)">
           {{ details.has(s.n) ? 'Hide the whole call' : 'Show the whole call' }}
         </button>

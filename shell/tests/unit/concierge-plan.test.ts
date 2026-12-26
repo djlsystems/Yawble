@@ -59,6 +59,16 @@ describe('the plan panel', () => {
     expect(w.get('[data-test=plan-toggle]').text()).toBe('▸Plan: step 2 of 4');
   });
 
+  it('the fold button has no aria-label, so its visible title is read', () => {
+    const w = mount(ConciergePlan, { props: { plan: plan() } });
+    expect(w.get('[data-test=plan-toggle]').attributes('aria-label')).toBeUndefined();
+  });
+
+  it('a done step does not say it will be asked', () => {
+    const w = mount(ConciergePlan, { props: { plan: plan({ steps: [step(1, 'done', { needs: 'click' }), step(2, 'later', { needs: 'yes' })] }) } });
+    expect(w.findAll('[data-test=plan-step-needs]').map((s) => s.text())).toEqual(['You will be asked to say yes']);
+  });
+
   it('every state has its word', () => {
     const states = ['next', 'later', 'running', 'asked', 'waiting', 'done'] as const;
     const w = mount(ConciergePlan, { props: { plan: plan({ steps: states.map((s, i) => step(i + 1, s)) }) } });
@@ -162,6 +172,34 @@ describe('the plan in the chat', () => {
     await flushPromises();
     expect(w.get('[data-test=plan-error]').text()).toContain('The core refused');
     expect(w.find('[data-test=plan]').exists()).toBe(true);
+  });
+
+  it('a late error of Stop plan is not shown on the chat opened meanwhile', async () => {
+    let fail!: (e: Error) => void;
+    const c = core({ c1: chat('c1', plan()), c2: chat('c2', plan({ id: 8 })) }, { 'concierge.planStop': () => new Promise((_, rej) => { fail = rej; }) });
+    const w = view(c.api);
+    await flushPromises();
+    await w.get('[data-test=plan-stop]').trigger('click');
+    await w.setProps({ conversationId: 'c2' });
+    await flushPromises();
+    fail(new Error('Late refusal'));
+    await flushPromises();
+    expect(w.find('[data-test=plan-error]').exists()).toBe(false);
+    expect(w.find('[data-test=plan]').exists()).toBe(true);
+  });
+
+  it('a late stopped: false does not read the chat again once another chat is open', async () => {
+    let finish!: (v: { stopped: boolean }) => void;
+    const c = core({ c1: chat('c1', plan()), c2: chat('c2', null) }, { 'concierge.planStop': () => new Promise((r) => { finish = r; }) });
+    const w = view(c.api);
+    await flushPromises();
+    await w.get('[data-test=plan-stop]').trigger('click');
+    await w.setProps({ conversationId: 'c2' });
+    await flushPromises();
+    const before = c.calls.filter((x) => x.method === 'concierge.get').length;
+    finish({ stopped: false });
+    await flushPromises();
+    expect(c.calls.filter((x) => x.method === 'concierge.get')).toHaveLength(before);
   });
 
   it('stopped: false reads the chat again', async () => {

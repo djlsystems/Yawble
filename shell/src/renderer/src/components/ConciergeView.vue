@@ -214,8 +214,12 @@ function stopPlan() {
   return work.run('plan-stop', async () => {
     try {
       const r = await api.call('concierge.planStop', { id, planId: p.id });
+      if (props.conversationId !== id) return; // another chat was opened meanwhile
       if (!r.stopped) await load(); // not this chat's active plan any more: read the chat again
-    } catch (e) { planError.value = errorText(e); }
+    } catch (e) {
+      if (props.conversationId !== id || plan.value?.id !== p.id) return;
+      planError.value = errorText(e);
+    }
   });
 }
 
