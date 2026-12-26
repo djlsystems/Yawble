@@ -53,7 +53,7 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
 
     public void SetCli(string id, string cli) => Exec("UPDATE concierge_conversations SET cli = $c WHERE id = $id;", ("$c", cli), ("$id", id));
 
-    /// <summary>Deletes a conversation with its messages and watches: all of them, or none.</summary>
+    /// <summary>Deletes a conversation with its messages, watches and plans: all of them, or none.</summary>
     public bool Delete(string id)
     {
         using var c = Open();
@@ -61,6 +61,8 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
         var deleted = 0;
         foreach (var sql in new[]
                  {
+                     "DELETE FROM concierge_plan_steps WHERE plan_id IN (SELECT id FROM concierge_plans WHERE conversation_id = $id);",
+                     "DELETE FROM concierge_plans WHERE conversation_id = $id;",
                      "DELETE FROM concierge_watches WHERE conversation_id = $id;",
                      "DELETE FROM concierge_messages WHERE conversation_id = $id;",
                      "DELETE FROM concierge_conversations WHERE id = $id;",
@@ -111,9 +113,16 @@ public sealed class ConciergeStore(string connectionString, TimeProvider? clock 
     /// <summary>An update about a team, posted by the core (no agent ran): counts as unread until the person opens the chat.</summary>
     public long AddUpdate(string conversationId, string text, string team, string kind, long? seq)
     {
+        using var c = Open();
+        return c.InTransaction(tx => AddUpdate(c, tx, conversationId, text, team, kind, seq));
+    }
+
+    /// <summary>The same in the caller's transaction, so the update is kept with what it tells of or not at all.</summary>
+    internal long AddUpdate(SqliteConnection c, SqliteTransaction tx, string conversationId, string text, string team, string kind, long? seq)
+    {
         var now = Now();
-        Exec("UPDATE concierge_conversations SET updated_at = $now, unread = unread + 1 WHERE id = $id;", ("$now", now), ("$id", conversationId));
-        return Scalar($"""
+        c.Exec(tx, "UPDATE concierge_conversations SET updated_at = $now, unread = unread + 1 WHERE id = $id;", ("$now", now), ("$id", conversationId));
+        return c.ScalarLong(tx, $"""
             INSERT INTO concierge_messages (conversation_id, role, text, at, team, team_id, kind, seq)
             VALUES ($c, 'update', $t, $at, $team, {TeamLink.IdOf("$team")}, $kind, $seq) RETURNING id;
             """,

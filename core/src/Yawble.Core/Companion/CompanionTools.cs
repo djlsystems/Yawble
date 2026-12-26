@@ -18,7 +18,7 @@ public static class CompanionTools
     public static readonly IReadOnlyList<string> Read =
     [
         "team_list", "team_status", "team_activity", "team_deliverables", "documents_list", "documents_read", "team_repos",
-        "backlog_list", "backlog_item", "board_list", "board_card", "system_status", ConciergeReadTools.NeedsYou, "team_git", "git_tidy_plan", "integrations_status", "usage", "doctor",
+        "backlog_list", "backlog_item", "board_list", "board_card", "system_status", ConciergeReadTools.NeedsYou, "team_git", "git_tidy_plan", ConciergeReadTools.BranchBackups, "integrations_status", "usage", "doctor",
         "backups_list", "request_status", "request_cancel", "host_task_list", "host_task_status", ConciergeHostTasks.TestRunsTool, ConciergeHostTasks.PassedRunsTool, NetworkList, ConciergeReadTools.RestartCheck,
         GoalTools.GoalsList,
         .. ScriptChatTools.Reads,
@@ -38,7 +38,7 @@ public static class CompanionTools
 
     public static readonly IReadOnlyList<string> Destructive =
     [
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
+        "git_branches_delete", "git_branch_realign", ConciergeActions.RestartTool, ConciergeActions.RestoreTool, ConciergeActions.BackupDeleteTool, "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_delete", "team_env_set", "doctor_fix", "team_create", "team_repo_add", "team_repo_remove", "deliverable_close",
         "backup_now", "git_merge_team", "backup_restore", "host_task_run",
         // A host on a team's network allow list: every agent of the team may reach it.
@@ -53,7 +53,7 @@ public static class CompanionTools
     ];
 
     /// <summary>The destructive tools whose own first call shows the exact list and issues a token (ConciergeActions' confirm flow).</summary>
-    public static readonly IReadOnlyList<string> SelfConfirming = ["git_branches_delete", "git_branch_realign", "git_prune", "git_pr_merge", "team_archive", "team_delete", GoalTools.GoalDelete, ConciergeReleaseSetup.Tool];
+    public static readonly IReadOnlyList<string> SelfConfirming = ["git_branches_delete", "git_branch_realign", ConciergeActions.RestartTool, ConciergeActions.RestoreTool, ConciergeActions.BackupDeleteTool, "git_prune", "git_pr_merge", "team_archive", "team_delete", GoalTools.GoalDelete, ConciergeReleaseSetup.Tool];
 
     /// <summary>The tools the companion serves itself (not the Concierge's).</summary>
     public static readonly IReadOnlyList<string> Own = ["backups_list", "request_status", "request_cancel", "git_merge_team", "backup_restore", NetworkList, NetworkAllow, NetworkRemove];

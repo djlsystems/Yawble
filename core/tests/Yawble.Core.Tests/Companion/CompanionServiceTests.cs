@@ -78,6 +78,8 @@ public class CompanionServiceTests : IDisposable
         public readonly Dictionary<string, string> Keys = [];
         /// <summary>Runs first on every routed call (a test throws or blocks here).</summary>
         public Func<string, JsonObject?, Task>? OnRoute;
+        /// <summary>What a routed method answers, before the answers below.</summary>
+        public Dictionary<string, Func<JsonObject?, JsonNode?>> Answers { get; } = [];
         /// <summary>Runs each time the service makes its Concierge actions (a plan, or the start of an approved run).</summary>
         public Action? OnActions;
         /// <summary>The token the last routed call was given.</summary>
@@ -90,6 +92,7 @@ public class CompanionServiceTests : IDisposable
             lock (Ui) Ui.Add((method, p?.DeepClone().AsObject(), Actor.Current));
             LastRouteToken = ct;
             if (OnRoute is { } hook) await hook(method, p);
+            if (Answers.TryGetValue(method, out var answer)) return answer(p);
             switch (method)
             {
                 case "bus.tellManager":
@@ -324,7 +327,7 @@ public class CompanionServiceTests : IDisposable
         Assert.Equal(CompanionLevel.Read, CompanionTools.LevelOf("team_list", []));
         Assert.Equal(CompanionLevel.Act, CompanionTools.LevelOf("tell", []));
         Assert.Equal(CompanionLevel.Destructive, CompanionTools.LevelOf("git_merge_team", []));
-        Assert.Equal(["git_branches_delete", "git_branch_realign", "git_prune", "git_pr_merge", "team_archive", "team_delete", "goal_delete", "release_computer_setup"], CompanionTools.SelfConfirming);
+        Assert.Equal(["git_branches_delete", "git_branch_realign", "git_branch_restart", "git_branch_restore", "git_branch_backup_delete", "git_prune", "git_pr_merge", "team_archive", "team_delete", "goal_delete", "release_computer_setup"], CompanionTools.SelfConfirming);
     }
 
     [Fact]
@@ -510,6 +513,36 @@ public class CompanionServiceTests : IDisposable
         SandboxGit.SkipIfShCouldNotStart(none.Text); // prune asks the test's local origin, over git's local transport
         Assert.StartsWith("nothing to do", none.Text);
         Assert.Null(none.RequestId);
+    }
+
+    [Fact]
+    public async Task StartingABranchAgain_WaitsForTheWindow_AndAPlanThatChangedMeanwhileRunsNothing()
+    {
+        var rig = await MakeRigAsync();
+        var token = "t1";
+        rig.Answers["git.branchRestart"] = p => new JsonObject
+        {
+            ["plan"] = new JsonObject { ["text"] = $"Start Ada's branch again ({token})." }, ["token"] = token,
+            ["result"] = p!["confirm"] is null ? null : new JsonObject { ["message"] = "Ada's branch starts again.", ["finished"] = true },
+        };
+        List<string> Confirmed() => [.. rig.Ui.Where(u => u.Method == "git.branchRestart" && u.P!["confirm"] is not null).Select(u => u.P!["confirm"]!.GetValue<string>())];
+        var cc = rig.Client("cc", CompanionLevel.Destructive);
+        var args = new JsonObject { ["team"] = "alpha", ["member"] = "Ada" };
+
+        var asked = await rig.Service.CallAsync(cc, "git_branch_restart", args.DeepClone().AsObject(), Ct);
+        Assert.NotNull(asked.RequestId);
+        Assert.Contains("Start Ada's branch again (t1).", asked.Text);
+        Assert.Empty(Confirmed());
+
+        token = "t2"; // the plan is another one by the time the person approves
+        Assert.Equal(ActionState.Changed, (await rig.Approve(asked.RequestId)).State);
+        Assert.Empty(Confirmed());
+
+        var again = await rig.Service.CallAsync(cc, "git_branch_restart", args.DeepClone().AsObject(), Ct);
+        var done = await rig.Approve(again.RequestId!);
+        Assert.Equal(ActionState.Done, done.State);
+        Assert.Equal("ok: Ada's branch starts again.", done.Result);
+        Assert.Equal(["t2"], Confirmed());
     }
 
     [Fact]

@@ -16,7 +16,7 @@ namespace Yawble.Core.Concierge;
 /// (a watch's follow-up review has none), and whether that message came through the Cloud Link. Captured when the turn
 /// begins; the tool calls arrive later through the gateway, where no caller is known.
 /// </summary>
-public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false)
+public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false, bool runsPlan = false)
 {
     private static long _last;
 
@@ -28,15 +28,40 @@ public sealed class ConciergeTurn(string conversationId, bool byPerson, bool rem
     /// person's last message was written at this computer, and the turn may ask for the next program of what they
     /// asked for. Every other action still waits for a message from the person.
     /// </summary>
-    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote;
+    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote && !runsPlan;
+    /// <summary>
+    /// True for a turn the app started because the next step of the chat's plan is due: plan_next is the only tool in it
+    /// that changes something (<see cref="ConciergePlans"/>).
+    /// </summary>
+    public bool RunsPlan { get; } = runsPlan && !byPerson && !remote;
     /// <summary>Increases with every turn made: a later turn has a larger one.</summary>
-    public long Seq { get; } = Interlocked.Increment(ref _last);
+    public long Seq { get; private init; } = Interlocked.Increment(ref _last);
 
     /// <summary>
     /// Set for the one call the person approved in the app's window (<see cref="ConciergeApprovals"/>): the tool and the
     /// key of the list they were shown. That call runs when it still works out to the same key; nothing else does.
     /// </summary>
     public (string Tool, string Key)? Approved { get; init; }
+
+    /// <summary>Set for the one call the app makes for a recorded step of a plan: that tool, for that team, and nothing else.</summary>
+    public PlanCall? Step { get; init; }
+
+    /// <summary>This turn, for the app's own call of a plan's step: the same moment, so its list is as old as the turn.</summary>
+    public ConciergeTurn ForStep(PlanCall step) => new(ConversationId, ByPerson, Remote, runsPlan: RunsPlan) { Seq = Seq, Step = step };
+
+    /// <summary>
+    /// Why this turn may not use a tool that changes something, or null: the one check for "the person did not write", for
+    /// every such tool. <paramref name="activePlan"/>: whether the chat has an active plan; a turn that carries on after a
+    /// program's result asks for programs of its own only in a chat without one.
+    /// </summary>
+    public string? Refuses(string tool, Func<bool> activePlan)
+    {
+        if (Step is { } step) return step.Tool == tool ? null : ConciergeActions.PlanTurnRefusal(tool);
+        if (ByPerson) return null;
+        if (RunsPlan) return ConciergeActions.PlanTurnRefusal(tool);
+        if (!CarriesOn || !ConciergeTools.CarryOn.Contains(tool)) return ConciergeActions.ReviewRefusal(tool);
+        return activePlan() ? ConciergeActions.PlanTurnRefusal(tool) : null;
+    }
 
     /// <summary>A stand-in that can never say yes (the app's template actions, before any turn).</summary>
     public static ConciergeTurn None => new("", byPerson: false, remote: true);
@@ -257,9 +282,12 @@ public sealed class ConciergeActions(
     /// </summary>
     public static readonly IReadOnlyList<string> LocalOnly =
     [
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
+        "git_branches_delete", "git_branch_realign", RestartTool, RestoreTool, BackupDeleteTool, "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_delete", "team_env_set", "doctor_fix",
     ];
+
+    /// <summary>Start a member's branch again from the base branch, put the old branch back, and delete a backup.</summary>
+    public const string RestartTool = "git_branch_restart", RestoreTool = "git_branch_restore", BackupDeleteTool = "git_branch_backup_delete";
 
     /// <summary>The refusal a turn not started at this computer's window gets, naming the tool and why.</summary>
     public static string RemoteRefusal(string tool) =>
@@ -273,13 +301,21 @@ public sealed class ConciergeActions(
         $"refused: {tool} was not run: this turn was not started by a message from the person (it reviews updates that arrived), and actions run only when the person asks. " +
         "Nothing was changed. Tell them what you found and recommend the next step; they can ask for it in their next message.";
 
+    /// <summary>The refusal every action but plan_next gets in a turn the app started while the chat has a plan.</summary>
+    public static string PlanTurnRefusal(string tool) =>
+        $"refused: {tool} was not run: the person did not start this turn, and this chat has a plan they agreed to, so the only thing that may be done is the plan's next step, " +
+        "exactly as recorded (plan_next). Nothing was changed. If something else is needed, tell them; they can ask for it in their next message.";
+
+    /// <summary>The activity log these actions write to, if any.</summary>
+    internal AuditLog? Audit => audit;
+
     /// <summary>The Reply in Needs you (bus.replyBlocked) and the bell's x (alerts.dismiss), as the person's own buttons do them.</summary>
     public const string BlockedReplyTool = "blocked_reply", AlertDismissTool = "alert_dismiss";
 
     public static readonly IReadOnlyList<string> ToolNames =
     [
         "backlog_edit", "backlog_ready", "backlog_dispatch", "backlog_archive", "backlog_restore", "board_move", "board_comment", BlockedReplyTool, AlertDismissTool,
-        "git_branches_delete", "git_branch_realign", "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
+        "git_branches_delete", "git_branch_realign", RestartTool, RestoreTool, BackupDeleteTool, "git_prune", "git_push_branch", "git_sync_branch", "git_pr_open", "git_pr_merge", "git_checkout_update",
         "team_archive", "team_unarchive", "team_delete", "team_env_set", "team_agent_change", "doctor_fix", "folder_request",
     ];
 
@@ -291,7 +327,8 @@ public sealed class ConciergeActions(
         try
         {
             // Every action needs the person's own message; the local-only ones also need it to come from this computer's window.
-            if (!_turn.ByPerson) throw new ArgumentException(ReviewRefusal(name));
+            // No tool here is one a turn that carries on may use, so whether the chat has a plan does not matter.
+            if (_turn.Refuses(name, () => true) is { } refusal) throw new ArgumentException(refusal);
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(RemoteRefusal(name));
             var text = await CallAsync(name, new RpcArgs(args, ArgErrors.Tool), ct);
             outcome = text.StartsWith("NOT DONE", StringComparison.Ordinal) ? "awaiting the person's yes" : "ok";
@@ -312,7 +349,7 @@ public sealed class ConciergeActions(
     private static JsonObject SafeParams(JsonObject args)
     {
         var o = new JsonObject();
-        foreach (var k in new[] { "team", "item", "card", "lane", "deliverable", "kind", "id", "repo", "branch", "name", "member", "pr", "fix" })
+        foreach (var k in new[] { "team", "item", "card", "lane", "deliverable", "kind", "id", "repo", "branch", "name", "member", "backup", "pr", "fix" })
             if (args[k] is JsonValue v) o[k] = v.ToString();
         return o;
     }
@@ -350,6 +387,7 @@ public sealed class ConciergeActions(
                 }
                 var team = await TeamAsync(args.Text("team", trim: false), ct);
                 var r = await board("backlog.dispatch", new JsonObject { ["id"] = id, ["teamId"] = team.Id, ["again"] = args.Flag("again", fromText: true) }, ct);
+                if (_turn.Step is { } step) step.Deliverable = ConciergeIds.Number(r?["dispatchedDeliverable"]);
                 return $"ok: dispatched {Label(r)} to the Manager of {team.Name}. It runs when a slot is free.";
             }
             case "board_move":
@@ -397,6 +435,8 @@ public sealed class ConciergeActions(
             }
             case "git_branch_realign":
                 return await RealignAsync(args, ct);
+            case RestartTool or RestoreTool or BackupDeleteTool:
+                return await RestartAsync(name, args, ct);
             case "git_prune":
             {
                 var (team, repo) = await RepoAsync(args, ct);
@@ -524,8 +564,10 @@ public sealed class ConciergeActions(
         {
             // The person's click in the window: this very call, for the list they were shown. A list that moved on waits again.
             if (approved.Tool == tool && approved.Key == key) return "ok: " + await run(ct);
-            return Shown(tool, plan, Issue(), ListChanged);
+            return _turn.Step is null ? Shown(tool, plan, Issue(), ListChanged) : Show(tool, args, plan, key, null, ListChanged);
         }
+        // A plan's step only raises the request, whoever's turn it is: no earlier yes, and none in this message, is taken here.
+        if (_turn.Step is not null) return Show(tool, args, plan, key, null, null);
         string? why = null;
         if (args.OptText("confirm", trim: false) is { } token)
         {
@@ -575,11 +617,19 @@ public sealed class ConciergeActions(
 
     /// <summary>
     /// The answer for a list that waits for the person. In a turn the person started at this computer it becomes a request
-    /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat.
+    /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat. A plan's step always
+    /// becomes a request in the window, and has no token: the chat's yes to it goes through plan_next.
     /// </summary>
-    private string Show(string tool, RpcArgs args, string plan, string key, string token, string? why)
+    private string Show(string tool, RpcArgs args, string plan, string key, string? token, string? why)
     {
-        if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token, why);
+        if (_turn.Step is { } step)
+        {
+            if (Approvals is not { } window || _turn.Remote) throw new ArgumentException($"refused: {tool} needs the person's click, and requests cannot be shown in the window now. Nothing was changed.");
+            step.Request = window.Request(_turn.ConversationId, tool, args.Object!, plan, key, null, args.OptText("team", trim: false));
+            return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat (request {step.Request}):\n{plan}\n" +
+                   "Tell the person in a sentence or two what it will do and that it waits there for their click; then end your turn.";
+        }
+        if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token!, why);
         var id = approvals.Request(_turn.ConversationId, tool, args.Object!, plan, key, token, args.OptText("team", trim: false));
         return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat " +
                $"(request {id}), with Approve and Don't approve:\n{plan}\n" +
@@ -596,7 +646,7 @@ public sealed class ConciergeActions(
     /// <summary>The arguments that say what a call is for (never a value such as an env variable's), as "name=value" text, for the prompt's pending list.</summary>
     private static string ArgumentsText(JsonObject args)
     {
-        string[] keys = ["team", "repo", "branches", "unmerged_ok", "remote", "member", "pr", "fix", "name", "item", "card", "id", "remove"];
+        string[] keys = ["team", "repo", "branches", "unmerged_ok", "remote", "member", "backup", "pr", "fix", "name", "item", "card", "id", "remove"];
         var parts = new List<string>();
         foreach (var k in keys)
             if (args[k] is JsonNode n && n.ToString() is { Length: > 0 } s)
@@ -645,7 +695,8 @@ public sealed class ConciergeActions(
     /// <summary>
     /// git_branch_realign: sets the team repository's and origin's copy of a member's branch to its clone's commit (a
     /// forced update). The first call shows old and new commit and a token; the run, after the person's yes, checks they are
-    /// still the ones shown. Refused while the member runs, at either call.
+    /// still the ones shown. Refused while the member runs or has an interactive session, at either call; the run goes
+    /// through the Git dialog's route, which also asks the terminal itself.
     /// </summary>
     private async Task<string> RealignAsync(RpcArgs args, CancellationToken ct)
     {
@@ -655,7 +706,7 @@ public sealed class ConciergeActions(
         var member = (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(m => string.Equals(m.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
                      ?? throw new ArgumentException($"{team.Name} has no member '{memberName}'");
         var repoName = args.OptText("repo", trim: false);
-        async Task<string?> Running(CancellationToken token) => await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}" : null;
+        Task<string?> Running(CancellationToken token) => bus.MemberBusyWhyAsync(member.Id, token);
         try
         {
             var plan = await teamRepos.GitBranchRealignAsync(team.Id, team.Name, repoName, member.Name, Running, planOnly: true, ct: ct);
@@ -664,18 +715,92 @@ public sealed class ConciergeActions(
             var key = $"{team.Id}:{plan.Repo}:{plan.Branch}:{plan.OldSha}:{plan.NewSha}:{plan.OriginOldSha}";
             return await ConfirmedAsync("git_branch_realign", args, text, key, false, async token =>
             {
-                try
+                var done = await GitRouteAsync("git.branchRealign", new JsonObject
                 {
-                    return (await teamRepos.GitBranchRealignAsync(team.Id, team.Name, repoName, member.Name, Running,
-                        expectOld: plan.OldSha ?? "", expectNew: plan.NewSha, ct: token)).Message;
-                }
-                catch (TeamGitRefusal e) { throw new ArgumentException("refused: " + e.Message); }
+                    ["teamId"] = team.Id, ["repo"] = repoName, ["member"] = member.Name, ["expectOld"] = plan.OldSha ?? "", ["expectNew"] = plan.NewSha,
+                }, token);
+                return done["message"]?.GetValue<string>() ?? throw new ArgumentException("the realign answered nothing; look at git_tidy_plan for where the branch is now");
             }, ct);
         }
         catch (TeamGitRefusal e)
         {
             throw new ArgumentException("refused: " + e.Message);
         }
+    }
+
+    /// <summary>One of the Git dialog's routes; its refusal is this tool's refusal, in its own words.</summary>
+    private async Task<JsonObject> GitRouteAsync(string method, JsonObject p, CancellationToken ct)
+    {
+        try
+        {
+            return await ui(method, p, ct) as JsonObject ?? throw new ArgumentException($"{method} answered nothing");
+        }
+        catch (RpcException e)
+        {
+            throw new ArgumentException("refused: " + e.Message);
+        }
+    }
+
+    /// <summary>
+    /// git_branch_restart, git_branch_restore and git_branch_backup_delete, through the Git dialog's routes (which refuse while the
+    /// member runs or its terminal is open). The first call shows the route's whole plan; the person's yes is bound to the route's
+    /// token, a hash of every fact in that plan. A plan that changed, at either moment, is shown again and nothing happens.
+    /// </summary>
+    private async Task<string> RestartAsync(string tool, RpcArgs args, CancellationToken ct)
+    {
+        var team = await TeamAsync(args.Text("team", trim: false), ct);
+        var method = tool switch { RestartTool => "git.branchRestart", RestoreTool => "git.branchRestore", _ => "git.branchBackupDelete" };
+        var asked = tool == RestartTool
+            ? new JsonObject { ["teamId"] = team.Id, ["repo"] = args.OptText("repo", trim: false), ["member"] = args.Text("member", trim: false) }
+            : new JsonObject { ["teamId"] = team.Id, ["backupId"] = args.Text("backup", trim: false) };
+        var first = await GitRouteAsync(method, asked.DeepClone().AsObject(), ct);
+        var (text, token) = RestartPlanText(tool, team.Name, first);
+        try
+        {
+            return await ConfirmedAsync(tool, args, text, $"{team.Id}:{token}", false, async cancel =>
+            {
+                var call = asked.DeepClone().AsObject();
+                call["confirm"] = token;
+                var done = await GitRouteAsync(method, call, cancel);
+                if (done["stale"]?.GetValue<bool>() == true) throw new RestartPlanChanged(done);
+                var result = done["result"] as JsonObject;
+                var message = result?["message"]?.GetValue<string>() ?? throw new ArgumentException($"{method} did not say what it did; look at git_branch_backups");
+                return result["finished"]?.GetValue<bool>() == false ? "NOT FINISHED. " + message : message;
+            }, ct);
+        }
+        catch (RestartPlanChanged changed)
+        {
+            // It moved between this call's look and the action (which did nothing): ask again on the new plan.
+            var (now, newToken) = RestartPlanText(tool, team.Name, changed.Answer);
+            var key = Hash($"{team.Id}:{newToken}");
+            var scope = ConfirmationBook.ScopeOf(args.OptText("team", trim: false), args.OptText("repo", trim: false));
+            return Show(tool, args, now, key, _book.Issue(_turn, tool, key, now, ArgumentsText(args.Object!), scope), ListChanged);
+        }
+    }
+
+    /// <summary>The route's plan as the person is shown it: its own sentences, then the commits it lists. With the route's token.</summary>
+    private static (string Text, string Token) RestartPlanText(string tool, string team, JsonObject answer)
+    {
+        if (answer["plan"] is not JsonObject plan || plan["text"]?.GetValue<string>() is not { } said || answer["token"]?.GetValue<string>() is not { } token)
+            throw new ArgumentException("the plan could not be made (check not run). Nothing was changed.");
+        var sb = new StringBuilder($"In {team}: {said}");
+        var lost = (plan["lostCommits"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (lost.Count > 0)
+        {
+            sb.Append(tool == RestoreTool ? "\nCommits made since that would no longer be on the branch:" : "\nCommits that would no longer be on the branch:");
+            foreach (var c in lost)
+            {
+                var sha = c["sha"]?.GetValue<string>() ?? "";
+                sb.Append($"\n- {sha[..Math.Min(12, sha.Length)]} {PushRefusal.OneLine(ConciergeReadTools.Scrub(c["subject"]?.GetValue<string>() ?? ""), 200)}");
+            }
+            if (plan["lostCount"]?.GetValue<int>() is { } count && count > lost.Count) sb.Append($"\n- and {count - lost.Count} more");
+        }
+        return (sb.ToString(), token);
+    }
+
+    private sealed class RestartPlanChanged(JsonObject answer) : Exception
+    {
+        public JsonObject Answer { get; } = answer;
     }
 
     private static List<string>? Targets(JsonObject r) =>
@@ -785,10 +910,20 @@ public sealed class ConciergeActions(
         return (team, ConciergeReadTools.RepoNamed(list, args.OptText("repo", trim: false), r => r.Name, team.Name));
     }
 
+    /// <summary>The repository of the team a plan's step names (default the main one), by the name the team has it under; refused when there is none.</summary>
+    internal async Task<string> PlanRepoAsync(TeamSummary team, string? repo, CancellationToken ct) =>
+        ConciergeReadTools.RepoNamed(await repos(team, ct), repo, r => r.Name, team.Name).Name;
+
+    /// <summary>The member of the team a plan's step names, as the team writes it; refused when there is none.</summary>
+    internal async Task<string> PlanMemberAsync(TeamSummary team, string member, CancellationToken ct) =>
+        (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member.Name).FirstOrDefault(m => string.Equals(m, member, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"{team.Name} has no member '{member}'.");
+
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return TeamNames.Find(teams, t => t.Name, name)
+        // A plan's step is for the team it was recorded for, by its id: never for another one that has its name now.
+        return (_turn.Step is { } step ? teams.FirstOrDefault(t => t.Id == step.TeamId) : TeamNames.Find(teams, t => t.Name, name))
                ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 
@@ -860,9 +995,24 @@ public sealed class ConciergeActions(
         Tool("git_branch_realign", "Set the team repository's and origin's copy of a member's branch to what the member's clone has (a forced update, for a branch git_tidy_plan lists as moved: the clone was reset or rebased). " +
                                    "DESTRUCTIVE: the first call (no confirm) changes nothing and returns the old and new commit and a token; show it to the person and end your turn; " +
                                    "only after they say yes in their next message, call again with the same arguments (and the token). " +
-                                   "The old commit is recorded so it can be restored. Refused while the member runs.",
+                                   "The old commit is recorded so it can be restored. Refused while the member runs or its terminal is open.",
             ("team", "string", "The team.", true), ("member", "string", "The member whose clone's branch is the new commit.", true),
             ("repo", "string", "Repository name (default main).", false), ("confirm", "string", "The token, after the person's yes.", false)),
+        Tool(RestartTool, "Start a member's branch again from the base branch, when the person asks: for a branch origin refuses because of a secret in an old commit, or one whose history is not wanted any more. " +
+                          "The member's clone is moved whole into a backup, the team's copy and origin's copy are set to the base, and the member gets a new clone. " +
+                          "DESTRUCTIVE: the first call (no confirm) changes nothing and returns the whole plan and a token; show it to the person and end your turn; " +
+                          "only after they say yes in their next message, call again with the same arguments (and the token). " +
+                          "When the plan changed meanwhile, nothing happens and the new plan is shown. Files that were not committed are kept in the backup only. " +
+                          "Refused while the member runs or its terminal is open. An answer that says NOT FINISHED stopped halfway: pass its words on as they are, and never say the app finishes it at once.",
+            ("team", "string", "The team.", true), ("member", "string", "The member whose branch starts again.", true),
+            ("repo", "string", "Repository name (default main).", false), ("confirm", "string", "The token, after the person's yes.", false)),
+        Tool(RestoreTool, "Put a member's old branch back from a backup git_branch_restart made (git_branch_backups lists them; only one that can be put back), when the person asks. " +
+                          "What the member has now goes into a backup of its own. Shows its whole plan first and needs the person's yes like git_branch_restart. " +
+                          "Refused while the member runs or its terminal is open. An answer that says NOT FINISHED stopped halfway: pass its words on as they are.",
+            ("team", "string", "The team.", true), ("backup", "string", "The backup's id, from git_branch_backups.", true), ("confirm", "string", "The token, after the person's yes.", false)),
+        Tool(BackupDeleteTool, "Delete one backup of a restarted branch for good (git_branch_backups lists them; only one that can be deleted), when the person asks: its old clone and old commits are gone, and the branch cannot be put back from it. " +
+                               "Shows what goes and its size first and needs the person's yes like git_branch_restart.",
+            ("team", "string", "The team.", true), ("backup", "string", "The backup's id, from git_branch_backups.", true), ("confirm", "string", "The token, after the person's yes.", false)),
         Tool("git_prune", "Forget remote-tracking branches origin no longer has. Lists them first and needs the person's yes like git_branches_delete.",
             ("team", "string", "The team.", true), ("repo", "string", "Repository name (default main).", false), ("confirm", "string", "The token, after the person's yes.", false)),
         Tool("git_push_branch", "Push one branch to origin (never forced), when the person asks.",
@@ -904,9 +1054,11 @@ public sealed class ConciergeActions(
             // Every team's clones of the repository count for what is checked out, not only this team's.
             List<string> With(string repoPath, IEnumerable<string> own) => own.Concat(teamRepos.RepoUsers(repoPath).Select(u => u.ClonePath)).Distinct().ToList();
             if (teamRepos.RepoOf(team.Id) is { } main)
-                list.Add(new ActionRepo("main", main.Path, main.BaseBranch, With(main.Path, members.Select(m => Path.Combine(teamRepos.MemberRoot(team.Name, m), "repo")))));
+                list.Add(new ActionRepo("main", main.Path, main.BaseBranch, With(main.Path, members.Select(m => Path.Combine(teamRepos.MemberRoot(team.Name, m), "repo"))),
+                    b => teamRepos.UnfinishedRestartOfBranch(team.Id, b)));
             foreach (var e in teamRepos.ExtrasOf(team.Id))
-                list.Add(new ActionRepo(e.Name, e.Path, e.BaseBranch, With(e.Path, members.Select(m => teamRepos.ExtraClonePath(team.Name, m, e.Name)))));
+                list.Add(new ActionRepo(e.Name, e.Path, e.BaseBranch, With(e.Path, members.Select(m => teamRepos.ExtraClonePath(team.Name, m, e.Name))),
+                    b => teamRepos.UnfinishedRestartOfBranch(team.Id, b)));
             return list;
         }, Shared, HostGh.RunAsync, audit, ConciergeTurn.None, PullRequestProviders.RunOnHostAsync);
 

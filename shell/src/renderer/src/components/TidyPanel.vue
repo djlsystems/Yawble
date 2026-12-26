@@ -3,11 +3,13 @@ import { computed, onMounted, ref } from 'vue';
 import type { GitDeletePlan, GitDeleteResult, TeamSummary, TidyPlan } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
-import { canDelete, defaultSelection, deleteRequests, groupTidy, keptReport, whereText, type DeleteRequest, type TidyRow } from '../tidyPlan';
+import { canDelete, canRestart, defaultSelection, deleteRequests, groupTidy, keptReport, whereText, type DeleteRequest, type TidyRow } from '../tidyPlan';
 import CommitLink from './CommitLink.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import LocalMark from './LocalMark.vue';
+import BranchActionDialog from './BranchActionDialog.vue';
+import BranchBackups from './BranchBackups.vue';
 import { tidyLocalOnly } from '../localMark';
 
 // The Git dialog's "Tidy…". One plan (git.tidyPlan) of every branch of the team's repositories, grouped
@@ -181,6 +183,25 @@ async function reshowRealign(r: { row: TidyRow; error: string | null }) {
   report.value = { done: [`Refused: ${r.error}`], kept: p ? keptReport(p, new Set()) : [] };
 }
 
+// ---- Start again from the base: a dialog (BranchActionDialog) with the plan, then one yes. The backups list sits below.
+const restarting = ref<TidyRow | null>(null);
+const backupsList = ref<InstanceType<typeof BranchBackups> | null>(null);
+/** The base branch a row starts again from: its repository's real base, "main" only when the plan does not say. */
+const baseName = (r: TidyRow) => baseOf(r.repo) ?? props.mainName ?? 'main';
+const anyBase = computed(() => (plan.value?.repos.find((x) => x.baseBranch)?.baseBranch) ?? props.mainName ?? 'main');
+function startAgain(row: TidyRow) {
+  if (busy.value) return;
+  deleting.value = null;
+  realigning.value = null;
+  report.value = null;
+  restarting.value = row;
+}
+/** The restart or a restore ended: the branches and the backups are read again. */
+async function restartChanged() {
+  emit('changed');
+  await Promise.all([load(), backupsList.value?.load()]);
+}
+
 async function afterAction(done: string[], asked: Set<string>) {
   const p = await load();
   report.value = { done, kept: p ? keptReport(p, asked) : [] };
@@ -238,6 +259,9 @@ defineExpose({ load });
             <span data-test="tidy-moved-shas">team <CommitLink :team="team.name" :sha="r.branch.teamSha" /> · {{ r.branch.member ? `${r.branch.member}'s ` : '' }}clone <CommitLink :team="team.name" :sha="r.branch.cloneSha" /></span>
             <button class="small-btn" data-test="tidy-realign" :disabled="!!busy" @click="startRealign(r)">Realign…</button>
           </div>
+          <div v-if="canRestart(r.branch)" class="small">
+            <button class="small-btn" data-test="tidy-restart" :disabled="!!busy" @click="startAgain(r)">Start again from {{ baseName(r) }}…</button>
+          </div>
           <template v-if="r.branch.commits?.length && commitsLabel(r)">
             <div class="small muted">{{ commitsLabel(r) }}</div>
             <ul class="commits small" data-test="tidy-commits">
@@ -284,6 +308,10 @@ defineExpose({ load });
           <button data-test="tidy-delete-cancel" :disabled="busy === 'delete'" @click="deleting = null">{{ toDelete.length ? 'Cancel' : 'Close' }}</button>
         </div>
       </section>
+
+      <BranchBackups ref="backupsList" :api="api" :team="team" :base-name="anyBase" @changed="restartChanged" />
+      <BranchActionDialog v-if="restarting" :api="api" :team="team" kind="restart" :repo="restarting.repo" :member="restarting.branch.member ?? undefined"
+        :branch="restarting.branch.name" :base-name="baseName(restarting)" @close="restarting = null" @changed="restartChanged" />
 
       <div class="row actions">
         <button class="danger" data-test="tidy-delete-selected" :disabled="!!busy || !selectedCount || !!deleting" @click="planDelete()">

@@ -45,6 +45,10 @@ public static class NeedsYouGuide
             "Restart the computer, or choose Run anyway to start the queued runs against the watchdog's advice."),
     };
 
+    /// <summary>A member's branch origin refuses because of a secret in an old commit: no bell row of its own, needs_you lists it after them.</summary>
+    public static readonly Entry SecretInBranch = new("GitHub checks every commit of the branch, so no later commit gets it through: its work stays on this computer until that commit is gone.",
+        $"Start the branch again from the base branch: {ConciergeActions.RestartTool} shows the whole plan first and keeps a backup. A real secret should also be replaced where it is used.");
+
     /// <summary>The why/resolves entry for a kind; a generic one for a kind the guide does not know (a test keeps that from happening).</summary>
     public static Entry For(string kind) => Kinds.TryGetValue(kind, out var e) ? e
         : new("The app lists it under the bell for the person to look at.", "Open it in the bell and do what it names.");

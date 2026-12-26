@@ -968,6 +968,33 @@ public sealed class HistoryRetentionTests : IDisposable
         Exec("INSERT INTO concierge_watches (conversation_id, team, what, since_seq, created_at, expires_at, state, ended_at) VALUES (@id, 'web', 'the release', 0, @c, @c, @s, @e);",
             ("@id", id), ("@c", Ago(createdDaysAgo)), ("@s", state), ("@e", endedDaysAgo is { } e ? Ago(e) : null));
 
+    private void Plan(string id, string state, double createdDaysAgo, double? endedDaysAgo)
+    {
+        Exec("INSERT INTO concierge_plans (conversation_id, message_id, agreed_at, team, team_id, deliverable, step_count, since_seq, created_at, expires_at, state, ended_at) VALUES (@id, 1, @c, 'web', 1, 1, 1, 0, @c, @c, @s, @e);",
+            ("@id", id), ("@c", Ago(createdDaysAgo)), ("@s", state), ("@e", endedDaysAgo is { } e ? Ago(e) : null));
+        Exec("INSERT INTO concierge_plan_steps (plan_id, n, tool, team, team_id, args, text, detail) SELECT max(id), 1, 'team_pause', 'web', 1, '{}', 'x', 'x' FROM concierge_plans;");
+    }
+
+    [Fact]
+    public void ConciergeChats_AChatWithAnActivePlanStays_AndEndedPlansGoWithTheirSteps()
+    {
+        const string planned = "0123456789ab0000000000000000000a", ended = "1123456789ab0000000000000000000b", newest = "2123456789ab0000000000000000000c";
+        Chat(planned, 600);
+        Plan(planned, "active", 600, null);
+        Plan(planned, "stopped", 700, 690); // ended long ago: goes, though its chat stays
+        Chat(ended, 500);
+        Plan(ended, "done", 500, 499);
+        Chat(newest, 380);
+        _logs.SetRetention("concierge", 365);
+        _logs.Sweep();
+
+        Assert.Equal(3, ChatRows(planned));
+        Assert.Equal(0, ChatRows(ended));
+        Assert.Equal(1, Count("SELECT count(*) FROM concierge_plans"));
+        Assert.Equal(1, Count("SELECT count(*) FROM concierge_plans WHERE state = 'active'"));
+        Assert.Equal(1, Count("SELECT count(*) FROM concierge_plan_steps"));
+    }
+
     /// <summary>A log service whose data folder is "data" under an app root, so it can find the chats' folders.</summary>
     private (LogService Logs, string Root) WithAppRoot()
     {

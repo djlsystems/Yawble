@@ -75,7 +75,7 @@ import type {
   IntegrationRemoveResult, IntegrationsListResult, McpImportCandidate, McpImportResult, McpPasteDraft, McpSaveParams,
   OAuthSignInParams, OpenLoginResult, SaveChecklistParams, SaveChecklistResult, WatchSaveParams,
 } from './coreTypes';
-import type { BranchRealignParams, CommitsResolveParams, GitDeleteBranchesParams, GitRepoParams, GitTeamRef, GitWebLinkParams } from './coreTypes';
+import type { BranchBackup, BranchBackupDeleteAnswer, BranchBackupDeleteParams, BranchRealignParams, BranchRestartAnswer, BranchRestartParams, BranchRestoreParams, CommitsResolveParams, GitDeleteBranchesParams, GitRepoParams, GitTeamRef, GitWebLinkParams } from './coreTypes';
 // link .. updates
 import type {
   LogsCutoffParams, LogsPruneAnswer, LogsQueryParams, LogsRetentionAnswer, LogsValuesParams,
@@ -366,6 +366,7 @@ export const CORE_METHODS = {
   'concierge.setWatch': m<{ id: string; watchId: number; followUp?: boolean }, ConciergeWatch>(),
   'concierge.stop': m<{ id: string }, { stopped: boolean }>(),
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
+  'concierge.planStop': m<{ id: string; planId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
 
@@ -389,7 +390,11 @@ export const CORE_METHODS = {
   'folder.asks': m<{ all?: boolean; teamId?: TeamUid }, FolderAsk[]>(),
 
   'git.askTeam': m<{ teamId: TeamUid; repo?: string }, TellManagerResult>(),
+  'git.branchBackupDelete': m<BranchBackupDeleteParams, BranchBackupDeleteAnswer>(),
+  'git.branchBackups': m<GitTeamRef, { backups: BranchBackup[] }>(),
   'git.branchRealign': m<BranchRealignParams, BranchRealignResult>(),
+  'git.branchRestart': m<BranchRestartParams, BranchRestartAnswer>(),
+  'git.branchRestore': m<BranchRestoreParams, BranchRestartAnswer>(),
   'git.bringCurrent': m<GitRepoParams, TeamGitResult>(),
   'git.check': m<None, GitStatus>(),
   'git.commitDiff': m<GitTeamRef & { sha: string; path: string; repo?: string }, CommitDiff>(),

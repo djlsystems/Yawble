@@ -806,10 +806,51 @@ public https sites that are not on their allowlist, without a network request fo
 - Git and team actions: delete, prune, push or sync branches, open or merge a pull request (GitHub with your `gh`,
   GitLab with your `glab`, Azure DevOps with your `az repos`; see [Repositories and git](#repositories-and-git)),
   archive or delete a team, set environment variables, change an agent.
-- Anything destructive first shows the exact list. It runs only after you say yes in a later message in the same
-  conversation.
-- It keeps notes across conversations, and can watch teams and review their updates. A review it starts on its own
-  can read and recommend, never act.
+- Anything destructive first shows the exact list. It runs only after you press **Approve** in the window or say yes in
+  a later message in the same conversation.
+- It can start a member's branch again from the base branch when you ask, put the old branch back, list the backups with
+  their size, and delete one. Each change first shows its whole plan and waits for your yes; when the plan changed
+  meanwhile, nothing happens and it shows the new plan. It refuses while the member runs or its terminal is open, as
+  realigning a branch does. A paired companion app lists the backups at the `read` level; the changes are at the
+  `destructive` level, each approved by you in the window. Agents and Managers do not have these tools.
+- When GitHub refused a member's branch because of a secret in an old commit, the Concierge names the branch and
+  points to starting it again, when you ask what needs you or ask to tidy branches. It stops once the branch is pushed
+  or started again. A branch refused for another reason is not listed there.
+- It keeps notes across conversations, and can watch teams and review their updates. In a turn you did not start it
+  reads and recommends. It acts in such a turn in two cases only: the next step of a plan you agreed to (below), and the
+  next program of what you asked for, after a program's result (see "A program on this computer" under
+  [Integrations](#integrations)).
+- **A plan** is up to 10 steps you agree to in a chat, to be done after a team finishes a deliverable. The Concierge
+  records it in the turn of the message you agree in, written in the app's window on this computer. Each step is a
+  finished call: the tool, the team and every argument. The app makes the recorded call, so nothing a team or a program
+  writes later changes it. A chat has one plan at a time; a new one replaces it. Without a plan the Concierge does
+  nothing later by itself, and it tells you what to write or click, and when.
+  - **What a step can do**: tell a Manager, dispatch a ready backlog item to an existing team, pause or resume a team,
+    update a checkout, run or ask for a program, delete or prune branches, or realign a member's branch.
+  - **Never a release or a deploy.** A program step with a word such as release, deploy, publish, promote, rollback or
+    ship in its name, command, values or reason is refused, when it is recorded and again before it runs. A deploy under
+    another name is not recognised, so read the steps before you agree.
+  - **The panel** above "Keeping tabs on" says "Plan: step 2 of 4" and "Waiting for: ...", with **Stop plan**. Open, it
+    lists the steps, each with its team and its state ("Next", "Later", "Running now", "Waiting for your answer",
+    "Started, waiting for it to finish", "Done"); **Show the whole call** shows the full instruction or command line.
+    It starts open on a desktop and folded on a phone.
+  - **What still asks you**: a step marked "You will be asked to click" or "You will be asked to say yes". A program runs
+    without asking only when you always allow it. A step that deletes or overwrites first shows its exact list, and waits
+    for **Approve** or for a yes in your next message. A yes in the chat does not answer a program's request.
+  - **When a step is due**, the Concierge gets one turn for it. It reads the outcome first; when that is not what the
+    plan needs, it leaves the step and says why, and the step waits for your word. A yes in your next message does it.
+    A failed run, a blocked member or a question in the deliverable gives a review, and the plan keeps waiting.
+  - **When it ends**: every step is done; you press **Stop plan** or ask the Concierge to stop it; you agree to a new
+    plan; a step fails or can no longer be done as agreed; you answer **Don't allow** or **Don't approve**; the
+    deliverable is closed, expires, or its last run does not end well; the time limit passes (48 hours by default, up to
+    168); or the next step is due after 16 of the plan's turns in a row without a message from you. An update in the chat
+    says why it ended and which steps were not done. Deleting the chat ends its plan too, and takes back a request that
+    still waits for it.
+  - **After a restart** the plan goes on. A step that was being done when the app closed may have happened, so the plan
+    ends and its update names the step to check.
+  - **Over the Cloud Link** a plan cannot be recorded, and a message of yours that comes through it pauses the plan:
+    "Paused: your last message came through the Cloud Link. Write in the app's window to go on." A click on a request
+    that already waits still counts, for that step only. **Stop plan** works there too.
 - You can attach images to a message.
 - It builds scripts with you: asked for something a team repeats, it proposes a script, creates it on that team with
   unsaved files, checks and test-runs it, and asks before it saves it. When a script that fits exists, it offers to
@@ -1355,8 +1396,54 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   marked old. **Delete…** on a branch first shows exactly what will be deleted, here and on origin; nothing is deleted
   until you press **Delete**. A branch whose commits are not merged is deleted only when you tick that you accept
   losing them. If the branches changed since the plan, the dialog says so and shows the new plan. By itself the app
-  never forces, rebases or stashes. The one forced update is realigning a member's branch to its clone, which runs only
-  after you say yes.
+  never forces, rebases or stashes. Two actions move a branch backwards, and each runs only after you say yes:
+  realigning a member's branch to its clone, and **Start again from** the base branch (below).
+- **Start again from `<base>`…** (in **Tidy branches**, on every member branch, also one listed as working; not on a
+  scratch branch of a clone) sets the member's branch back to the tip of the repository's base branch, and the button
+  names that branch. It is for a member whose branch has gone wrong.
+  - Plan, before anything changes: the old and new commit of the member's clone, of the team's copy and of origin's
+    copy; the commits with no equivalent on the base branch (the newest 50 are listed, with the full count); that files
+    not committed are kept in the backup only; the backup folder and its size; the other branches in the team's
+    repository that still hold those commits; and **Only this computer changes** when there is no origin, pushing is
+    off for the team, or origin has no copy of the branch (a restart never creates one there).
+  - One yes does it. If anything the plan showed changed since, nothing is changed: the dialog shows the new plan and
+    asks again. A refusal shows inside the dialog in the core's words. The core refuses when the member has a run or an
+    open terminal, when the branch is the base branch, when an earlier restart of the member is not finished, when the
+    clone folder is a link, when the base branch has no commit, when the branch is checked out in another folder, and
+    when the team has no such member with a clone. If origin refuses the push or cannot be reached, the restart is
+    rolled back and nothing is changed.
+  - What it does: the member's clone folder moves into a backup, with a bundle of the old commits; the team's copy is
+    set to the base tip, and so is origin's copy when origin has one and pushing is on (a push with
+    `--force-with-lease` on the commit last fetched); then a new clone is made in its place.
+  - The backup is the folder `data/branch-restarts/<id>` in the app's data folder (the clone folder, `old-commits.bundle`
+    and `manifest.json`). A member's sandbox never gets that folder. **Backups of restarted branches** in the Tidy
+    panel lists every backup with member, branch, date and size, and says why one is not finished or cannot be put
+    back. A backup of a team that no longer exists says so and is listed in every team's dialog.
+  - **Put the old branch back…** is the way back: the same two steps (plan, then one yes). The clone the member has now
+    goes to a backup of its own first. It is refused when the backup's restart is not finished, when it was already
+    put back or a delete of it failed halfway, when it no longer holds the old clone folder, when that folder is a
+    link, when it holds no commit of the branch, or when the member is on another branch now. A backup of a team that no longer exists can only be deleted.
+  - **Delete backup…** shows what it frees and that the old commits and the old clone folder are gone for good, then
+    deletes after one yes. A finished backup can be deleted. An unfinished one can only when its team, member or
+    repository no longer exists, or the member has no clone of the repository (removed and hired again); the plan then
+    says it is the last copy. When such a restart had already set GitHub's copy of the branch to the base (it stopped
+    after the push, or the push may have landed and GitHub is asked), the delete first moves the team's copy to the base
+    commit too, so a member hired again under that name does not start from the old commits; the plan says so. When
+    the restart never changed GitHub's copy (pushing was off), the team's copy still moves and the plan says only the
+    team's copy on this computer moves. In every case where the team's copy is at the base or has none, the shared copy
+    of the repository is refreshed too. When GitHub's copy was not changed, or the team's copy is at neither the recorded
+    commit nor the base, both stay where they are; the plan says they keep the old commits only when GitHub's copy is
+    known to hold them, and says what GitHub answered (the short commit, or that it has no such branch) when the push
+    may have landed but GitHub is somewhere else. The words "last copy of the old commits" are left out whenever either
+    copy keeps them. When GitHub cannot be asked, the delete is refused
+    (`push_failed`) and nothing changes; when the team's copy cannot be moved, it is refused and the backup stays whole.
+    A backup that is a link, one whose restart or restore is still open, and one that a
+    restore in progress uses cannot be deleted, and an unreadable journal can be neither put back nor deleted. A delete
+    that stops halfway (a file is locked) leaves the backup listed, and it can then only be deleted.
+  - A restart that stops before it is finished (origin cannot be reached, a folder is locked, the app quits) is not
+    finished until the app tries again: when the app starts, when the member's next run starts and when a session of
+    the member is refused because of it. There is no timer. Until then the member cannot start a run or a session,
+    and the branch cannot be moved, pushed or deleted.
 - A banner shows when branches could not be brought up to date on their own.
 - Each member's working copy has a read-only code browser.
   - It never follows a link and never shows `.git` or likely secrets.
@@ -1426,8 +1513,9 @@ number must be within its range; a choice must be one of its listed texts. There
 every value that passes; changing the command, a parameter or a file it runs asks you again. The request shows the
 command with its values filled in, and each run records the values it ran with. When the Concierge asked, the
 result is posted in that chat and the Concierge then says
-what it means and asks for the next program of what you asked for, so a plan of several programs needs no message
-from you between its steps: you answer each request. It does so only in a chat you wrote in at this computer, and
+what it means and asks for the next program of what you asked for, so several programs in turn need no message
+from you between them: you answer each request. In a chat with a recorded plan (see [Concierge](#concierge)) only the
+plan's own steps go on. It does so only in a chat you wrote in at this computer, and
 after 16 such steps in a row it waits for you to write. An action of the Concierge that cannot simply be
 undone (merging a pull request, deleting branches, archiving or deleting a team, a health fix that removes something)
 waits the same way: as a request above the chat and under the bell with **Approve** and **Don't approve**, in the
@@ -2071,6 +2159,7 @@ decides, when the window passes (a time or seconds), or never in this run.
 | Automatic resumes after a model usage limit | 6 per deliverable | |
 | Nudges for a stalled deliverable | 4 | in the nudge window |
 | Concierge carry-on turns in a row | 16 | |
+| A Concierge plan | 10 steps, 16 turns in a row, 48 hours | the hours can be 1 to 168 |
 | Members of one role in a hire list | 40 per row | |
 | Team retros text | 8,000 characters | |
 | Team lesson topics | 16 topics, 12,000 characters each | |

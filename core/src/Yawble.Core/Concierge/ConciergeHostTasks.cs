@@ -125,6 +125,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         var requester = Requester(turn, Actor.Current);
         // The Concierge and a paired companion client ask for the person, so they may run anyway.
         var result = await Service.RequestAsync(teamId, name, reason, requester, 0, 0, ct, values: TaskParams.ParseValues(args["values"]), runAnyway: HostTaskRpc.RunAnyway(args));
+        if (turn.Step is { } step) step.Program = result;
         var task = Service.Store.Task(teamId, name.Trim());
         var after = task?.Def.CheckAfter is { } check ? $" Check after: {check}." : "";
         var where = IsCompanion(requester)
@@ -151,6 +152,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         var external = Actor.Current is { Via: Actor.External };
         var requester = Requester(turn, Actor.Current);
         var result = await Service.RequestProgramAsync(teamId, HostTaskRpc.ReadRequest(args, RequestTool), requester, external ? "companion" : "concierge", 0, 0, ct);
+        if (turn.Step is { } step) step.Program = result;
         return HostTaskRpc.RequestAnswer(result, external
             ? $"The person answers it under the bell in the Yawble window (Allow once, Always allow for {team}, or Don't allow). Once allowed it is on {team}'s list: see it with {ListTool} and a run's result with {StatusTool}."
             : $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");
@@ -241,7 +243,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         yield return Tool(ListTool, "The programs the person lets a team run on this computer (a release, a deploy, the e2e tests): each with what it is for, its command line, where it runs, " +
                                     "how to check the result after, whether it is always allowed or asks the person, and its last run. Nothing runs.",
             ("team", "string", "The team's name.", true));
-        yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result (never on your own, never a release or deploy they did not ask for). " +
+        yield return Tool(RunTool, "Run one of the programs on a team's list (host_task_list) by its name, ONLY when the person asked for it in their latest message, or as the next of several programs they asked for, in the turn the app gives you after the previous one's result (never on your own, never a release or deploy they did not ask for). A recorded plan's step is done with plan_next, never with this tool. " +
                                    "Unless the person chose Always allow, it waits for their answer on a request (the bell, Needs you). You name the entry and give a reason; " +
                                    "you cannot give arguments or environment, only a value for each of the entry's parameters (values; for a program that is not on the list, use program_request). Answers at once (asked, started or refused); the result is posted in this chat as an Update when the run is over.",
             ("team", "string", "The team's name.", true),
