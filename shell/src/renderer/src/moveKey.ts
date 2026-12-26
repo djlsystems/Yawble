@@ -25,9 +25,10 @@ export function fixedSentence(newComputer: string): string {
 export function kindSentence(r: MoveKeyRow): string {
   if (typeof r.creates !== 'boolean') return '';
   const where = isOldComputerRow(r) ? `on ${r.target}` : 'here';
+  const window = isOldComputerRow(r) ? `${r.target}'s window` : 'this computer\'s window';
   return r.creates
     ? `This move makes the team's Connections and integrations ${where}: secrets go into the ones it makes.`
-    : `This move creates nothing ${where}: secrets go into your own Connections of the same name.`;
+    : `This move creates nothing ${where}: secrets go only into Connections of the same name that you confirmed at ${window}; the others are listed in the Ready list ${isOldComputerRow(r) ? 'there' : 'here'}, to set again.`;
 }
 
 /** What each refusal of an answer says, in plain words. Other errors say what the core said. */

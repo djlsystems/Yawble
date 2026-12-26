@@ -236,6 +236,7 @@ public class AuditClassificationTests
         "teams.keyClashes.recheck",
         "teams.dismissKeyNotice",
         "teams.readyLink",
+        "teams.readyKeepValue",
         // The things to know about a move that brought the team here, dismissed for good.
         "teams.moveNotesDismiss",
         // The Connections and integrations a move made here, removed again.

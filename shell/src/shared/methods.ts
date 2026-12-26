@@ -732,6 +732,8 @@ export const CORE_METHODS = {
   'teams.moveRemovePreview': m<{ teamId: TeamUid }, MoveRemovePreview>(),
   // Removes the entries the move made that are unchanged and unused; refused with remove_expired after the 14 days. Window only.
   'teams.moveRemoveCreated': m<{ teamId: TeamUid }, MoveRemoveResult>(),
+  // Keeps the value this computer already has for a Connection whose secret a move skipped.
+  'teams.readyKeepValue': m<{ teamId: TeamUid; name: string }, { ok: true }>(),
   // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
   'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),

@@ -56,7 +56,7 @@ public sealed partial class TeamReadyChecklist
         var replaced = new HashSet<string>(replacesConnections, StringComparer.OrdinalIgnoreCase);
         var now = _clock.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
         var keys = new HashSet<string>(replacesLinkKeys, StringComparer.Ordinal);
-        var old = Stored(teamId).Where(i => (i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && replaced.Contains(i.Name))
+        var old = Stored(teamId).Where(i => (i.Kind == Secret && IsConnectionSubject(i.Subject) && replaced.Contains(i.Name))
             || (i.Kind == NotLinked && i.Subject == LinkSubject && keys.Contains(i.Name))).ToList();
         using var c = Db.Open(Cs);
         c.InTransaction(tx =>

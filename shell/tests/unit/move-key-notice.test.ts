@@ -309,9 +309,9 @@ describe('the key code notice', () => {
 
   it.each([
     ['old', OLD, true, 'This move makes the team\'s Connections and integrations on Birch: secrets go into the ones it makes.'],
-    ['old', OLD, false, 'This move creates nothing on Birch: secrets go into your own Connections of the same name.'],
+    ['old', OLD, false, 'This move creates nothing on Birch: secrets go only into Connections of the same name that you confirmed at Birch\'s window; the others are listed in the Ready list there, to set again.'],
     ['new', NEW, true, 'This move makes the team\'s Connections and integrations here: secrets go into the ones it makes.'],
-    ['new', NEW, false, 'This move creates nothing here: secrets go into your own Connections of the same name.'],
+    ['new', NEW, false, 'This move creates nothing here: secrets go only into Connections of the same name that you confirmed at this computer\'s window; the others are listed in the Ready list here, to set again.'],
   ])('the %s computer says the kind of the move next to the code (%#)', async (which, row, creates, sentence) => {
     const f = fake([{ ...row, creates }]);
     const w = mount(MoveKeyNotice, { props: { api: f.api, on: true } });
