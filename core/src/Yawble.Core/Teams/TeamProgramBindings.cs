@@ -14,6 +14,7 @@ public sealed record OpenedBindings(int Opened, IReadOnlyList<string> Working);
 /// on another computer: in a file it can be another Connection here. So an arriving binding has no Connection (its number is empty, its
 /// name stays for display and for the link) until the person links it. The one exception is a copy whose original team is on this computer
 /// and has a program of the same name that runs the same thing (everything the approval pin compares, and the folder, which the import copies as the file held it) with the very same binding: that binding keeps working, as it did before the copy.
+/// Off this computer's window, a kept binding also takes away the confirmation of the Connection it reads, since the program arrived from outside it; a binding that is opened leaves its Connection alone.
 /// The script itself is not compared here (it is in the file's repository), so such a program gets no carried approval: its first run asks.
 /// </summary>
 public static class TeamProgramBindings

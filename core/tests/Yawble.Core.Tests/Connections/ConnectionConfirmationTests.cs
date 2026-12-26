@@ -709,5 +709,24 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
             opened = c.InTransaction(tx => TeamProgramBindings.Open(c, tx, copy, original));
         Assert.Equal(["build"], opened.Working);
         Assert.True(_svc.IsConfirmed(id));
+
+        var move = Secrets().Restore(1, [new SecretItem(SecretItem.ConnectionKind, "Twilio account", "token", Other)], "ada", "old", TeamSecrets.ViaMove);
+        Assert.Single(move.Restored);
+        Assert.Equal(Other, _svc.Secrets(id)["token"]);
+    }
+
+    [Fact]
+    public void Import_ABindingThatIsOpened_OffTheWindow_LeavesItsConnectionsConfirmation()
+    {
+        var (copy, original, id) = CopyOfATeamWithTheSameProgram();
+        var tasks = new HostTaskStore(_db.ConnectionString, TimeProvider.System);
+        using (As(Window)) tasks.Save(copy, Program("build", id, "--different"), "person");
+        OpenedBindings opened;
+        using (var c = Db.Open(_db.ConnectionString))
+        using (As(Viewer))
+            opened = c.InTransaction(tx => TeamProgramBindings.Open(c, tx, copy, original));
+        Assert.Equal(1, opened.Opened);
+        Assert.Empty(opened.Working);
+        Assert.True(_svc.IsConfirmed(id));
     }
 }

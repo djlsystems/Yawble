@@ -286,7 +286,10 @@ the window so that the Connection is newly used, or what uses it goes to another
 of only a secret's value, a token refresh, a test, and a move's own write of a secret neither give nor take it. The
 write that takes it away comes before the change to the entry, so a stop in between leaves the Connection unconfirmed.
 A move that creates can bind a program to a Connection that was already here (a Connection of the same key): that
-Connection loses its confirmation. An API, mailbox or MCP server that a creating move makes is only given a Connection
+Connection loses its confirmation. It is also taken away outside the window when an import keeps a program's binding
+(a copy whose original team is here, with the same program and the same binding), because that program now arrives from
+off the window. And it is taken away when a repository is added under a name a program uses, or made the main one,
+outside the window: such a program now runs something else. An API, mailbox or MCP server that a creating move makes is only given a Connection
 the same move made.
 An API with no service URL that Discover then fills from its spec, or whose spec sets its sign-in, loses the confirmation of its Connection when Discover was not started at the window, and so does one whose documentation link is changed outside the window while it has no service URL.
 

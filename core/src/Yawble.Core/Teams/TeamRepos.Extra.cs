@@ -144,11 +144,14 @@ public sealed partial class TeamRepos
             baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
             using (var c = Open())
             {
-                c.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
+                // One transaction: the repository is never there with the confirmation left standing.
+                using var tx = c.BeginTransaction();
+                c.Exec(tx, "INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
                     ("$t", teamId), ("$n", repoName), ("$p", StoredRepoPath(c, teamId, full)), ("$w", writable ? 1 : 0), ("$b", baseBranch),
                     ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
                 // A program that named this repository before it was added (or after it was removed) runs this one now.
-                ProgramsLeadElsewhere(c, null, teamId, atWindow, repoName);
+                ProgramsLeadElsewhere(c, tx, teamId, atWindow, repoName);
+                tx.Commit();
             }
         }
         catch (Exception) when (cloned)
