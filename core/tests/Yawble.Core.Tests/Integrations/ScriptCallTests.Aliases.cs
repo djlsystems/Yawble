@@ -51,8 +51,8 @@ public partial class ScriptCallTests
             return Yawble.Core.Storage.DbCommands.ScalarLong(c, sql);
         }
 
-        public void Alias(string name, string kind, long target) =>
-            Sql($"INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ({R.Alpha}, '{name}', '{kind}', {target}, 0, '{At}');");
+        public void Alias(string name, string kind, long target, bool kindOnly = false) =>
+            Sql($"INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at) VALUES ({R.Alpha}, '{name}', '{kind}', {target}, 0, {(kindOnly ? 1 : 0)}, '{At}');");
 
         public long Mailbox(string name)
         {
@@ -152,6 +152,40 @@ public partial class ScriptCallTests
         a.Sql($"DELETE FROM email_integrations WHERE id = {mail};");
         Assert.Equal("'Twilio' was removed", await a.Refused(a.Alpha, "Twilio"));
         Assert.Equal(201, (int)(await a.Call(a.Run(a.Alpha), "api:Twilio"))!["status"]!);
+    }
+
+    [Fact]
+    public async Task Alias_OfAMailboxThatNeedsItsKind_LeavesThePlainNameToTheApi_AndIsSaidWithItsKind()
+    {
+        await using var a = await AliasRig.Make();
+        var mail = a.Mailbox("Twilio mail");
+        a.Alias("Twilio", "email", mail, kindOnly: true);
+        Assert.Equal(new ScriptName("api:Twilio 2", "Twilio", "Twilio 2"), a.R.Svc.ScriptNameFor(a.R.Alpha, "twilio"));
+        Assert.Equal(new ScriptName("email:Twilio mail", "email:Twilio", "Twilio mail"), a.R.Svc.ScriptNameFor(a.R.Alpha, "EMAIL: twilio"));
+
+        var run = a.Run(a.Alpha);
+        foreach (var name in new[] { "Twilio", "api:Twilio" }) Assert.Equal(201, (int)(await a.Call(run, name))!["status"]!);
+        Assert.Contains("Twilio mail", (await Assert.ThrowsAsync<ScriptRefusal>(() => a.Call(run, "email:Twilio", "list"))).Message);   // it has no Connection
+        Assert.Equal("[yawble] Twilio → Twilio 2\n[yawble] email:Twilio → Twilio mail\n", a.Log(run));
+
+        var rows = (JsonArray)(await a.R.Rpc("integrations.aliases", new JsonObject { ["teamId"] = a.R.Alpha }))!;
+        Assert.Equal(["api Twilio ", "email Twilio true"], rows.Select(x => $"{x!["kind"]} {x["alias"]} {x["kindOnly"]?.ToJsonString()}"));
+
+        // Without the kind the window takes the API's row away, and then nothing: the mailbox's is named with its kind.
+        async Task Remove(string name)
+        {
+            using (Actor.Use(Actor.Window)) await a.R.Rpc("integrations.aliasRemove", new JsonObject { ["name"] = name, ["teamId"] = a.R.Alpha });
+        }
+        await Remove("Twilio");
+        await Remove("Twilio");
+        Assert.Equal(new ScriptName("Twilio"), a.R.Svc.ScriptNameFor(a.R.Alpha, "Twilio"));   // it does not become the mailbox's
+        Assert.Equal("email:Twilio mail", a.R.Svc.ScriptNameFor(a.R.Alpha, "email:Twilio").Name);
+
+        a.Sql($"DELETE FROM email_integrations WHERE id = {mail};");
+        Assert.Equal("'email:Twilio' was removed", await a.Refused(a.Alpha, "email:Twilio"));
+        Assert.DoesNotContain("was removed", await a.Refused(a.Alpha, "Twilio"));
+        await Remove("email:Twilio");
+        Assert.Equal(0, a.Id("SELECT count(*) FROM integration_aliases"));
     }
 
     [Fact]
