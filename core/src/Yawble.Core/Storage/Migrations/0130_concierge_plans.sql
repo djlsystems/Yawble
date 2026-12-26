@@ -13,6 +13,7 @@ CREATE TABLE concierge_plans (
     step_count      INTEGER NOT NULL CHECK (step_count BETWEEN 1 AND 10),
     since_seq       INTEGER NOT NULL,        -- bus messages after this one are still to be matched
     turns           INTEGER NOT NULL DEFAULT 0, -- plan turns in a row since the person last wrote
+    due             INTEGER NOT NULL DEFAULT 0 CHECK (due IN (0, 1)), -- 1: what the plan waited for ended well, its next step may be done
     held            TEXT NULL CHECK (held IS NULL OR held = 'cloud'),
     created_at      TEXT NOT NULL,
     expires_at      TEXT NOT NULL,
@@ -36,6 +37,7 @@ CREATE TABLE concierge_plan_steps (
     deliverable INTEGER NULL,                -- the deliverable the step started
     run_id      INTEGER NULL,                -- the program run the step started
     request     TEXT NULL,                   -- the request the step waits on
+    asked_after INTEGER NULL,                -- the person's newest message when it asked: only a later one can be their yes
     started_at  TEXT NULL,
     ended_at    TEXT NULL,
     PRIMARY KEY (plan_id, n)

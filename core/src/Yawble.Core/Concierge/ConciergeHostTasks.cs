@@ -125,6 +125,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         var requester = Requester(turn, Actor.Current);
         // The Concierge and a paired companion client ask for the person, so they may run anyway.
         var result = await Service.RequestAsync(teamId, name, reason, requester, 0, 0, ct, values: TaskParams.ParseValues(args["values"]), runAnyway: HostTaskRpc.RunAnyway(args));
+        if (turn.Step is { } step) step.Program = result;
         var task = Service.Store.Task(teamId, name.Trim());
         var after = task?.Def.CheckAfter is { } check ? $" Check after: {check}." : "";
         var where = IsCompanion(requester)
@@ -151,6 +152,7 @@ public sealed class ConciergeHostTasks(HostTaskRpc rpc)
         var external = Actor.Current is { Via: Actor.External };
         var requester = Requester(turn, Actor.Current);
         var result = await Service.RequestProgramAsync(teamId, HostTaskRpc.ReadRequest(args, RequestTool), requester, external ? "companion" : "concierge", 0, 0, ct);
+        if (turn.Step is { } step) step.Program = result;
         return HostTaskRpc.RequestAnswer(result, external
             ? $"The person answers it under the bell in the Yawble window (Allow once, Always allow for {team}, or Don't allow). Once allowed it is on {team}'s list: see it with {ListTool} and a run's result with {StatusTool}."
             : $"The app posts an Update in this chat with the answer and, when it is allowed, the result. Tell the person in one sentence that a request for {team} waits for their answer, then end your turn.");

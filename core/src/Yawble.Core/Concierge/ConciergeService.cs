@@ -118,7 +118,7 @@ public sealed class ConciergeService
         AgentResolver = agentResolver;
         _clock = clock ?? TimeProvider.System;
         _watcher = new ConciergeWatcher(store, bus, _clock);
-        _plans = new ConciergePlans(store, bus, _clock) { Changed = PublishPlan, Posted = PublishUpdate };
+        _plans = new ConciergePlans(store, bus, _clock) { Changed = PublishPlan, Posted = PublishUpdate, Withdraw = WithdrawRequest, Audit = () => Actions?.Audit };
         _followUpAfter = followUpAfter ?? TimeSpan.FromSeconds(5);
         _registry.Added += Attach;
     }
@@ -660,9 +660,24 @@ public sealed class ConciergeService
     {
         if (_store.Get(entry.ConversationId) is not { } conversation) return ("the chat that asked for this was deleted; nothing was done", true);
         var focus = await TeamNameAsync(conversation.TeamId, ct);
-        var scope = new ConciergeTurn(entry.ConversationId, byPerson: true, remote: false) { Approved = (entry.Tool, entry.Key) };
-        var tools = new ConciergeTools(_bus, _store, _ui, () => focus, entry.ConversationId, _clock, Actions?.ForTurn(scope), remote: false, scope);
-        return await tools.CallToolAsync(entry.Tool, entry.Args.DeepClone().AsObject(), ct);
+        Task<(string Text, bool IsError)> CallAsync(JsonObject args, PlanCall? step, CancellationToken token)
+        {
+            var scope = new ConciergeTurn(entry.ConversationId, byPerson: true, remote: false) { Approved = (entry.Tool, entry.Key), Step = step };
+            var tools = new ConciergeTools(_bus, _store, _ui, () => focus, entry.ConversationId, _clock, Actions?.ForTurn(scope), remote: false, scope);
+            return tools.CallToolAsync(entry.Tool, args, token);
+        }
+        // A request a plan's step raised belongs to the plan: it runs once, while the plan is active, and its outcome is the step's.
+        if (_plans.StepOfRequest(entry.ConversationId, entry.Id) is var (plan, step))
+            return await _plans.ApprovedAsync(plan, step, (call, args) => CallAsync(args, call, CancellationToken.None), ct);
+        return await CallAsync(entry.Args.DeepClone().AsObject(), null, ct);
+    }
+
+    /// <summary>A plan ended while a step of it waited for the person: its request no longer waits.</summary>
+    private void WithdrawRequest(PlanStepRow step)
+    {
+        if (step.Request is not { } request) return;
+        if (long.TryParse(request, out var ask)) Actions?.HostTasks?.Service.WithdrawAsk(ask, "the plan it belonged to ended");
+        else Approvals?.Drop(request);
     }
 
     /// <summary>

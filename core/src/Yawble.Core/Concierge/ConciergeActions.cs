@@ -16,7 +16,7 @@ namespace Yawble.Core.Concierge;
 /// (a watch's follow-up review has none), and whether that message came through the Cloud Link. Captured when the turn
 /// begins; the tool calls arrive later through the gateway, where no caller is known.
 /// </summary>
-public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false)
+public sealed class ConciergeTurn(string conversationId, bool byPerson, bool remote, bool carriesOn = false, bool runsPlan = false)
 {
     private static long _last;
 
@@ -28,15 +28,40 @@ public sealed class ConciergeTurn(string conversationId, bool byPerson, bool rem
     /// person's last message was written at this computer, and the turn may ask for the next program of what they
     /// asked for. Every other action still waits for a message from the person.
     /// </summary>
-    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote;
+    public bool CarriesOn { get; } = carriesOn && !byPerson && !remote && !runsPlan;
+    /// <summary>
+    /// True for a turn the app started because the next step of the chat's plan is due: plan_next is the only tool in it
+    /// that changes something (<see cref="ConciergePlans"/>).
+    /// </summary>
+    public bool RunsPlan { get; } = runsPlan && !byPerson && !remote;
     /// <summary>Increases with every turn made: a later turn has a larger one.</summary>
-    public long Seq { get; } = Interlocked.Increment(ref _last);
+    public long Seq { get; private init; } = Interlocked.Increment(ref _last);
 
     /// <summary>
     /// Set for the one call the person approved in the app's window (<see cref="ConciergeApprovals"/>): the tool and the
     /// key of the list they were shown. That call runs when it still works out to the same key; nothing else does.
     /// </summary>
     public (string Tool, string Key)? Approved { get; init; }
+
+    /// <summary>Set for the one call the app makes for a recorded step of a plan: that tool, for that team, and nothing else.</summary>
+    public PlanCall? Step { get; init; }
+
+    /// <summary>This turn, for the app's own call of a plan's step: the same moment, so its list is as old as the turn.</summary>
+    public ConciergeTurn ForStep(PlanCall step) => new(ConversationId, ByPerson, Remote, runsPlan: RunsPlan) { Seq = Seq, Step = step };
+
+    /// <summary>
+    /// Why this turn may not use a tool that changes something, or null: the one check for "the person did not write", for
+    /// every such tool. <paramref name="activePlan"/>: whether the chat has an active plan; a turn that carries on after a
+    /// program's result asks for programs of its own only in a chat without one.
+    /// </summary>
+    public string? Refuses(string tool, Func<bool> activePlan)
+    {
+        if (Step is { } step) return step.Tool == tool ? null : ConciergeActions.PlanTurnRefusal(tool);
+        if (ByPerson) return null;
+        if (RunsPlan) return ConciergeActions.PlanTurnRefusal(tool);
+        if (!CarriesOn || !ConciergeTools.CarryOn.Contains(tool)) return ConciergeActions.ReviewRefusal(tool);
+        return activePlan() ? ConciergeActions.PlanTurnRefusal(tool) : null;
+    }
 
     /// <summary>A stand-in that can never say yes (the app's template actions, before any turn).</summary>
     public static ConciergeTurn None => new("", byPerson: false, remote: true);
@@ -273,6 +298,14 @@ public sealed class ConciergeActions(
         $"refused: {tool} was not run: this turn was not started by a message from the person (it reviews updates that arrived), and actions run only when the person asks. " +
         "Nothing was changed. Tell them what you found and recommend the next step; they can ask for it in their next message.";
 
+    /// <summary>The refusal every action but plan_next gets in a turn the app started while the chat has a plan.</summary>
+    public static string PlanTurnRefusal(string tool) =>
+        $"refused: {tool} was not run: the person did not start this turn, and this chat has a plan they agreed to, so the only thing that may be done is the plan's next step, " +
+        "exactly as recorded (plan_next). Nothing was changed. If something else is needed, tell them; they can ask for it in their next message.";
+
+    /// <summary>The activity log these actions write to, if any.</summary>
+    internal AuditLog? Audit => audit;
+
     /// <summary>The Reply in Needs you (bus.replyBlocked) and the bell's x (alerts.dismiss), as the person's own buttons do them.</summary>
     public const string BlockedReplyTool = "blocked_reply", AlertDismissTool = "alert_dismiss";
 
@@ -291,7 +324,8 @@ public sealed class ConciergeActions(
         try
         {
             // Every action needs the person's own message; the local-only ones also need it to come from this computer's window.
-            if (!_turn.ByPerson) throw new ArgumentException(ReviewRefusal(name));
+            // No tool here is one a turn that carries on may use, so whether the chat has a plan does not matter.
+            if (_turn.Refuses(name, () => true) is { } refusal) throw new ArgumentException(refusal);
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(RemoteRefusal(name));
             var text = await CallAsync(name, new RpcArgs(args, ArgErrors.Tool), ct);
             outcome = text.StartsWith("NOT DONE", StringComparison.Ordinal) ? "awaiting the person's yes" : "ok";
@@ -350,6 +384,7 @@ public sealed class ConciergeActions(
                 }
                 var team = await TeamAsync(args.Text("team", trim: false), ct);
                 var r = await board("backlog.dispatch", new JsonObject { ["id"] = id, ["teamId"] = team.Id, ["again"] = args.Flag("again", fromText: true) }, ct);
+                if (_turn.Step is { } step) step.Deliverable = ConciergeIds.Number(r?["dispatchedDeliverable"]);
                 return $"ok: dispatched {Label(r)} to the Manager of {team.Name}. It runs when a slot is free.";
             }
             case "board_move":
@@ -524,8 +559,10 @@ public sealed class ConciergeActions(
         {
             // The person's click in the window: this very call, for the list they were shown. A list that moved on waits again.
             if (approved.Tool == tool && approved.Key == key) return "ok: " + await run(ct);
-            return Shown(tool, plan, Issue(), ListChanged);
+            return _turn.Step is null ? Shown(tool, plan, Issue(), ListChanged) : Show(tool, args, plan, key, null, ListChanged);
         }
+        // A plan's step only raises the request, whoever's turn it is: no earlier yes, and none in this message, is taken here.
+        if (_turn.Step is not null) return Show(tool, args, plan, key, null, null);
         string? why = null;
         if (args.OptText("confirm", trim: false) is { } token)
         {
@@ -575,11 +612,19 @@ public sealed class ConciergeActions(
 
     /// <summary>
     /// The answer for a list that waits for the person. In a turn the person started at this computer it becomes a request
-    /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat.
+    /// in the app's window, answered with one click; anywhere else it waits for a yes typed in the chat. A plan's step always
+    /// becomes a request in the window, and has no token: the chat's yes to it goes through plan_next.
     /// </summary>
-    private string Show(string tool, RpcArgs args, string plan, string key, string token, string? why)
+    private string Show(string tool, RpcArgs args, string plan, string key, string? token, string? why)
     {
-        if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token, why);
+        if (_turn.Step is { } step)
+        {
+            if (Approvals is not { } window || _turn.Remote) throw new ArgumentException($"refused: {tool} needs the person's click, and requests cannot be shown in the window now. Nothing was changed.");
+            step.Request = window.Request(_turn.ConversationId, tool, args.Object!, plan, key, null, args.OptText("team", trim: false));
+            return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat (request {step.Request}):\n{plan}\n" +
+                   "Tell the person in a sentence or two what it will do and that it waits there for their click; then end your turn.";
+        }
+        if (Approvals is not { } approvals || !_turn.ByPerson || _turn.Remote || _turn.ConversationId.Length == 0) return ShownInChat(tool, plan, token!, why);
         var id = approvals.Request(_turn.ConversationId, tool, args.Object!, plan, key, token, args.OptText("team", trim: false));
         return $"NOT DONE. {(why is null ? "" : why + " ")}A request for the person's approval now waits in the app's window, under the bell and above the chat " +
                $"(request {id}), with Approve and Don't approve:\n{plan}\n" +
@@ -797,7 +842,8 @@ public sealed class ConciergeActions(
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);
-        return TeamNames.Find(teams, t => t.Name, name)
+        // A plan's step is for the team it was recorded for, by its id: never for another one that has its name now.
+        return (_turn.Step is { } step ? teams.FirstOrDefault(t => t.Id == step.TeamId) : TeamNames.Find(teams, t => t.Name, name))
                ?? throw new ArgumentException(TeamNames.NotFound(name, teams.Select(t => t.Name)));
     }
 

@@ -110,6 +110,18 @@ public sealed class ConciergeApprovals(ConfirmationBook book, TimeProvider? cloc
         if (closed) Changed?.Invoke();
     }
 
+    /// <summary>Takes back one request that still waits: what asked for it no longer wants it (its plan ended). Nobody is told.</summary>
+    public void Drop(string id)
+    {
+        lock (_gate)
+        {
+            if (!_entries.TryGetValue(id, out var e) || e.State != State.Pending) return;
+            if (e.Token is { } token) book.Withdraw(token);
+            _entries.Remove(id);
+        }
+        Changed?.Invoke();
+    }
+
     /// <summary>The requests of a deleted chat: nobody is left to tell, so they are dropped.</summary>
     public void Forget(string conversationId)
     {
