@@ -92,7 +92,7 @@ public class TeamCarryTests : IDisposable
         var tasks = SourceTasks;
         var build = tasks.Save(_alpha, HostTaskDef.Make("build", "tool", ["run"]) with
         {
-            RunsAtOnce = 2, MaxRunsPerDeliverable = 3, Inputs = ["src/**"], ReusePassedOf = ["test"],
+            RunsAtOnce = 16, MaxRunsPerDeliverable = 3, Inputs = ["src/**"], ReusePassedOf = ["test"],
         }, "person");
         tasks.SetApproval(build.Id, "dh-source", "fh-source", "{}", "[]", "c0ffee", new Yawble.Core.Provenance.Actor("app", "person"));
         // An approval that no longer covers what would run has no pin: it does not go.
@@ -104,7 +104,7 @@ public class TeamCarryTests : IDisposable
         var programs = Manifest(file)["approvals"]!["programs"]!.AsArray();
         var carried = programs.Single(p => p!["name"]!.GetValue<string>() == "build")!;
         Assert.True(carried["alwaysAllow"]!.GetValue<bool>());
-        Assert.Equal(2, carried["runsAtOnce"]!.GetValue<int>());
+        Assert.Equal(16, carried["runsAtOnce"]!.GetValue<int>());
         Assert.Equal(3, carried["maxRunsPerDeliverable"]!.GetValue<int>());
         Assert.Equal("src/**", carried["inputs"]![0]!.GetValue<string>());
         Assert.Equal("test", carried["reusePassedOf"]![0]!.GetValue<string>());
@@ -116,7 +116,7 @@ public class TeamCarryTests : IDisposable
 
         var target = TargetTasks;
         var arrived = target.Task(result.TeamId, "build")!;
-        Assert.Equal(2, arrived.Def.RunsAtOnce);
+        Assert.Equal(16, arrived.Def.RunsAtOnce);
         Assert.Equal(3, arrived.Def.MaxRunsPerDeliverable);
         Assert.Equal(["src/**"], arrived.Def.Inputs);
         Assert.Equal(["test"], arrived.Def.ReusePassedOf);
