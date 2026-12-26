@@ -985,6 +985,8 @@ public sealed class ConciergeService
     private bool Delete(string id)
     {
         if (_turns.ContainsKey(id)) throw new RpcException("busy", "stop the Concierge's answer in this chat first");
+        // Its plan ends first, as with Stop plan: the request a step waits on is taken back, and a click from now on runs nothing.
+        if (_plans.Active(id) is { } plan) _plans.Stop(id, plan.Id);
         _followUps.TryRemove(id, out _);
         _carryOn.TryRemove(id, out _);
         _carriedOn.TryRemove(id, out _);
@@ -995,9 +997,7 @@ public sealed class ConciergeService
         Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         var title = _store.Get(id)?.Title;
-        var hadPlan = _plans.Active(id) is not null;
         var gone = _store.Delete(id);
-        if (gone && hadPlan) PublishPlan(id);
         if (gone && Deletions is { } record)
         {
             var actor = Provenance.Actor.Current ?? Provenance.Actor.Window;

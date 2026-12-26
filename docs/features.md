@@ -836,7 +836,8 @@ public https sites that are not on their allowlist, without a network request fo
     plan; a step fails or can no longer be done as agreed; you answer **Don't allow** or **Don't approve**; the
     deliverable is closed, expires, or its last run does not end well; the time limit passes (48 hours by default, up to
     168); or the next step is due after 16 of the plan's turns in a row without a message from you. An update in the chat
-    says why it ended and which steps were not done.
+    says why it ended and which steps were not done. Deleting the chat ends its plan too, and takes back a request that
+    still waits for it.
   - **After a restart** the plan goes on. A step that was being done when the app closed may have happened, so the plan
     ends and its update names the step to check.
   - **Over the Cloud Link** a plan cannot be recorded, and a message of yours that comes through it pauses the plan:

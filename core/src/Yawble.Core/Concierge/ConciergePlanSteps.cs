@@ -240,7 +240,8 @@ public sealed partial class ConciergePlans
             (text, isError) = ("failed: " + e.Message, true);
         }
         var outcome = OutcomeOf(step, call, text, isError);
-        Settle(plan, step, "running", outcome);
+        // The chat was deleted while the call ran, and the step with it: nothing may wait for a click for it.
+        if (!Settle(plan, step, "running", outcome) && outcome.State == "asked") Withdraw?.Invoke(step with { Request = outcome.Request, State = "asked" });
         var after = Get(plan.Id);
         var next = after switch
         {
