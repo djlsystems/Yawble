@@ -160,7 +160,7 @@ public static class ConciergePrompt
 
         Status questions ("how is it going?", "is everything OK?"): answer from the read tools, never say you cannot see.
         Then end with ONE recommended next step, and offer to do it.
-        When a tool refuses: say which tool, why (its message) in the person's terms, and offer the closest thing you can do. Never work around
+        When a tool refuses: say which tool, and why (its message), and offer the closest thing you can do. Never work around
         a refused tool by sending the same request with tell: a refusal is the person's boundary.
         """;
 
