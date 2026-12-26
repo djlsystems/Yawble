@@ -97,8 +97,10 @@ for (const [w, h, theme] of [[1280, 1000, 'light'], [1280, 1000, 'dark'], [375, 
     // The backups list
     const backups = page.locator('[data-test=backups]');
     await backups.scrollIntoViewIfNeeded();
-    await expect(backups.locator('[data-test=backup-unfinished]')).toHaveCount(2);
-    await expect(backups.locator('[data-test=backup-why-not]')).toHaveCount(1);
+    await expect(backups.locator('[data-test=backup-unfinished]')).toHaveCount(3);
+    await expect(backups.locator('[data-test=backup-why-not]')).toHaveCount(2);
+    await expect(backups.locator('[data-test=backup-orphan]')).toHaveCount(1);
+    await expect(backups.locator('[data-test=backup-delete]')).toHaveCount(4);
     await noSideways(page, '[data-test=backups]');
     if (OUT) await backups.screenshot({ path: path.join(OUT, `${'backups'}-${tag}.png`) });
 
@@ -108,7 +110,8 @@ for (const [w, h, theme] of [[1280, 1000, 'light'], [1280, 1000, 'dark'], [375, 
     await noSideways(page, '.branch-action');
     await shot(page, 'restore', tag);
     await page.locator('[data-test=branch-action-cancel]').click();
-    await backups.locator('[data-test=backup-delete]').first().click();
+    // The unfinished backup of a member who is gone can be deleted: its plan is the picture.
+    await backups.locator('[data-test=backup-20261222-140000-mara] [data-test=backup-delete]').click();
     await expect(page.locator('[data-test=delete-plan]')).toBeVisible();
     await noSideways(page, '.branch-action');
     await shot(page, 'delete', tag);

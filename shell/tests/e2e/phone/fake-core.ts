@@ -558,13 +558,13 @@ function backupList() {
     { id: '20261225-090000-testerben', ...base, at: '2026-12-25T09:00:00', path: `${RESTART_BACKUP_PATH}\\20261225-090000-testerben`, sizeBytes: 90_000_000, state: 'unfinished', canRestore: false, canDelete: false,
       whyNot: 'the restart is not finished (it stopped at moving the clone); it is tried again when the app starts, when the next run of TesterBen starts and when a session of TesterBen is refused because of it' },
     { id: '20261222-140000-mara', ...base, member: 'Mara', branch: 'members/payments/mara', at: '2026-12-22T14:00:00', path: `${RESTART_BACKUP_PATH}\\20261222-140000-mara`, sizeBytes: 31_000_000, state: 'unfinished', canRestore: false, canDelete: true,
-      whyNot: 'member Mara no longer exists, so the restart cannot be finished; delete this backup when its old clone and commits are not needed' },
+      whyNot: 'Mara is no longer a member of team Payments, so the restart cannot be finished; delete this backup when its old clone and commits are not needed' },
     { id: '20261224-120000-broken', repo: '', branch: '', member: '', at: '', path: `${RESTART_BACKUP_PATH}\\20261224-120000-broken`, sizeBytes: 4096, cloneSha: null, teamSha: null, originSha: null,
       state: 'unfinished', canRestore: false, canDelete: false, whyNot: 'Its journal (manifest.json) cannot be read: the file is damaged. Nothing was changed by it.' },
     { id: '20261201-080000-kofi', ...base, member: 'Kofi', branch: 'members/payments/kofi', at: '2026-12-01T08:00:00', path: `${RESTART_BACKUP_PATH}\\20261201-080000-kofi`, sizeBytes: 12_000_000,
       state: 'ready', canRestore: false, canDelete: true, whyNot: 'The old clone folder is no longer in the backup and none of its commits can be found.' },
     { id: '20261110-100000-oldteam', repo: 'billing', branch: 'members/billing/lena', member: 'Lena', at: '2026-11-10T10:00:00', path: `${RESTART_BACKUP_PATH}\\20261110-100000-oldteam`, sizeBytes: 5_000_000, cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA,
-      state: 'ready', canRestore: false, canDelete: true, orphan: true, whyNot: 'its team no longer exists' },
+      state: 'ready', canRestore: false, canDelete: true, orphan: true, whyNot: 'team Billing no longer exists' },
   ];
   return all.filter((b) => !restart.deletedBackups.has(b.id));
 }
