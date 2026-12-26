@@ -49,7 +49,8 @@ public sealed record SupervisedExit(
     int LeftBehind = 0,
     int TreeSignalled = 0,
     SandboxLimitHit? Limit = null,
-    string? WindowShown = null);
+    string? WindowShown = null,
+    TimeLimitHit? TimeHit = null);
 
 public sealed class SupervisorOptions
 {
@@ -253,16 +254,19 @@ public sealed class RunSupervisor
                 // A limit the backend stopped the run on, or (measured now, once) the disk quota passed: the run failed on it.
                 var limit = d.TimedOut ? null : d.Limit ?? _disk?.Final();
                 var end = d.TimedOut ? RunEnd.Timeout : limit is not null ? RunEnd.Failed : d.ExitCode == 0 ? RunEnd.Completed : RunEnd.Failed;
-                return new SupervisedExit(end, d.TimedOut ? null : d.ExitCode, d.TimedOut, _clock.GetElapsedTime(started), null, false, Limit: limit);
+                // The sandbox's own timeout is the run's bound: it ended the run itself, and the limit is named now.
+                var sandboxHit = d.TimedOut && _runTime is { } sandboxTime ? TimeLimitHit.Decide(sandboxTime, _clock.GetUtcNow(), sandboxEnded: true) : null;
+                return new SupervisedExit(end, d.TimedOut ? null : d.ExitCode, d.TimedOut, _clock.GetElapsedTime(started), null, false, Limit: limit, TimeHit: sandboxHit);
             }
 
             var now = _clock.GetUtcNow();
             RunEnd? kill = null;
+            TimeLimitHit? hit = null;
             if (shutdown.IsCancellationRequested) kill = RunEnd.Interrupted;
             else if (_stopRequested) kill = RunEnd.Stopped;
-            else if (_runTime is { } time ? time.WorkLeft(now) <= TimeSpan.Zero || time.BoundLeft(now) <= TimeSpan.Zero : now >= deadline) kill = RunEnd.Timeout;
+            else if (_runTime is { } time ? (hit = TimeLimitHit.Decide(time, now)) is not null : now >= deadline) kill = RunEnd.Timeout;
             else if (_idle != Timeout.InfiniteTimeSpan && now - _activity.Last >= _idle) kill = RunEnd.Idle;
-            if (kill is { } reason) return KillAndReap(reason, started);
+            if (kill is { } reason) return KillAndReap(reason, started) with { TimeHit = hit };
             if (_disk?.Check() is { } over) return KillAndReap(RunEnd.Failed, started) with { Limit = over };
             // The CLI gave its final answer but is still running (waiting on a leftover process): its work is done.
             if (_answeredAt?.Invoke() is { } answered && now - answered >= _options.AfterAnswer)

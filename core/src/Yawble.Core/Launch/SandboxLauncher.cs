@@ -1417,14 +1417,14 @@ public sealed class SandboxLauncher(
         return new LaunchOutcome(runKey, end, reason, exit, guardrails) { Refusal = refusal };
     }
 
-    private static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
+    internal static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
     {
         // A hard limit (the backend's, or the disk quota) is the run's end reason, word for word.
         var reason = exit.Limit is { } limit ? limit.Reason : end switch
         {
             RunEnd.Completed => null,
             RunEnd.Failed => $"the agent CLI exited with code {exit.ExitCode}",
-            RunEnd.Timeout => $"timeout: ended at the {limits.WallTimeoutSec} s wall-clock limit",
+            RunEnd.Timeout => RunTimeTexts.Timeout(limits.WallTimeoutSec, exit.TimeHit),
             RunEnd.Idle => $"idle: no progress for {limits.IdleTimeoutSec} s",
             RunEnd.Stopped => "stopped by the person",
             RunEnd.Interrupted => "interrupted: the core stopped while this run was running",
