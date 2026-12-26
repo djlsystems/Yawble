@@ -283,6 +283,26 @@ public partial class ScriptCallTests
     }
 
     [Fact]
+    public async Task Aliases_LeavesOutOneThatIsTheEntrysPresentName_UntilItIsRenamed_AndAlwaysListsARemovedOne()
+    {
+        await using var a = await AliasRig.Make(alias: false);
+        var mail = a.Mailbox("Twilio mail");
+        a.Alias("twilio 2", "api", a.Twilio2);   // the same name but for the case
+        a.Alias("Twilio mail", "email", mail, kindOnly: true);
+        async Task<string[]> Rows() => [.. ((JsonArray)(await a.R.Rpc("integrations.aliases", new JsonObject()))!).Select(x => $"{x!["kind"]}:{x["alias"]} > {x["name"] ?? "none"}")];
+        Assert.Empty(await Rows());
+        Assert.Equal(2, a.Id("SELECT count(*) FROM integration_aliases"));   // the scripts still need the rows
+        Assert.Equal("api:Twilio 2", a.R.Svc.ScriptNameFor(a.R.Alpha, "Twilio 2").Name);
+
+        a.Sql($"UPDATE apis SET name = 'Texting' WHERE id = {a.Twilio2}; UPDATE email_integrations SET name = 'Post' WHERE id = {mail};");
+        Assert.Equal(["api:twilio 2 > Texting", "email:Twilio mail > Post"], await Rows());
+
+        // removed: listed, also when another entry has the name now
+        a.Sql($"DELETE FROM apis WHERE id = {a.Twilio2}; UPDATE apis SET name = 'Twilio 2' WHERE id = {a.Other}; DELETE FROM email_integrations;");
+        Assert.Equal(["api:twilio 2 > none", "email:Twilio mail > none"], await Rows());
+    }
+
+    [Fact]
     public async Task Alias_AWatchRunsItsCli_WhateverIsCalledTheSame_AndSaysARemovedEntryWasRemoved()
     {
         await using var a = await AliasRig.Make();

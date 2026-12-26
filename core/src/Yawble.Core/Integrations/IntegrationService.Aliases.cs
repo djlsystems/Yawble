@@ -68,6 +68,8 @@ public sealed partial class IntegrationService
     /// integrations.aliases { teamId? }: the names a move changed, of one team or of every team, by team, then alias, then kind:
     /// <c>{teamId, team, kind: "api"|"email", alias, name, removed, kindOnly?}</c>. name is the entry's present one and is left out when the entry was
     /// removed. kindOnly is there, and true, when the alias counts only for a name written with its kind; alias is the name without it all the same.
+    /// An alias that is the entry's present name (upper and lower case are the same) is left out, since there is nothing to say; its row stays,
+    /// because the scripts need it, and it is listed once the entry is renamed. A removed one is always listed.
     /// </summary>
     private JsonArray AliasList(long? teamId)
     {
@@ -77,7 +79,7 @@ public sealed partial class IntegrationService
             FROM integration_aliases l JOIN teams t ON t.id = l.team_id
             LEFT JOIN apis a ON l.kind = 'api' AND a.id = l.target_id
             LEFT JOIN email_integrations e ON l.kind = 'email' AND e.id = l.target_id
-            WHERE $t IS NULL OR l.team_id = $t
+            WHERE ($t IS NULL OR l.team_id = $t) AND (l.removed = 1 OR l.alias IS NOT COALESCE(e.name, a.name))
             ORDER BY t.name COLLATE NOCASE, t.id, l.alias, l.kind;
             """, r =>
             {

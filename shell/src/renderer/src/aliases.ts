@@ -9,6 +9,9 @@ export const aliasKey = (a: { teamId: string; kind: string; alias: string }): st
 /** What aliasRemove is told: "<kind>:<alias>", so a name that is both a mailbox's and an API's alias is never the wrong one. */
 export const aliasName = (a: { kind: string; alias: string }): string => `${a.kind}:${a.alias}`;
 
+/** The name as the scripts write it: with its kind when only that way of writing it is read as the entry. */
+export const writtenAlias = (a: { kind: string; alias: string; kindOnly?: boolean }): string => (a.kindOnly === true ? aliasName(a) : a.alias);
+
 export const kindOfAlias = (kind: string): string => (kind === 'email' ? 'mailbox' : 'API');
 
 const valid = (a: unknown): a is IntegrationAlias => {
