@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -6,6 +7,8 @@ using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
+using Yawble.Core.Provenance;
+using Yawble.Core.Tasks;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Xunit;
@@ -313,6 +316,300 @@ public class OAuthConnectionTests
         }));
         Assert.Contains("spec", e.Message);
         Assert.Equal(2, r.Browser.Opened.Count); // nothing opened for it
+    }
+
+    private static void ChangeOverTheLink(Rig r, JsonObject edit)
+    {
+        using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+        edit["name"] = "notes";
+        r.Svc.DispatchAsync("integrations.apiSave", edit, Ct).GetAwaiter().GetResult();
+    }
+
+    private static JsonObject ChangedBase() => new() { ["baseUrl"] = "https://elsewhere.example.test/v1" };
+    private static JsonObject ChangedSignIn() => new() { ["auth"] = new JsonObject { ["type"] = "bearer" } };
+
+    public static TheoryData<bool> NewOrExisting => new() { false, true };
+
+    [Theory]
+    [MemberData(nameof(NewOrExisting))]
+    public async Task ABaseAddressChangedDuringTheSignInSavesAndConfirmsNothing(bool existing)
+    {
+        await using var r = await Rig.Make();
+        await AssertChangedDuringSignIn(r, existing, ChangedBase());
+    }
+
+    [Theory]
+    [MemberData(nameof(NewOrExisting))]
+    public async Task ASignInDefinitionChangedDuringTheSignInSavesAndConfirmsNothing(bool existing)
+    {
+        await using var r = await Rig.Make();
+        await AssertChangedDuringSignIn(r, existing, ChangedSignIn());
+    }
+
+    private static async Task AssertChangedDuringSignIn(Rig r, bool existing, JsonObject edit)
+    {
+        long? id = null;
+        if (existing) using (Actor.Use(Actor.Window)) id = await r.SignIn();
+        if (id is { } had) Assert.True(r.Conns.IsConfirmed(had));
+        r.Browser.OnOpen = () => ChangeOverTheLink(r, edit);
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn(connectionId: id));
+        Assert.Contains("sign in again", e.Message);
+        if (id is { } kept)
+        {
+            Assert.False(r.Conns.IsConfirmed(kept)); // the save over the link cleared it; the sign-in did not confirm it again
+            Assert.Equal(kept, Assert.Single(r.Conns.List()).Id);
+        }
+        else Assert.Empty(r.Conns.List());
+    }
+
+    [Fact]
+    public async Task AnApiChangedBetweenTheCheckAndTheAttachIsNotAttachedAndTheNewConnectionIsRemoved()
+    {
+        await using var r = await Rig.Make();
+        var fired = false;
+        // the tokens are saved (and the Connection confirmed) just before the attach: a change right there is the narrowest window
+        r.Conns.Changed = () => { if (fired) return; fired = true; ChangeOverTheLink(r, ChangedBase()); };
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn());
+        Assert.True(fired);
+        Assert.Contains("sign in again", e.Message);
+        Assert.Empty(r.Conns.List());
+    }
+
+    private static async Task<long> PlainSignInAsync(Rig r, long? connectionId = null)
+    {
+        var p = new JsonObject { ["clientId"] = "notes-app", ["authorizeUrl"] = Authorize, ["tokenUrl"] = TokenUrl };
+        if (connectionId is { } c) p["connectionId"] = c;
+        return (await r.Rpc("integrations.oauthSignIn", p))!["connection"]!["id"]!.GetValue<long>();
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiIsNotConfirmedWhenAnEntryThatUsesItChanged()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window))
+        {
+            id = await PlainSignInAsync(r);
+            await r.Rpc("integrations.apiSave", new JsonObject { ["name"] = "notes", ["connectionId"] = id });
+        }
+        r.Browser.OnOpen = () => ChangeOverTheLink(r, ChangedBase());
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiIsNotConfirmedWhenANewEntryBeganToUseIt()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window)) id = await PlainSignInAsync(r);
+        Assert.True(r.Conns.IsConfirmed(id));
+        // the link attaches it to an entry (an attach over the link leaves it confirmed when nothing changed where it leads)
+        r.Browser.OnOpen = () =>
+        {
+            using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+            r.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "notes", ["connectionId"] = id }, Ct).GetAwaiter().GetResult();
+        };
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiAndNothingChangedIsConfirmedAtTheWindowAndTokensRefreshedMeanwhileAreNoChange()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.CloudViewer("viewer"))) id = await PlainSignInAsync(r);
+        Assert.False(r.Conns.IsConfirmed(id));
+        // a token refresh in the meantime (tokens, expiry) changes none of what is compared
+        r.Browser.OnOpen = () => r.Rpc("integrations.connectionTest", new JsonObject { ["id"] = id }).GetAwaiter().GetResult();
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
+        Assert.Equal(1, r.Refreshes);
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task ABaseAddressChangedDuringTheProviderLookupSavesAttachesAndConfirmsNothing()
+    {
+        // a spec that names no sign-in addresses: they are looked up at the provider, and the entry changes while that answer is being made
+        await using var r = await Rig.Make(Spec("", ""));
+        r.Http.Add(IdpMeta, _ =>
+        {
+            ChangeOverTheLink(r, ChangedBase());
+            var meta = new JsonObject
+            {
+                ["issuer"] = Idp, ["authorization_endpoint"] = Authorize, ["token_endpoint"] = TokenUrl,
+                ["code_challenge_methods_supported"] = new JsonArray("S256"),
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(meta.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
+        });
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.Rpc("integrations.oauthSignIn", new JsonObject { ["api"] = "notes", ["clientId"] = "notes-app", ["provider"] = Idp }));
+        Assert.Contains("sign in again", e.Message);
+        Assert.Empty(r.Conns.List());
+        var api = ((JsonArray)(await r.Rpc("integrations.apiList"))!).Single(a => a!["name"]!.GetValue<string>() == "notes")!;
+        Assert.Equal("https://elsewhere.example.test/v1", api["baseUrl"]!.GetValue<string>());
+        Assert.Null(api["connectionId"]);
+    }
+
+    private static HostTaskDef ProgramReading(string name, long connection, params string[] args) =>
+        new(name, "repo", "dotnet", args, "", 60, [], []) { EnvFromConnections = [new EnvBinding("TOK", connection.ToString(CultureInfo.InvariantCulture), "access_token", "Notes sign-in")] };
+
+    private static void SaveProgramOverTheLink(Rig r, HostTaskDef def)
+    {
+        using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+        new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, def, "viewer");
+    }
+
+    public static TheoryData<bool> ConfirmedAtTheStart => new() { true, false };
+
+    private static async Task<long> ConnectionForProgramAsync(Rig r, bool confirmed)
+    {
+        using (Actor.Use(confirmed ? Actor.Window : Actor.CloudViewer("viewer"))) return await PlainSignInAsync(r);
+    }
+
+    private static void WriteRepoRows(Rig r, string sql) => r.Text(sql.Replace("$T", r.Alpha.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+    private const string AddFoo = "INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($T, 'foo', 'C:\\code\\foo', 1, 'main', 'now')";
+
+    private static async Task<long> ConnectionWithProgramOnRepoAsync(Rig r, string repo)
+    {
+        var id = await ConnectionForProgramAsync(r, confirmed: false);
+        using (Actor.Use(Actor.CloudViewer("viewer")))
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id) with { Repo = repo }, "viewer");
+        Assert.False(r.Conns.IsConfirmed(id));
+        return id;
+    }
+
+    private static async Task AssertSignInAgainRefusedAsync(Rig r, long id)
+    {
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task ARepositoryAddedDuringASignInAgainThatABoundProgramNamesIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionWithProgramOnRepoAsync(r, "foo");
+        r.Browser.OnOpen = () => WriteRepoRows(r, AddFoo);
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task ARepositoryThatABoundProgramNamesMovedDuringASignInAgainIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        WriteRepoRows(r, AddFoo);
+        var id = await ConnectionWithProgramOnRepoAsync(r, "FOO");
+        r.Browser.OnOpen = () => WriteRepoRows(r, "UPDATE team_extra_repos SET path = 'C:\\code\\elsewhere' WHERE team_id = $T AND name = 'foo'");
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task TheMainRepositoryMovedDuringASignInAgainIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        WriteRepoRows(r, "INSERT OR REPLACE INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($T, 'C:\\code\\one', 0, 'main', 'now')");
+        var id = await ConnectionWithProgramOnRepoAsync(r, "main");
+        r.Browser.OnOpen = () => WriteRepoRows(r, "UPDATE team_repos SET path = 'C:\\code\\two' WHERE team_id = $T");
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task AnUnrelatedRepositoryAddedDuringASignInAgainIsSavedAndConfirmedAtTheWindow()
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionWithProgramOnRepoAsync(r, "bar");
+        r.Browser.OnOpen = () => WriteRepoRows(r, AddFoo);
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(ConfirmedAtTheStart))]
+    public async Task AProgramBoundToAConnectionDuringASignInAgainIsNotConfirmedByIt(bool confirmed)
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionForProgramAsync(r, confirmed);
+        Assert.Equal(confirmed, r.Conns.IsConfirmed(id));
+        r.Browser.OnOpen = () => SaveProgramOverTheLink(r, ProgramReading("build", id));
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(ConfirmedAtTheStart))]
+    public async Task ABoundProgramChangedDuringASignInAgainIsNotConfirmedByIt(bool confirmed)
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionForProgramAsync(r, confirmed);
+        using (Actor.Use(Actor.Window))
+        {
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id), "person");
+            if (confirmed) Assert.True(r.Conns.IsConfirmed(id));
+        }
+        r.Browser.OnOpen = () => SaveProgramOverTheLink(r, ProgramReading("build", id, "--other"));
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionWithABoundProgramThatNothingChangedIsConfirmedWhenSignedInAgainAtTheWindow()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window))
+        {
+            id = await PlainSignInAsync(r);
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id), "person");
+        }
+        Assert.True(r.Conns.IsConfirmed(id));
+        r.Browser.OnOpen = () => r.Rpc("integrations.connectionTest", new JsonObject { ["id"] = id }).GetAwaiter().GetResult(); // a refresh meanwhile
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AnApiDeletedDuringTheSignInSavesNothing()
+    {
+        await using var r = await Rig.Make();
+        r.Browser.OnOpen = () => r.Svc.DispatchAsync("integrations.apiRemove", new JsonObject { ["name"] = "notes" }, Ct).GetAwaiter().GetResult();
+        using var _ = Actor.Use(Actor.Window);
+        await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn());
+        Assert.Empty(r.Conns.List());
+    }
+
+    [Fact]
+    public async Task AnUnchangedApiSignInAtTheWindowConfirmsAndAttaches()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window)) id = await r.SignIn();
+        Assert.True(r.Conns.IsConfirmed(id));
+        Assert.Equal(["notes"], r.Conns.Get(id)!.UsedBy);
     }
 
     [Fact]
