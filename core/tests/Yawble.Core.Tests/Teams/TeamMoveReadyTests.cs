@@ -17,6 +17,9 @@ public partial class TeamMoveReadyTests
 
     private const string FieldValue = "region-value-marker-61";
 
+    /// <summary>A program name no computer has, so the checklist never finds it.</summary>
+    private const string MadeUpCli = "no-such-cli-xyz";
+
     /// <summary>A source team with a Connection (an open field with a value, a secret field), an API that uses it, an MCP server, a CLI and a program.</summary>
     private static async Task<MoveRig> Package(bool mcpHere = false)
     {
@@ -24,7 +27,7 @@ public partial class TeamMoveReadyTests
         var twilio = r.SrcConn("Twilio", "secret", MoveRig.FieldsJson(("region", false, FieldValue), ("token", true, null)));
         r.SrcApi("Twilio", "https://api.twilio.com", twilio);
         r.SrcMcp("files", "my-tool-xyz", "[\"-y\",\"pkg\"]");
-        r.SrcCli("gh");
+        r.SrcCli(MadeUpCli);
         r.Source("INSERT INTO host_tasks (team_id, name, repo, program, args, workdir, timeout_s, env_names, watch, pin_mode, command_line_only, created_at, updated_at) VALUES ($t, 'build', 'repo', 'dotnet', '[\"build\",\"-c\",\"Release\"]', '.', 60, '[]', '[]', 'files', 0, '2026-01-01', '2026-01-01')", ("$t", r.SourceTeam));
         if (mcpHere) r.Target($"INSERT INTO mcp_servers (name, command, args, transport, created_at, updated_at) VALUES ('files', 'my-tool-xyz', '[\"-y\",\"pkg\"]', 'stdio', {MoveRig.At})");
         r.TargetEngine.LinkCreator = r.Create;
@@ -65,7 +68,7 @@ public partial class TeamMoveReadyTests
         Assert.Contains("It would start: my-tool-xyz -y pkg", mcp["fails"]!.GetValue<string>());
 
         var cli = Json(Assert.Single(items, i => i is { Kind: "notLinked", Subject: "cli" }));
-        Assert.Equal(("integration", "cli", "gh"), (cli["what"]!.GetValue<string>(), cli["sort"]!.GetValue<string>(), cli["command"]!.GetValue<string>()));
+        Assert.Equal(("integration", "cli", MadeUpCli), (cli["what"]!.GetValue<string>(), cli["sort"]!.GetValue<string>(), cli["command"]!.GetValue<string>()));
         Assert.False(cli["found"]!.GetValue<bool>());
 
         var program = Json(Assert.Single(items, i => i.Kind == "programWaiting" && i.Subject == TeamReadyChecklist.AsksEachRun));
@@ -199,11 +202,11 @@ public partial class TeamMoveReadyTests
     public async Task AReusedServerOrCli_SaysWhetherItIsOnForAllTeams_OrNotLinked(string sort, bool forAll)
     {
         await using var r = await Package(mcpHere: sort == "mcp");
-        if (sort == "cli") r.Target($"INSERT INTO integrations (kind, name, enabled_all, created_at, updated_at) VALUES ('cli', 'gh', 0, {MoveRig.At})");
+        if (sort == "cli") r.Target($"INSERT INTO integrations (kind, name, enabled_all, created_at, updated_at) VALUES ('cli', '{MadeUpCli}', 0, {MoveRig.At})");
         if (forAll) r.Target(sort == "mcp" ? "UPDATE mcp_servers SET enabled_all = 1" : "UPDATE integrations SET enabled_all = 1");
         var (result, items) = await Move(r);
 
-        var name = sort == "mcp" ? "files" : "gh";
+        var name = sort == "mcp" ? "files" : MadeUpCli;
         Assert.Equal(forAll, Assert.Single(result.Links!.Reused, m => m.Type == sort).OnForAll);
         var line = Assert.Single(result.Import.Needs, l => l.Contains(name, StringComparison.Ordinal) && l.Contains("was reused", StringComparison.Ordinal));
         Assert.Equal(forAll, line.Contains("it is on for all teams on this computer", StringComparison.Ordinal));
@@ -232,7 +235,7 @@ public partial class TeamMoveReadyTests
         r.TargetEngine.Audit = new Yawble.Core.Provenance.AuditLog(r.TargetDb.ConnectionString);
         var (result, _) = await Move(r);
         var line = Assert.Single(AuditRows(r, "teams.moveCreated"));
-        Assert.Equal("created: Twilio, gh, Twilio; reused: files", line.Outcome);
+        Assert.Equal($"created: Twilio, {MadeUpCli}, Twilio; reused: files", line.Outcome);
         Assert.Contains("team=Arrived", line.Target);
         Assert.DoesNotContain(FieldValue, line.Outcome + line.Target, StringComparison.Ordinal);
         Assert.Equal("Arrived", result.Import.Name);
