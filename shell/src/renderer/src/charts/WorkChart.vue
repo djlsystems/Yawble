@@ -15,8 +15,10 @@ const props = withDefaults(defineProps<{
   bucket: WorkBucketSize;
   breakdowns?: WorkBreakdown[];
   footnote?: string;
+  /** Plain text: the popover's last line and, in the table view, a line under the table. */
+  tipNote?: string;
   storageKey?: string;
-}>(), { breakdowns: () => [], footnote: '', storageKey: '' });
+}>(), { breakdowns: () => [], footnote: '', tipNote: '', storageKey: '' });
 const emit = defineEmits<{ 'bucket-change': [bucket: WorkBucketSize] }>();
 
 type LineId = 'deliverables' | 'agent' | 'busy' | 'script' | 'host';
@@ -214,6 +216,7 @@ const says = computed(() => {
         <ul v-if="tip.parts.length" class="wc-tip-parts" data-test="work-chart-tooltip-breakdown">
           <li v-for="s in tip.parts" :key="s.label"><span class="wc-part">{{ s.label }}:</span> {{ s.b ? `${deliverablesIn(s.b)} deliverables, ${hoursText(s.b.agentMs)} agent, ${hoursText(s.b.scriptMs)} script` : 'no data' }}</li>
         </ul>
+        <div v-if="tipNote" class="wc-tip-note" data-test="work-chart-tooltip-note">{{ tipNote }}</div>
       </div>
     </div>
 
@@ -232,6 +235,7 @@ const says = computed(() => {
         </tbody>
       </table>
     </div>
+    <p v-if="asTable && tipNote" class="wc-table-note" data-test="work-chart-table-note">{{ tipNote }}</p>
     <p v-if="footnote" class="wc-foot" data-test="work-chart-footnote">{{ footnote }}</p>
   </div>
 </template>
