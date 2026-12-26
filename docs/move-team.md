@@ -219,7 +219,7 @@ compare.
 - The code is made from the move, the key and the **kind** of the move: whether it creates Connections and integrations
   on the new computer, or creates nothing. The kind is part of what you confirm, and the notice on each computer says next
   to the code which kind it is: "This move makes the team's Connections and integrations here: secrets go into the ones it
-  makes", or "This move creates nothing here: secrets go into your own Connections of the same name". The old computer
+  makes", or "This move creates nothing here: secrets go only into Connections of the same name that you confirmed at this computer's window; the others are listed in the Ready list there, to set again". The old computer
   names the new one instead of "here". If the cloud tells the two computers
   different kinds, the two codes differ and you answer **Not the same**. If the kind changes after the key was shown,
   on either computer, the move is refused with "The kind of this move changed after its key code was compared" before
