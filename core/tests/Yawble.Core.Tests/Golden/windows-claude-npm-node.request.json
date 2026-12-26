@@ -51,7 +51,7 @@
       "WINDIR=C:\\Windows",
       "YAWBLE_RUN_TOKEN=golden-run-token-0123456789abcdefghijklmnopqrstuv"
     ],
-    "timeout": 900000
+    "timeout": 3600000
   },
   "filesystem": {
     "readonlyPaths": [

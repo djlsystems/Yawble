@@ -127,8 +127,8 @@ export const guardrailsTips = {
     'A reboot clears the pool, or Run anyway (in Settings > Health) lets them start. ' +
     'For example, with 40 on a 32 GB computer, new runs are held once the paged pool reaches 12.8 GB.',
   wallTimeout:
-    'The longest one run may last, from start to finish, whatever it is doing; then it is stopped. ' +
-    'For example, with 2 hours, a run still going after 2 hours is stopped even if it is busy.',
+    'The longest one run may work; then it is stopped. Time spent waiting in the heavy-work queue is not counted, up to an upper bound of four times this limit (at most 24 hours) from the start. ' +
+    'For example, with 2 hours, a run that has worked 2 hours is stopped even if it is busy, and one that waited 3 hours for a turn still has its 2 hours.',
   idleTimeout:
     'A headless run is a member working on its own, with no terminal window. If it makes no call to the team bus (progress, the board, a tell and so on) ' +
     'for this long, it is stopped as stuck; time spent only working with the model does not count as activity. ' +
