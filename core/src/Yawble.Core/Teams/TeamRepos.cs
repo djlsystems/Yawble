@@ -587,6 +587,10 @@ public sealed partial class TeamRepos
         await gate.WaitAsync(ct);
         try
         {
+            // A restart of this member's branch that is not finished is finished first, from the commits its manifest
+            // recorded; when it cannot be (origin is out of reach), only this member does not start.
+            if (await FinishRestartsOfMemberLockedAsync(member.TeamId, member.Name, ct) is { } unfinished)
+                throw new InvalidOperationException(unfinished);
             if (AppCloned(repo.Path)) await RefreshFromOriginAsync(repo.Path, repo.BaseBranch, ct);
             // A member still on members/<name> moves to members/<team>/<name> (the old branch is kept).
             // Before the shared view is updated, so its bundle already has the new branch.
@@ -856,6 +860,8 @@ public sealed partial class TeamRepos
         string? repoName = null)
     {
         var gitDir = Path.Combine(clonePath, ".git");
+        // Before the clone is looked at: a restart that is not finished has moved it, and "no .git folder" is no error to record.
+        if (UnfinishedRestartOfBranch(member.TeamId, branch) is not null) return FetchResult.Nothing;
         var error = CloneGitDirProblem(clonePath);
         if (error is not null)
         {
@@ -867,6 +873,12 @@ public sealed partial class TeamRepos
         await gate.WaitAsync(ct);
         try
         {
+            // A branch whose restart is not finished: the clone may be moved or new, and what is in it is not fetched.
+            if (UnfinishedRestartOfBranch(member.TeamId, branch) is { } unfinished)
+            {
+                _log?.Invoke($"{member.Qualified}: not fetched back: {unfinished}");
+                return FetchResult.Nothing;
+            }
             FetchResult Fail(string e, string status = "failed")
             {
                 recordError(e);
@@ -1395,6 +1407,9 @@ public sealed partial class TeamRepos
     {
         var tally = new StartTally();
         Volatile.Write(ref _startTally, tally);
+        // A restart the last process left open is finished in the background, from the commits its manifest recorded; the
+        // start never waits for it (it may need origin), and a member it concerns is skipped below until it is done.
+        RetryRestartsInBackground(null);
         try
         {
             var archived = ArchivedTeams();
@@ -1425,6 +1440,12 @@ public sealed partial class TeamRepos
         foreach (var member in members)
         {
             if (Row(member.Id) is null) continue;
+            // A member whose restart is not finished is left to the recovery: its clone is moved, or about to be made.
+            if (UnfinishedRestartReason(member.TeamId, member.Name) is { } open)
+            {
+                _log?.Invoke($"{member.Qualified}: start-up fetch-back skipped: {open}");
+                continue;
+            }
             try
             {
                 await CheckAndScrubAsync(member, ct);
@@ -1666,7 +1687,11 @@ public sealed partial class TeamRepos
             var branches = (await Git.RunAsync(repo.Path, ct, "for-each-ref", "--format=%(refname:short)", "refs/heads/"))
                 .Split('\n', StringSplitOptions.RemoveEmptyEntries)
                 .Where(b => (!NeverPublished.Contains(b) && !string.Equals(b, repo.BaseBranch, StringComparison.Ordinal))
-                    || (publishBase && string.Equals(b, repo.BaseBranch, StringComparison.Ordinal)));
+                    || (publishBase && string.Equals(b, repo.BaseBranch, StringComparison.Ordinal)))
+                // A branch whose restart is not finished is not pushed: origin may still be at the old commits, and a push
+                // of the team's copy (still the old commits) is a plain fast-forward that would put them back.
+                .Where(b => UnfinishedRestartOfBranch(member.TeamId, b) is null)
+                .ToList();
             var unpublished = new List<string>();
             foreach (var branch in branches)
             {
@@ -1710,7 +1735,7 @@ public sealed partial class TeamRepos
                     isAhead = false;
                 if (isAhead) unpublished.Add(branch);
             }
-            await DeleteMergedOnOriginLockedAsync(member.Team, repo.Path, repo.BaseBranch, ct);
+            await DeleteMergedOnOriginLockedAsync(member.TeamId, member.Team, repo.Path, repo.BaseBranch, ct);
             if (unpublished.Count == 0) return TeamPublishReport.Nothing;
 
             var published = new List<string>();

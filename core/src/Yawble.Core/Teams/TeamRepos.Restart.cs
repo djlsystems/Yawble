@@ -29,7 +29,11 @@ public sealed record RestartPlan(string Repo, string Branch, string Member, stri
 }
 
 /// <summary>The first step's answer (the plan and its token), or <c>Stale</c> when the token shown no longer fits (the new plan is in it; nothing changed).</summary>
-public sealed record RestartAnswer(RestartPlan Plan, string Token, bool Stale);
+public sealed record RestartAnswer(RestartPlan Plan, string Token, bool Stale)
+{
+    /// <summary>Only after a confirmed restart: what it did.</summary>
+    public RestartResult? Result { get; init; }
+}
 
 /// <summary>What deleting a backup would remove, and its token.</summary>
 public sealed record BackupDeletePlan(string Text, long SizeBytes, string Token, bool Stale);
@@ -141,7 +145,10 @@ public sealed partial class TeamRepos
         {
             var user = await RestartUserAsync(teamId, team, shown, repo, member, running, ct);
             var plan = await RestartPlanLockedAsync(teamId, shown, repo, user, restore: null, ct);
-            return await AnswerAsync(plan, "restart", confirm);
+            var answer = await AnswerAsync(plan, "restart", confirm, built: true);
+            if (confirm is null || answer.Stale) return answer;
+            var result = await RunRestartLockedAsync(teamId, team, shown, repo, user, plan, running, ct);
+            return answer with { Result = result };
         }, ct);
     }
 
@@ -215,7 +222,7 @@ public sealed partial class TeamRepos
     public long BackupTeamId(string backupId) =>
         RestartJournals().FirstOrDefault(j => string.Equals(Path.GetFileName(j.Folder), backupId, StringComparison.Ordinal)).Manifest?.TeamId ?? 0;
 
-    private const string NotBuilt = "starting a branch again is not built yet: nothing was changed";
+    private const string NotBuilt = "putting a branch back and deleting a backup are not built yet: nothing was changed";
 
     private (string Folder, RestartManifest Manifest) FindBackup(string backupId, long teamId, string team)
     {
@@ -234,11 +241,12 @@ public sealed partial class TeamRepos
 
     private static string Token(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
-    private static Task<RestartAnswer> AnswerAsync(RestartPlan plan, string kind, string? confirm)
+    private static Task<RestartAnswer> AnswerAsync(RestartPlan plan, string kind, string? confirm, bool built = false)
     {
         var token = Token(kind + "\n" + JsonSerializer.Serialize(plan, RestartJson));
         if (confirm is null) return Task.FromResult(new RestartAnswer(plan, token, false));
         if (!string.Equals(confirm, token, StringComparison.Ordinal)) return Task.FromResult(new RestartAnswer(plan, token, true));
+        if (built) return Task.FromResult(new RestartAnswer(plan, token, false));
         throw new TeamGitRefusal("not_built", NotBuilt);
     }
 
@@ -286,18 +294,23 @@ public sealed partial class TeamRepos
             var tips = new[] { cloneSha, headSha, teamSha, originSha }.OfType<string>().Distinct().ToList();
             var lost = new List<RestartCommit>();
             var count = 0;
+            var seenAll = new List<string>();
+            var failedTips = new List<string>();
             if (restore is null)
             {
-                var seen = new List<string>();
                 foreach (var tip in tips)
                 {
                     var cherry = await Git.TryRunAsync(scratch, ["cherry", newSha, tip], ct);
-                    if (cherry.ExitCode != 0) continue;
+                    if (cherry.ExitCode != 0)
+                    {
+                        failedTips.Add(Short(tip));
+                        continue;
+                    }
                     foreach (var line in cherry.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Reverse())
-                        if (line.StartsWith("+ ", StringComparison.Ordinal) && line[2..].Trim() is var sha && !seen.Contains(sha)) seen.Add(sha);
+                        if (line.StartsWith("+ ", StringComparison.Ordinal) && line[2..].Trim() is var sha && !seenAll.Contains(sha)) seenAll.Add(sha);
                 }
-                count = seen.Count;
-                lost = await SubjectsAsync(scratch, seen.Take(MaxTidyCommits), ct);
+                count = seenAll.Count;
+                lost = await SubjectsAsync(scratch, seenAll.Take(MaxTidyCommits), ct);
             }
             else
             {
@@ -317,14 +330,26 @@ public sealed partial class TeamRepos
                 lost = await SubjectsAsync(scratch, seen.Take(MaxTidyCommits), ct);
             }
 
+            // Every lost commit counts, not only the listed ones: a branch that holds just an older one is named too.
             var alsoIn = new List<RestartAlsoIn>();
-            if (restore is null)
+            if (restore is null && seenAll.Count > 0)
             {
                 var users = RepoUsers(path);
-                foreach (var c in lost)
+                // A commit only the clone has is not in the team repository: rev-list leaves it out instead of failing.
+                var inTeamRepo = new List<string>();
+                foreach (var chunk in seenAll.Chunk(200))
                 {
-                    var held = await Git.TryRunAsync(path, ["for-each-ref", "--contains", c.Sha, "--format=%(refname)", "refs/heads/"], ct);
-                    if (held.ExitCode != 0) continue;
+                    var present = await Git.TryRunAsync(path, ["rev-list", "--no-walk=unsorted", "--ignore-missing", .. chunk, "--"], ct);
+                    if (present.ExitCode == 0) inTeamRepo.AddRange(present.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).Select(s => s.Trim()));
+                }
+                foreach (var chunk in inTeamRepo.Chunk(200))
+                {
+                    var held = await Git.TryRunAsync(path, ["for-each-ref", .. chunk.Select(s => "--contains=" + s), "--format=%(refname)", "refs/heads/"], ct);
+                    if (held.ExitCode != 0)
+                    {
+                        failedTips.Add("the branches that hold them");
+                        continue;
+                    }
                     foreach (var r in held.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
                     {
                         var name = r.Trim()["refs/heads/".Length..];
@@ -337,16 +362,19 @@ public sealed partial class TeamRepos
 
             var targetOrigin = restore is null ? newSha : restore.OriginSha;
             var pushes = PushesToOrigin(teamId);
-            var originChanges = hasOrigin && pushes && targetOrigin is not null && originSha != targetOrigin;
+            // Origin with no copy of the branch is left alone: a restart never creates one there.
+            var originChanges = hasOrigin && pushes && targetOrigin is not null && originSha is not null && originSha != targetOrigin;
             var originNote = !hasOrigin ? "There is no origin: only this computer changes."
                 : !pushes ? "Pushing to origin is off for this team: only this computer changes."
+                : originSha is null ? $"Origin has no copy of {branch}: origin is left alone."
                 : targetOrigin is null ? "Origin's copy is left as it is."
                 : originSha == targetOrigin ? "Origin's copy is already there."
-                : $"Origin's copy: {(originSha is null ? "none" : Short(originSha))} -> {Short(targetOrigin)} (--force-with-lease on the commit last fetched).";
+                : $"Origin's copy: {Short(originSha)} -> {Short(targetOrigin)} (--force-with-lease on the commit last fetched).";
             long size = 0;
             try { if (Directory.Exists(user.ClonePath)) size = Ops.FolderWalk.Size(user.ClonePath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* counted as far as read */ }
             var backupPath = BranchRestartsRoot;
-            var text = RestartText(shown, user, repo.BaseBranch, newSha, cloneSha, headSha, cloneNote, teamSha, originSha, originNote, lost, count, alsoIn, backupPath, size, restore, backup);
+            var text = RestartText(shown, user, repo.BaseBranch, newSha, cloneSha, headSha, cloneNote, teamSha, originSha, originNote, lost, count, alsoIn, backupPath, size, restore, backup,
+                failedTips);
             return new RestartPlan(shown, branch, user.Member, repo.BaseBranch, newSha, cloneSha, headSha, cloneNote, teamSha, originSha, originChanges,
                 originNote, lost, count, alsoIn, backupPath, size, text) { RestoreTo = restore };
         }
@@ -420,7 +448,7 @@ public sealed partial class TeamRepos
 
     private string RestartText(string repo, RepoUser user, string baseBranch, string newSha, string? cloneSha, string? headSha, string? cloneNote,
         string? teamSha, string? originSha, string originNote, IReadOnlyList<RestartCommit> lost, int lostCount, IReadOnlyList<RestartAlsoIn> alsoIn,
-        string backupPath, long size, RestoreTo? restore, RestartManifest? backup)
+        string backupPath, long size, RestoreTo? restore, RestartManifest? backup, IReadOnlyList<string> failedComparisons)
     {
         var b = new StringBuilder();
         string Sha(string? s) => s is null ? "none" : Short(s);
@@ -438,13 +466,21 @@ public sealed partial class TeamRepos
             b.Append(restore is null
                 ? $"{lostCount} commit{(lostCount == 1 ? "" : "s")} with no equivalent in {baseBranch} would no longer be on the branch{(lostCount > MaxTidyCommits ? $" (the first {MaxTidyCommits} are listed)" : "")}. "
                 : $"{lostCount} commit{(lostCount == 1 ? "" : "s")} made since would no longer be on the branch (kept in the backup of the current clone). ");
-        else b.Append("No commit would be lost. ");
+        else if (restore is null && failedComparisons.Count == 0)
+            b.Append($"No commit without an equivalent in {baseBranch} was found. Merge commits are not listed. ");
+        else if (restore is not null)
+            b.Append("No commit made since would be lost. ");
+        if (failedComparisons.Count > 0)
+            b.Append($"git could not compare {string.Join(", ", failedComparisons)} with {baseBranch}, so commits there may be missing from this list; they are kept in the backup. ");
         if (alsoIn.Count > 0)
             b.Append("These branches hold some of those commits, and a merge from them brings the commits back: "
                 + string.Join(", ", alsoIn.Select(a => a.Member is null ? a.Branch : $"{a.Branch} ({a.Member})")) + ". ");
         if (restore is null)
             b.Append("Files that were not committed are kept in the backup only. ");
-        b.Append($"The clone folder ({FormatSize(size)}) is moved whole into a backup folder under {backupPath}; the next start makes a new clone.");
+        if (restore is null)
+            b.Append($"The clone folder ({FormatSize(size)}) is moved whole into a backup folder under {backupPath}, and the restart makes a new clone from {Short(newSha)}.");
+        else
+            b.Append($"The clone folder {user.Member} has now ({FormatSize(size)}) is moved whole into a backup folder of its own under {backupPath}, and the old clone folder comes back.");
         return b.ToString();
     }
 }

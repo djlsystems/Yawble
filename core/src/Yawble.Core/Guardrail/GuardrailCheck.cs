@@ -855,6 +855,7 @@ public static class GuardrailRunSlots
         progress?.Waiting(ticket);
         if (!await ticket.Admission) throw new GuardrailException("withdrawn", "the check was withdrawn before it got a run slot");
         await ticket.Completion;
+        if (ticket.StartRefusal is { } refused) throw new GuardrailException("unfinished", refused);
         if (failed is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failed);
     };
 }

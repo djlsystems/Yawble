@@ -322,6 +322,8 @@ public sealed partial class TeamRepos
                 throw new TeamGitRefusal("protected", $"{branch} is the base branch: it is never realigned");
             if (running is not null && await running(ct) is { } why)
                 throw new TeamGitRefusal("running", $"{user.Member} is running ({why}), so its clone may still move: realign after the run ends. Nothing changed.");
+            if (UnfinishedRestartOfBranch(teamId, branch) is { } open)
+                throw new TeamGitRefusal("unfinished", $"{open}. Nothing changed.");
             if (CloneGitDirProblem(user.ClonePath) is { } problem) throw new TeamGitRefusal("clone", $"{user.Member}'s clone cannot be read: {problem}. Nothing changed.");
             var gitDir = Path.Combine(user.ClonePath, ".git");
             var listed = await Git.FetchLocalAsync(path, ["ls-remote", StrictUploadPack, "--", gitDir, "refs/heads/" + branch], ct);

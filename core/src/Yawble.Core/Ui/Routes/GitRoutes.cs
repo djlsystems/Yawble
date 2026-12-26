@@ -163,9 +163,7 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
         Teams.TeamGitRealign done;
         try
         {
-            done = await repos.GitBranchRealignAsync(team.Id, team.Name, p.OptStr("repo"), member.Name, async token =>
-                await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}"
-                : terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null,
+            done = await repos.GitBranchRealignAsync(team.Id, team.Name, p.OptStr("repo"), member.Name, token => RunningWhyAsync(member, token),
                 expectOld: p.OptStr("expectOld"), expectNew: p.OptStr("expectNew"), ct: ct);
         }
         catch (Teams.TeamGitRefusal e)
@@ -185,8 +183,8 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
 
     /// <summary>Why the member may not be touched now: a run of it, or its open terminal; null when neither.</summary>
     private async Task<string?> RunningWhyAsync(MemberRow member, CancellationToken token) =>
-        await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}"
-        : terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null;
+        await bus.MemberBusyWhyAsync(member.Id, token)
+        ?? (terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null);
 
     private async Task<MemberRow> CardMemberAsync(TeamSummary team, string memberName, CancellationToken ct) =>
         (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(x => string.Equals(x.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -216,6 +214,8 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
     {
         var o = new JsonObject { ["plan"] = RestartPlanJson(answer.Plan), ["token"] = answer.Token };
         if (answer.Stale) o["stale"] = true;
+        if (answer.Result is { } r)
+            o["result"] = new JsonObject { ["message"] = r.Message, ["backupId"] = r.BackupId, ["originUpdated"] = r.OriginUpdated, ["finished"] = r.Finished };
         return o;
     }
 
