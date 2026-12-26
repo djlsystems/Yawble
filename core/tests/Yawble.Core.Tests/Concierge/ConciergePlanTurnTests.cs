@@ -484,13 +484,13 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
     public async Task AnApprovedList_GivesAPlansTurn_AndAfterTheLastStepOnlyAReview()
     {
         _f.G("branch", "old");
-        var (_, plan, _) = await FirstStepDone(DeleteOld(), Pause(), DeleteOld());
-        async Task<LaunchRequest> Approve()
+        _f.G("branch", "old2");
+        var (id, plan, _) = await FirstStepDone(DeleteOld(), Pause(),
+            Step("git_branches_delete", new JsonObject { ["team"] = "Alpha", ["branches"] = "old2" }));
+        async Task<LaunchRequest> Approve(int updates)
         {
-            var request = Assert.Single(_approvals.Pending());
-            _approvals.Decide(request.Id, approve: true, "pat");
-            await Wait.UntilAsync(() => request.FinishedAt is not null && _approvals.Open().Count == 0, "the request's end");
-            await Wait.UntilAsync(() => Updates(_plans.Get(plan)!.ConversationId).Any(m => m.Text.Contains("approved by the person")), "its update");
+            _approvals.Decide(Assert.Single(_approvals.Pending()).Id, approve: true, "pat");
+            await Wait.UntilAsync(() => Updates(id).Count(m => m.Text.Contains("approved by the person")) == updates, "the list's outcome");
             return Assert.Single(await Ticks());
         }
         // Pausing is done at once, so the plan's turn after it asks for the last deletion.
@@ -498,12 +498,28 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
         {
             for (var i = 0; IsPlans(r) && i < 2; i++) await tools.CallToolAsync(ConciergePlans.NextTool, [], Ct);
         };
-        _f.G("branch", "old2");
-        Assert.True(IsPlans(await Approve()));
+        Assert.True(IsPlans(await Approve(1)));
         Assert.False(HasBranch("old"));
+        Assert.True(HasBranch("old2"));
         Assert.Contains("teams.pause", Calls());
-        // The branch is gone, so the last step has nothing to ask for: the plan came to its end in that turn.
-        Assert.NotEqual("active", State(plan));
+        Assert.Equal("asked", _plans.Get(plan)!.Steps[2].State);
+
+        Assert.True(IsReview(await Approve(2)));
+        Assert.False(HasBranch("old2"));
+        Assert.Equal("done", State(plan));
+        Assert.Equal("The plan is done.", EndLine(id));
+        Assert.Empty(await Ticks());
+    }
+
+    [Fact]
+    public async Task AProgramThatWasTheLastStep_EndsThePlanAsDone_AndGivesAReview()
+    {
+        var (id, plan, ask) = await AskedToRun();
+        await Click(ask);
+        DeliverWakes();
+        Assert.True(IsReview(Assert.Single(await Ticks())));
+        Assert.Equal("done", State(plan));
+        Assert.Equal("The plan is done.", EndLine(id));
         Assert.Empty(await Ticks());
     }
 
