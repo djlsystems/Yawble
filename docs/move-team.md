@@ -230,6 +230,8 @@ compare.
   shows no code for this move, or another one, choose **Not the same**.
 - **Same** lets the move go on. **Not the same** ends it, and nothing has been paused or sent. When the code changes
   while you compare, nothing is confirmed: a new code is shown only when you ask for it, and you compare again.
+- When the connection to Yawble's core is lost while you answer and the code is then gone, the window says that it does
+  not know whether the answer arrived: look at the move in Yawble Cloud.
 - You have 10 minutes. A move that is not answered in that time ends, and nothing was paused. The new computer keeps its
   code until the move begins, is cancelled, or 6 hours have passed.
 - The old computer seals the secrets only to the key whose code you confirmed. Another key is refused.
