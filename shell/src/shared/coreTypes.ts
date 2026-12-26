@@ -1076,6 +1076,8 @@ export interface ReadyItem {
   what?: ReadyWhat; id?: number;
   /** A secret a move left unwritten while a value is already here: the person may say that this value is right (teams.readyKeepValue). */
   keepable?: boolean;
+  /** This computer could not check the item on this read: `fails` says so, and nothing says that it fails. */
+  unchecked?: boolean;
   /** A Connection's kind (what connection and signIn). */
   connectionKind?: ConnectionKind;
   /** The fields still without a value (connection, mcpEnv). Never a value. */
