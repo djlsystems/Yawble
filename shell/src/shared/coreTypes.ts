@@ -1074,6 +1074,8 @@ export interface ReadyItem {
   kind: ReadyItemKind; name: string; fails: string; fix: string; link?: ImportLink | null;
   /** What a creating move wrote this item about; absent for an item of today, which is drawn as before. `id` is the row's id. */
   what?: ReadyWhat; id?: number;
+  /** A secret a move left unwritten while a value is already here: the person may say that this value is right (teams.readyKeepValue). */
+  keepable?: boolean;
   /** A Connection's kind (what connection and signIn). */
   connectionKind?: ConnectionKind;
   /** The fields still without a value (connection, mcpEnv). Never a value. */

@@ -48,6 +48,9 @@ public interface IDependencyProbe
     ConnectionState ConnectionStateOf(long teamId, string name, IReadOnlyCollection<string> fields) =>
         ConnectionExists(teamId, name) ? ConnectionState.Ready : ConnectionState.Missing;
 
+    /// <summary>Whether the Connection of that name was confirmed at this computer's window (a move writes its secrets only into such a Connection). A probe that cannot tell reads it as confirmed.</summary>
+    bool ConnectionConfirmed(long teamId, string name) => true;
+
     /// <summary>Whether the team's folder binding can be mapped to a folder that exists here.</summary>
     bool FolderMappable(long teamId, string binding);
 
@@ -187,7 +190,8 @@ public sealed class DependencyProbe(
     TimeProvider? clock = null,
     Func<string, string, bool>? modelKnown = null,
     Func<long, string, IReadOnlyCollection<string>, ConnectionState>? connectionState = null,
-    Agents.Profiles.IAgentResolver? agents = null) : IDependencyProbe
+    Agents.Profiles.IAgentResolver? agents = null,
+    Func<long, string, bool>? connectionConfirmed = null) : IDependencyProbe
 {
     public Agents.Profiles.IAgentResolver? Agents => agents;
 
@@ -300,6 +304,8 @@ public sealed class DependencyProbe(
 
     public ConnectionState ConnectionStateOf(long teamId, string name, IReadOnlyCollection<string> fields) =>
         connectionState is not null ? connectionState(teamId, name, fields) : ConnectionExists(teamId, name) ? ConnectionState.Ready : ConnectionState.Missing;
+
+    public bool ConnectionConfirmed(long teamId, string name) => connectionConfirmed?.Invoke(teamId, name) ?? true;
 
     /// <summary>The team's binding maps to a folder that exists here; with no binding lookup, the binding is read as the path.</summary>
     public bool FolderMappable(long teamId, string binding)
