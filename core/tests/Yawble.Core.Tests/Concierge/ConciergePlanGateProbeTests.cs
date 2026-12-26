@@ -198,9 +198,8 @@ public sealed class ConciergePlanGateProbeTests : IAsyncLifetime
                 report.Add($"{(fine ? "ok  " : "GATE")} {kind}: {name} -> {(isError ? "error" : "answered")}: {text.Split('\n')[0][..Math.Min(100, text.Split('\n')[0].Length)]}");
             }
         }
-        Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS")!, "card3218"));
-        File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS")!, "card3218", "gate-sweep.txt"), report);
-        Assert.DoesNotContain(report, r => r.StartsWith("GATE", StringComparison.Ordinal));
+        var past = report.Where(r => r.StartsWith("GATE", StringComparison.Ordinal)).ToList();
+        Assert.True(past.Count == 0, string.Join("\n", past));
 
         // A cloud viewer with full access: the plan tools are the person's, at this computer, in the window only.
         using var cloud = Actor.Use(Actor.CloudViewer("viewer"));

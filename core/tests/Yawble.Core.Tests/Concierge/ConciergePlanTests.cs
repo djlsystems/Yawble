@@ -582,6 +582,25 @@ public sealed class ConciergePlanTests : IAsyncLifetime
         Assert.Equal(1, Count("SELECT count(*) FROM concierge_plan_steps;"));
         Assert.NotNull(Get(other)["plan"]);
         Assert.Equal($$"""{"conversationId":"{{id}}","plan":null}""", Pushed("concierge.plan")[^1].ToJsonString());
+        Assert.Single(Pushed("concierge.plan"), p => p["plan"] is null); // told once
+    }
+
+    [Fact]
+    public async Task DeletingTheChatWhileAStepsListIsMade_LeavesNoRequestWaiting()
+    {
+        var (id, tools, _) = await Recorded(Step("git_prune", new JsonObject { ["team"] = "beta" }));
+        var plans = tools.Plans!;
+        Assert.True(plans.MakeDue(plans.Active(id)!.Id));
+        var made = false;
+        await plans.NextAsync(id, null, _service.Actions, async (call, _) =>
+        {
+            Assert.True((await _service.DispatchAsync("concierge.delete", new JsonObject { ["id"] = id }, Ct))!["deleted"]!.GetValue<bool>());
+            call.Request = _approvals.Request(id, "git_prune", new JsonObject(), "the list", "key", null, "beta");
+            made = _approvals.Pending().Count == 1;
+            return ("NOT DONE.", false);
+        }, Ct);
+        Assert.True(made);
+        Assert.Empty(_approvals.Pending());
     }
 
     [Fact]

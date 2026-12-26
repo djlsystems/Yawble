@@ -58,7 +58,7 @@ public sealed class ConciergePlanRealignTests
         }, new RunRegistry(), new AppEvents(), App, _ => Task.FromResult("claude"), agentResolver: null, followUpAfter: TimeSpan.Zero)
         {
             Actions = new ConciergeActions(bus, App, App, new ConciergeGit(new HostGit(Path.Combine(f.Db.Dir, "empty.gitconfig")), f.Repos.Pusher!),
-                (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([]), book),
+                (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([new ActionRepo("main", picked, "trunk", [])]), book),
         };
         service.Attach(approvals);
         string id;

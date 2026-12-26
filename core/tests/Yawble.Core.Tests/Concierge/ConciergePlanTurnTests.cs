@@ -542,6 +542,127 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
         Assert.Equal("done", State(plan));
     }
 
+    [Fact]
+    public async Task WhenTheConciergesAgentDoesNotRunHere_NoTurnIsTriedAtEveryTick_AndTheStepIsOfferedAfterThePersonsNextMessage()
+    {
+        var looked = 0;
+        _service.AvailableAgents = _ =>
+        {
+            looked++; // once for every turn that is tried
+            return Task.FromResult<IReadOnlyList<AgentChoice>>([new AgentChoice("claude", true, "")]);
+        };
+        var (id, plan) = await Recorded(Pause());
+        await _bus.SetConciergeSelectionAsync(setAgent: true, "antigravity", setModel: false, null, Ct);
+        AgentDoesTheStep();
+        Finish(_deliverable);
+        looked = 0;
+        for (var i = 0; i < 3; i++) Assert.Empty(await Ticks());
+        Assert.Equal(1, looked);
+        Assert.Equal((true, 0, 0), (_plans.Get(plan)!.Due, _plans.Get(plan)!.Offer, _plans.Get(plan)!.Turns));
+
+        // Another agent alone starts nothing: the person's message does, and the step follows it.
+        await _bus.SetConciergeSelectionAsync(setAgent: true, "claude", setModel: false, null, Ct);
+        Assert.Empty(await Ticks());
+        await PersonSays(id);
+        Assert.Empty(Calls());
+        Assert.True(IsPlans(Assert.Single(await Ticks())));
+        Assert.Equal("done", State(plan));
+    }
+
+    // ------------------------------------------------------------------ what each turn is told of the plan
+
+    /// <summary>What the prompt says of the chat's plan, or null.</summary>
+    private static string? Said(LaunchRequest r)
+    {
+        var prompt = r.Prompt!.ReplaceLineEndings("\n");
+        const string heading = "\n## This chat's plan\n";
+        var at = prompt.IndexOf(heading, StringComparison.Ordinal);
+        return at < 0 ? null : prompt[(at + heading.Length)..prompt.IndexOf("\n\n## ", at, StringComparison.Ordinal)];
+    }
+
+    private async Task<string?> SaidToThePerson(string id, Actor? from = null)
+    {
+        var before = Launched().Length;
+        await PersonSays(id, from);
+        return Said(Launched(before)[0]);
+    }
+
+    [Fact]
+    public async Task EachTurnIsToldWhatHoldsForThePlan_FromItsRecordingToItsEnd()
+    {
+        var (id, _) = await Recorded(TellStep(), Pause());
+        Assert.Null(Said(Launched()[0])); // no plan yet
+        var waits = await SaidToThePerson(id);
+        Assert.Contains($"It waits for beta to finish deliverable {_deliverable}, so no step is due and plan_next is refused now.", waits);
+        Assert.Contains("the app gives you a turn for step 1", waits);
+        Assert.Contains("(next, not due yet)\n2. beta: Pause the team", waits);
+
+        // A review while it waits.
+        Post(MessageTypes.Blocked, new { reason = "no network" }, _deliverable);
+        var review = Assert.Single(await Ticks());
+        Assert.True(IsReview(review));
+        Assert.Contains("so no step is due", Said(review));
+        Assert.DoesNotContain("call plan_stop", Said(review));
+
+        // The plan's own turn, in which the Concierge decides against the step; then a review and the person's turn.
+        Finish(_deliverable);
+        var own = Assert.Single(await Ticks());
+        Assert.True(IsPlans(own));
+        Assert.Contains("Step 1 is due, and this turn is for it.", Said(own));
+        _store.AddWatch(id, "beta", null, "anything", followUp: true, await _bus.MaxSeqAsync(Ct), _clock.Now.AddHours(1));
+        Post(MessageTypes.Failed, new { reason = "tests failed" }, _deliverable);
+        review = Assert.Single(await Ticks());
+        Assert.True(IsReview(review));
+        Assert.Contains("The plan waits for the person's word to do step 1: a yes in their next message makes you do it. You cannot do it in this turn.", Said(review));
+        Assert.Contains("The plan waits for the person's word to do step 1. If their new message says yes to it, call plan_next now", await SaidToThePerson(id));
+    }
+
+    [Fact]
+    public async Task APausedPlan_SaysItWaitsForAMessageInTheAppsWindow()
+    {
+        var (id, _) = await Recorded(Pause(), TellStep());
+        const string paused = "The plan is paused: the person's last message came through the Cloud Link. It waits for a message from them in the app's window";
+        Assert.Contains(paused, await SaidToThePerson(id, Actor.CloudViewer("pat")));
+        Finish(_deliverable);
+        var review = Assert.Single(await Ticks());
+        Assert.True(IsReview(review));
+        Assert.Contains(paused, Said(review));
+        var released = await SaidToThePerson(id);
+        Assert.DoesNotContain("paused", released);
+        Assert.Contains("Step 1 is due.", released);
+    }
+
+    [Fact]
+    public async Task AStepThatAsks_SaysWhatAnswersIt_AndAfterThePlansEndNothingMoreIsPromised()
+    {
+        _f.G("branch", "old");
+        var (id, _, step) = await FirstStepDone(DeleteOld());
+        Assert.Contains($"click on request {step.Request} in the app's window. If their new message says yes to it, call plan_next", await SaidToThePerson(id));
+        Assert.Contains($"Their click on request {step.Request} still counts.", await SaidToThePerson(id, Actor.CloudViewer("pat")));
+        await PersonSays(id);
+        _approvals.Decide(step.Request!, approve: true, "pat");
+        await Wait.UntilAsync(() => Updates(id).Any(m => m.Text.Contains("approved by the person")), "its outcome");
+        var last = Assert.Single(await Ticks());
+        Assert.True(IsReview(last));
+        Assert.Contains("is done: every step of it was done. Nothing more follows by itself.", Said(last));
+        _clock.Now += TimeSpan.FromMinutes(1);
+        Assert.Null(await SaidToThePerson(id)); // they have written since: it is over
+    }
+
+    [Fact]
+    public async Task AProgramsRequest_IsNotAnsweredByAYes_AndAfterItFailedNoStepIsPromised()
+    {
+        Script("print no\nexit 3");
+        var (id, _, ask) = await AskedToRun(Pause());
+        Assert.Contains($"waits for the person's click on request {ask} (the bell, Needs you). A yes in the chat does not answer it.", await SaidToThePerson(id));
+        await Click(ask);
+        DeliverWakes();
+        var after = Assert.Single(await Ticks());
+        Assert.True(IsCarryOn(after));
+        Assert.Contains("has ended before all of it was done", Said(after));
+        Assert.Contains("No step of it will be done any more", Said(after));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
