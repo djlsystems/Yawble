@@ -77,6 +77,7 @@ public class AuditClassificationTests
         "concierge.setWatch",
         "concierge.stop",
         "concierge.unwatch",
+        "concierge.planStop",
         "credentials.remove",
         "credentials.setAnthropicApiKey",
         "credentials.setClaudeSetupToken",

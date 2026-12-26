@@ -219,6 +219,8 @@ public static class TeamDataRegistry
         R("integration_calls", Dn, "team", TeamRowKey.Own, columns: [("team_id", T), ("member", M), ("deliverable", D)]),
         R("concierge_messages", Dn, "team", TeamRowKey.ParentPlusN, columns: [("team_id", T)]),
         R("concierge_watches", Dn, "team", TeamRowKey.Own, columns: [("team_id", T), ("deliverable", D)]),
+        R("concierge_plans", Dn, "team", TeamRowKey.ParentPlusN, columns: [("team_id", T), ("deliverable", D)]),
+        R("concierge_plan_steps", Dn, "team", TeamRowKey.ParentPlusN, columns: [("team_id", T), ("deliverable", D)]),
         R("run_records", Dn, "team", TeamRowKey.ParentOneToOne, columns: [("team_id", T), ("member", M)]),
         R("script_tells", Dn, "team", TeamRowKey.ParentPlusN, columns: [("team_id", T), ("member", M), ("deliverable", D)]),
 

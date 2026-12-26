@@ -1887,9 +1887,11 @@ export function isStoppedRun(r: { state?: string | null; failureClass?: string |
 //   concierge.setTeam {id, teamId}          -> ConversationSummary  (the team in focus; null: all teams)
 //   concierge.read   {id}                   -> {unread: 0}          (the person has seen its updates)
 //   concierge.unwatch {id, watchId}         -> {stopped}
+//   concierge.planStop {id, planId}         -> {stopped}            (false: not this chat's active plan)
 //   concierge.setWatch {id, watchId, followUp} -> ConciergeWatch    (wake the Concierge to review each update, or not)
 // Push: concierge.turn    ConciergeTurnEvent   (while a turn runs, and when it ends)
 // Push: concierge.update  ConciergeUpdateEvent (the core posted an update a watch was waiting for; no agent ran)
+// Push: concierge.plan    ConciergePlanEvent   (the chat's plan was recorded, changed or ended; null: none active)
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -1916,6 +1918,35 @@ export interface ConciergeWatch {
   expiresAt: string;
 }
 
+/** One recorded call of a plan. Show every text as text, never as Markdown or HTML. */
+export interface ConciergePlanStep {
+  n: number;
+  tool: string;
+  team: string;
+  /** One line, at most 200 characters. */
+  text: string;
+  /** The whole call: the full instruction, or the whole command line. At most 8,000 characters. */
+  detail: string;
+  /** What the person will still be asked for. */
+  needs: 'click' | 'yes' | null;
+  /** next: comes next; asked: waits for the person; waiting: started, its deliverable or run is going. */
+  state: 'next' | 'later' | 'running' | 'asked' | 'waiting' | 'done';
+}
+
+/** The steps the person agreed to that come after a team's work. A chat has one active plan at most. */
+export interface ConciergePlan {
+  id: number;
+  /** When the person wrote the message that agreed to it. */
+  agreedAt: string;
+  expiresAt: string;
+  /** cloud: the person's last message came through the Cloud Link; one in the window goes on. */
+  held: 'cloud' | null;
+  waitingFor: string;
+  steps: ConciergePlanStep[];
+}
+
+export interface ConciergePlanEvent { conversationId: string; plan: ConciergePlan | null }
+
 export interface ConciergeUpdateEvent { conversationId: string; message: ConciergeMessage; unread: number }
 
 export interface ConciergeToolUse { name: string; detail: string | null }
@@ -1940,6 +1971,8 @@ export interface Conversation extends ConversationSummary {
   /** The turn in progress, if any: what the agent has said and done so far. */
   turn: ConciergeTurnEvent | null;
   watches: ConciergeWatch[];
+  /** The active plan; null: none. */
+  plan: ConciergePlan | null;
 }
 
 export interface ConciergeTurnEvent {

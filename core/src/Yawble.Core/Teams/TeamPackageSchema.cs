@@ -44,6 +44,8 @@ internal static class TeamPackageSchema
         ["wakes"] = "wakes are made again by the target",
         ["script_tells"] = "the tells of a script run are run history",
         ["script_reports"] = "what a script reported in its runs is run history",
+        ["concierge_plans"] = "the person agreed to a plan at this computer; it never runs on another one",
+        ["concierge_plan_steps"] = "the steps of a plan stay with it",
         ["team_ready_items"] = "the checklist is of this computer; the target writes its own",
         ["host_task_approvals"] = "approvals go in the manifest's approvals as pins, checked again on the target before any run",
         ["team_folders"] = "folder allows go in the manifest's approvals by binding and are mapped again on the target",

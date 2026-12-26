@@ -4,7 +4,11 @@ using Yawble.Core.Bus;
 namespace Yawble.Core.Concierge;
 
 /// <summary>An update the watcher posted: the conversation, the stored message, and whether it asks for a review turn.</summary>
-public sealed record WatchHit(string ConversationId, ConciergeMessageRow Message, bool FollowUp);
+public sealed record WatchHit(string ConversationId, ConciergeMessageRow Message, bool FollowUp)
+{
+    /// <summary>The deliverable of the bus message it was posted for; null when it was posted for none (a watch that expired, a run's end that was lost).</summary>
+    public long? Deliverable { get; init; }
+}
 
 /// <summary>
 /// Keeps the Concierge's promises between turns, with no agent running: it reads the bus for what a person waits on
@@ -72,7 +76,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
                     if (Describe(m, team, declaringEnd) is { } update)
                     {
                         var id = store.AddUpdate(group.Key, update.Text, team, update.Kind, m.Seq);
-                        hits.Add(new WatchHit(group.Key, store.Message(id)!, group.Any(w => w.FollowUp)));
+                        hits.Add(new WatchHit(group.Key, store.Message(id)!, group.Any(w => w.FollowUp)) { Deliverable = m.CorrelationId });
                     }
                     // A deliverable's watch ends when it expires, when the person closed it (no declaring run follows),
                     // or when the run that declared it complete ended: that run's end carries the pull requests the app
@@ -84,7 +88,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
             }
             if (atStart)
                 foreach (var w in watches.Where(w => w.Deliverable is not null && !ended.Contains(w.Id)))
-                    if (await LostDeclaringEndAsync(w, ct) is { } text && store.EndWatch(w.Id, "done"))
+                    if (await LostDeclaringEndAsync(w.Deliverable!.Value, w.Team, ct) is { } text && store.EndWatch(w.Id, "done"))
                     {
                         var id = store.AddUpdate(w.ConversationId, text, w.Team, "done", null);
                         hits.Add(new WatchHit(w.ConversationId, store.Message(id)!, w.FollowUp));
@@ -108,7 +112,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
     /// Whether this event ends a deliverable's watch: it expired; it was declared by the app itself (no run of its own
     /// follows); or it is the end of the run that declared it complete.
     /// </summary>
-    private static bool EndsDeliverableWatch(Message m, bool declaringEnd) => m.Type switch
+    internal static bool EndsDeliverableWatch(Message m, bool declaringEnd) => m.Type switch
     {
         MessageTypes.DeliverableExpired => true,
         MessageTypes.DeliverableCompleted => m.Source.IndexOf('/') <= 0,
@@ -121,7 +125,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
     /// the deliverable's thread has a declaration by the same member before it, and no other run end of that member in
     /// between. Read from the bus, so it holds when the declaration was posted in an earlier poll or before a restart.
     /// </summary>
-    private async Task<bool> EndsDeclaringRunAsync(Message m, Dictionary<long, IReadOnlyList<Message>> threads, CancellationToken ct)
+    internal async Task<bool> EndsDeclaringRunAsync(Message m, Dictionary<long, IReadOnlyList<Message>> threads, CancellationToken ct)
     {
         if (!threads.TryGetValue(m.CorrelationId, out var thread))
             threads[m.CorrelationId] = thread = await bus.DeliverableThreadAsync(m.CorrelationId, ct);
@@ -137,9 +141,8 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
     /// is going now. Null when it is not complete, its declaring run ended (its end ends the watch), or that member is
     /// running (its end will). The pull requests are not in a run end that never came, so they are said to be unknown.
     /// </summary>
-    private async Task<string?> LostDeclaringEndAsync(WatchRow w, CancellationToken ct)
+    internal async Task<string?> LostDeclaringEndAsync(long deliverable, string team, CancellationToken ct)
     {
-        var deliverable = w.Deliverable!.Value;
         var thread = await bus.DeliverableThreadAsync(deliverable, ct); // read now: a run end posted since this poll's read counts
         var declared = thread.LastOrDefault(t => t.Type == MessageTypes.DeliverableCompleted);
         if (declared is null || declared.Source.IndexOf('/') <= 0) return null;
@@ -147,7 +150,7 @@ public sealed class ConciergeWatcher(ConciergeStore store, BusEngine bus, TimePr
                             && string.Equals(t.Source, declared.Source, StringComparison.OrdinalIgnoreCase)))
             return null;
         if (await _running(declared.Source, ct)) return null;
-        return $"**{w.Team}**'s deliverable #{deliverable} is finished, but the run that declared it never reported its end " +
+        return $"**{team}**'s deliverable #{deliverable} is finished, but the run that declared it never reported its end " +
                "(the app closed during it?), so its pull request is not known.";
     }
 

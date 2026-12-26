@@ -16,7 +16,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
 
     /// <summary>The parameters that say what a call was about; every other parameter is left out.</summary>
     private static readonly string[] TargetKeys =
-        ["team", "teamId", "member", "memberId", "name", "id", "card", "item", "lane", "deliverable", "conversationId", "trigger", "cli", "mode", "country"];
+        ["team", "teamId", "member", "memberId", "name", "id", "card", "item", "lane", "deliverable", "conversationId", "trigger", "cli", "mode", "country",
+         "planId", "planStep", "planTool", "planTarget", "agreedAt"];
 
     private static readonly HashSet<string> ReadVerbs = new(StringComparer.Ordinal)
     {

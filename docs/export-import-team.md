@@ -198,6 +198,7 @@ has no field of its own: its description uses the note of its Connection.
   - **Old team keys**: an old key belongs to the organization's reservations;
   - **The setup checklist**: the computer it lands on writes its own;
   - **Which deliverable each backlog item started**: the items come, but what they started stays on this computer;
+  - **Concierge plans and their steps**: the person agreed to them at this computer, so they never run on another one;
   - **The computer's roles**: roles are shared by the whole computer and stay on it. The team's hire list is not in this
     group: it is in the file (see *What the file holds*) and arrives with each row's role, agent, model, position, count
     and ratio. A row whose role is not on the computer it lands on still arrives; the role has no job text there until
