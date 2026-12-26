@@ -128,6 +128,37 @@ public class TeamActionsTests
         }
     }
 
+    [Fact]
+    public async Task ADeleteOfTheSameTeamOnly_ChangesNothingForAnyOther_AndSaysSoBeforeItLooksAtItsWork()
+    {
+        using var db = new TempDb();
+        var repos = new TeamRepos(db.Dir, db.ConnectionString);
+        await using var engine = new BusEngine(db.OpenStore(), new ScriptedRunner(), new BusOptions { Repos = repos, IdleOffer = false });
+        var id = await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
+        var file = Path.Combine(repos.TeamRoot("Alpha"), "documents", "notes.md");
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllText(file, "x");
+        using var store = db.OpenStore();
+        var uid = Guid.Parse(store.TeamKey(id)!.Uid!);
+        await engine.PauseTeamAsync("Alpha", Ct);
+        var pausedAt = (await engine.TeamPauseAsync(id, Ct)).PausedAt;
+        await engine.PersonTellAsync("Alpha", "Ada", "waiting", ct: Ct); // not quiet
+
+        Assert.False(await engine.DeleteTeamIfSameAsync(id, Guid.NewGuid(), false, null, Ct));
+        Assert.False(await engine.DeleteTeamIfSameAsync(id + 1, uid, false, null, Ct));
+        Assert.False(await engine.DeleteTeamIfSameAsync(id, uid, true, null, Ct));
+        Assert.False(await engine.DeleteTeamIfSameAsync(id, uid, true, pausedAt + " ", Ct));
+        Assert.Single(await engine.TeamsAsync(Ct));
+        Assert.Single(store.TeamMembers(id));
+        Assert.True(File.Exists(file));
+        Assert.Empty(store.PendingKeyDeletes());
+
+        // The very team: now its waiting work counts, as for any delete.
+        Assert.Equal("not_quiet", (await Assert.ThrowsAsync<BusRefusal>(() => engine.DeleteTeamIfSameAsync(id, uid, true, pausedAt, Ct))).Code);
+        Assert.True(File.Exists(file));
+    }
+
     [Theory]
     [InlineData("1BAD", "not a variable name")]
     [InlineData("PATH", "set by the app")]
