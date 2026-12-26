@@ -394,6 +394,7 @@ public class BranchRestoreTests
         Assert.SkipUnless(MakeJunction(Folder(r, second), real), "this computer would not make a junction");
         var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", second, null, Ct));
         Assert.Equal("link", refused.Code);
+        Assert.False(f.Repos.GitBranchBackups().Single(b => b.Id == second).CanDelete);
         Assert.True(File.Exists(Path.Combine(real, TeamRepos.RestartManifestFile)));
         Directory.Delete(Folder(r, second));
         Directory.Move(real, Folder(r, second));

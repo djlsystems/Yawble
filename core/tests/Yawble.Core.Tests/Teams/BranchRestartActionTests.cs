@@ -815,6 +815,7 @@ public class BranchRestartActionTests
         Assert.Contains("is deleted", done.Result);
         Assert.Empty(f.Repos.GitBranchBackups());
         Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+        AssertOldCommitsGone(r);
     }
 
     [Fact]
@@ -879,10 +880,184 @@ public class BranchRestartActionTests
         var plan = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, null, Ct);
         Assert.Contains("last copy", plan.Text);
         Assert.Contains("has no clone of", plan.Text);
+        Assert.Contains("moves from", plan.Text);
         var done = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, plan.Token, Ct);
         Assert.Contains("is deleted", done.Result);
         Assert.Empty(f.Repos.GitBranchBackups());
         Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+        // The team's copy is at the base, so a clone made now is not made from the old commits; nothing in the team repository holds them.
+        AssertOldCommitsGone(r);
+    }
+
+    /// <summary>The team's copy is at the base commit, GitHub's is untouched by the delete, and no ref or branch reflog holds the old commit.</summary>
+    private static void AssertOldCommitsGone(Rig r)
+    {
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+        Assert.Equal("", AgentGit.Host(r.Picked, "for-each-ref", "--contains", r.Old, "--format=%(refname)"));
+        foreach (var name in new[] { "refs/heads/" + r.AdaBranch, "refs/remotes/origin/" + r.AdaBranch })
+            Assert.DoesNotContain(r.Old, AgentGit.Run(r.Picked, Path.GetTempPath(), "reflog", "show", "--format=%H", name).Stdout);
+    }
+
+    private static async Task<MemberRef> RemoveAdaAsync(Rig r, bool hireAgain)
+    {
+        Sql(r.F, "DELETE FROM member_clones WHERE member_id = $m;", ("$m", r.Ada.Id));
+        Sql(r.F, "DELETE FROM members WHERE id = $m;", ("$m", r.Ada.Id));
+        await Task.CompletedTask;
+        if (!hireAgain) return r.Ada;
+        using var store = r.F.Db.OpenStore();
+        return store.AddMember(r.Ada.TeamId, "Ada", MemberRole.Member, "claude");
+    }
+
+    private static async Task<(BackupDeletePlan Plan, string Id)> PlanAsync(Rig r)
+    {
+        var id = Assert.Single(r.F.Repos.GitBranchBackups()).Id;
+        return (await r.F.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, null, Ct), id);
+    }
+
+    [Fact]
+    public async Task APushStoppedBeforeItsAnswer_WithGitHubAtTheBase_MovesTheTeamsCopyToTheBase_WhenTheBackupIsDeleted()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        r.Origin.Refs[r.AdaBranch] = r.Trunk;
+        await RemoveAdaAsync(r, false);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("moves from", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        AssertOldCommitsGone(r);
+    }
+
+    [Fact]
+    public async Task APushStoppedBeforeItsAnswer_WithGitHubStillAtTheOldCommit_LeavesBothCopiesAlone_AndTheLastCopyIsOfTheCloneOnly()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        await RemoveAdaAsync(r, false);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("stay where they are", plan.Text);
+        Assert.Contains("last copy of the old clone, and", plan.Text);
+        Assert.DoesNotContain("old clone and the old commits", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Equal(r.Old, r.Origin.Refs[r.AdaBranch]);
+    }
+
+    [Fact]
+    public async Task APushStoppedBeforeItsAnswer_WithGitHubDown_IsRefusedAsPushFailed_AndNothingChanges_UntilGitHubAnswers()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        r.Origin.Refs[r.AdaBranch] = r.Trunk;
+        await RemoveAdaAsync(r, false);
+        r.Origin.Down = true;
+        var id = Assert.Single(f.Repos.GitBranchBackups()).Id;
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, null, Ct));
+        Assert.Equal("push_failed", refused.Code);
+        Assert.DoesNotContain("secret", refused.Message);
+        Assert.True(Directory.Exists(Path.Combine(f.Repos.BranchRestartsRoot, id)));
+        Assert.Equal(r.Old, TeamRef(r));
+
+        r.Origin.Down = false;
+        var (plan, _) = await PlanAsync(r);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        AssertOldCommitsGone(r);
+    }
+
+    [Fact]
+    public async Task AnAnswerThatChangesBetweenThePlanAndTheDelete_ShowsANewPlan_AndChangesNothing()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        await RemoveAdaAsync(r, false);
+        var (plan, id) = await PlanAsync(r);
+        r.Origin.Refs[r.AdaBranch] = r.Trunk;
+        var stale = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.True(stale.Stale);
+        Assert.Contains("moves from", stale.Text);
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.True(Directory.Exists(Path.Combine(f.Repos.BranchRestartsRoot, id)));
+    }
+
+    [Fact]
+    public async Task ARestartStoppedWhileMoving_LeavesBothCopiesAlone_WhenTheBackupIsDeleted()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Moving);
+        await RemoveAdaAsync(r, true);
+        r.Origin.Calls.Clear();
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("stay where they are", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Equal(r.Old, r.Origin.Refs[r.AdaBranch]);
+        Assert.Empty(r.Origin.Calls);
+    }
+
+    [Fact]
+    public async Task ATeamsCopyAtAThirdCommit_IsNotMoved_AndThePlanSaysItStaysWhereItIs()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        AgentGit.Host(r.Picked, "switch", "-q", r.AdaBranch);
+        var third = Commit(r.Picked, "third.txt", "third");
+        AgentGit.Host(r.Picked, "switch", "-q", "trunk");
+        await RemoveAdaAsync(r, true);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("stays where it is", plan.Text);
+        Assert.DoesNotContain("moves from", plan.Text);
+        var done = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Contains("stays at", done.Result);
+        Assert.Equal(third, TeamRef(r));
+        Assert.Empty(f.Repos.GitBranchBackups());
+    }
+
+    [Fact]
+    public async Task ATeamsCopyThatIsAlreadyAtTheBase_IsLeftAndItsReflogsAreStillCleared()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Moved);
+        await RemoveAdaAsync(r, true);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("already at the base", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        AssertOldCommitsGone(r);
+    }
+
+    [Fact]
+    public async Task ATeamsCopyThatCannotBeMoved_RefusesTheDelete_AndTheBackupStaysWhole()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        await RemoveAdaAsync(r, true);
+        var (plan, id) = await PlanAsync(r);
+        // A lock file on the branch makes git's compare-and-swap fail.
+        var gitDir = AgentGit.Host(r.Picked, "rev-parse", "--absolute-git-dir");
+        var lockFile = Path.Combine(gitDir, "refs", "heads", r.AdaBranch.Replace('/', Path.DirectorySeparatorChar) + ".lock");
+        File.WriteAllText(lockFile, "");
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct));
+        Assert.Equal("delete_failed", refused.Code);
+        Assert.Contains("kept whole", refused.Message);
+        var folder = Path.Combine(f.Repos.BranchRestartsRoot, id);
+        Assert.True(File.Exists(Path.Combine(folder, TeamRepos.RestartManifestFile)));
+        Assert.True(Directory.Exists(Path.Combine(folder, TeamRepos.RestartCloneFolder)));
+        Assert.Null(f.Repos.ReadJournal(folder)!.DeleteTriedAt);
+        Assert.Equal(r.Old, TeamRef(r));
+
+        File.Delete(lockFile);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        AssertOldCommitsGone(r);
     }
 
     /// <summary>The step the rehire test above leaves out: after the backup is deleted the member really starts, with a clone made

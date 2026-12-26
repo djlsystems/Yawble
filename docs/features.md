@@ -1426,7 +1426,13 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   - **Delete backup…** shows what it frees and that the old commits and the old clone folder are gone for good, then
     deletes after one yes. A finished backup can be deleted. An unfinished one can only when its team, member or
     repository no longer exists, or the member has no clone of the repository (removed and hired again); the plan then
-    says it is the last copy. A backup that is a link, one whose restart or restore is still open, and one that a
+    says it is the last copy. When such a restart had already set GitHub's copy of the branch to the base (it stopped
+    after the push, or the push may have landed and GitHub is asked), the delete first moves the team's copy to the base
+    commit too, so a member hired again under that name does not start from the old commits; the plan says so. When
+    GitHub's copy was not changed, or the team's copy is at neither the recorded commit nor the base, both stay where
+    they are and the plan says they keep the old commits. When GitHub cannot be asked, the delete is refused
+    (`push_failed`) and nothing changes; when the team's copy cannot be moved, it is refused and the backup stays whole.
+    A backup that is a link, one whose restart or restore is still open, and one that a
     restore in progress uses cannot be deleted, and an unreadable journal can be neither put back nor deleted. A delete
     that stops halfway (a file is locked) leaves the backup listed, and it can then only be deleted.
   - A restart that stops before it is finished (origin cannot be reached, a folder is locked, the app quits) is not
