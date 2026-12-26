@@ -183,7 +183,12 @@ const conversation = (id: string) => ({
   ],
   turn: null,
   watches: [{ id: 1, team: 'payments', deliverable: 10, what: 'partial refunds', followUp: true, createdAt: iso(10), expiresAt: later(600) }],
+  plan: planFixture.current,
 });
+
+// ---- The Concierge plan (concierge.get's `plan`): a spec sets planFixture.current (a ConciergePlan, or null: none) before it opens the chat.
+export const planFixture: { current: unknown } = { current: null };
+export const planStopCalls: { id: string; planId: number }[] = [];
 
 const col = (key: string, label: string, kind: 'time' | 'text' | 'number' = 'text') => ({ key, label, kind, filter: kind === 'text' });
 const logSources = [{
@@ -336,6 +341,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   'concierge.list': () => conversations,
   'concierge.get': (p) => conversation(p?.id ?? 'c1'),
   'concierge.read': () => ({ ok: true }),
+  'concierge.planStop': (p) => { planStopCalls.push({ id: p.id, planId: p.planId }); return { stopped: true }; },
   'network.asks': () => [networkAsk],
   'tools.asks': () => [toolAsk],
   'folder.asks': () => (folder.on ? [folderAsk, ...(folder.manager ? [managerFolderAsk] : [])] : []).filter((a) => !folder.answered.has(a.id)),
