@@ -257,7 +257,7 @@ public sealed class RunTimeLimitTests
     // ------------------------------------------------------------------ the reason a run ended
 
     private static string Reason(SupervisedExit exit, int limitSec) =>
-        SandboxLauncher.ReasonFor(exit.End, exit, new ComputeLimits { WallTimeoutSec = limitSec })!;
+        SandboxLauncher.ReasonFor(exit.End, exit, new ComputeLimits(1800, limitSec))!;
 
     [Fact]
     public async Task TheLimitReachedWithNoWait_KeepsTodaysText()
@@ -403,7 +403,7 @@ public sealed class RunTimeLimitTests
         rig.Lease.Lease(rig.Hog, "release", null); // handed to the run: 10 min of work time, 15 min to the bound
         Assert.Equal("You now hold the heavy-work lease for \"tests\"; run it, then release. Only 10 min of work time are left; the run ends then. " +
             "Hand back what you have now, naming the step not run, unless the step fits in the time left.", rig.Lease.TakeLeaseNotice(2));
-        var granted = rig.Lease.Lease(rig.Me, "status");
+        var granted = rig.Lease.Lease(rig.Me, "status", null);
         Assert.EndsWith("Run it, then call lease with action release as soon as it finishes. Only 10 min of work time are left; the run ends then. " +
             "Hand back what you have now, naming the step not run, unless the step fits in the time left.", granted);
         Assert.DoesNotContain("do not end your turn", granted);
@@ -412,7 +412,7 @@ public sealed class RunTimeLimitTests
     [Fact]
     public async Task AGrantedRunWithTimeToSpare_AndARunWithNoRunTime_GetTodaysTexts()
     {
-        using var rig = new Rig(600);
+        using var rig = new Rig(7200);
         await rig.StartedAsync();
         rig.Advance(60);
         var mine = rig.Lease.Lease(rig.Me, "acquire", "tests");
@@ -420,7 +420,7 @@ public sealed class RunTimeLimitTests
         rig.Advance(1500); // the hog has no run time: its answers never carry the warning, however late
         Assert.StartsWith("queued, position 1; Alpha/Bo holds it", rig.Lease.Lease(rig.Hog, "acquire", "build"));
         Assert.EndsWith("do not end your turn or start a timer.", rig.Lease.Lease(rig.Hog, "acquire", "build"));
-        Assert.DoesNotContain("Only", rig.Lease.Lease(rig.Hog, "status"));
+        Assert.DoesNotContain("Only", rig.Lease.Lease(rig.Hog, "status", null));
     }
 
     // ------------------------------------------------------------------ the bound, and what follows it
