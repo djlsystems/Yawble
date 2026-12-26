@@ -72,6 +72,43 @@ export function deleteRequests(plan: TidyPlan | null | undefined, selected: Set<
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 10) : '—');
 
+// ---- "Start again from main": which rows offer it, and the words the dialog and the backups list use.
+
+/** "Start again from <base>…" is on every member branch, also one listed as working; a scratch branch of a clone is not one. */
+export const canRestart = (b: TidyBranch) => !!b.member && b.class !== 'scratch';
+
+/** The refusal codes of git.branchRestart, git.branchRestore and git.branchBackupDelete: the core saying no (shown as "Refused: ..."). */
+export const RESTART_REFUSALS = new Set(['running', 'protected', 'checked_out', 'no_such_member', 'clone', 'folder', 'push_rejected',
+  'push_failed', 'unfinished', 'no_base', 'no_such_backup', 'no_way_back']);
+
+/** A byte count in words ("1.4 MB"). */
+export function sizeText(bytes: number | null | undefined): string {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return 'unknown size';
+  if (n < 1024) return `${n} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let v = n / 1024, i = 0;
+  while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+  return `${v >= 10 ? Math.round(v) : Math.round(v * 10) / 10} ${units[i]}`;
+}
+
+/** A backup's time as "2026-12-26 18:19" in the person's time zone; the text itself when it is not a date. */
+export function backupTime(at: string | null | undefined): string {
+  const d = at ? new Date(at) : null;
+  if (!d || Number.isNaN(d.getTime())) return at ?? '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** The line under the listed commits when the plan has more than it lists ("and 47 more"), else null. */
+export function moreCommits(listed: number, total: number): string | null {
+  const more = total - listed;
+  return more > 0 ? `and ${more} more commit${more === 1 ? '' : 's'} not listed (${total} in all)` : null;
+}
+
+/** The title of a backup row: member and branch, or its id when its journal could not be read (those fields are empty). */
+export const backupTitle = (b: { id: string; member: string; branch: string }) => (b.branch || b.member ? `${b.member || 'A member'}: ${b.branch || '(branch unknown)'}` : `Backup ${b.id}`);
+
 /** Where a branch is, in words: "here, on origin, in Ada's clone". */
 export function whereText(where: string[]): string {
   return where.map((w) => (w === 'local' ? 'here' : w === 'origin' ? 'on origin' : w.startsWith('clone:') ? `in ${w.slice('clone:'.length)}'s clone` : w)).join(', ');
