@@ -279,8 +279,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     declared the deliverable (scheduled work), or when the Manager's run failed, was stopped or cut off, or ended
     without reading the digest.
     A separate retrospective runs as its own deliverable, which the lists leave out: the team page, the Monitor, the cloud
-    dashboard and the Deliverables page's counts. On the Deliverables page, tick **Retrospectives** (shown with how many
-    there are) to list them, each marked "Retro of #N" with the deliverable it looks back on.
+    dashboard, and the Deliverables page with its counts. One opened by itself (a link to it) does show on the Deliverables
+    page while it is open, marked "Retro of #N" with the deliverable it looks back on.
     The tool writes only its own team's team_retros, nothing else; it refuses a text over 8000 characters (saying its
     size), and refuses a write when the text changed since that run read it (the person edited it meanwhile), so the
     Manager reads it again and merges into the person's text: a person's edit is never reset.
@@ -948,12 +948,25 @@ public https sites that are not on their allowlist, without a network request fo
   open ones).
   - **Ways in**: the sidebar; the board's **Deliverables** button next to Backlog (filtered to the board's team when it
     shows one, else all teams); **All deliverables** in a team's Deliverables dialog and on its tile in the Teams list; a
-    Backlog item's **deliverable #N**. A link of the form `#deliverables?t=3&s=open&q=…&sel=12` opens it filtered.
-  - **Filters**: a team (or all teams), free text over the id, title, item label, team and member names (filters as
-    you type, the matches highlighted), and the status chips **Open**, **Needs you**, **Done**, **Closed/Expired** and
-    **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
-    today's starts and completions per hour. The filters are remembered and kept in the page's address.
-  - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
+    Backlog item's **deliverable #N**. A link of the form `#deliverables?t=<team uid>&q=…&sel=ENG-D12` opens it filtered.
+  - **Order on the page**: three tiles, the chart, the filters, the table.
+  - **Tiles**: **teams** (yours, without the archived ones); **agents working now**; and **in progress / completed**, for
+    example "3 / 14" with "since Nov 25" under it. In progress is the deliverables open now. Completed is the ones
+    completed over the chart's range, each counted on the day it completed, from the first day of the chart's first
+    period: a week, month, quarter or year begins before the range's first day when that day falls inside it, and the date
+    names the day the count begins (with the year when it is not this year). With a team chosen, all three count that team
+    only; a text or a goal narrows the deliverables, not the teams or the agents. A number that is loading or cannot be
+    known is a dash, never 0; the tiles show without the chart too. On a phone they are one compact row.
+  - **Filters**: a team (or all teams), a status (or all statuses), and free text: every word, in any order and any case,
+    in the id, title, item, team or member names (it filters as you type, the matches highlighted). The team and the text
+    apply to the tiles, the chart and the table; the status to the table only. The statuses are those of the cloud's
+    Deliverables tab: **Being worked** (Running), **Waiting**, **Waiting, nobody on it** (Needs you, Idle and Stopped),
+    **Completed**, **Closed** and **Expired**.
+    Opened from a goal, the page shows that goal's deliverables and a label with its name; the label's × shows every
+    goal's again. **Clear filters** shows while a team, a status, a text or a goal is on, and clears them all. The team, the
+    status and the text stay while you move between pages, the team and the text in the page's address too; a fresh start
+    of the app begins without them.
+  - **Work over time**: a chart below the tiles, of the deliverables the filters show (the core's
     `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Four lines: **Deliverables**
     per period (left axis; the tooltip splits them into completed, open and closed), and on a shared right axis in
     hours **Agent hours (all agents added up)**, **Busy hours** and **Script run time**. The chart has three measures of
@@ -970,7 +983,8 @@ public https sites that are not on their allowlist, without a network request fo
     among them); the arrow keys step through the periods. A range
     (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
     days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
-    the page). Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
+    the page). A range of more than 1000 of the picked period (Last 5 years by Day) shows the next larger one that fits;
+    your pick stays remembered. Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
     table show local dates, never an ISO or UTC time. A core without the method shows no chart. The same chart is
     the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),
@@ -981,16 +995,17 @@ public https sites that are not on their allowlist, without a network request fo
     now, then its owner); **Elapsed** (the overall time, ticking while open; it and the timeline icon beside it open
     the Timeline dialog; under it a thin bar of where the time went, in the Timeline's colours, named on hover);
     **Last activity**.
-  - **Order**: what needs you first, then running, then the other open ones, then the ended ones by when they ended.
-    Click a header to sort by that column; again to reverse.
+  - **Order**: every deliverable, whatever its status, the newest activity first. Click a header to sort by that column;
+    again to reverse; the sort is remembered.
   - **The pane** (click a row, or Enter; Esc closes it; up and down arrows move the selection): the status, #id,
     title, item link, team (Open team, Its board); the item's spec (a few lines, **Show all**); the cards by lane, each
     with its member, status and own time (a card opens in the board's card panel); the last messages newest first
     (commit IDs are links); the overall time with its breakdown and a **Timeline** button.
   - **Actions** in the pane, each asked in the app's confirm dialog: **Nudge** (nobody is working it), **Extend** (it
     will expire), **Stop** (what runs in it) and **Close**. A Workgroup Visitor sees none of them.
-  - A new deliverable's row eases in; a deliverable that completes turns its mark into a check. With nothing open, a short
-    note and a button to the Backlog.
+  - A new deliverable's row eases in; a deliverable that completes turns its mark into a check. With no deliverable yet, a
+    short note and a button to the Backlog; with none that matches the filters, "No deliverables that match" and **Clear
+    filters**.
   - On a phone the list comes first and an opened deliverable takes the page (**← Deliverables** goes back). Through the
     Cloud Link a Workgroup Visitor sees the page read-only; the item link and the spec show only when the viewer may read the
     backlog.

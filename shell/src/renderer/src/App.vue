@@ -542,7 +542,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" @card-shown="focusCardId = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
-        <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
+        <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :teams-loading="!overview" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" @backlog="go('backlog')" />
         <SettingsView v-else-if="view === 'settings'" :key="settingsKey" :landing="settingsLanding" :api="api" :tab="prefTab" :teams="teams" :poll-ms="pollMs" :integrations-tab="integrationsTab" @tab="prefTab = $event; integrationsTab = null" @connections="openConnections" @changed="changed" @link="link = $event as LinkStatus" />
 

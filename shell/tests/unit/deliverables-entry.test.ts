@@ -93,12 +93,11 @@ describe("the team page's Deliverables, a team tile and the page's pane", () => 
     expect(document.querySelector('[role=dialog]')).toBeNull();
     expect(w.emitted('open')).toBeUndefined(); // the list does not open the team's page
   });
-  it("the page opened from there lands with the team filter, All, and the deliverable's pane", async () => {
+  it("the page opened from there lands with the team filter and the deliverable's pane", async () => {
     const core = paneCore(() => [withItem, paneRow({ id: 'ENG-D11' }), paneRow({ id: 'ENG-D30', team: 'billing', teamId: 'tmbill2', status: 'completed' })]);
     const w = mount(DeliverablesView, { props: { teams: [team, { ...team, id: 'tmbill2', name: 'billing' }], api: core.api, pollMs: 600_000, request: { teamId: 'tmbill2', deliverable: 'ENG-D30', seq: 1 } }, attachTo: document.body });
     await flushPromises();
     expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('tmbill2');
-    expect(w.get('[data-test=deliverables-chip-all]').classes()).toContain('on');
     expect(core.calls.find((c) => c.method === 'deliverables.list')!.params).toMatchObject({ teamId: 'tmbill2', state: 'all' });
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D30');
     w.unmount();

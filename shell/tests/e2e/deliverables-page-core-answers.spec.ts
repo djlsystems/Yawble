@@ -60,27 +60,22 @@ for (const access of ['full', 'read'] as const) {
   for (const [w, h] of sizes) {
     for (const theme of ['light', 'dark'] as const) {
       const who = access === 'read' ? 'visitor' : 'full';
-      test(`${who} ${w}px ${theme}: the real core's rows, the chips, the pane`, async ({ browser }) => {
+      test(`${who} ${w}px ${theme}: the real core's rows, the tiles, the pane`, async ({ browser }) => {
         const { s, page, ctx, errors } = await open(browser, access, w, h, theme);
         const tag = `${who}-${w}-${theme}`;
-        // Open: needs you (Dee), running (the Manager's), then the two waiting ones.
-        await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(4);
-        await expect(page.locator('[data-test=deliverables-row]').nth(0)).toHaveAttribute('data-wf', String(n('dee')));
-        await expect(page.locator('[data-test=deliverables-row]').nth(1)).toHaveAttribute('data-wf', String(n('lead')));
+        // Every deliverable, the newest activity first: Eve's, then Dee's.
+        await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
+        await expect(page.locator('[data-test=deliverables-row]').nth(0)).toHaveAttribute('data-wf', String(n('eve')));
+        await expect(page.locator('[data-test=deliverables-row]').nth(1)).toHaveAttribute('data-wf', String(n('dee')));
         await expect(row(page, n('cy')).locator('[data-test=deliverables-status]')).toHaveText('Waiting');
         await expect(row(page, n('lead')).locator('[data-test=deliverable-status-icon]')).toHaveAttribute('data-animated', 'false'); // reduced motion
-        await expect(page.locator('[data-test=deliverables-chip-open] [data-test=deliverables-chip-count]')).toHaveText('4');
-        await expect(page.locator('[data-test=deliverables-summary]').first()).toContainText('4 open');
+        await expect(page.locator('[data-test=tile-deliverables] .n')).toHaveText(/^4 \/ /);
         expect(await noSideScroll(page), 'the page never scrolls sideways').toBe(true);
         if (shots) await page.screenshot({ path: path.join(shots, `list-${tag}.png`) });
 
-        // All: the ended ones after; the item labels link (the core said backlog: true).
-        await page.locator('[data-test=deliverables-chip-all]').click();
-        await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
+        // The item labels link (the core said backlog: true).
         await expect(row(page, n('dispatched')).locator('[data-test=deliverables-title]')).toHaveText('Deliverables page');
         await expect(row(page, n('dispatched')).locator('[data-test=deliverable-item-link]')).toHaveText(String(ID.spec));
-        expect(await noSideScroll(page)).toBe(true);
-        if (shots) await page.screenshot({ path: path.join(shots, `all-${tag}.png`) });
 
         // The running deliverable's pane: cards by lane, activity; Stop and Close only with full access.
         await row(page, n('lead')).click();
@@ -132,7 +127,6 @@ test('1280 light: the Timeline icon opens the Timeline dialog; an Item link open
   if (shots) await page.screenshot({ path: path.join(shots, 'timeline-full-1280-light.png') });
   await page.keyboard.press('Escape');
   await expect(page.locator('[aria-modal="true"]')).toHaveCount(0);
-  await page.locator('[data-test=deliverables-chip-all]').click();
   await row(page, n('dispatched')).locator('[data-test=deliverable-item-link]').click();
   await expect(page.locator('[data-test=deliverables-view]')).toHaveCount(0);
   await expect(page.locator('[data-test=nav-backlog]')).toHaveClass(/on/);
@@ -168,7 +162,6 @@ for (const theme of ['light', 'dark'] as const) {
     answers['backlog.list'] = (p) => structuredClone(p?.archived ? B_ARCH : B_LIVE);
     answers['backlog.item'] = (p) => ({ ...[...B_LIVE, ...B_ARCH].find((b) => b.id === Number(p?.id))!, dispatches: [] });
     const { page, ctx, errors } = await open(browser, 'full', 1280, 800, theme);
-    await page.locator('[data-test=deliverables-chip-all]').click();
     const search = page.locator('[data-test=deliverables-search]');
     const link = (id: number) => row(page, id).locator('td.itm [data-test=deliverable-item-link]');
 
@@ -212,30 +205,25 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 for (const [w, h] of [[1280, 800], [375, 740]] as const) {
-  test(`${w}px: Clear is hidden at the defaults and puts them back; Show all deliverables goes to All`, async ({ browser }) => {
+  test(`${w}px: Clear filters shows only while a filter is on, and brings every row back`, async ({ browser }) => {
     const { page, ctx, errors } = await open(browser, 'full', w, h, 'light');
     const clear = page.locator('[data-test=deliverables-clear]');
-    const chip = (c: string) => page.locator(`[data-test=deliverables-chip-${c}]`);
-    await expect(chip('open')).toHaveAttribute('aria-selected', 'true');
     await expect(clear).toHaveCount(0);
-    await chip('all').click();
-    await expect(clear).toBeVisible();
     await page.locator('[data-test=deliverables-team-filter]').selectOption(String(n('web')));
     await page.locator('[data-test=deliverables-search]').fill('lead');
     if (shots) await page.screenshot({ path: path.join(shots, `clear-filtered-${w}.png`) });
+    await expect(clear).toHaveText('Clear filters');
     await clear.click();
-    await expect(chip('open')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-test=deliverables-search]')).toHaveValue('');
     await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue('');
     await expect(clear).toHaveCount(0);
-    await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(4);
-    // Nothing matches: the empty state's button goes to All.
+    await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
+    // Nothing matches: the empty state has the same link.
     await page.locator('[data-test=deliverables-search]').fill('zzz-no-such');
     await page.locator('[data-test=deliverables-empty-clear]').click();
-    await expect(chip('all')).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-test=deliverables-search]')).toHaveValue('');
     await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
-    await expect(clear).toBeVisible();
+    await expect(clear).toHaveCount(0);
     expect(await noSideScroll(page)).toBe(true);
     expect(errors).toEqual([]);
     await ctx.close();
