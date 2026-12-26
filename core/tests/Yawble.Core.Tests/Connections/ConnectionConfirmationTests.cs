@@ -660,4 +660,73 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
         var done = c.InTransaction(tx => TeamProgramBindings.BindThroughIds(c, tx, 1, new Dictionary<string, long> { ["connection:7"] = id }));
         Assert.Single(done.Bound);
         Assert.False(_svc.IsConfirmed(id));
-    }}
+    }
+
+    /// <summary>A copy of team 1 (its uid is the original's) whose program "build" is the same as the original's and reads the same Connection.</summary>
+    private (long Copy, Guid Original, long Connection) CopyOfATeamWithTheSameProgram()
+    {
+        var original = Guid.NewGuid();
+        _db.WithTeams("Beta");
+        var tasks = new HostTaskStore(_db.ConnectionString, TimeProvider.System);
+        var id = Make(Window);
+        using (var c = Db.Open(_db.ConnectionString))
+            c.Exec("UPDATE teams SET uid = $u WHERE id = 1;", ("$u", TeamKeys.UidBytes(original)));
+        using (As(Window))
+        {
+            tasks.Save(1, Program("build", id), "person");
+            tasks.Save(2, Program("build", id), "person");
+        }
+        Assert.True(_svc.IsConfirmed(id));
+        return (2, original, id);
+    }
+
+    [Fact]
+    public void Import_AKeptBinding_OverTheLink_ClearsTheConfirmation_TheBindingStillWorks_AndAPlainMoveWritesNoSecret()
+    {
+        var (copy, original, id) = CopyOfATeamWithTheSameProgram();
+        OpenedBindings opened;
+        using (var c = Db.Open(_db.ConnectionString))
+        using (As(Viewer))
+            opened = c.InTransaction(tx => TeamProgramBindings.Open(c, tx, copy, original));
+        Assert.Equal(0, opened.Opened);
+        Assert.Equal(["build"], opened.Working);
+        Assert.False(_svc.IsConfirmed(id));
+        using (var c = Db.Open(_db.ConnectionString))
+            Assert.Contains($"\"connectionId\":\"{id}\"", (string)c.Scalar("SELECT env_from_connections FROM host_tasks WHERE team_id = 2 AND name = 'build';")!, StringComparison.Ordinal);
+
+        var plain = Secrets().Restore(1, [new SecretItem(SecretItem.ConnectionKind, "Twilio account", "token", Other)], "ada", "old", TeamSecrets.ViaMove);
+        Assert.Empty(plain.Restored);
+        Assert.Equal(Value, _svc.Secrets(id)["token"]);
+    }
+
+    [Fact]
+    public void Import_AKeptBinding_AtTheWindow_LeavesTheConfirmation()
+    {
+        var (copy, original, id) = CopyOfATeamWithTheSameProgram();
+        OpenedBindings opened;
+        using (var c = Db.Open(_db.ConnectionString))
+        using (As(Window))
+            opened = c.InTransaction(tx => TeamProgramBindings.Open(c, tx, copy, original));
+        Assert.Equal(["build"], opened.Working);
+        Assert.True(_svc.IsConfirmed(id));
+
+        var move = Secrets().Restore(1, [new SecretItem(SecretItem.ConnectionKind, "Twilio account", "token", Other)], "ada", "old", TeamSecrets.ViaMove);
+        Assert.Single(move.Restored);
+        Assert.Equal(Other, _svc.Secrets(id)["token"]);
+    }
+
+    [Fact]
+    public void Import_ABindingThatIsOpened_OffTheWindow_LeavesItsConnectionsConfirmation()
+    {
+        var (copy, original, id) = CopyOfATeamWithTheSameProgram();
+        var tasks = new HostTaskStore(_db.ConnectionString, TimeProvider.System);
+        using (As(Window)) tasks.Save(copy, Program("build", id, "--different"), "person");
+        OpenedBindings opened;
+        using (var c = Db.Open(_db.ConnectionString))
+        using (As(Viewer))
+            opened = c.InTransaction(tx => TeamProgramBindings.Open(c, tx, copy, original));
+        Assert.Equal(1, opened.Opened);
+        Assert.Empty(opened.Working);
+        Assert.True(_svc.IsConfirmed(id));
+    }
+}

@@ -307,6 +307,15 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct);
             return new JsonObject { ["ok"] = true };
         });
+        // The person says that the value this computer already has for a Connection is right: { teamId, name } -> { ok: true }, or refused: no_such_item
+        // (the Ready box lists nothing for that name), no_value (no value is here to keep). Takes the entry a move left for it away and does NOT confirm
+        // the Connection. At this computer's window only: refused to every viewer, over the Cloud Link too.
+        routes.Change("teams.readyKeepValue", async (p, ct) =>
+        {
+            AtTheWindow();
+            await bus.ReadyKeepValueAsync(await TeamIdAsync(p, ct), p.Str("name"), ct);
+            return new JsonObject { ["ok"] = true };
+        });
         // What an export of the team would say about the Connections and integrations it uses: { teamId } -> { links: LinkEntry[] }. Read from the database
         // only (no command, no address, no credential store); every secret left out and named in each entry's hidden.
         routes.Read("teams.exportLinks", async (p, ct) => Teams.TeamLinks.ToExportJson(await bus.ExportLinksAsync(await TeamIdAsync(p, ct), ct)));

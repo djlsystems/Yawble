@@ -66,6 +66,24 @@ describe('one line', () => {
     expect(mounted.emitted('changed')).toHaveLength(1);
   });
 
+  it('a name that is read so only with its kind is shown with it, also removed and in the question, and sent with it once', async () => {
+    const ask = stubConfirm(() => true);
+    const f = fake({ 'integrations.aliasRemove': () => ({ ok: true }) });
+    const mail: IntegrationAlias = { ...present, kind: 'email', name: 'Twilio (2)', kindOnly: true };
+    mounted = mount(AliasLine, { props: { api: f.api, row: mail } });
+    expect(mounted.get('[data-test=alias-words]').text()).toBe("Team Alpha reads 'email:Twilio' as 'Twilio (2)'");
+    await mounted.get('[data-test=alias-stop]').trigger('click');
+    await flushPromises();
+    expect(ask.mock.calls[0][0]).toContain("that say 'email:Twilio' look for a mailbox that really has the name 'Twilio'. They no longer read it as 'Twilio (2)'.");
+
+    await mounted.setProps({ row: { ...goneMail, kindOnly: true } });
+    expect(mounted.get('[data-test=alias-words]').text()).toBe("'email:Twilio' was removed; scripts of team Alpha that use it stop with an error");
+    await mounted.get('[data-test=alias-stop]').trigger('click');
+    await flushPromises();
+    expect(ask.mock.calls[1][0]).toContain("that say 'email:Twilio' look for a mailbox that really has the name 'Twilio'. There is none now");
+    expect(f.calls.map((c) => c.params)).toEqual([{ name: 'email:Twilio', teamId: TEAM }, { name: 'email:Twilio', teamId: TEAM }]);
+  });
+
   it('a "no" sends nothing', async () => {
     stubConfirm(() => false);
     const f = fake({ 'integrations.aliasRemove': () => ({ ok: true }) });

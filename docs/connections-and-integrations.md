@@ -328,7 +328,10 @@ The team's scripts go on working under the old name. For the moved team, the old
 - The alias follows the entry, not its name: renaming it by hand changes nothing.
 - An entry can have several such names. After a second move, "Twilio" and "Twilio 2" both lead to the entry they led to
   before, also when the move goes back to the first computer. An entry that none of the team's names led to, because
-  another entry's alias has its name, gets no alias.
+  the alias of another entry of its kind has its name, gets no alias.
+- A mailbox can have the name that is an API's alias: `Twilio` is then the API, and only `email:Twilio` is the mailbox. When
+  a move renames that mailbox, its old name counts only with the kind: `email:Twilio` leads to the mailbox and `Twilio`
+  still to the API. The run log and the lines below then show the name with its kind.
 - A name that was refused on the old computer because its entry was removed, or is not turned on for the team, is
   refused here too.
 - When the entry is removed, a call by the old name fails with "'Twilio' was removed". It never goes to another entry of
@@ -339,18 +342,20 @@ The team's scripts go on working under the old name. For the moved team, the old
 - Adding an entry yourself under the old name is allowed. The alias still wins for that team.
 
 The Integrations page shows a line at each entry that a team reads under another name: "Team Alpha reads 'Twilio' as
-'Twilio 2'". Names whose entry was removed stand together above the tabs, and on the team's page for that team.
+'Twilio 2'". An alias that is the entry's name here has no line; it still counts, and the line shows once the entry is
+renamed. Names whose entry was removed stand together above the tabs, and on the team's page for that team.
 **Stop doing this** ends the alias: the team's scripts then look for an entry that really has that name. It asks once.
 
-The calls: `integrations.aliases {teamId?}` answers `[{teamId, team, kind: "api" | "email", alias, name, removed}]`, with
-`name` left out when `removed` is true, and `[]` when there is none. It lists one team's names, or every team's without
+The calls: `integrations.aliases {teamId?}` answers `[{teamId, team, kind: "api" | "email", alias, name, removed, kindOnly?}]`,
+with `name` left out when `removed` is true, and `[]` when there is none. `kindOnly: true` is there only for a name that
+counts only with its kind; `alias` is the name without the kind. An alias that is the entry's present name is left out. It lists one team's names, or every team's without
 `teamId`, and holds names only. A viewer through Cloud Link may read it. `integrations.aliasRemove {name, teamId}` takes the
 alias away, with `name` as `"<kind>:<alias>"` so that a name that is both a mailbox's and an API's alias is never the wrong
 one. **It works only at the computer's own window.** Over the Cloud Link it is refused at every access.
 
 These calls of a move are the computer's own window's too, refused over the Cloud Link at every access and not on its
 allow list: `teams.moveKeyPending`, `teams.moveKeyAnswer` (the key code), `teams.moveRemovePreview` and
-`teams.moveRemoveCreated` (Remove what the move made). See [Cloud Link](cloud-link.md#capabilities-in-the-hello).
+`teams.moveRemoveCreated` (Remove what the move made), `teams.readyKeepValue` (Keep this value). See [Cloud Link](cloud-link.md#capabilities-in-the-hello).
 
 ### Watches
 
@@ -612,7 +617,8 @@ Connection.
 OAuth sign-ins use PKCE and a random state, accept only `https` addresses (or `http` to this computer), and follow
 no redirects. Tokens are refreshed on this computer shortly before they expire. When a refresh is refused, the
 Connection is marked **needs reconnect** and you sign in again. Changing an OAuth app's client ID or addresses
-drops its old tokens.
+drops its old tokens. If the API or MCP server a sign-in is for (or an API, MCP server, host program or mailbox that uses the Connection) is changed or removed, or the repository such a program runs in is added, replaced or moved to another folder,
+while your browser is open, the sign-in saves nothing, confirms nothing and attaches nothing, and tells you to sign in again.
 
 ### Email accounts
 

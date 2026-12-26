@@ -201,7 +201,7 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         {
             yield return e.Name; yield return e.BaseUrl; yield return e.DocsUrl; yield return e.SpecUrl; yield return e.Title;
             yield return e.Command; yield return e.Url; yield return e.AuthHeader; yield return e.Transport; yield return e.ConnectionKind;
-            foreach (var a in e.Args.Concat(e.Calls)) yield return a;
+            foreach (var a in e.Args.Concat(e.Calls).Concat(e.KindCalls)) yield return a;
             foreach (var f in e.Fields.Concat(e.Env)) { yield return f.Key; yield return f.Label; yield return f.Value; }
             foreach (var a in e.Actions) { yield return a.Path; yield return a.Method; yield return a.Route; yield return a.Summary; yield return a.Tag; yield return a.Scopes; }
             foreach (var s in Strings(e.Auth)) yield return s;
@@ -563,20 +563,24 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
     /// <summary>
     /// Gives the moved team an alias row for each name that led its scripts to this entry (<see cref="SetupEntry.Calls"/>) and would not lead here to it:
     /// a name that is not the entry's here, and its own name when a script that writes it without a kind would get an entry of the other kind. An entry
-    /// that no name led to gets none, also under another name. A row of another entry is never changed.
+    /// that no name led to gets none, also under another name. A name that led to it only with its kind (<see cref="SetupEntry.KindCalls"/>) gets a row
+    /// that is kind_only, and none when it is the entry's name here. A row of another entry is never changed.
     /// </summary>
     private void WriteAliases(SqliteConnection c, SqliteTransaction tx, LinkCreateRequest req, SetupEntry e, long id, string name)
     {
         if (TeamMoveCreated.AliasKind(e.Type) is not { } kind) return;
-        foreach (var call in e.Calls)
+        foreach (var (call, kindOnly) in NamesOf(e))
         {
-            if (TeamLinkSetup.NameKey(call) == TeamLinkSetup.NameKey(name) && !OtherKindHas(c, tx, req, kind, call)) continue;
+            if (TeamLinkSetup.NameKey(call) == TeamLinkSetup.NameKey(name) && (kindOnly || !OtherKindHas(c, tx, req, kind, call))) continue;
             c.Exec(tx, """
-                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, $i, 0, $now)
-                ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0 WHERE integration_aliases.removed = 1;
-                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$i", id), ("$now", Now()));
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at) VALUES ($t, $a, $k, $i, 0, $o, $now)
+                ON CONFLICT (team_id, alias, kind) DO UPDATE SET target_id = excluded.target_id, removed = 0, kind_only = excluded.kind_only WHERE integration_aliases.removed = 1;
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$i", id), ("$o", kindOnly ? 1 : 0), ("$now", Now()));
         }
     }
+
+    /// <summary>Every name that led the team's scripts to the entry, and whether only when it was written with its kind.</summary>
+    private static IEnumerable<(string Name, bool KindOnly)> NamesOf(SetupEntry e) => e.Calls.Select(n => (n, false)).Concat(e.KindCalls.Select(n => (n, true)));
 
     /// <summary>
     /// Whether a name without a kind can reach the other kind first: for a mailbox, an API of the package that has the name (it may get an alias, which
@@ -593,30 +597,31 @@ public sealed partial class TeamLinkCreate(string connectionString, ConnectionSe
         using var c = Db.Open(connectionString);
         using var tx = c.BeginTransaction();
         foreach (var r in req.Setup.Refused)
-            c.Exec(tx, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES ($t, $a, $k, NULL, 1, $now) ON CONFLICT (team_id, alias, kind) DO NOTHING;",
-                ("$t", req.TeamId), ("$a", r.Name), ("$k", r.Kind), ("$now", Now()));
+            c.Exec(tx, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at) VALUES ($t, $a, $k, NULL, 1, $o, $now) ON CONFLICT (team_id, alias, kind) DO NOTHING;",
+                ("$t", req.TeamId), ("$a", r.Name), ("$k", r.Kind), ("$o", r.KindOnly ? 1 : 0), ("$now", Now()));
         tx.Commit();
     }
 
     /// <summary>
     /// Refuses the moved team each name of an entry that was not created when another API, website or mailbox here has that name: the team's scripts
-    /// would call that one instead. Both kinds count, because a name written without a kind can reach either. A name that nothing here has gets no
-    /// row, so the entry can be added by hand under it. <paramref name="here"/>: the entry's own row, which is not another entry. Answers the names.
+    /// would call that one instead. Both kinds count, because a name written without a kind can reach either; for a name that led to it only with its
+    /// kind, the same kind alone counts and only that way of writing it is refused. A name that nothing here has gets no
+    /// row, so the entry can be added by hand under it. <paramref name="here"/>: the entry's own row, which is not another entry. Answers the names, as they are refused.
     /// </summary>
     private List<string> RefuseTaken(LinkCreateRequest req, SetupEntry e, long? here)
     {
         var names = new List<string>();
-        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind || e.Calls.Count == 0) return names;
+        if (TeamMoveCreated.AliasKind(e.Type) is not { } kind || e.Calls.Count + e.KindCalls.Count == 0) return names;
         using var c = Db.Open(connectionString);
         using var tx = c.BeginTransaction();
-        foreach (var call in e.Calls)
+        foreach (var (call, kindOnly) in NamesOf(e))
             if (c.Exec(tx, """
-                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at)
-                SELECT $t, $a, $k, NULL, 1, $now
-                WHERE EXISTS (SELECT 1 FROM apis WHERE name = $a COLLATE NOCASE AND NOT ($k = 'api' AND id IS $h))
-                   OR EXISTS (SELECT 1 FROM email_integrations WHERE name = $a COLLATE NOCASE AND NOT ($k = 'email' AND id IS $h))
+                INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at)
+                SELECT $t, $a, $k, NULL, 1, $o, $now
+                WHERE EXISTS (SELECT 1 FROM apis WHERE name = $a COLLATE NOCASE AND NOT ($k = 'api' AND id IS $h) AND ($o = 0 OR $k = 'api'))
+                   OR EXISTS (SELECT 1 FROM email_integrations WHERE name = $a COLLATE NOCASE AND NOT ($k = 'email' AND id IS $h) AND ($o = 0 OR $k = 'email'))
                 ON CONFLICT (team_id, alias, kind) DO NOTHING;
-                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$h", here), ("$now", Now())) > 0) names.Add(call);
+                """, ("$t", req.TeamId), ("$a", call), ("$k", kind), ("$h", here), ("$o", kindOnly ? 1 : 0), ("$now", Now())) > 0) names.Add(kindOnly ? kind + ":" + call : call);
         tx.Commit();
         return names;
     }

@@ -280,7 +280,50 @@ public class SchemaMigratorTests
         "0125_connection_move_mark",
         "0126_moved_rules",
         "0127_connection_confirmed",
+        "0128_integration_alias_kind_only",
     ];
+
+    [Fact]
+    public void AnAliasFromBefore0128_CountsWithAndWithoutItsKind()
+    {
+        var dir = Directory.CreateTempSubdirectory("yawble-0128-").FullName;
+        var cs = $"Data Source={Path.Combine(dir, "t.db")};Pooling=False";
+        try
+        {
+            using (var c = new SqliteConnection(cs))
+            {
+                c.Open();
+                void Run(string sql)
+                {
+                    using var cmd = c.CreateCommand();
+                    cmd.CommandText = sql;
+                    cmd.ExecuteNonQuery();
+                }
+                Run("CREATE TABLE schema_migrations (name TEXT PRIMARY KEY NOT NULL, applied_at TEXT NOT NULL) STRICT;");
+                foreach (var name in SchemaMigrator.Available.Where(n => string.CompareOrdinal(n, "0128") < 0))
+                {
+                    using var stream = typeof(SchemaMigrator).Assembly.GetManifestResourceStream("Yawble.Core.Migrations." + name + ".sql")!;
+                    var sql = new StreamReader(stream).ReadToEnd();
+                    Run(sql.Contains(SchemaMigrator.ForeignKeysOffMarker, StringComparison.Ordinal) ? "PRAGMA foreign_keys=OFF;" : "PRAGMA foreign_keys=ON;");
+                    Run("BEGIN;" + sql + ";COMMIT;");
+                    Run($"INSERT INTO schema_migrations (name, applied_at) VALUES ('{name}', 'then');");
+                }
+                Run("PRAGMA foreign_keys=OFF; INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, created_at) VALUES (1, 'Twilio', 'email', 7, 0, 't');");
+            }
+            SchemaMigrator.Migrate(cs);
+            using var after = new SqliteConnection(cs);
+            after.Open();
+            using var read = after.CreateCommand();
+            read.CommandText = "SELECT alias || ' ' || target_id || ' ' || kind_only FROM integration_aliases;";
+            Assert.Equal("Twilio 7 0", read.ExecuteScalar());
+            read.CommandText = "UPDATE integration_aliases SET kind_only = 2;";
+            Assert.Throws<SqliteException>(() => read.ExecuteNonQuery());
+        }
+        finally
+        {
+            Directory.Delete(dir, true);
+        }
+    }
 
     /// <summary>
     /// The migrator records applied migrations by full name and refuses a database holding a name this build does not

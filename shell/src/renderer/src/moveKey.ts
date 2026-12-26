@@ -25,9 +25,10 @@ export function fixedSentence(newComputer: string): string {
 export function kindSentence(r: MoveKeyRow): string {
   if (typeof r.creates !== 'boolean') return '';
   const where = isOldComputerRow(r) ? `on ${r.target}` : 'here';
+  const window = isOldComputerRow(r) ? `${r.target}'s window` : 'this computer\'s window';
   return r.creates
     ? `This move makes the team's Connections and integrations ${where}: secrets go into the ones it makes.`
-    : `This move creates nothing ${where}: secrets go into your own Connections of the same name.`;
+    : `This move creates nothing ${where}: secrets go only into Connections of the same name that you confirmed at ${window}; the others are listed in the Ready list ${isOldComputerRow(r) ? 'there' : 'here'}, to set again.`;
 }
 
 /** What each refusal of an answer says, in plain words. Other errors say what the core said. */
@@ -47,8 +48,19 @@ export const refusalEndsRow = (e: unknown): boolean => errorCode(e) === 'not_fou
 /** Whether a refusal means the code changed and the person must compare again. */
 export const refusalChangedCode = (e: unknown): boolean => errorCode(e) === 'key_changed';
 
+/** Whether it is not known if the answer arrived: the call failed without a code (the connection closed), so the core refused nothing. */
+export const answerFateUnknown = (e: unknown): boolean => errorCode(e) === null;
+
+/** What key_changed says after an earlier answer that may have arrived: nothing about what was confirmed. */
+export const CHANGED_AFTER_UNKNOWN_TEXT = 'The code changed while you compared. Show the new code and compare it again before you answer.';
+
 /** A code that was on screen and went without an answer. */
 export const endedSentence = (team: string): string => `The comparison for the team ${team} ended and nothing was confirmed.`;
+
+/** A code that went after an answer that may or may not have arrived. */
+export const unknownAnswerSentence = (team: string, same: boolean): string =>
+  `The connection to Yawble's core was lost while you answered ${same ? 'Same' : 'Not the same'} for the team ${team}. `
+  + 'This window does not know whether the answer arrived. Look at the move in Yawble Cloud.';
 
 /** What the person answered; the row is gone from the core's list once answered. */
 export function answeredSentence(team: string, same: boolean): string {

@@ -38,6 +38,9 @@ public partial class TeamMoveCreatesTests : IDisposable
     /// <summary>The clock of the new computer's database (the time of a pause); null: the real one. Set before the move is made.</summary>
     private FixedClock? _targetClock;
 
+    /// <summary>The new computer's engine has the teams' folders, so its delete of a team removes the folder too. Set before the move is made.</summary>
+    private bool _targetFolders;
+
     public void Dispose()
     {
         for (var i = _later.Count - 1; i >= 0; i--) _later[i]().GetAwaiter().GetResult();
@@ -89,7 +92,11 @@ public partial class TeamMoveCreatesTests : IDisposable
         var vault = new TeamEnvVault(store);
         var connections = new ConnectionService(store, db.ConnectionString);
         var engine = new BusEngine(new BusStore(db.ConnectionString, name == "target" ? _targetClock : null) { AppDataRoot = root }, new ScriptedRunner(),
-            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = log.Enqueue })
+            new BusOptions
+            {
+                SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, EnvVault = vault, Log = log.Enqueue,
+                Repos = name == "target" && _targetFolders ? new TeamRepos(root, db.ConnectionString) : null,
+            })
         { DrainPoll = TimeSpan.FromMilliseconds(10) };
         engine.Audit = new AuditLog(db.ConnectionString);
         FakeMail mail = new();

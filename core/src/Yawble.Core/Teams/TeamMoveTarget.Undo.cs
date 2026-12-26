@@ -10,13 +10,16 @@ public sealed partial class TeamMoveTarget
     // The moves being taken back now: none of them is imported again or activated meanwhile.
     private readonly List<string> _undoing = [];
 
+    /// <summary>Tests only: runs after an undo has looked at the team and before it deletes it, when anything can still happen to the team.</summary>
+    internal Func<Task>? BeforeUndoDelete { get; set; }
+
     /// <summary>
     /// Takes back what the move made. It never throws: a step that fails is logged by name, the others are still done, and the move ends as failed or
     /// restored all the same. Entries whose turn did not come keep their record, and <see cref="FinishUndoAsync"/> tries again at the next connect.
     /// </summary>
     /// <param name="again">
     /// A later try, for a move that ended long ago (any try after one that left the team is a later one too). The team is then deleted only when it is the
-    /// one this move made and nobody took it over (<see cref="StillOursAsync"/>); else it stays, and the entries it uses stay with it. It keeps what was
+    /// one this move made and nobody took it over (<see cref="StillOurs"/>); else it stays, and the entries it uses stay with it. It keeps what was
     /// changed, as <paramref name="keepChanged"/> does.
     /// </param>
     /// <param name="keepChanged">
@@ -34,8 +37,8 @@ public sealed partial class TeamMoveTarget
         var leftPausedAt = rec.TeamLeft ? rec.LeftPausedAt : null;
         try
         {
-            var held = rec.Uid is not null && Guid.TryParse(rec.Uid, out var uid) ? await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) : null;
-            if (held is null || (later && !await StillOursAsync(rec, held.Value.Id).ConfigureAwait(false))) own = null;
+            var held = Guid.TryParse(rec.Uid, out var uid) ? await engine.FindTeamByUidAsync(uid).ConfigureAwait(false) : null;
+            if (held is null || (later && !StillOurs(rec, held.Value.Id))) own = null;
             else if (IsTheirs(rec.MoveId, rec.Uid) || (rec.TeamId is { } made && made != held.Value.Id))
             {
                 // The person brought the same team here in another way (the one this move made, if it made one, was deleted): that one is theirs.
@@ -48,7 +51,10 @@ public sealed partial class TeamMoveTarget
                 name = held.Value.Name;
                 // Read before the delete, for the case that it fails; a later try keeps the first one's.
                 if (!later) leftPausedAt = (await engine.TeamPauseAsync(held.Value.Id).ConfigureAwait(false)).PausedAt;
-                await engine.DeleteTeamAsync(name).ConfigureAwait(false);
+                if (BeforeUndoDelete is { } hook) await hook().ConfigureAwait(false);
+                // Anything can have happened to the team since it was looked at: the delete checks it again, in one step with the delete.
+                if (!await engine.DeleteTeamIfSameAsync(held.Value.Id, uid, samePause: later, leftPausedAt).ConfigureAwait(false))
+                    log?.Invoke($"move {rec.MoveId}: {name} is no longer the team this move left here, or it was changed since: it was kept");
                 own = null;
             }
         }
@@ -85,16 +91,16 @@ public sealed partial class TeamMoveTarget
     private static string Kind(Exception e) => e is Bus.BusRefusal b ? b.Code : e.GetType().Name;
 
     /// <summary>
-    /// Whether the team is the one the move made and could not remove, untouched since: no other move's, not archived, and still in the very pause it was left
-    /// in. A resume ends that pause, and a pause after it (or an unarchive) has another time, so a team the person took over is not mistaken for it.
+    /// Whether the records say that the team is the one the move made and could not remove, and no other move's. That nobody touched it since is checked by the
+    /// delete itself (<see cref="Bus.BusEngine.DeleteTeamIfSameAsync"/>): not archived, and still in the very pause it was left in. A resume ends that pause, and
+    /// a pause after it (or an unarchive) has another time, so a team the person took over is not mistaken for it.
     /// </summary>
-    private async Task<bool> StillOursAsync(Record rec, long teamId)
+    private bool StillOurs(Record rec, long teamId)
     {
         if (!rec.TeamLeft || rec.TeamId != teamId || rec.LeftPausedAt is null) return false;
         foreach (var id in MoveIds())
             if (id != rec.MoveId && Load(id) is { } other && other.TeamId == teamId && (Open(other.State) || other.State == Active)) return false;
-        var (pausedAt, archived) = await engine.TeamPauseAsync(teamId).ConfigureAwait(false);
-        return !archived && string.Equals(pausedAt, rec.LeftPausedAt, StringComparison.Ordinal);
+        return true;
     }
 
     /// <summary>Every move this computer has a record of as a target.</summary>

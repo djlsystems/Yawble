@@ -58,6 +58,19 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     /// <summary>A secret's subject: a team variable, a Connection, or the sign-in of an oauth Connection (integrationToken).</summary>
     public const string EnvSubject = "env", ConnectionSubject = "connection", TokenSubject = "integrationToken", McpEnvSubject = "mcpEnv";
 
+    /// <summary>
+    /// The subject of a secret a move left to the person because its Connection is not confirmed at this computer's window, whether or not a value is
+    /// already here: the same Connection or sign-in as <see cref="ConnectionSubject"/> and <see cref="TokenSubject"/>, with the reason in its fix. Each
+    /// Connection has one item, this one or the plain one, never both.
+    /// </summary>
+    public const string ConfirmConnectionSubject = "connectionConfirm", ConfirmTokenSubject = "integrationTokenConfirm";
+
+    /// <summary>Whether the subject is one of a Connection's secret items, plain or left by a move.</summary>
+    internal static bool IsConnectionSubject(string subject) => subject is ConnectionSubject or TokenSubject or ConfirmConnectionSubject or ConfirmTokenSubject;
+
+    /// <summary>Whether the subject is one of a secret a move left because its Connection is not confirmed.</summary>
+    public static bool IsConfirmSubject(string subject) => subject is ConfirmConnectionSubject or ConfirmTokenSubject;
+
     // The Connection's named fields ride in the subject column after this mark ("connection|key,key"), so no schema changes.
     private const char FieldsMark = '|';
 
@@ -121,6 +134,20 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
             ("$t", teamId), ("$k", NotLinked), ("$s", LinkSubject), ("$n", key)) > 0;
     }
 
+    /// <summary>The stored item of a secret a move left unwritten for the Connection <paramref name="name"/>, or null.</summary>
+    public ReadyItem? StoredConfirm(long teamId, string name) =>
+        Stored(teamId).FirstOrDefault(i => i.Kind == Secret && IsConfirmSubject(i.Subject) && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>Takes that item off the stored list; false when there is none. It does not confirm the Connection.</summary>
+    public bool RemoveConfirm(long teamId, string name)
+    {
+        var item = StoredConfirm(teamId, name);
+        if (item is null) return false;
+        using var c = Db.Open(connectionString);
+        return c.Exec("DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND name = $n AND subject = $s;",
+            ("$t", teamId), ("$k", Secret), ("$n", item.Name), ("$s", StoredSubject(item))) > 0;
+    }
+
     /// <summary>The stored item about the file's entry <paramref name="key"/>, or null.</summary>
     public ReadyItem? StoredLink(long teamId, string key) =>
         Stored(teamId).FirstOrDefault(i => i.Kind == NotLinked && i.Subject == LinkSubject && string.Equals(i.Name, key, StringComparison.Ordinal));
@@ -136,8 +163,11 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         foreach (var item in Stored(teamId))
             if (StillOpen(teamId, item, envSet, envKnown) is { } still) open.Add(still);
         // A Connection the box lists as not working is listed once: its link item waits until that one clears.
+        // A Connection the move left unwritten has its one item: no plain "enter the secret" beside it.
+        open.RemoveAll(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject
+            && open.Any(o => o.Kind == Secret && IsConfirmSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
         open.RemoveAll(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection
-            && open.Any(o => o.Kind == Secret && o.Subject is ConnectionSubject or TokenSubject && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
+            && open.Any(o => o.Kind == Secret && IsConnectionSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
         return open;
     }
 
@@ -154,6 +184,8 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
                 return envSet?.Invoke(item.Name) == true ? null : item;
             case Secret when item.Subject is ConnectionSubject or TokenSubject:
                 return ConnectionItem(teamId, item);
+            case Secret when IsConfirmSubject(item.Subject):
+                return ConfirmItem(teamId, item);
             // An agent that is not offered, or a custom one based on it: open while a member of the team uses it, whatever kind and words were stored for it.
             case SignIn or CliMissing when !Probe.Agents.RunsOfferedCli(item.Name):
                 return MembersOn(teamId, item.Name) is { Count: > 0 } users ? NotOfferedItem(Probe.Agents, item.Name, users) : null;
@@ -433,12 +465,48 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         return state == ConnectionState.Ready ? null : ConnectionText(item, state);
     }
 
+    /// <summary>
+    /// A secret a move left unwritten, as it stands now. Confirmed at the window since: done when the Connection has its value, else the plain item.
+    /// Not confirmed: it stays, saying the truth about the value that is here (the team works with it, which may be the old one), with the reason.
+    /// </summary>
+    private ReadyItem? ConfirmItem(long teamId, ReadyItem item)
+    {
+        var token = item.Subject == ConfirmTokenSubject;
+        var plain = item with { Subject = token ? TokenSubject : ConnectionSubject };
+        ConnectionState state;
+        bool confirmed;
+        try { (state, confirmed) = (Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields), Probe.ConnectionConfirmed(teamId, item.Name)); }
+        catch (Exception e) when (StoreFailed(e)) { return item; }
+        if (confirmed) return state == ConnectionState.Ready ? null : ConnectionText(plain, state);
+        return ConfirmText(item, state, ReasonOf(item.Fix));
+    }
+
+    /// <summary>The words of a left-unwritten secret: what fails, and the reason with what to do.</summary>
+    private static ReadyItem ConfirmText(ReadyItem item, ConnectionState state, string reason)
+    {
+        var plain = ConnectionText(item, state);
+        if (state != ConnectionState.Ready) return plain with { Fix = reason };
+        var what = item.Subject == ConfirmTokenSubject ? "the sign-in of the integration" : "the secret of the Connection";
+        return item with
+        {
+            Fails = $"the move did not write {what} {item.Name}: the team works with the value that is here, which may be the old one",
+            Fix = reason + KeepWords,
+            // A value is here: the box may offer to keep it (teams.readyKeepValue).
+            Detail = new JsonObject { ["keepable"] = true },
+        };
+    }
+
+    /// <summary>What the fix of a left-unwritten item says apart from the offer to keep the value.</summary>
+    private static string ReasonOf(string fix) => fix.EndsWith(KeepWords, StringComparison.Ordinal) ? fix[..^KeepWords.Length] : fix;
+
+    private const string KeepWords = " Or, if the value that is here is right, choose Keep this value.";
+
     private static ReadyItem ConnectionText(ReadyItem item, ConnectionState state)
     {
         var name = item.Name;
         const string where = "in Settings > Integrations > Connections";
         // The text follows the Connection that is here: a sign-in for one signed out, a secret for one that has none stored.
-        var signIn = state == ConnectionState.SignedOut || (state == ConnectionState.Missing && item.Subject == TokenSubject);
+        var signIn = state == ConnectionState.SignedOut || (state == ConnectionState.Missing && item.Subject is TokenSubject or ConfirmTokenSubject);
         if (signIn)
             return item with
             {
@@ -500,10 +568,15 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         foreach (var (name, token, fields) in connections.Values)
         {
             var state = probe.ConnectionStateOf(teamId, name, fields);
+            // A Connection a move left unwritten because it is not confirmed here is listed with the reason, also when a value is already
+            // here, and stays listed until it is confirmed or the person keeps the value; its words are told again on each read.
+            if (whyOf.TryGetValue(name, out var why))
+            {
+                items.Add(ConfirmText(new ReadyItem(Secret, name, "", "", token ? ConfirmTokenSubject : ConfirmConnectionSubject, fields), state, why));
+                continue;
+            }
             if (state == ConnectionState.Ready) continue;
-            var item = ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state);
-            // A Connection left for the person because it is not confirmed here says why and what to do, instead of the plain "enter the secret".
-            items.Add(whyOf.TryGetValue(name, out var why) ? item with { Fix = why } : item);
+            items.Add(ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state));
         }
         foreach (var cli in TeamDependencyCheck.AgentsToCheck(needs, probe))
         {
