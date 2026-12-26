@@ -150,7 +150,7 @@ public class TeamActionsTests
         Assert.False(await engine.DeleteTeamIfSameAsync(id, uid, true, null, Ct));
         Assert.False(await engine.DeleteTeamIfSameAsync(id, uid, true, pausedAt + " ", Ct));
         Assert.Single(await engine.TeamsAsync(Ct));
-        Assert.Single(store.TeamMembers(id));
+        Assert.Contains(store.TeamMembers(id), m => m.Name == "Ada");
         Assert.True(File.Exists(file));
         Assert.Empty(store.PendingKeyDeletes());
 
