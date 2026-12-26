@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
+using System.Globalization;
+using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 
@@ -112,6 +114,7 @@ public sealed partial class TeamRepos
     /// </summary>
     public async Task<ExtraRepo> AddExtraAsync(long teamId, string team, string? name, string? path, string? url, bool writable, CancellationToken ct = default)
     {
+        var atWindow = Connections.ConnectionService.AtWindow;
         var hasUrl = !string.IsNullOrWhiteSpace(url);
         var hasPath = !string.IsNullOrWhiteSpace(path);
         if (hasUrl == hasPath) throw new ArgumentException("give either the repository's folder on this computer or its address, not both");
@@ -140,9 +143,16 @@ public sealed partial class TeamRepos
                 throw new ArgumentException($"{full} is already team {team}'s main repository");
             baseBranch = await CurrentBranchAsync(full, ct) ?? "main";
             using (var c = Open())
-                c.Exec("INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
+            {
+                // One transaction: the repository is never there with the confirmation left standing.
+                using var tx = c.BeginTransaction();
+                c.Exec(tx, "INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, source, created_at) VALUES ($t, $n, $p, $w, $b, $s, $c);",
                     ("$t", teamId), ("$n", repoName), ("$p", StoredRepoPath(c, teamId, full)), ("$w", writable ? 1 : 0), ("$b", baseBranch),
                     ("$s", hasUrl ? PersonGitPush.Redact(url!.Trim()) : DBNull.Value), ("$c", Now()));
+                // A program that named this repository before it was added (or after it was removed) runs this one now.
+                ProgramsLeadElsewhere(c, tx, teamId, atWindow, repoName);
+                tx.Commit();
+            }
         }
         catch (Exception) when (cloned)
         {
@@ -152,6 +162,26 @@ public sealed partial class TeamRepos
         }
         _log?.Invoke($"team {team}: added repository {repoName} ({(writable ? "writable" : "reference")}) at {full}");
         return new ExtraRepo(teamId, repoName, full, writable, baseBranch, hasUrl ? url : null);
+    }
+
+    /// <summary>
+    /// A repository name now leads to another folder (added, or swapped by Make main): a program that names it runs something else, so
+    /// off this computer's window the Connections such a program reads lose their confirmation. The window may change repositories and keep it.
+    /// Runs in the caller's transaction when it has one. <paramref name="atWindow"/> is read by the caller before it awaits anything.
+    /// </summary>
+    private static void ProgramsLeadElsewhere(SqliteConnection c, SqliteTransaction? tx, long teamId, bool atWindow, params string?[] names)
+    {
+        if (atWindow) return;
+        var wanted = names.Where(n => !string.IsNullOrWhiteSpace(n)).Select(n => n!.Trim().ToLowerInvariant()).Distinct().ToList();
+        if (wanted.Count == 0) return;
+        var args = new List<(string, object?)> { ("$t", teamId) };
+        for (var i = 0; i < wanted.Count; i++) args.Add(("$r" + i.ToString(CultureInfo.InvariantCulture), wanted[i]));
+        var list = string.Join(", ", Enumerable.Range(0, wanted.Count).Select(i => "$r" + i.ToString(CultureInfo.InvariantCulture)));
+        c.Exec(tx, $"""
+            UPDATE connections SET confirmed_at = NULL WHERE confirmed_at IS NOT NULL AND id IN (
+              SELECT CAST(json_extract(b.value, '$.connectionId') AS INTEGER) FROM host_tasks h, json_each(h.env_from_connections) b
+              WHERE h.team_id = $t AND lower(h.repo) IN ({list}));
+            """, [.. args]);
     }
 
     /// <summary>
