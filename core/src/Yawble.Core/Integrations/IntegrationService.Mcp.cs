@@ -148,8 +148,8 @@ public sealed partial class IntegrationService : IAsyncDisposable
 
         // From anywhere but the window, a server that starts to use a Connection, or runs another command or goes to another address or
         // sign-in, takes the Connection's confirmation away first.
-        if (existing is null || existing.ConnectionId != connectionId || existing.Command != command || !existing.Args.SequenceEqual(args)
-            || existing.Transport != transport || existing.Url != (transport == "http" ? url : null) || existing.Auth != auth || !existing.Env.SequenceEqual(env))
+        if (connectionId is not null && (existing is null || existing.ConnectionId != connectionId || existing.Command != command || !existing.Args.SequenceEqual(args)
+            || existing.Transport != transport || existing.Url != (transport == "http" ? url : null) || existing.Auth != auth || !existing.Env.SequenceEqual(env)))
             Conns.EntryChanged(connectionId);
         Exec("""
             INSERT INTO mcp_servers (name, command, args, transport, url, auth, env, connection_id, sources, created_at, updated_at) VALUES ($n, $c, $a, $t, $u, $au, $e, $cid, $src, $now, $now)
