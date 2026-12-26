@@ -1,0 +1,671 @@
+using System.Text.Json;
+using Yawble.Core.Bus;
+using Yawble.Core.Teams;
+using Yawble.Core.Ui.Routes;
+using Xunit;
+
+namespace Yawble.Core.Tests.Teams;
+
+/// <summary>
+/// Starting a member's branch again, milestone two part A: the restart itself, its phases, its recovery after a stop, and every
+/// place that must leave an unfinished branch alone. Throwaway repositories in temp folders. Origin is a fake that answers the two
+/// commands the restart sends it (ls-remote, push), and the new clone is a fake folder, so git's local transport is not needed
+/// except by the tests that name it (they skip inside an agent's sandbox, for the host run).
+/// </summary>
+public class BranchRestartActionTests
+{
+    private static CancellationToken Ct => TestContext.Current.CancellationToken;
+
+    private static readonly string[] Id = ["-c", "user.name=Person", "-c", "user.email=p@example.invalid"];
+
+    private sealed class StopHere : Exception;
+
+    private static string Commit(string repo, string file, string text)
+    {
+        File.WriteAllText(Path.Combine(repo, file), text);
+        AgentGit.Host(repo, "add", file);
+        AgentGit.Host(repo, [.. Id, "commit", "-q", "-m", file]);
+        return AgentGit.Host(repo, "rev-parse", "HEAD");
+    }
+
+    private static void Copy(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from)) File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        foreach (var dir in Directory.GetDirectories(from)) Copy(dir, Path.Combine(to, Path.GetFileName(dir)));
+    }
+
+    private static string? Rev(string repo, string reference)
+    {
+        var r = AgentGit.Run(repo, Path.GetTempPath(), "rev-parse", "--verify", "-q", reference);
+        return r.ExitCode == 0 ? r.Stdout : null;
+    }
+
+    /// <summary>GitHub's side: the answers the restart gets for ls-remote and push, with the state it keeps.</summary>
+    private sealed class FakeOrigin
+    {
+        public Dictionary<string, string> Refs { get; } = [];
+        public List<string> Calls { get; } = [];
+        public string? RefuseWith { get; set; }
+        public bool Down { get; set; }
+
+        public Task<GitResult> Run(IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Calls.Add(args[0]);
+            if (Down) return Task.FromResult(new GitResult(128, "", "fatal: unable to access 'https://user:secret@example.invalid/x.git/': Could not resolve host"));
+            if (args[0] == "ls-remote")
+            {
+                var name = args[^1]["refs/heads/".Length..];
+                return Task.FromResult(new GitResult(0, Refs.TryGetValue(name, out var s) ? $"{s}\t{args[^1]}" : "", ""));
+            }
+            var lease = args.First(a => a.StartsWith("--force-with-lease=", StringComparison.Ordinal))["--force-with-lease=".Length..];
+            var colon = lease.IndexOf(':');
+            var branch = lease["refs/heads/".Length..colon];
+            var expect = lease[(colon + 1)..];
+            var spec = args[^1];
+            if (RefuseWith is not null) return Task.FromResult(new GitResult(1, "", RefuseWith));
+            if (Refs.GetValueOrDefault(branch) != expect) return Task.FromResult(new GitResult(1, "", " ! [rejected] x -> y (stale info)"));
+            Refs[branch] = spec[..spec.IndexOf(':')];
+            return Task.FromResult(new GitResult(0, "", ""));
+        }
+    }
+
+    private sealed record Rig(TeamsFixture F, MemberRef Ada, MemberRef Ben, string Picked, string Bare, string Trunk, string Old, string AdaClone, string BenClone,
+        string AdaBranch, string BenBranch, FakeOrigin Origin, string Marker);
+
+    private const string Wip = "wip.txt";
+
+    /// <summary>
+    /// Alpha on a person's repository: Ada's team copy holds one commit of its own (<c>Old</c>), origin (the fake, and a remote
+    /// entry with a remote-tracking ref) has it too, and Ada's clone holds an uncommitted file. Fresh clones are fake folders.
+    /// </summary>
+    private static async Task<Rig> RigAsync(TeamsFixture f, bool originCopy = true)
+    {
+        var (_, ada, ben) = f.Team();
+        var picked = Path.Combine(f.Db.Dir, "local-repo");
+        Directory.CreateDirectory(picked);
+        AgentGit.Host(picked, "init", "-q", "-b", "trunk");
+        var first = Commit(picked, "README.md", "# service\n");
+        var bare = Path.Combine(f.Db.Dir, "origin.git");
+        AgentGit.Host(f.Db.Dir, "init", "-q", "--bare", bare);
+        AgentGit.Host(picked, "remote", "add", "origin", bare);
+        AgentGit.Host(picked, "update-ref", "refs/remotes/origin/trunk", first);
+        await f.Repos.UseExistingRepoAsync(ada.TeamId, "Alpha", picked, Ct);
+        var repo = f.Repos.RepoOf(ada.TeamId)!;
+        var adaBranch = TeamRepos.BranchFor("Alpha", "Ada");
+        var benBranch = TeamRepos.BranchFor("Alpha", "Ben");
+        foreach (var m in new[] { ada, ben })
+        {
+            var path = f.Repos.CheckoutOf(m, repo).ClonePath;
+            Copy(picked, path);
+            AgentGit.Host(path, "remote", "remove", "origin");
+            AgentGit.Host(path, "switch", "-q", "-c", TeamRepos.BranchFor("Alpha", m.Name));
+        }
+        var adaClone = f.Repos.CheckoutOf(ada, repo).ClonePath;
+        File.WriteAllText(Path.Combine(adaClone, Wip), "not committed");
+        using (var conn = new Microsoft.Data.Sqlite.SqliteConnection(f.Db.ConnectionString))
+        {
+            conn.Open();
+            foreach (var m in new[] { ada, ben })
+            {
+                using var cmd = conn.CreateCommand();
+                cmd.CommandText = "INSERT INTO member_clones (member_id, path, branch, fetched_sha, created_at) VALUES ($m, $p, $b, $s, '2026-12-26T00:00:00Z');";
+                cmd.Parameters.AddWithValue("$m", m.Id);
+                cmd.Parameters.AddWithValue("$p", f.Repos.CheckoutOf(m, repo).ClonePath);
+                cmd.Parameters.AddWithValue("$b", TeamRepos.BranchFor("Alpha", m.Name));
+                cmd.Parameters.AddWithValue("$s", first);
+                cmd.ExecuteNonQuery();
+            }
+        }
+        AgentGit.Host(picked, "switch", "-q", "-c", adaBranch, "trunk");
+        var old = Commit(picked, "ada.txt", "ada");
+        AgentGit.Host(picked, "switch", "-q", "trunk");
+        var origin = new FakeOrigin();
+        origin.Refs["trunk"] = first;
+        if (originCopy)
+        {
+            origin.Refs[adaBranch] = old;
+            AgentGit.Host(picked, "update-ref", "refs/remotes/origin/" + adaBranch, old);
+        }
+        f.Repos.RestartOriginSeam = origin.Run;
+        f.Repos.RestartCloneSeam = (temp, _) =>
+        {
+            Directory.CreateDirectory(temp);
+            File.WriteAllText(Path.Combine(temp, "fresh.txt"), "new clone");
+            return Task.CompletedTask;
+        };
+        return new Rig(f, ada, ben, picked, bare, first, old, adaClone, f.Repos.CheckoutOf(ben, repo).ClonePath, adaBranch, benBranch, origin, Wip);
+    }
+
+    private static Func<CancellationToken, Task<string?>> Idle => _ => Task.FromResult<string?>(null);
+
+    private static async Task<RestartAnswer> GoAsync(Rig r, Func<CancellationToken, Task<string?>>? running = null, string member = "Ada")
+    {
+        var shown = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, null, Ct);
+        return await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
+    }
+
+    private static string TeamRef(Rig r) => Rev(r.Picked, "refs/heads/" + r.AdaBranch)!;
+
+    private static RestartManifest OnlyJournal(Rig r)
+    {
+        var all = r.F.Repos.RestartJournals();
+        return Assert.Single(all).Manifest!;
+    }
+
+    private static bool HasJournals(Rig r) =>
+        Directory.Exists(r.F.Repos.BranchRestartsRoot) && Directory.EnumerateDirectories(r.F.Repos.BranchRestartsRoot).Any();
+
+    // ------------------------------------------------------------------ the whole restart
+
+    [Fact]
+    public async Task ARestart_MovesTheCloneIntoABackup_SetsBothCopiesToTheBase_MakesTheNewClone_AndKeepsTheOldCommits()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+
+        var answer = await GoAsync(r);
+        var result = answer.Result!;
+        Assert.True(result.Finished);
+        Assert.True(result.OriginUpdated);
+        Assert.Contains("now starts again from trunk", result.Message);
+
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+        Assert.Equal(r.Trunk, Rev(r.Picked, "refs/remotes/origin/" + r.AdaBranch));
+        var backup = Path.Combine(f.Repos.BranchRestartsRoot, result.BackupId);
+        Assert.Equal("not committed", File.ReadAllText(Path.Combine(backup, TeamRepos.RestartCloneFolder, Wip)));
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.Equal(r.Old, OnlyJournal(r).TeamSha);
+        Assert.Equal(r.Trunk, OnlyJournal(r).BaseSha);
+        Assert.True(OnlyJournal(r).OriginChanged);
+
+        // The new clone is in place, and the old clone's files are not.
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, "fresh.txt")));
+        Assert.False(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));
+
+        // The old commits are in the backup's bundle, and in no ref, reflog or branch of the team repository.
+        var heads = AgentGit.Host(r.Picked, "bundle", "list-heads", Path.Combine(backup, TeamRepos.RestartBundleFile));
+        Assert.Contains(r.Old, heads);
+        Assert.Equal("", AgentGit.Host(r.Picked, "for-each-ref", "--contains", r.Old, "refs/"));
+        Assert.DoesNotContain(r.Old, AgentGit.Run(r.Picked, Path.GetTempPath(), "reflog", "show", "refs/heads/" + r.AdaBranch).Stdout);
+        Assert.Equal("", AgentGit.Host(r.Picked, "for-each-ref", "refs/sandbox/"));
+
+        // The realign log has them, and the backup is listed ready.
+        var log = File.ReadAllText(Path.Combine(r.Picked, ".git", TeamRepos.RealignLog));
+        Assert.Contains(r.Old, log);
+        Assert.Contains(result.BackupId, log);
+        var listed = Assert.Single(f.Repos.GitBranchBackups());
+        Assert.Equal("ready", listed.State);
+        Assert.True(listed.CanRestore);
+        Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+
+        var json = GitRoutes.RestartAnswerJson(answer);
+        Assert.Equal(result.BackupId, (string?)json["result"]!["backupId"]);
+        Assert.True((bool)json["result"]!["finished"]!);
+        Assert.True((bool)json["result"]!["originUpdated"]!);
+    }
+
+    [Fact]
+    public async Task WhenOriginHasNoCopyOfTheBranch_NothingIsSentToOrigin_AndTheRestartStillFinishes()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f, originCopy: false);
+        var result = (await GoAsync(r)).Result!;
+        Assert.True(result.Finished);
+        Assert.False(result.OriginUpdated);
+        Assert.Empty(r.Origin.Calls);
+        Assert.False(r.Origin.Refs.ContainsKey(r.AdaBranch));
+        Assert.False(OnlyJournal(r).OriginChanged);
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Contains("Origin has no copy", result.Message);
+    }
+
+    [Fact]
+    public async Task APushGitHubRefuses_GivesPushRefusalsReason_PutsTheCloneBack_AndChangesNothing()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        r.Origin.RefuseWith = " ! [remote rejected] abc -> branch (protected branch hook declined)\nremote: error: GH006: Protected branch update failed for refs/heads/x.\nremote: error: Changes must be made through a pull request.";
+
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r));
+        Assert.Equal("push_rejected", refused.Code);
+        Assert.Contains("a rule of the repository refused it", refused.Message);
+        Assert.DoesNotContain("remote:", refused.Message);
+        Assert.DoesNotContain("[remote rejected]", refused.Message);
+        Assert.Equal("not committed", File.ReadAllText(Path.Combine(r.AdaClone, Wip)));
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Equal(r.Old, r.Origin.Refs[r.AdaBranch]);
+        Assert.False(HasJournals(r));
+        Assert.Empty(f.Repos.GitBranchBackups());
+    }
+
+    [Fact]
+    public async Task OriginOutOfReach_RollsBack_WithNoSecretInTheReason()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        r.Origin.Down = true;
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r));
+        Assert.Equal("push_failed", refused.Code);
+        Assert.DoesNotContain("secret", refused.Message);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.False(HasJournals(r));
+    }
+
+    [Fact]
+    public async Task OriginMovedSinceItWasFetched_IsNotOverwritten_AndNothingChanges()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var shown = await f.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, "Ada", Idle, null, Ct);
+        r.Origin.Refs[r.AdaBranch] = new string('a', 40);
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, "Ada", Idle, shown.Token, Ct));
+        Assert.Equal("push_rejected", refused.Code);
+        Assert.Equal(new string('a', 40), r.Origin.Refs[r.AdaBranch]);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.False(HasJournals(r));
+    }
+
+    [Fact]
+    public async Task RunningIsAskedAgainAfterTheManifestIsWritten_AndASessionQueuedMeanwhileRefuses()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var sawManifest = new List<bool>();
+        Task<string?> Running(CancellationToken _)
+        {
+            // Asked for the plan, for the confirm's plan, and once more after the manifest is written: only the last one refuses.
+            sawManifest.Add(HasJournals(r));
+            return Task.FromResult<string?>(HasJournals(r) ? "an interactive session is queued or open" : null);
+        }
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r, Running));
+        Assert.Equal("running", refused.Code);
+        Assert.Equal([false, false, true], sawManifest);        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.False(HasJournals(r));
+        Assert.Empty(r.Origin.Calls);
+    }
+
+    [Fact]
+    public async Task ALockedCloneFolder_IsAPlainRefusal_AndNothingChanged()
+    {
+        Assert.SkipUnless(OperatingSystem.IsWindows(), "an open file keeps a folder from being renamed on Windows only");
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        using var held = new FileStream(Path.Combine(r.AdaClone, Wip), FileMode.Open, FileAccess.Read, FileShare.None);
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r));
+        Assert.Equal("folder", refused.Code);
+        Assert.Contains("Nothing changed", refused.Message);
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.False(HasJournals(r));
+        Assert.Empty(r.Origin.Calls);
+    }
+
+    // ------------------------------------------------------------------ a stop, and the way the app finishes
+
+    private static async Task StopAtAsync(Rig r, string phase)
+    {
+        r.F.Repos.RestartPhaseReached = reached => { if (reached == phase) throw new StopHere(); };
+        await Assert.ThrowsAsync<StopHere>(() => GoAsync(r));
+        r.F.Repos.RestartPhaseReached = null;
+    }
+
+    [Fact]
+    public async Task AStopAfterGitHubsCopyWasSet_AnotherMembersRunPublishes_AndTheOldCommitsDoNotGoBackToOrigin()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Equal(RestartPhases.Pushed, OnlyJournal(r).Phase);
+
+        // The team's copy still holds the old commits and origin's remote-tracking ref is at the base: a plain fast-forward.
+        var report = await f.Repos.PublishAsync(r.Ben, Ct);
+        Assert.Equal(TeamPublishResult.NothingToPublish, report.Result);
+        Assert.DoesNotContain(r.AdaBranch, report.Branches);
+        Assert.Null(Rev(r.Bare, "refs/heads/" + r.AdaBranch));
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+    }
+
+    [Fact]
+    public async Task AStopAfterGitHubsCopyWasSet_ASyncLeavesTheBranchAlone_AndTheRecoveryFinishesFromTheManifest()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        AgentGit.Host(r.Picked, "switch", "-q", "trunk");
+        var next = Commit(r.Picked, "next.txt", "next");
+        r.Origin.Refs["trunk"] = next;
+        await StopAtAsync(r, RestartPhases.Pushed);
+
+        var sync = await f.Repos.SyncBranchesAsync(r.Ada.TeamId, "Alpha", "1", Ct, force: true);
+        Assert.DoesNotContain(r.AdaBranch, sync.Moved);
+        Assert.Equal(r.Old, TeamRef(r));
+
+        // The recovery uses the commits the manifest recorded: the team's copy goes from Old to the base the restart chose.
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(next, TeamRef(r));
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, "fresh.txt")));
+        Assert.False(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+        // Now the sync may move it.
+        Commit(r.Picked, "later.txt", "later");
+        var again = await f.Repos.SyncBranchesAsync(r.Ada.TeamId, "Alpha", "2", Ct, force: true);
+        Assert.Contains(r.AdaBranch, again.Moved);
+    }
+
+    [Fact]
+    public async Task AStopInTheMiddleOfTheNewClone_LeavesNoHalfCloneWhereAStartLooks_AndTheRecoveryMakesIt()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        f.Repos.RestartCloneSeam = (temp, _) =>
+        {
+            Directory.CreateDirectory(temp);
+            File.WriteAllText(Path.Combine(temp, "half.txt"), "half");
+            throw new StopHere();
+        };
+        await Assert.ThrowsAsync<StopHere>(() => GoAsync(r));
+
+        Assert.False(Directory.Exists(r.AdaClone) && Directory.EnumerateFileSystemEntries(r.AdaClone).Any(), "no half clone at the clone folder");
+        Assert.NotEmpty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));
+        Assert.Equal(RestartPhases.Moved, OnlyJournal(r).Phase);
+        Assert.NotNull(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+        Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ben"));
+
+        // An empty repo folder (a terminal's sandbox makes one) counts as none.
+        Directory.CreateDirectory(r.AdaClone);
+        f.Repos.RestartCloneSeam = (temp, _) =>
+        {
+            Directory.CreateDirectory(temp);
+            File.WriteAllText(Path.Combine(temp, "fresh.txt"), "new clone");
+            return Task.CompletedTask;
+        };
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, "fresh.txt")));
+        Assert.False(File.Exists(Path.Combine(r.AdaClone, "half.txt")));
+        Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));
+    }
+
+    [Fact]
+    public async Task ACloneThatFailsToMake_KeepsTheRestartOpen_OnlyForThatMember_AndThePlainReasonIsGiven()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        f.Repos.RestartCloneSeam = (temp, _) =>
+        {
+            Directory.CreateDirectory(temp);
+            throw new IOException("the disk is full");
+        };
+        var result = (await GoAsync(r)).Result!;
+        Assert.False(result.Finished);
+        Assert.Contains("cannot start until then", result.Message);
+        Assert.Contains("disk is full", result.Message);
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));
+        Assert.Contains("cannot start yet", f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+
+        // Only Ada's start is refused (PrepareAsync recovers first and cannot).
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Repos.PrepareAsync(r.Ada, Ct));
+        Assert.Contains("not finished", refused.Message);
+        Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ben"));
+    }
+
+    [Fact]
+    public async Task AStopBeforeTheClonewasMoved_IsRolledBack_AndAStopWhilePushing_PushesAgainFromTheManifest()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Moving);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.False(HasJournals(r));
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Empty(r.Origin.Calls);
+
+        // Stopped after the clone moved, before origin was asked: the recovery asks, pushes with the lease on the recorded commit, and goes on.
+        await StopAtAsync(r, RestartPhases.Pushing);
+        Assert.False(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.Equal(r.Old, r.Origin.Refs[r.AdaBranch]);
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Equal(RestartPhases.Done, f.Repos.RestartJournals().Last().Manifest!.Phase);
+    }
+
+    [Fact]
+    public async Task WhileOriginCannotBeReached_TheRecoveryWaits_AndRefusesOnlyThatMembersStart()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        r.Origin.Down = true;
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(RestartPhases.Pushing, OnlyJournal(r).Phase);
+        Assert.Equal(r.Old, TeamRef(r));
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Repos.PrepareAsync(r.Ada, Ct));
+        Assert.Contains("cannot start yet", refused.Message);
+        Assert.DoesNotContain("secret", refused.Message);
+        // Ben has a clone with files: his start is not held up (his start reads the clone through git's local transport).
+        if (!SandboxGit.InsideWindowsSandbox)
+        {
+            var ben = await f.Repos.PrepareAsync(r.Ben, Ct);
+            Assert.Equal(r.BenClone, ben.ClonePath);
+        }
+
+        r.Origin.Down = false;
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+    }
+
+    [Fact]
+    public async Task AnEmptyRepoFolderAtTheMovingPhase_CountsAsNone_AndTheRestartGoesOn()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        // The clone is in the backup; a terminal's sandbox made an empty repo folder. Put the phase back to "moving".
+        var folder = f.Repos.RestartJournals().Single().Folder;
+        var m = OnlyJournal(r);
+        m.Phase = RestartPhases.Moving;
+        File.WriteAllText(Path.Combine(folder, TeamRepos.RestartManifestFile), JsonSerializer.Serialize(m, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true }));
+        Directory.CreateDirectory(r.AdaClone);
+
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.Equal("not committed", File.ReadAllText(Path.Combine(folder, TeamRepos.RestartCloneFolder, Wip)));
+    }
+
+    [Fact]
+    public async Task AtAppStart_TheRecoveryRunsInTheBackground_AndTheMemberIsSkippedByTheFetchBack()
+    {
+        Assert.SkipWhen(SandboxGit.InsideWindowsSandbox, SandboxGit.Reason);
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        r.Origin.Down = true;
+
+        await f.Repos.FetchBackAllAsync([r.Ada, r.Ben], Ct);
+        await f.Repos.RestartRecovery;
+        Assert.Equal(RestartPhases.Pushing, OnlyJournal(r).Phase);
+        Assert.Null(f.Repos.Row(r.Ada.Id)!.LastError);
+        Assert.Contains(f.Log, l => l.Contains("start-up fetch-back skipped"));
+
+        r.Origin.Down = false;
+        await f.Repos.FetchBackAllAsync([r.Ada, r.Ben], Ct);
+        await f.Repos.RestartRecovery;
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+    }
+
+    // ------------------------------------------------------------------ every place that moves, pushes or deletes a branch
+
+    private static async Task<Rig> OpenRestartAsync(TeamsFixture f)
+    {
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        return r;
+    }
+
+    [Fact]
+    public async Task Realign_Refuses_ABranchWithAnUnfinishedRestart()
+    {
+        using var f = new TeamsFixture();
+        var r = await OpenRestartAsync(f);
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRealignAsync(r.Ada.TeamId, "Alpha", null, "Ada", Idle, ct: Ct));
+        Assert.Equal("unfinished", refused.Code);
+        Assert.Equal(r.Old, TeamRef(r));
+    }
+
+    [Fact]
+    public async Task TheDialogsDelete_Refuses_ABranchWithAnUnfinishedRestart()
+    {
+        using var f = new TeamsFixture();
+        var r = await OpenRestartAsync(f);
+        var plan = await f.Repos.GitDeleteBranchesAsync(r.Ada.TeamId, "Alpha", ["Ada", "Ben"], null, [r.AdaBranch], false, [r.AdaBranch], null, Ct);
+        Assert.Contains("REFUSED", plan.Plan);
+        Assert.Contains("not finished", plan.Plan);
+        Assert.True(plan.Empty);
+        Assert.Equal(r.Old, TeamRef(r));
+    }
+
+    [Fact]
+    public async Task TheConciergesDeletePushAndSync_RefuseABranchWithAnUnfinishedRestart_AtPlanTimeAndAtTheMomentOfActing()
+    {
+        using var f = new TeamsFixture();
+        var r = await OpenRestartAsync(f);
+        var git = new global::Yawble.Core.Concierge.ConciergeGit(f.Repos.Git, f.Repos.Pusher);
+        string? Open(string b) => f.Repos.UnfinishedRestartOfBranch(r.Ada.TeamId, b);
+        var repo = new global::Yawble.Core.Concierge.ActionRepo("main", r.Picked, "trunk", [], Open);
+
+        var plan = await git.PlanDeleteAsync(repo, [r.AdaBranch], [r.AdaBranch], true, Ct);
+        Assert.Contains("REFUSED", plan.Text);
+        Assert.True(plan.Empty);
+        await Assert.ThrowsAsync<ArgumentException>(() => git.SyncBranchAsync(repo, r.AdaBranch, Ct));
+        await Assert.ThrowsAsync<ArgumentException>(() => git.PushBranchAsync(repo, r.AdaBranch, Ct));
+        Assert.Equal(r.Old, TeamRef(r));
+
+        // Planned while the branch was free, then a restart began: the run keeps it.
+        var free = new global::Yawble.Core.Concierge.ActionRepo("main", r.Picked, "trunk", []);
+        var freePlan = await git.PlanDeleteAsync(free, [r.AdaBranch], [r.AdaBranch], false, Ct);
+        Assert.False(freePlan.Empty);
+        var done = await new global::Yawble.Core.Concierge.ConciergeGit(f.Repos.Git, f.Repos.Pusher)
+            .PlanDeleteAsync(new global::Yawble.Core.Concierge.ActionRepo("main", r.Picked, "trunk", [], b => b == r.AdaBranch ? "held" : null), [r.AdaBranch], [r.AdaBranch], false, Ct);
+        Assert.True(done.Empty);
+        Assert.Equal(r.Old, TeamRef(r));
+    }
+
+    [Fact]
+    public async Task TheFetchBackOfAMemberWithAnUnfinishedRestart_FetchesNothingAndRecordsNoError()
+    {
+        using var f = new TeamsFixture();
+        var r = await OpenRestartAsync(f);
+        var fetched = await f.Repos.FetchBackAsync(r.Ada, Ct);
+        Assert.Null(fetched.Error);
+        Assert.Null(f.Repos.Row(r.Ada.Id)!.LastError);
+        Assert.Equal(r.Old, TeamRef(r));
+    }
+
+    [Fact]
+    public async Task TheMergedBranchesTidyOnOrigin_LeavesABranchWithAnUnfinishedRestart()
+    {
+        using var f = new TeamsFixture();
+        var r = await OpenRestartAsync(f);
+        // The branch looks merged (the old commit is in the base) and origin's copy is at the base: the tidy would delete it.
+        AgentGit.Host(r.Picked, "merge", "-q", "--ff-only", r.AdaBranch);
+        AgentGit.Host(r.Picked, "update-ref", "refs/remotes/origin/trunk", r.Old);
+        var report = await f.Repos.PublishAsync(r.Ben, Ct);
+        Assert.Equal(TeamPublishResult.NothingToPublish, report.Result);
+        Assert.DoesNotContain(f.Log, l => l.Contains("on origin", StringComparison.Ordinal));
+        Assert.Equal(r.Old, TeamRef(r));
+        Assert.Equal(r.Trunk, r.Origin.Refs[r.AdaBranch]);
+    }
+
+    // ------------------------------------------------------------------ sessions
+
+    private static async Task<BusEngine> EngineAsync(TeamsFixture f, int slots = 4)
+    {
+        var bus = new BusEngine(f.Db.OpenStore(), new UnavailableRunner(), new BusOptions { Repos = f.Repos, IdleOffer = false, MaxConcurrentAgents = () => slots });
+        await bus.StartAsync(Ct);
+        return bus;
+    }
+
+    [Fact]
+    public async Task ASessionQueuedOrOpenWithNoOutput_IsSeenByTheRunningCheck_AndTheTerminalHubDoesNotSeeIt()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await using var bus = await EngineAsync(f, slots: 1);
+        var hold = new TaskCompletionSource();
+        var started = new TaskCompletionSource();
+        // Ben's session takes the one slot; Ada's waits in the queue with no terminal output.
+        var benTicket = await bus.RequestSessionAsync("Alpha", "Ben", async t => { started.TrySetResult(); await hold.Task.WaitAsync(t); }, Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var adaTicket = await bus.RequestSessionAsync("Alpha", "Ada", _ => Task.CompletedTask, Ct);
+        Assert.False(adaTicket.Admission.IsCompleted);
+
+        Assert.False(new Yawble.Core.Ui.TerminalHub(new Yawble.Core.Ui.AppEvents()).IsLive(Yawble.Core.Ui.TerminalHub.MemberChannel(r.Ada.Id)));
+        var why = await bus.MemberBusyWhyAsync(r.Ada.Id, Ct);
+        Assert.Contains("interactive session", why);
+
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r, token => bus.MemberBusyWhyAsync(r.Ada.Id, token)));
+        Assert.Equal("running", refused.Code);
+        Assert.True(File.Exists(Path.Combine(r.AdaClone, Wip)));
+        Assert.False(HasJournals(r));
+
+        hold.SetResult();
+        await adaTicket.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Null(adaTicket.StartRefusal);
+        await benTicket.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+    }
+
+    [Fact]
+    public async Task ASessionIsRefusedWhenItIsAskedFor_AndAgainWhenItsBodyStarts_WhileTheRestartIsNotFinished()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await using var bus = await EngineAsync(f, slots: 1);
+        var hold = new TaskCompletionSource();
+        var started = new TaskCompletionSource();
+        var benTicket = await bus.RequestSessionAsync("Alpha", "Ben", async t => { started.TrySetResult(); await hold.Task.WaitAsync(t); }, Ct);
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        var ran = false;
+        var adaTicket = await bus.RequestSessionAsync("Alpha", "Ada", _ => { ran = true; return Task.CompletedTask; }, Ct);
+
+        // The restart begins (its manifest is on disk) while Ada's session waits in the queue.
+        await StopAtAsync(r, RestartPhases.Moving);
+        hold.SetResult();
+        await adaTicket.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.False(ran);
+        Assert.Contains("cannot start yet", adaTicket.StartRefusal);
+        await benTicket.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() => bus.RequestSessionAsync("Alpha", "Ada", _ => Task.CompletedTask, Ct));
+        Assert.Equal("unfinished", refused.Code);
+        // Ben is not held up.
+        var ben = await bus.RequestSessionAsync("Alpha", "Ben", _ => Task.CompletedTask, Ct);
+        await ben.Completion.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+        Assert.Null(ben.StartRefusal);
+    }
+
+    [Fact]
+    public async Task TheGuardrailChecksSlot_ReportsAnUnfinishedRestartInsteadOfRunningNothing()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Moving);
+        await using var bus = await EngineAsync(f);
+        var slot = global::Yawble.Core.Guardrail.GuardrailRunSlots.From(bus);
+        var ran = false;
+        var refused = await Assert.ThrowsAsync<global::Yawble.Core.Guardrail.GuardrailException>(() => slot("Alpha", "Ada", _ => { ran = true; return Task.CompletedTask; }, Ct, null));
+        Assert.Equal("unfinished", refused.Code);
+        Assert.False(ran);
+    }
+}

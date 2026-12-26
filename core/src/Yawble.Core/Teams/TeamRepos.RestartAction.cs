@@ -142,11 +142,24 @@ public sealed partial class TeamRepos
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return null; }
     }
 
-    private static void SetPhase(string folder, RestartManifest m, string phase)
+    private void Reach(string folder, RestartManifest m, string phase)
     {
         m.Phase = phase;
         SaveManifest(folder, m);
+        RestartPhaseReached?.Invoke(phase);
     }
+
+    /// <summary>Tests only: called after each phase is on disk; throwing from it stands for the app stopping there.</summary>
+    internal Action<string>? RestartPhaseReached { get; set; }
+
+    /// <summary>Tests only: stands in for the commands that reach origin (ls-remote, push), since git's local transport cannot run in a sandbox.</summary>
+    internal Func<IReadOnlyList<string>, CancellationToken, Task<GitResult>>? RestartOriginSeam { get; set; }
+
+    /// <summary>Tests only: stands in for the clone into the temporary folder (it is given that folder's path and makes it).</summary>
+    internal Func<string, CancellationToken, Task>? RestartCloneSeam { get; set; }
+
+    private Task<GitResult> RestartOriginAsync(string path, IReadOnlyList<string> args, CancellationToken ct) =>
+        RestartOriginSeam is { } seam ? seam(args, ct) : Pusher.RunAsync(path, args, ct);
 
     private static void RemoveJournal(string folder)
     {
@@ -178,7 +191,7 @@ public sealed partial class TeamRepos
         if (m.Phase == RestartPhases.Prepared)
         {
             if (recovering) return await RollBackRestartAsync(m, folder, clone, held, null, null);
-            SetPhase(folder, m, RestartPhases.Moving);
+            Reach(folder, m, RestartPhases.Moving);
         }
 
         if (m.Phase == RestartPhases.Moving)
@@ -200,7 +213,7 @@ public sealed partial class TeamRepos
                         $"{user.Member}'s clone folder cannot be moved ({PushRefusal.OneLine(e.Message, 200)}): a program may have a file in it open. Nothing changed.");
                 }
             }
-            SetPhase(folder, m, m.OriginChanged ? RestartPhases.Pushing : RestartPhases.Pushed);
+            Reach(folder, m, m.OriginChanged ? RestartPhases.Pushing : RestartPhases.Pushed);
         }
 
         if (m.Phase == RestartPhases.Pushing)
@@ -214,7 +227,7 @@ public sealed partial class TeamRepos
             if (tip.Sha == newSha) originUpdated = true;
             else if (tip.Sha is not null && tip.Sha == m.OriginSha)
             {
-                var run = await Pusher.RunAsync(path, ["push", "--porcelain", "--no-verify", $"--force-with-lease=refs/heads/{branch}:{m.OriginSha}",
+                var run = await RestartOriginAsync(path, ["push", "--porcelain", "--no-verify", $"--force-with-lease=refs/heads/{branch}:{m.OriginSha}",
                     "origin", $"{newSha}:refs/heads/{branch}"], ct);
                 if (run.ExitCode == 0) originUpdated = true;
                 else
@@ -235,7 +248,7 @@ public sealed partial class TeamRepos
                     $"origin's {branch} is not at the commit last fetched any more (now {(tip.Sha is null ? "none" : Short(tip.Sha))}); nothing changed. Fetch origin and look at the plan again.");
             }
             await Git.TryRunAsync(path, ["update-ref", "refs/remotes/origin/" + branch, newSha], ct);
-            SetPhase(folder, m, RestartPhases.Pushed);
+            Reach(folder, m, RestartPhases.Pushed);
         }
         else if (m.Phase is RestartPhases.Pushed or RestartPhases.Moved or RestartPhases.Done) originUpdated = m.OriginChanged;
 
@@ -257,7 +270,7 @@ public sealed partial class TeamRepos
                 if (m.OriginChanged) await Git.TryRunAsync(path, ["reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/remotes/origin/" + branch], ct);
             }
             ResetCloneRow(m);
-            SetPhase(folder, m, RestartPhases.Moved);
+            Reach(folder, m, RestartPhases.Moved);
         }
 
         if (m.Phase == RestartPhases.Moved)
@@ -270,7 +283,7 @@ public sealed partial class TeamRepos
             var made = await MakeNewCloneAsync(m, repo, clone, ct);
             if (made is not null) return Open(made);
             ResetCloneRow(m);
-            SetPhase(folder, m, RestartPhases.Done);
+            Reach(folder, m, RestartPhases.Done);
         }
         return new RestartAdvance(true, false, null, "", originUpdated);
     }
@@ -297,7 +310,8 @@ public sealed partial class TeamRepos
             {
                 Directory.CreateDirectory(parent);
                 if (Directory.Exists(clone)) Directory.Delete(clone);
-                await CloneMemberAsync(Git, m.Member, m.Team, repo.Path, repo.BaseBranch, temp, m.Branch, ct);
+                if (RestartCloneSeam is { } seam) await seam(temp, ct);
+                else await CloneMemberAsync(Git, m.Member, m.Team, repo.Path, repo.BaseBranch, temp, m.Branch, ct);
                 Directory.Move(temp, clone);
             }
             return null;
@@ -333,7 +347,7 @@ public sealed partial class TeamRepos
 
     private async Task<(bool Reachable, string? Sha, string Error)> OriginTipAsync(string path, string branch, CancellationToken ct)
     {
-        var run = await Pusher.RunAsync(path, ["ls-remote", "origin", "refs/heads/" + branch], ct);
+        var run = await RestartOriginAsync(path, ["ls-remote", "origin", "refs/heads/" + branch], ct);
         if (run.ExitCode != 0)
             return (false, null, PushRefusal.OneLine(PersonGitPush.Redact(string.Join('\n', run.Stderr, run.Stdout).Trim()), 300));
         var line = run.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault(l => l.TrimEnd().EndsWith("\trefs/heads/" + branch, StringComparison.Ordinal));

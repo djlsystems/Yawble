@@ -167,7 +167,57 @@ public class BranchRestartPlanTests
         var plan = (await Plan(r)).Plan;
         Assert.Equal(0, plan.LostCount);
         Assert.Empty(plan.LostCommits);
-        Assert.Contains("No commit would be lost", plan.Text);
+        Assert.DoesNotContain("No commit would be lost", plan.Text);
+        Assert.Contains("No commit without an equivalent in trunk was found", plan.Text);
+        Assert.Contains("Merge commits are not listed", plan.Text);
+        Assert.Contains("a new clone", plan.Text);
+        Assert.DoesNotContain("next start", plan.Text);
+    }
+
+    [Fact]
+    public async Task AFailedComparison_IsSaidInThePlan_NeverAsNoCommitWouldBeLost()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        // A remote-tracking ref at a commit whose parent object is missing: git cherry cannot walk it.
+        var tree = AgentGit.Host(r.Picked, "rev-parse", "HEAD^{tree}");
+        var raw = Path.Combine(f.Db.Dir, "broken-commit.txt");
+        File.WriteAllText(raw, $"tree {tree}\nparent {new string('a', 40)}\nauthor A <a@example.invalid> 1700000000 +0000\ncommitter A <a@example.invalid> 1700000000 +0000\n\nbroken\n");
+        var broken = AgentGit.Host(r.Picked, "hash-object", "-t", "commit", "-w", "--literally", raw);
+        AgentGit.Host(r.Picked, "update-ref", "refs/remotes/origin/" + r.AdaBranch, broken);
+
+        var plan = (await Plan(r)).Plan;
+        Assert.Contains("could not compare", plan.Text);
+        Assert.DoesNotContain("No commit", plan.Text);
+    }
+
+    [Fact]
+    public async Task AlsoIn_LooksAtEveryLostCommit_NotOnlyTheListedFifty()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        AgentGit.Host(r.Picked, "switch", "-q", "-c", r.AdaBranch, r.Trunk);
+        var oldest = Commit(r.Picked, "f0.txt", "0");
+        for (var i = 1; i < 53; i++) Commit(r.Picked, $"f{i}.txt", $"{i}");
+        AgentGit.Host(r.Picked, "switch", "-q", "trunk");
+        AgentGit.Host(r.Picked, "branch", "-f", r.BenBranch, oldest);
+
+        var plan = (await Plan(r)).Plan;
+        Assert.Equal(53, plan.LostCount);
+        Assert.DoesNotContain(plan.LostCommits, c => c.Sha == oldest);
+        Assert.Contains(plan.AlsoIn, a => a.Branch == r.BenBranch && a.Member == "Ben");
+    }
+
+    [Fact]
+    public async Task WhenOriginHasNoCopyOfTheBranch_OriginIsLeftAlone_AndTheNoteSaysSo()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var plan = (await Plan(r)).Plan;
+        Assert.Null(plan.OriginSha);
+        Assert.False(plan.OriginChanges);
+        Assert.Contains("Origin has no copy", plan.OriginNote);
+        Assert.Contains("left alone", plan.OriginNote);
     }
 
     [Fact]
@@ -287,22 +337,6 @@ public class BranchRestartPlanTests
         Assert.Equal(mine, stale.Plan.TeamSha);
         Assert.Equal(1, stale.Plan.LostCount);
         NothingChanged(r, mine);
-    }
-
-    [Fact]
-    public async Task AConfirmWithAValidToken_IsRefusedAsNotBuilt_AndChangesNothing()
-    {
-        using var f = new TeamsFixture();
-        var r = await RigAsync(f);
-        var mine = AdaTeamCommit(r);
-        var shown = await Plan(r);
-
-        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => Plan(r, shown.Token));
-        Assert.Equal("not_built", refused.Code);
-        Assert.Contains("not built", refused.Message);
-        NothingChanged(r, mine);
-        Assert.Equal(mine, Rev(r.Picked, "refs/heads/" + r.AdaBranch));
-        Assert.Equal(r.Trunk, Rev(r.Picked, "refs/heads/trunk"));
     }
 
     [Fact]
