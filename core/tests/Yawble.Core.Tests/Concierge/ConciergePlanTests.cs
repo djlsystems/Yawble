@@ -281,7 +281,7 @@ public sealed class ConciergePlanTests : IAsyncLifetime
         var reply = await tools.HandleAsync(Encoding.UTF8.GetBytes(body.ToJsonString()), Ct);
         Assert.Contains("unknown tool: plan_record", reply.Json);
         Assert.Null(Get(id)["plan"]);
-        Assert.Equal(["plan_record", "plan_stop"], ConciergePlans.Tools().Select(t => t["name"]!.GetValue<string>()));
+        Assert.Equal(["plan_record", "plan_next", "plan_stop"],ConciergePlans.Tools().Select(t => t["name"]!.GetValue<string>()));
     }
 
     // ------------------------------------------------------------------ the limits
