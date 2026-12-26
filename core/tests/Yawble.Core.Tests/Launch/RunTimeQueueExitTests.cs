@@ -1,5 +1,6 @@
 using Yawble.Core.Bus;
 using Yawble.Core.Launch;
+using Yawble.Core.Tests.Bus;
 using Xunit;
 using MemberRef = Yawble.Core.Bus.MemberRef;
 
