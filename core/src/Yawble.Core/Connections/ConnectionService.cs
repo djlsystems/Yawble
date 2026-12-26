@@ -45,7 +45,10 @@ public sealed class ConnectionService
     private readonly Lock _gate = new();
     private readonly Action<string> _log;
 
-    /// <summary>Connections that could not be loaded at start (a store error, unreadable fields): never sent until saved again.</summary>
+    /// <summary>
+    /// Connections that could not be loaded at start (a store error, unreadable fields): never sent until saved again. Fields that become
+    /// unreadable later are not listed here: <see cref="Save"/> and <see cref="Secrets"/> notice them when they read them.
+    /// </summary>
     private readonly HashSet<long> _broken = [];
 
     private const string BrokenReason = "its key could not be read on this computer; edit it and enter the key again";
@@ -168,8 +171,9 @@ public sealed class ConnectionService
                 // Stored fields that cannot be read say nothing about where the Connection led, so they count as a change.
                 var oldLead = TryLeadSignature(oldRow.Kind, old);
                 var leadsChanged = oldRow.Name != name || oldRow.Kind != newKind || oldLead is null || oldLead != LeadSignature(newKind, storedJson);
-                // A connection that could not be loaded is saved as a new one: every secret comes with its value again.
-                if (!_broken.Contains(id.Value)) oldSecretKeys = Fields(old).Where(f => f.Secret).Select(f => f.Key).ToList();
+                // A connection that could not be loaded at start, or whose stored fields cannot be read now, is saved as a new one: every secret
+                // comes with its value again.
+                if (!_broken.Contains(id.Value) && TryFields(old) is { } oldFields) oldSecretKeys = oldFields.Where(f => f.Secret).Select(f => f.Key).ToList();
                 // A secret field added by an edit has nothing stored yet, so it must come with a value.
                 foreach (var f in fields.Where(f => f.Secret && !oldSecretKeys.Contains(f.Key)))
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
@@ -452,14 +456,15 @@ public sealed class ConnectionService
 
     /// <summary>
     /// The secret values by field key. Host only: never put this in an RPC result, a log or an agent's output. A connection that could
-    /// not be loaded at start has none (its values are not in the scrubber, so they are never sent).
+    /// not be loaded at start has none (its values are not in the scrubber, so they are never sent), and neither has one whose stored fields
+    /// cannot be read now. A failing credential store still throws <see cref="CredentialStoreException"/>.
     /// </summary>
     public IReadOnlyDictionary<string, string> Secrets(long id)
     {
         var map = new Dictionary<string, string>(StringComparer.Ordinal);
         if (IsBroken(id)) return map;
         foreach (var r in Rows(id))
-            foreach (var f in Fields(r.FieldsJson).Where(f => f.Secret))
+            foreach (var f in (TryFields(r.FieldsJson) ?? []).Where(f => f.Secret))
                 if (_store.Get(Key(r.StoreKey, f.Key)) is { Length: > 0 } v) map[f.Key] = v;
         return map;
     }
@@ -562,6 +567,13 @@ public sealed class ConnectionService
             list.Add(new Row(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5),
                 r.StringOrNull(6), r.StringOrNull(7)));
         return list;
+    }
+
+    /// <summary>The stored fields, or null when they cannot be read.</summary>
+    private static List<ConnectionField>? TryFields(string json)
+    {
+        try { return Fields(json); }
+        catch (Exception e) when (IsLoadFailure(e)) { return null; }
     }
 
     private static List<ConnectionField> Fields(string json)
