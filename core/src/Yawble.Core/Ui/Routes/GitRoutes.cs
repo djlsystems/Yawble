@@ -163,9 +163,7 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
         Teams.TeamGitRealign done;
         try
         {
-            done = await repos.GitBranchRealignAsync(team.Id, team.Name, p.OptStr("repo"), member.Name, async token =>
-                await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}"
-                : terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null,
+            done = await repos.GitBranchRealignAsync(team.Id, team.Name, p.OptStr("repo"), member.Name, token => RunningWhyAsync(member, token),
                 expectOld: p.OptStr("expectOld"), expectNew: p.OptStr("expectNew"), ct: ct);
         }
         catch (Teams.TeamGitRefusal e)
@@ -185,8 +183,8 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
 
     /// <summary>Why the member may not be touched now: a run of it, or its open terminal; null when neither.</summary>
     private async Task<string?> RunningWhyAsync(MemberRow member, CancellationToken token) =>
-        await bus.ActiveRunOfAsync(member.Id, token) is { } run ? $"run {run}"
-        : terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null;
+        await bus.MemberBusyWhyAsync(member.Id, token)
+        ?? (terminals.IsLive(TerminalHub.MemberChannel(member.Id)) ? "its interactive session is open" : null);
 
     private async Task<MemberRow> CardMemberAsync(TeamSummary team, string memberName, CancellationToken ct) =>
         (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member).FirstOrDefault(x => string.Equals(x.Name, memberName.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -216,6 +214,8 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
     {
         var o = new JsonObject { ["plan"] = RestartPlanJson(answer.Plan), ["token"] = answer.Token };
         if (answer.Stale) o["stale"] = true;
+        if (answer.Result is { } r)
+            o["result"] = new JsonObject { ["message"] = r.Message, ["backupId"] = r.BackupId, ["originUpdated"] = r.OriginUpdated, ["finished"] = r.Finished };
         return o;
     }
 
@@ -254,7 +254,8 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
     private async Task<JsonNode?> BranchBackupsAsync(RpcArgs p, CancellationToken ct)
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
-        return new JsonObject { ["backups"] = new JsonArray(repos.GitBranchBackups().Where(b => b.Member.Length == 0 || BackupIsOfTeam(repos, b, team)).Select(b => (JsonNode?)BackupJson(b)).ToArray()) };
+        // The team's own, and those of a team that no longer exists (nobody else could ever delete them).
+        return new JsonObject { ["backups"] = new JsonArray(repos.GitBranchBackups().Where(b => b.Member.Length == 0 || b.Orphan || BackupIsOfTeam(repos, b, team)).Select(b => (JsonNode?)BackupJson(b)).ToArray()) };
     }
 
     private static bool BackupIsOfTeam(Teams.TeamRepos repos, Teams.BranchBackup backup, TeamSummary team) => repos.BackupTeamId(backup.Id) == team.Id;
@@ -264,9 +265,10 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
         var o = new JsonObject
         {
             ["id"] = b.Id, ["repo"] = b.Repo, ["branch"] = b.Branch, ["member"] = b.Member, ["at"] = b.At, ["path"] = b.Path, ["sizeBytes"] = b.SizeBytes,
-            ["cloneSha"] = b.CloneSha, ["teamSha"] = b.TeamSha, ["originSha"] = b.OriginSha, ["state"] = b.State, ["canRestore"] = b.CanRestore,
+            ["cloneSha"] = b.CloneSha, ["teamSha"] = b.TeamSha, ["originSha"] = b.OriginSha, ["state"] = b.State, ["canRestore"] = b.CanRestore, ["canDelete"] = b.CanDelete,
         };
         if (b.WhyNot is not null) o["whyNot"] = b.WhyNot;
+        if (b.Orphan) o["orphan"] = true;
         return o;
     }
 
@@ -287,9 +289,10 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
     {
         var (repos, team) = await TidyTeamAsync(p, ct);
         var id = p.OptStr("backupId") is { Length: > 0 } b ? b : throw new RpcException("bad_params", "backupId is required");
-        var plan = await RestartCallAsync(() => Task.FromResult(repos.GitBranchBackupDeletePlan(team.Id, team.Name, id, p.OptStr("confirm"))));
+        var plan = await RestartCallAsync(() => repos.GitBranchBackupDeleteAsync(team.Id, team.Name, id, p.OptStr("confirm"), ct));
         var o = new JsonObject { ["plan"] = new JsonObject { ["text"] = plan.Text, ["sizeBytes"] = plan.SizeBytes }, ["token"] = plan.Token };
         if (plan.Stale) o["stale"] = true;
+        if (plan.Result is not null) o["result"] = new JsonObject { ["message"] = plan.Result };
         return o;
     }
 

@@ -33,6 +33,13 @@ public sealed partial class BusEngine
             var picked = members.Count == 0 ? all.ToList()
                 : members.Select(n => all.FirstOrDefault(m => string.Equals(m.Name, n.Trim(), StringComparison.OrdinalIgnoreCase))
                     ?? throw new BusRefusal("no_such_member", $"'{row.Name}' has no member named '{n}'")).ToList();
+            // A restart (or putting back) of a branch that is not finished still needs the member's clone folder and clone record.
+            if (options.RemoveClone && Repos is not null)
+            {
+                var unfinished = picked.Select(m => Repos.UnfinishedRestartReason(row.Id, m.Name)).FirstOrDefault(r => r is not null);
+                if (unfinished is not null)
+                    throw new BusRefusal("unfinished", $"'{row.Name}' cannot have its working copies removed: {unfinished} Nothing was changed.");
+            }
             var unstarted = _store.Pending(started: false);
             var busy = picked.Where(m => _active.Values.Any(a => a.Context.Member.Id == m.Id) || HasSession(m.Id)).Select(m => m.Name).ToList();
             if (busy.Count > 0)

@@ -77,9 +77,10 @@ const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 10) : '—
 /** "Start again from <base>…" is on every member branch, also one listed as working; a scratch branch of a clone is not one. */
 export const canRestart = (b: TidyBranch) => !!b.member && b.class !== 'scratch';
 
-/** The refusal codes of git.branchRestart, git.branchRestore and git.branchBackupDelete: the core saying no (shown as "Refused: ..."). */
+/** The refusal codes of git.branchRestart, git.branchRestore and git.branchBackupDelete: the core saying no (shown as "Refused: ...").
+ * Not in it, shown as plain text: git_failed (git's own text), bad_params, no_such_team and no_repositories. */
 export const RESTART_REFUSALS = new Set(['running', 'protected', 'checked_out', 'no_such_member', 'clone', 'folder', 'push_rejected',
-  'push_failed', 'unfinished', 'no_base', 'no_such_backup', 'no_way_back']);
+  'push_failed', 'unfinished', 'no_base', 'no_such_backup', 'no_way_back', 'link', 'delete_failed']);
 
 /** A byte count in words ("1.4 MB"). */
 export function sizeText(bytes: number | null | undefined): string {

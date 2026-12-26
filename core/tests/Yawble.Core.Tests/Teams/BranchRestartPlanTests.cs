@@ -167,7 +167,57 @@ public class BranchRestartPlanTests
         var plan = (await Plan(r)).Plan;
         Assert.Equal(0, plan.LostCount);
         Assert.Empty(plan.LostCommits);
-        Assert.Contains("No commit would be lost", plan.Text);
+        Assert.DoesNotContain("No commit would be lost", plan.Text);
+        Assert.Contains("No commit without an equivalent in trunk was found", plan.Text);
+        Assert.Contains("Merge commits are not listed", plan.Text);
+        Assert.Contains("a new clone", plan.Text);
+        Assert.DoesNotContain("next start", plan.Text);
+    }
+
+    [Fact]
+    public async Task AFailedComparison_IsSaidInThePlan_NeverAsNoCommitWouldBeLost()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        // A remote-tracking ref at a commit whose parent object is missing: git cherry cannot walk it.
+        var tree = AgentGit.Host(r.Picked, "rev-parse", "HEAD^{tree}");
+        var raw = Path.Combine(f.Db.Dir, "broken-commit.txt");
+        File.WriteAllText(raw, $"tree {tree}\nparent {new string('a', 40)}\nauthor A <a@example.invalid> 1700000000 +0000\ncommitter A <a@example.invalid> 1700000000 +0000\n\nbroken\n");
+        var broken = AgentGit.Host(r.Picked, "hash-object", "-t", "commit", "-w", "--literally", raw);
+        AgentGit.Host(r.Picked, "update-ref", "refs/remotes/origin/" + r.AdaBranch, broken);
+
+        var plan = (await Plan(r)).Plan;
+        Assert.Contains("could not compare", plan.Text);
+        Assert.DoesNotContain("No commit", plan.Text);
+    }
+
+    [Fact]
+    public async Task AlsoIn_LooksAtEveryLostCommit_NotOnlyTheListedFifty()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        AgentGit.Host(r.Picked, "switch", "-q", "-c", r.AdaBranch, r.Trunk);
+        var oldest = Commit(r.Picked, "f0.txt", "0");
+        for (var i = 1; i < 53; i++) Commit(r.Picked, $"f{i}.txt", $"{i}");
+        AgentGit.Host(r.Picked, "switch", "-q", "trunk");
+        AgentGit.Host(r.Picked, "branch", "-f", r.BenBranch, oldest);
+
+        var plan = (await Plan(r)).Plan;
+        Assert.Equal(53, plan.LostCount);
+        Assert.DoesNotContain(plan.LostCommits, c => c.Sha == oldest);
+        Assert.Contains(plan.AlsoIn, a => a.Branch == r.BenBranch && a.Member == "Ben");
+    }
+
+    [Fact]
+    public async Task WhenOriginHasNoCopyOfTheBranch_OriginIsLeftAlone_AndTheNoteSaysSo()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var plan = (await Plan(r)).Plan;
+        Assert.Null(plan.OriginSha);
+        Assert.False(plan.OriginChanges);
+        Assert.Contains("Origin has no copy", plan.OriginNote);
+        Assert.Contains("left alone", plan.OriginNote);
     }
 
     [Fact]
@@ -290,22 +340,6 @@ public class BranchRestartPlanTests
     }
 
     [Fact]
-    public async Task AConfirmWithAValidToken_IsRefusedAsNotBuilt_AndChangesNothing()
-    {
-        using var f = new TeamsFixture();
-        var r = await RigAsync(f);
-        var mine = AdaTeamCommit(r);
-        var shown = await Plan(r);
-
-        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => Plan(r, shown.Token));
-        Assert.Equal("not_built", refused.Code);
-        Assert.Contains("not built", refused.Message);
-        NothingChanged(r, mine);
-        Assert.Equal(mine, Rev(r.Picked, "refs/heads/" + r.AdaBranch));
-        Assert.Equal(r.Trunk, Rev(r.Picked, "refs/heads/trunk"));
-    }
-
-    [Fact]
     public async Task Refused_WhileTheMemberRunsOrItsTerminalIsOpen_AndChangesNothing()
     {
         using var f = new TeamsFixture();
@@ -413,8 +447,6 @@ public class BranchRestartPlanTests
         Assert.Contains("Put", restore.Plan.Text);
         Assert.Equal(restore.Token, (await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, null, Ct)).Token);
         Assert.True((await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, "old", Ct)).Stale);
-        var notBuilt = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, restore.Token, Ct));
-        Assert.Equal("not_built", notBuilt.Code);
         var running = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", _ => Task.FromResult<string?>("run 3"), null, Ct));
         Assert.Equal("running", running.Code);
         // An unfinished restart holds the member's other backups back too, and cannot be put back or deleted itself.
@@ -423,13 +455,12 @@ public class BranchRestartPlanTests
         Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, null, Ct))).Code);
         Assert.Equal("no_such_backup", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "..", Idle, null, Ct))).Code);
 
-        var del = f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", null);
+        var del = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "done-1", null, Ct);
         Assert.False(del.Stale);
         Assert.True(del.SizeBytes > 0);
         Assert.Contains("cannot be put back", del.Text);
-        Assert.True(f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", "old").Stale);
-        Assert.Equal("not_built", Assert.Throws<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", del.Token)).Code);
-        Assert.Equal("unfinished", Assert.Throws<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "open-1", null)).Code);
+        Assert.True((await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "done-1", "old", Ct)).Stale);
+        Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "open-1", null, Ct))).Code);
         Assert.True(Directory.Exists(Path.Combine(f.Repos.BranchRestartsRoot, "done-1", TeamRepos.RestartCloneFolder)));
     }
 

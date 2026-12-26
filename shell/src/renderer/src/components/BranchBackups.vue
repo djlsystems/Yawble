@@ -8,8 +8,9 @@ import BranchActionDialog from './BranchActionDialog.vue';
 import LoadingNote from './LoadingNote.vue';
 
 // The backups "Start again from main" leaves: member, branch, date and size, each with "Put the old branch back" and
-// "Delete backup", each with its own two-step confirmation (BranchActionDialog). A backup the app is still finishing says
-// so; one whose journal could not be read says why (its whyNot); one that cannot be put back says why.
+// "Delete backup", each with its own two-step confirmation (BranchActionDialog). A backup that is not finished, one whose
+// journal could not be read and one that cannot be put back say why (the core's whyNot). "Delete backup" shows exactly when
+// the core says canDelete; a backup whose team no longer exists says so (orphan).
 const props = defineProps<{ api?: YawbleApi; team: TeamSummary; baseName: string }>();
 const emit = defineEmits<{ changed: [] }>();
 const api = resolveApi(props.api);
@@ -29,8 +30,8 @@ async function load() {
   }
 }
 
-/** Why a backup is not "ready": what the app is doing, or the core's reason when its journal cannot be read. */
-const unfinishedText = (b: BranchBackup) => b.whyNot || 'The app is finishing it.';
+/** Why a backup is not finished: the core's reason; a neutral text when the core gave none. */
+const unfinishedText = (b: BranchBackup) => `Unfinished: ${b.whyNot || 'no reason was given.'}`;
 
 async function changed() { await load(); emit('changed'); }
 
@@ -52,10 +53,12 @@ defineExpose({ load });
       </div>
       <div v-if="b.state === 'unfinished'" class="small note" data-test="backup-unfinished">{{ unfinishedText(b) }}</div>
       <div v-else-if="!b.canRestore" class="small note" data-test="backup-why-not">It cannot be put back: {{ b.whyNot || 'no reason was given.' }}</div>
+      <div v-if="b.orphan" class="small note" data-test="backup-orphan">Its team no longer exists.</div>
       <div class="small muted path" data-test="backup-path">{{ b.path }}</div>
-      <div v-if="b.state === 'ready'" class="row actions">
-        <button class="small-btn" data-test="backup-restore" :disabled="!b.canRestore" @click="acting = { kind: 'restore', backup: b }">Put the old branch back…</button>
-        <button class="small-btn danger" data-test="backup-delete" @click="acting = { kind: 'delete', backup: b }">Delete backup…</button>
+      <div v-if="b.state === 'ready' || b.canDelete" class="row actions">
+        <button v-if="b.state === 'ready'" class="small-btn" data-test="backup-restore" :disabled="!b.canRestore" @click="acting = { kind: 'restore', backup: b }">Put the old branch back…</button>
+        <button v-if="b.canDelete" class="small-btn danger" data-test="backup-delete" @click="acting = { kind: 'delete', backup: b }">Delete backup…</button>
+        <span v-else class="small muted" data-test="backup-no-delete">It cannot be deleted now.</span>
       </div>
     </div>
 

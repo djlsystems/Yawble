@@ -30,7 +30,7 @@ public class PushRefusalTests
             "To https://github.com/example/service.git", $"!\trefs/heads/{Branch}:refs/heads/{Branch}\t{status}", "Done"]);
 
     /// <summary>GitHub's push protection answer, shortened.</summary>
-    private static string Secrets(params (string Commit, string Path)[] places) => Output(
+    internal static string Secrets(params (string Commit, string Path)[] places) => Output(
         "[remote rejected] (push declined due to repository rule violations)",
         [
             $"error: GH013: Repository rule violations found for refs/heads/{Branch}.", "",
@@ -41,6 +41,27 @@ public class PushRefusalTests
             .. places.SelectMany(p => new[] { $"         - commit: {p.Commit}", $"           path: {p.Path}" }),
             "    ", "       (?) To push, remove secret from commit(s) or follow this URL to allow the secret.", $"       {UnblockLink}", "", "",
         ]);
+
+    [Fact]
+    public void SecretRefusals_FindsTheBranchesRefusedForASecret_InTheRepositoryTheyAreIn_AndNoOther()
+    {
+        var secret = PushRefusal.WhyOf(Secrets((Commit1, "src/config.txt:1"), (Commit2, "docs/a b.md:12")));
+        var main = new TeamPublishReport(TeamPublishResult.Rejected, ["x/a", "x/b", "x/c"],
+            PushRefusal.ReasonOf([("x/a", PushRefusal.Rewritten), ("x/b", secret), ("x/c", secret)]), []);
+        var web = new TeamPublishReport(TeamPublishResult.Rejected, ["x/a", "x/b"],
+            PushRefusal.ReasonOf([("x/b", PushRefusal.WhyOf(Rule())), ("x/a", PushRefusal.WhyOf(Secrets()))]), []);
+        var both = TeamPublishReport.Combine(main, "web", web);
+
+        var found = PushRefusal.SecretRefusals(both.Reason, both.Branches);
+        Assert.Equal([(null, "x/b"), (null, "x/c"), ("web", "x/a")], found.Select(r => (r.Repo, r.Branch)));
+        Assert.Equal([Commit1[..10], Commit2[..10]], found[0].Commits);
+        Assert.Empty(found[2].Commits);
+
+        Assert.Empty(PushRefusal.SecretRefusals(PushRefusal.ReasonOf([("a", PushRefusal.WhyOf(Rule())), ("b", PushRefusal.Rewritten)]), ["a", "b"]));
+        Assert.Empty(PushRefusal.SecretRefusals(null, ["a"]));
+        // The remote's own words cannot name a branch the report does not list.
+        Assert.Equal(["a"], PushRefusal.SecretRefusals(PushRefusal.ReasonOf([("a", PushRefusal.WhyOf(Secrets((Commit1, $"f; z: {PushRefusal.SecretInCommit}"))))]), ["a"]).Select(r => r.Branch));
+    }
 
     private static string Rule() => Output("[remote rejected] (push declined due to repository rule violations)",
         $"error: GH013: Repository rule violations found for refs/heads/{Branch}.",

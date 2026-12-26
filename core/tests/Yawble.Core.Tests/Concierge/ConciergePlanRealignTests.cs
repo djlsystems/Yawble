@@ -57,7 +57,8 @@ public sealed class ConciergePlanRealignTests
             return new LaunchOutcome("r-x", RunEnd.StartFailed, "no agents in this test", null, []);
         }, new RunRegistry(), new AppEvents(), App, _ => Task.FromResult("claude"), agentResolver: null, followUpAfter: TimeSpan.Zero)
         {
-            Actions = new ConciergeActions(bus, App, App, new ConciergeGit(new HostGit(Path.Combine(f.Db.Dir, "empty.gitconfig")), f.Repos.Pusher!),
+            // The realign itself goes through the window's route.
+            Actions = new ConciergeActions(bus, ConciergeBranchRestartTests.Routes(bus, f.Db.ConnectionString), App, new ConciergeGit(new HostGit(Path.Combine(f.Db.Dir, "empty.gitconfig")), f.Repos.Pusher!),
                 (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>([new ActionRepo("main", picked, "trunk", [])]), book),
         };
         service.Attach(approvals);

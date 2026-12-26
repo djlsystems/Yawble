@@ -30,7 +30,7 @@ public sealed partial class TeamRepos
     /// and the members' clones. Never the base branch, never another team's branch. The caller holds the team lock.
     /// Returns the branches deleted; a failed delete is logged and never fails the caller.
     /// </summary>
-    private async Task<IReadOnlyList<string>> DeleteMergedOnOriginLockedAsync(string team, string repoPath, string baseBranch, CancellationToken ct)
+    private async Task<IReadOnlyList<string>> DeleteMergedOnOriginLockedAsync(long teamId, string team, string repoPath, string baseBranch, CancellationToken ct)
     {
         var deleted = new List<string>();
         try
@@ -44,6 +44,7 @@ public sealed partial class TeamRepos
                 if (parts.Length != 2 || !parts[0].StartsWith(prefix, StringComparison.Ordinal)) continue;
                 var (branch, onOrigin) = (parts[0][prefix.Length..], parts[1].Trim());
                 if (!IsTeamsOwnBranch(team, branch) || NeverPublished.Contains(branch) || string.Equals(branch, baseBranch, StringComparison.Ordinal)) continue;
+                if (UnfinishedRestartOfBranch(teamId, branch) is not null) continue; // its restart is not finished: origin's copy is left as it is
                 if (!await AddsNothingToAsync(repoPath, onOrigin, originBase, ct)) continue;
                 if (await RevAsync(repoPath, "refs/heads/" + branch, ct) is { } here && !await AddsNothingToAsync(repoPath, here, originBase, ct)) continue;
 

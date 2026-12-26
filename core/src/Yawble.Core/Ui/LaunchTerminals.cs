@@ -97,6 +97,11 @@ public sealed class LauncherInteractiveSessions(InteractiveSessions sessions, Te
             if (outcome.End == RunEnd.StartFailed)
                 hub.Write(channel, $"\r\n\x1b[31m■ the interactive session did not start: {outcome.Reason}\x1b[0m\r\n");
         }, ct);
+        // Admitted, but a restart of this member's branch began while it waited: nothing started, and the window says why.
+        _ = ticket.Completion.ContinueWith(_ =>
+        {
+            if (ticket.StartRefusal is { } refused) hub.Write(channel, $"\r\n\x1b[31m■ the interactive session did not start: {refused}\x1b[0m\r\n");
+        }, TaskScheduler.Default);
         if (!ticket.Admission.IsCompleted && await ticket.PositionAsync() is { } position)
             hub.Write(channel, $"\r\n\x1b[33m… {Scheduling.SchedulerSnapshot.QueuedLabel(Bus.QueueKinds.Interactive, position, 0, await ticket.MemoryWaitAsync(), await ticket.KernelMemoryHoldAsync())}\x1b[0m\r\n");
     }

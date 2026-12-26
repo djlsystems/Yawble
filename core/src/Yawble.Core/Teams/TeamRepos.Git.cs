@@ -369,12 +369,13 @@ public sealed partial class TeamRepos
         var users = RepoUsers(repo.Path);
         var clones = memberNames.Select(m => extra is null ? Path.Combine(MemberRoot(team, m), "repo") : ExtraClonePath(team, m, extra.Name))
             .Concat(users.Select(u => u.ClonePath)).Distinct(StringComparer.FromComparison(PathComparison)).ToList();
-        var action = new Concierge.ActionRepo(name, repo.Path, repo.BaseBranch, clones);
+        var action = new Concierge.ActionRepo(name, repo.Path, repo.BaseBranch, clones, b => UnfinishedRestartOfBranch(teamId, b));
         var git = new Concierge.ConciergeGit(Git, Pusher);
         // Git on Windows and macOS finds a loose ref whatever its case, so the refusal below, the plan, its
         // token and the delete all work on the exact ref name each requested one resolves to (an ambiguous one is refused).
         var (exact, refusals) = await git.ResolveBranchNamesAsync(repo.Path, branches.Distinct(), remote, ct);
         string? HeldElsewhere(string b) =>
+            UnfinishedRestartOfBranch(teamId, b) is { } unfinished ? unfinished :
             users.FirstOrDefault(u => u.TeamId != teamId && string.Equals(u.Branch, b, StringComparison.OrdinalIgnoreCase)) is { } held
                 ? $"{Holder(held, teamId)} is still on it"
                   + (IsLegacyMemberBranch(b) ? $" (its old branch: it moves to {BranchFor(held.Team, held.Member)} at that member's next start)" : "")
@@ -513,7 +514,7 @@ public sealed partial class TeamRepos
         var where = hasOrigin ? $"{repo.BaseBranch} and origin's {repo.BaseBranch}" : repo.BaseBranch;
         _log?.Invoke($"team {team}: {teamBranch} {how} into {repo.BaseBranch} at {Short(merged)}");
         // The team's branches on origin have nothing left that the base lacks: they are deleted there.
-        var tidied = hasOrigin ? await DeleteMergedOnOriginLockedAsync(team, path, repo.BaseBranch, ct) : [];
+        var tidied = hasOrigin ? await DeleteMergedOnOriginLockedAsync(repo.TeamId, team, path, repo.BaseBranch, ct) : [];
         var gone = tidied.Count == 0 ? "" : $" Deleted on origin, now merged: {string.Join(", ", tidied)}.";
         return await new TeamGitResult(outcome, $"{teamBranch} {how} into {where}: now {Short(merged)}.{gone}", true, merged)
             .WithCommitsAsync(Previews, path, start, teamSha, ct);

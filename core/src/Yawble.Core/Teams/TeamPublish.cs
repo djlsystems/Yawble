@@ -138,6 +138,11 @@ public static class PushRefusal
     public const string Rewritten = "rewritten after it was pushed";
     public const string Unrecognised = "origin refused it without a reason the app recognises";
 
+    /// <summary>How the reason of a push-protection refusal starts: what it is recognised by afterwards (<see cref="SecretRefusals"/>).</summary>
+    public const string SecretInCommit = "GitHub refused it because a commit holds something shaped like a secret";
+
+    private const string LaterCommit = "; a later commit does not help";
+
     private const int PlacesNamed = 3;
     private const int PlaceChars = 120;
     private const int RemoteReasonChars = 200;
@@ -157,8 +162,7 @@ public static class PushRefusal
 
         // GH013 is any rule of the repository; only this rule is push protection.
         if (remote.Any(l => l.Contains("Push cannot contain secrets", StringComparison.Ordinal)))
-            return "GitHub refused it because a commit holds something shaped like a secret" + PlacesOf(remote)
-                + "; a later commit does not help, since every commit is checked: the person must sort out that commit";
+            return SecretInCommit + PlacesOf(remote) + LaterCommit + ", since every commit is checked: the person must sort out that commit";
 
         if (status is "non-fast-forward" or "fetch first"
             || (status is null && (output.Contains("non-fast-forward", StringComparison.Ordinal) || output.Contains("fetch first", StringComparison.Ordinal))))
@@ -180,6 +184,38 @@ public static class PushRefusal
     public static string ReasonOf(IReadOnlyList<(string? Branch, string Why)> refusals) =>
         string.Join("; ", refusals.GroupBy(r => (Own: r.Branch is null, r.Why)).Select(g =>
             (g.Key.Own ? "" : string.Join(", ", g.Select(r => r.Branch)) + ": ") + g.Key.Why.TrimEnd('.')));
+
+    /// <summary>A branch refused because of a secret in a commit. <c>Repo</c>: an added repository's name, null for the main one. <c>Commits</c>: the commits GitHub named (shortened; may be none).</summary>
+    public sealed record SecretRefusal(string? Repo, string Branch, IReadOnlyList<string> Commits);
+
+    /// <summary>
+    /// The branches of a publish report (<see cref="TeamPublishReport.Branches"/> and its Reason, as <see cref="ReasonOf"/> and
+    /// <see cref="TeamPublishReport.Combine"/> wrote them) that were refused because of a secret in a commit. Only branches the
+    /// report itself lists: the rest of the reason holds the remote's words.
+    /// </summary>
+    public static IReadOnlyList<SecretRefusal> SecretRefusals(string? reason, IReadOnlyList<string> branches)
+    {
+        if (reason is null || !reason.Contains(SecretInCommit, StringComparison.Ordinal)) return [];
+        // An added repository's branches are listed as "repo: branch"; in the reason only its first refusal carries the name.
+        var repos = branches.Select(b => b.IndexOf(": ", StringComparison.Ordinal) is var at and > 0 ? b[..at] : null).OfType<string>().Distinct().ToList();
+        var found = new List<SecretRefusal>();
+        foreach (Match m in Regex.Matches(reason, @"(?:^|[;:] )(?<names>[^\s:]+(?:, [^\s:]+)*): " + Regex.Escape(SecretInCommit) + "(?<places>.*?)" + Regex.Escape(LaterCommit)))
+        {
+            var names = m.Groups["names"];
+            string? repo = null;
+            var nearest = -1;
+            foreach (var r in repos)
+            {
+                var at = reason.StartsWith(r + ": ", StringComparison.Ordinal) ? 0 : -1;
+                var later = reason[..names.Index].LastIndexOf($"; {r}: ", StringComparison.Ordinal);
+                if (Math.Max(at, later) is var start && start > nearest) (repo, nearest) = (r, start);
+            }
+            var commits = Regex.Matches(m.Groups["places"].Value, "(?:^: |, )commit ([0-9a-f]{7,64}) at ").Select(c => c.Groups[1].Value).Distinct().ToList();
+            foreach (var name in names.Value.Split(", "))
+                if (branches.Contains(repo is null ? name : $"{repo}: {name}")) found.Add(new SecretRefusal(repo, name, commits));
+        }
+        return found;
+    }
 
     /// <summary>A stored reason as it may be shown, or null when there is none. Older versions stored git's raw output (several lines).</summary>
     public static string? Shown(string? stored)
