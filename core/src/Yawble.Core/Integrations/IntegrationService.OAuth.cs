@@ -197,11 +197,15 @@ public sealed partial class IntegrationService
         using var c = Open();
         lines.AddRange(c.Query("SELECT 'api ' || name || ' ' || base_url || ' ' || kind || ' ' || coalesce(auth, '') FROM apis WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
         lines.AddRange(c.Query("SELECT 'mcp ' || name || ' ' || transport || ' ' || coalesce(url, '') || ' ' || coalesce(auth, '') FROM mcp_servers WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
-        // the host programs that read it, with what decides what they run and which field they read (a program is not in UsedBy)
+        // the host programs that read it, with what decides what they run and which field they read (a program is not in UsedBy),
+        // and the folder, base branch and writable flag their repository name leads to
         lines.AddRange(c.Query("""
             SELECT 'task ' || t.team_id || '|' || t.name || '|' || t.repo || '|' || t.program || '|' || t.args || '|' || t.workdir || '|' || t.timeout_s || '|' || t.env_names || '|' || t.watch
                 || '|' || t.pin_mode || '|' || t.command_line_only || '|' || t.env_from_connections || '|' || coalesce(t.os_commands, '') || '|' || coalesce(t.params, '') || '|' || coalesce(t.folder, '')
                 || '|' || coalesce(t.description, '') || '|' || coalesce(t.check_after, '')
+                || '|' || CASE WHEN lower(t.repo) = 'main'
+                    THEN coalesce((SELECT 'main:' || r.path || '|' || r.base_branch FROM team_repos r WHERE r.team_id = t.team_id), 'leads nowhere')
+                    ELSE coalesce((SELECT 'extra:' || x.path || '|' || x.base_branch || '|' || x.writable FROM team_extra_repos x WHERE x.team_id = t.team_id AND lower(x.name) = lower(t.repo)), 'leads nowhere') END
             FROM host_tasks t
             WHERE EXISTS (SELECT 1 FROM json_each(t.env_from_connections) b WHERE CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $s)
             ORDER BY t.id;

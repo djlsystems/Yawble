@@ -478,6 +478,68 @@ public class OAuthConnectionTests
         using (Actor.Use(confirmed ? Actor.Window : Actor.CloudViewer("viewer"))) return await PlainSignInAsync(r);
     }
 
+    private static void WriteRepoRows(Rig r, string sql) => r.Text(sql.Replace("$T", r.Alpha.ToString(CultureInfo.InvariantCulture), StringComparison.Ordinal));
+
+    private const string AddFoo = "INSERT INTO team_extra_repos (team_id, name, path, writable, base_branch, created_at) VALUES ($T, 'foo', 'C:\\code\\foo', 1, 'main', 'now')";
+
+    private static async Task<long> ConnectionWithProgramOnRepoAsync(Rig r, string repo)
+    {
+        var id = await ConnectionForProgramAsync(r, confirmed: false);
+        using (Actor.Use(Actor.CloudViewer("viewer")))
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id) with { Repo = repo }, "viewer");
+        Assert.False(r.Conns.IsConfirmed(id));
+        return id;
+    }
+
+    private static async Task AssertSignInAgainRefusedAsync(Rig r, long id)
+    {
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task ARepositoryAddedDuringASignInAgainThatABoundProgramNamesIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionWithProgramOnRepoAsync(r, "foo");
+        r.Browser.OnOpen = () => WriteRepoRows(r, AddFoo);
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task ARepositoryThatABoundProgramNamesMovedDuringASignInAgainIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        WriteRepoRows(r, AddFoo);
+        var id = await ConnectionWithProgramOnRepoAsync(r, "FOO");
+        r.Browser.OnOpen = () => WriteRepoRows(r, "UPDATE team_extra_repos SET path = 'C:\\code\\elsewhere' WHERE team_id = $T AND name = 'foo'");
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task TheMainRepositoryMovedDuringASignInAgainIsNotConfirmedByIt()
+    {
+        await using var r = await Rig.Make();
+        WriteRepoRows(r, "INSERT OR REPLACE INTO team_repos (team_id, path, managed, base_branch, created_at) VALUES ($T, 'C:\\code\\one', 0, 'main', 'now')");
+        var id = await ConnectionWithProgramOnRepoAsync(r, "main");
+        r.Browser.OnOpen = () => WriteRepoRows(r, "UPDATE team_repos SET path = 'C:\\code\\two' WHERE team_id = $T");
+        await AssertSignInAgainRefusedAsync(r, id);
+    }
+
+    [Fact]
+    public async Task AnUnrelatedRepositoryAddedDuringASignInAgainIsSavedAndConfirmedAtTheWindow()
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionWithProgramOnRepoAsync(r, "bar");
+        r.Browser.OnOpen = () => WriteRepoRows(r, AddFoo);
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
     [Theory]
     [MemberData(nameof(ConfirmedAtTheStart))]
     public async Task AProgramBoundToAConnectionDuringASignInAgainIsNotConfirmedByIt(bool confirmed)
