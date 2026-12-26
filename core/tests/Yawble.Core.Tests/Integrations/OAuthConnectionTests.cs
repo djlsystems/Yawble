@@ -362,6 +362,81 @@ public class OAuthConnectionTests
     }
 
     [Fact]
+    public async Task AnApiChangedBetweenTheCheckAndTheAttachIsNotAttachedAndTheNewConnectionIsRemoved()
+    {
+        await using var r = await Rig.Make();
+        var fired = false;
+        // the tokens are saved (and the Connection confirmed) just before the attach: a change right there is the narrowest window
+        r.Conns.Changed = () => { if (fired) return; fired = true; ChangeOverTheLink(r, ChangedBase()); };
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn());
+        Assert.True(fired);
+        Assert.Contains("sign in again", e.Message);
+        Assert.Empty(r.Conns.List());
+    }
+
+    private static async Task<long> PlainSignInAsync(Rig r, long? connectionId = null)
+    {
+        var p = new JsonObject { ["clientId"] = "notes-app", ["authorizeUrl"] = Authorize, ["tokenUrl"] = TokenUrl };
+        if (connectionId is { } c) p["connectionId"] = c;
+        return (await r.Rpc("integrations.oauthSignIn", p))!["connection"]!["id"]!.GetValue<long>();
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiIsNotConfirmedWhenAnEntryThatUsesItChanged()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window))
+        {
+            id = await PlainSignInAsync(r);
+            await r.Rpc("integrations.apiSave", new JsonObject { ["name"] = "notes", ["connectionId"] = id });
+        }
+        r.Browser.OnOpen = () => ChangeOverTheLink(r, ChangedBase());
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiIsNotConfirmedWhenANewEntryBeganToUseIt()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window)) id = await PlainSignInAsync(r);
+        Assert.True(r.Conns.IsConfirmed(id));
+        // the link attaches it to an entry (an attach over the link leaves it confirmed when nothing changed where it leads)
+        r.Browser.OnOpen = () =>
+        {
+            using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+            r.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "notes", ["connectionId"] = id }, Ct).GetAwaiter().GetResult();
+        };
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionSignedInAgainWithoutAnApiAndNothingChangedIsConfirmedAtTheWindowAndTokensRefreshedMeanwhileAreNoChange()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.CloudViewer("viewer"))) id = await PlainSignInAsync(r);
+        Assert.False(r.Conns.IsConfirmed(id));
+        // a token refresh in the meantime (tokens, expiry) changes none of what is compared
+        r.Browser.OnOpen = () => r.Rpc("integrations.connectionTest", new JsonObject { ["id"] = id }).GetAwaiter().GetResult();
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
+        Assert.Equal(1, r.Refreshes);
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
     public async Task AnApiDeletedDuringTheSignInSavesNothing()
     {
         await using var r = await Rig.Make();

@@ -704,6 +704,21 @@ public class McpOAuthTests
     }
 
     [Fact]
+    public async Task AServerChangedBetweenTheCheckAndTheAttachIsNotAttachedAndTheNewConnectionIsRemoved()
+    {
+        await using var s = await RemoteAsync();
+        var fired = false;
+        // the tokens are saved (and the Connection confirmed) just before the attach: a change right there is the narrowest window
+        s.R.Conns.Changed = () => { if (fired) return; fired = true; SaveOverTheLink(s, MovedUrl); };
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
+        Assert.True(fired);
+        Assert.Contains("sign in again", e.Message);
+        Assert.Empty(s.R.Conns.List());
+        Assert.NotEqual("oauth", ((JsonArray)(await s.Rpc("integrations.mcpList"))!)[0]!["auth"]!["type"]!.GetValue<string>());
+    }
+
+    [Fact]
     public async Task AServerDeletedDuringTheSignInSavesNothing()
     {
         await using var s = await RemoteAsync();

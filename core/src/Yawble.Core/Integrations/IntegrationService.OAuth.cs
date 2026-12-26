@@ -136,11 +136,14 @@ public sealed partial class IntegrationService
         {
             // what decides where the API's Connection leads, as stored: compared just before the tokens are saved, and again by the attach
             var read = api is null ? null : ApiLeads(api.Id);
+            // a Connection signed in to again: its own plain fields, name and kind, and the entries that use it with the values they have now
+            var readConnection = existing is null ? null : ConnectionLeads(existing.Id);
             long id;
             try
             {
                 id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct,
-                    api is null ? null : () => Equals(ApiLeads(api.Id), read));
+                    api is null && existing is null ? null
+                        : () => (api is null || Equals(ApiLeads(api.Id), read)) && (existing is null || ConnectionLeads(existing.Id) == readConnection));
             }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
@@ -177,6 +180,23 @@ public sealed partial class IntegrationService
         return c.Query("SELECT base_url, CASE WHEN base_url = '' THEN docs_url END, auth, kind, connection_id FROM apis WHERE id = $i;",
             r => (BaseUrl: r.GetString(0), DocsUrl: r.StringOrNull(1), Auth: r.StringOrNull(2), Kind: r.GetString(3), ConnectionId: r.LongOrNull(4)), ("$i", id))
             .Select(x => ((string BaseUrl, string? DocsUrl, string? Auth, string Kind, long? ConnectionId)?)x).FirstOrDefault();
+    }
+
+    /// <summary>
+    /// What decides where a Connection that is signed in to again leads: its name, kind and plain fields (not the tokens, their expiry or the
+    /// granted scopes, which every refresh changes), and every API and MCP server that uses it with the values that decide where it leads, and
+    /// the names of the other entries that use it. Null when the Connection is gone.
+    /// </summary>
+    private string? ConnectionLeads(long id)
+    {
+        if (Conns.Get(id) is not { } v) return null;
+        var lines = new List<string> { "name=" + v.Name, "kind=" + v.Kind };
+        lines.AddRange(v.Fields.Where(f => !f.Secret && f.Key is not ("expires_at" or "granted_scopes")).OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => $"field {f.Key}={f.Shown}"));
+        lines.AddRange(v.UsedBy.OrderBy(u => u, StringComparer.Ordinal).Select(u => "used by " + u));
+        using var c = Open();
+        lines.AddRange(c.Query("SELECT 'api ' || name || ' ' || base_url || ' ' || kind || ' ' || coalesce(auth, '') FROM apis WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
+        lines.AddRange(c.Query("SELECT 'mcp ' || name || ' ' || transport || ' ' || coalesce(url, '') || ' ' || coalesce(auth, '') FROM mcp_servers WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
+        return string.Join('\n', lines);
     }
 
     /// <summary>The issuer an OpenID Connect discovery address belongs to (its "/.well-known/openid-configuration" taken off), or null.</summary>
