@@ -47,7 +47,7 @@ public sealed class ConciergeReadTools(
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];
 
     public static readonly IReadOnlyList<string> Names =
-        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", NeedsYou, RestartCheck, "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
+        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", NeedsYou, RestartCheck, "team_git", "git_tidy_plan", BranchBackups, "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
          "skills_list", "skills_get", .. ConciergeCodeTools.Names];
 
     public static bool Handles(string name) => Names.Contains(name);
@@ -57,6 +57,9 @@ public sealed class ConciergeReadTools(
 
     /// <summary>"What is in the bell, and why?": every item the bell shows, with why it needs the person and what resolves it.</summary>
     public const string NeedsYou = "needs_you";
+
+    /// <summary>The backups git_branch_restart (and git_branch_restore) made, with their size and what may be done with each.</summary>
+    public const string BranchBackups = "git_branch_backups";
 
     private readonly HostGit? _git = git ?? bus.Repos?.Git;
     private readonly Func<string?, CancellationToken, Task<IReadOnlyList<GitRepoTarget>>> _targets = gitTargets ?? ((team, ct) => TargetsFromAsync(bus, team, ct));
@@ -76,6 +79,7 @@ public sealed class ConciergeReadTools(
             RestartCheck => await RestartCheckAsync(ct),
             "team_git" => await TeamGitAsync(Optional(args, "team"), ct),
             "git_tidy_plan" => await TidyPlanAsync(Optional(args, "team"), ct),
+            BranchBackups => await BranchBackupsAsync(Required(args, "team"), ct),
             "git_merge_preview" => await MergePreviewAsync(Required(args, "team"), Optional(args, "repo"), ct),
             "integrations_status" => await IntegrationsAsync(ct),
             "usage" => await UsageAsync(Optional(args, "team"), Int(args, "days") ?? 7, ct),
@@ -798,6 +802,34 @@ public sealed class ConciergeReadTools(
         }
     }
 
+    /// <summary>git_branch_backups: the Git dialog's list (git.branchBackups), each with its size and whether it may be put back or deleted, and why not.</summary>
+    private async Task<string> BranchBackupsAsync(string team, CancellationToken ct)
+    {
+        var t = await TeamNamedAsync(team, ct);
+        JsonObject? answer;
+        try { answer = await ui("git.branchBackups", new JsonObject { ["teamId"] = t.Id }, ct) as JsonObject; }
+        catch (Ipc.RpcException e) { throw new ArgumentException($"the backups could not be listed: {e.Message}"); }
+        if (answer?["backups"] is not JsonArray array) throw new ArgumentException("the backups could not be listed (check not run)");
+        var backups = array.OfType<JsonObject>().ToList();
+        if (backups.Count == 0) return $"{t.Name} has no backups of restarted branches.";
+        static long Bytes(JsonObject b) => b["sizeBytes"] is JsonValue v && v.TryGetValue<long>(out var n) ? n : 0;
+        static bool May(JsonObject b, string key) => b[key] is JsonValue v && v.TryGetValue<bool>(out var may) && may;
+        var sb = new StringBuilder($"Backups of restarted branches of {t.Name}, newest first: {backups.Count}, {SizeText(backups.Sum(Bytes))} in all. Nothing deletes one by itself.\n");
+        foreach (var b in backups)
+        {
+            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {S(b, "at")}";
+            sb.AppendLine($"- {S(b, "id")}: {whose}; {SizeText(Bytes(b))} in {S(b, "path")} [{S(b, "state")}]{(May(b, "orphan") ? " (its team no longer exists)" : "")}");
+            sb.AppendLine($"    put it back ({ConciergeActions.RestoreTool}): {(May(b, "canRestore") ? "yes" : "no")}; delete it ({ConciergeActions.BackupDeleteTool}): {(May(b, "canDelete") ? "yes" : "no")}");
+            if (S(b, "whyNot") is { Length: > 0 } why) sb.AppendLine($"    why not: {why}");
+            else if (!May(b, "canDelete")) sb.AppendLine("    why not: it is in use, or its folder is a link");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string SizeText(long bytes) => bytes >= 1L << 30 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 30):0.0} GB")
+        : bytes >= 1L << 20 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 20):0.0} MB")
+        : bytes >= 1L << 10 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KB") : $"{bytes} bytes";
+
     /// <summary>git_tidy_plan: <see cref="TeamRepos.GitTidyPlanAsync"/> for the team (or every team), as text.</summary>
     private async Task<string> TidyPlanAsync(string? team, CancellationToken ct)
     {
@@ -1191,6 +1223,9 @@ public sealed class ConciergeReadTools(
                                            "working (a member's working branch, in use: kept); moved (the team's copy has commits the member's clone no longer has: the clone was reset or rebased; git_branch_realign fixes it); " +
                                            "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches', then in the same turn call git_branches_delete and git_branch_realign without confirm for the lists the person says yes to.",
             ("team", "string", "Only this team (optional).", false));
+        yield return Tool(BranchBackups, "The backups of a team's restarted branches (git_branch_restart makes one), newest first: whose branch, when, its size and folder, and whether it can be put back (git_branch_restore) or deleted (git_branch_backup_delete), with the reason when not. " +
+                                         "Offer only what the list allows. Reads only.",
+            ("team", "string", "The team.", true));
         yield return Tool("git_merge_preview", "What the Git dialog's Merge to main would do for a team now, in the dialog's own words: fast-forward, a merge commit, or a conflict " +
                                                "(nothing changes); the commits that would land and the files they change. Reads only (origin as of the last fetch). " +
                                                "Show it before the person merges; the merge itself is the person's button in the Git dialog.",

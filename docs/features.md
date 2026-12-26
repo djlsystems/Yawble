@@ -808,6 +808,11 @@ public https sites that are not on their allowlist, without a network request fo
   archive or delete a team, set environment variables, change an agent.
 - Anything destructive first shows the exact list. It runs only after you press **Approve** in the window or say yes in
   a later message in the same conversation.
+- It can start a member's branch again from the base branch when you ask, put the old branch back, list the backups with
+  their size, and delete one. Each change first shows its whole plan and waits for your yes; when the plan changed
+  meanwhile, nothing happens and it shows the new plan. It refuses while the member runs or its terminal is open, as
+  realigning a branch does. A paired companion app lists the backups at the `read` level; the changes are at the
+  `destructive` level, each approved by you in the window. Agents and Managers do not have these tools.
 - It keeps notes across conversations, and can watch teams and review their updates. In a turn you did not start it
   reads and recommends. It acts in such a turn in two cases only: the next step of a plan you agreed to (below), and the
   next program of what you asked for, after a program's result (see "A program on this computer" under

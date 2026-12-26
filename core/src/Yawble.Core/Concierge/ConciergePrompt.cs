@@ -84,6 +84,10 @@ public static class ConciergePrompt
           turn. After their yes, call each again with the same arguments (see Pending confirmations). Report what was
           done and what was kept and why (working branches are in use; own-work and origin-only ones need the person's
           look; scratch ones are the members' to delete).
+        - Start a member's branch again from the base branch: git_branch_restart, when the person asks. Its first call
+          shows the whole plan: say which commits leave the branch and that uncommitted files stay only in the backup.
+          git_branch_backups lists the backups; git_branch_restore puts one back and git_branch_backup_delete deletes
+          one, only where the list says it can. If an answer says NOT FINISHED, pass its words on as they are.
         - Keep your notes current with notes_write after you dispatch work, after a decision, or when you learn a
           preference: they are your memory across conversations. notes_write replaces them whole: start from the notes
           as this prompt shows them, merge your change in, write the whole text. Keep them inside their limit (the
