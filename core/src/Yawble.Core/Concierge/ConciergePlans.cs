@@ -32,6 +32,8 @@ public sealed record PlanRow(
 {
     /// <summary>What the plan waited for has ended well, so its first step that is not done may be done.</summary>
     public bool Due { get; init; }
+    /// <summary>The due step's own turn: 0 none was given yet, 1 it runs, 2 it ended without doing the step, which now waits for the person.</summary>
+    public int Offer { get; init; }
 }
 
 /// <summary>
@@ -46,9 +48,9 @@ public sealed partial class ConciergePlans(ConciergeStore store, BusEngine bus, 
 
     /// <summary>
     /// Whether the Concierge's agent is offered the plan tools. While this is false they are not in tools/list and a call
-    /// from the agent is an unknown tool: a recorded plan does not run yet, so recording one would promise too much.
+    /// from the agent is an unknown tool.
     /// </summary>
-    public static bool Offered => false;
+    public static bool Offered => true;
 
     public const int MaxSteps = 10, MaxHours = 168, DefaultHours = 48, MaxTextChars = 200, MaxDetailChars = 8000;
 
@@ -83,10 +85,10 @@ public sealed partial class ConciergePlans(ConciergeStore store, BusEngine bus, 
     {
         var plans = c.Query(tx, $"""
             SELECT p.id, p.conversation_id, p.message_id, p.agreed_at, p.team_id, {TeamLink.NameOf("p.team_id", "p.team")}, p.deliverable, p.step_count, p.since_seq,
-                   p.turns, p.held, p.created_at, p.expires_at, p.state, p.ended_at, p.due
+                   p.turns, p.held, p.created_at, p.expires_at, p.state, p.ended_at, p.due, p.offer
             FROM concierge_plans p WHERE {where} ORDER BY p.id;
             """, r => new PlanRow(r.GetInt64(0), r.GetString(1), r.GetInt64(2), r.GetString(3), r.GetInt64(4), r.GetString(5), r.GetInt64(6), r.GetInt32(7), r.GetInt64(8),
-                r.GetInt32(9), r.StringOrNull(10), r.GetString(11), r.GetString(12), r.GetString(13), r.StringOrNull(14), []) { Due = r.GetInt64(15) != 0 }, args);
+                r.GetInt32(9), r.StringOrNull(10), r.GetString(11), r.GetString(12), r.GetString(13), r.StringOrNull(14), []) { Due = r.GetInt64(15) != 0, Offer = r.GetInt32(16) }, args);
         return [.. plans.Select(p => p with
         {
             Steps = c.Query(tx, $"""
@@ -147,7 +149,10 @@ public sealed partial class ConciergePlans(ConciergeStore store, BusEngine bus, 
             "replaced" => "The plan was replaced by a new one.",
             "done" => "The plan is done.",
             "expired" => "The plan ended: its time is over.",
+            "failed" when failed is null => "The plan ended: what it waited for did not end well.",
             "failed" => $"The plan ended: step {failed} could not be done.",
+            "turns" => $"The plan ended: the Concierge had {ConciergeService.MaxCarryOnTurns} turns in a row for it without a message from you.",
+            "interrupted" => $"The plan ended: the app closed while step {failed} was being done. It may have happened: check step {failed} before you ask for it again.",
             _ => throw new ArgumentOutOfRangeException(nameof(state), state, "no end line for this state"),
         };
         var left = plan.Steps.Where(s => s.State != "done").ToList();

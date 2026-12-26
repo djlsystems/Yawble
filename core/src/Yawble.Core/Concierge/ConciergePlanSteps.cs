@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using Yawble.Core.Bus;
 using Yawble.Core.Ipc;
 using Yawble.Core.Provenance;
@@ -57,6 +58,7 @@ public sealed partial class ConciergePlans
         { State: "asked" } s => $"your click on request {s.Request}",
         { State: "waiting", Deliverable: { } d } s => $"{s.Team} to finish deliverable {d}",
         { State: "waiting" } s => $"run {s.RunId} of {s.Team} to finish",
+        { } s when plan is { Due: true, Offer: 2 } => $"your word to do step {s.N}",
         { } s when plan.Due => $"the Concierge to do step {s.N}",
         _ => $"{plan.Team} to finish deliverable {plan.Deliverable}",
     };
@@ -65,11 +67,14 @@ public sealed partial class ConciergePlans
 
     // ------------------------------------------------------------------ what lets a step go
 
+    /// <summary>The next step may be done, and no turn was given for it yet.</summary>
+    private const string DueNow = "UPDATE concierge_plans SET due = 1, offer = 0 WHERE id = $p AND state = 'active' AND due = 0;";
+
     /// <summary>What the plan waited for has ended well: its next step may be done now. False when the plan is not active.</summary>
     public bool MakeDue(long planId)
     {
         using var c = Db.Open(store.ConnectionString);
-        if (c.Exec("UPDATE concierge_plans SET due = 1 WHERE id = $p AND state = 'active' AND due = 0;", ("$p", planId)) == 0) return false;
+        if (c.Exec(DueNow, ("$p", planId)) == 0) return false;
         Changed?.Invoke(Get(planId)!.ConversationId);
         return true;
     }
@@ -92,6 +97,7 @@ public sealed partial class ConciergePlans
     /// </summary>
     public async Task<string> NextAsync(string conversationId, long? personMessage, ConciergeActions? actions, StepCall call, CancellationToken ct)
     {
+        Start();
         var plan = Active(conversationId) ?? throw new ArgumentException("this chat has no plan, so there is no next step.");
         var step = Current(plan) ?? throw new ArgumentException("every step of this chat's plan is done.");
         if (plan.Held is not null)
@@ -140,9 +146,7 @@ public sealed partial class ConciergePlans
             case ConciergeApprovals.State.Denied:
                 throw new ArgumentException($"the person did not approve step {step.N}. Nothing was changed; do not ask for it again.");
         }
-        using var c = Db.Open(store.ConnectionString);
-        c.Exec("UPDATE concierge_plan_steps SET state = 'pending', request = NULL WHERE plan_id = $p AND n = $n AND state = 'asked' AND request = $r;",
-            ("$p", plan.Id), ("$n", step.N), ("$r", step.Request));
+        AskAgain(plan.Id, step);
         return null;
     }
 
@@ -281,29 +285,36 @@ public sealed partial class ConciergePlans
     /// </summary>
     private bool Settle(PlanRow plan, PlanStepRow step, string from, Outcome o)
     {
-        long? posted = null;
-        var active = false;
-        using (var c = Db.Open(store.ConnectionString))
-        {
-            var saved = c.InTransaction(tx =>
-            {
-                // A step that failed keeps its state: it may have partly happened, and the plan's end says so.
-                if (c.Exec(tx, """
-                    UPDATE concierge_plan_steps SET state = $s, deliverable = coalesce($d, deliverable), run_id = coalesce($run, run_id), request = $r,
-                        asked_after = CASE WHEN $s = 'asked' THEN (SELECT max(m.id) FROM concierge_messages m WHERE m.conversation_id = $c AND m.role = 'user') END,
-                        ended_at = CASE WHEN $o IN ('done', 'failed') THEN $now END
-                    WHERE plan_id = $p AND n = $n AND state = $from;
-                    """, ("$s", o.State == "failed" ? from : o.State), ("$o", o.State), ("$d", o.Deliverable), ("$run", o.RunId), ("$r", o.Request), ("$c", plan.ConversationId),
-                    ("$now", Iso(_clock.GetUtcNow())), ("$p", plan.Id), ("$n", step.N), ("$from", from)) == 0) return false;
-                if (Plans(c, tx, "p.id = $id AND p.state = 'active'", ("$id", plan.Id)).FirstOrDefault() is not { } now) return true;
-                active = true;
-                if (o.State == "failed") posted = End(c, tx, now, "failed", step.N, o.Why);
-                else if (o.State == "done" && Current(now) is null) posted = End(c, tx, now, "done");
-                else c.Exec(tx, "UPDATE concierge_plans SET due = $due WHERE id = $p;", ("$due", o.State == "waiting" ? 0 : 1), ("$p", plan.Id));
-                return true;
-            });
-            if (!saved) return false;
-        }
+        (bool Active, long? Posted)? saved;
+        using (var c = Db.Open(store.ConnectionString)) saved = c.InTransaction(tx => Save(c, tx, plan, step, from, o));
+        if (saved is not { } s) return false;
+        Saved(plan, step, o, s);
+        return true;
+    }
+
+    /// <summary><see cref="Settle"/>'s writes, in the caller's transaction: whether the plan is still active, and the line its end posted. Null: the step is in another state now.</summary>
+    private (bool Active, long? Posted)? Save(SqliteConnection c, SqliteTransaction tx, PlanRow plan, PlanStepRow step, string from, Outcome o)
+    {
+        // A step that failed keeps its state: it may have partly happened, and the plan's end says so.
+        if (c.Exec(tx, """
+            UPDATE concierge_plan_steps SET state = $s, deliverable = coalesce($d, deliverable), run_id = coalesce($run, run_id), request = $r,
+                asked_after = CASE WHEN $s = 'asked' THEN (SELECT max(m.id) FROM concierge_messages m WHERE m.conversation_id = $c AND m.role = 'user') END,
+                ended_at = CASE WHEN $o IN ('done', 'failed') THEN $now END
+            WHERE plan_id = $p AND n = $n AND state = $from;
+            """, ("$s", o.State == "failed" ? from : o.State), ("$o", o.State), ("$d", o.Deliverable), ("$run", o.RunId), ("$r", o.Request), ("$c", plan.ConversationId),
+            ("$now", Iso(_clock.GetUtcNow())), ("$p", plan.Id), ("$n", step.N), ("$from", from)) == 0) return null;
+        if (Plans(c, tx, "p.id = $id AND p.state = 'active'", ("$id", plan.Id)).FirstOrDefault() is not { } now) return (false, null);
+        if (o.State == "failed") return (true, End(c, tx, now, "failed", step.N, o.Why));
+        if (o.State == "done" && Current(now) is null) return (true, End(c, tx, now, "done"));
+        // A step that could not be asked for stays the one that was offered; after any other outcome the next due step is a new one.
+        c.Exec(tx, "UPDATE concierge_plans SET due = $due, offer = CASE WHEN $o = 'pending' THEN offer ELSE 0 END WHERE id = $p;",
+            ("$due", o.State == "waiting" ? 0 : 1), ("$o", o.State), ("$p", plan.Id));
+        return (true, null);
+    }
+
+    /// <summary>After an outcome is saved: the activity log and the windows are told.</summary>
+    private void Saved(PlanRow plan, PlanStepRow step, Outcome o, (bool Active, long? Posted) saved)
+    {
         Record(plan, step, o.State switch
         {
             "asked" => $"asked: waits for the person on request {o.Request}",
@@ -312,10 +323,9 @@ public sealed partial class ConciergePlans
             var s => s,
         });
         Changed?.Invoke(plan.ConversationId);
-        if (posted is { } id) Posted?.Invoke(plan.ConversationId, id);
+        if (saved.Posted is { } id) Posted?.Invoke(plan.ConversationId, id);
         // The plan was stopped while the list was made: nothing may wait for a click for it.
-        if (!active && o.State == "asked") Withdraw?.Invoke(step with { Request = o.Request, State = "asked" });
-        return true;
+        if (!saved.Active && o.State == "asked") Withdraw?.Invoke(step with { Request = o.Request, State = "asked" });
     }
 
     // ------------------------------------------------------------------ refusing and ending

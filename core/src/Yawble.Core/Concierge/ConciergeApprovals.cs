@@ -44,6 +44,8 @@ public sealed class ConciergeApprovals(ConfirmationBook book, TimeProvider? cloc
         /// <summary>For <see cref="State.Changed"/>: the request that waits with the new list.</summary>
         public string? NextId { get; set; }
         public DateTimeOffset? FinishedAt { get; set; }
+        /// <summary>The plan whose step this request was for, once it was approved; null for a request of its own.</summary>
+        public long? PlanId { get; set; }
     }
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;

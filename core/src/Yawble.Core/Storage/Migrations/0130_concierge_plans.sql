@@ -14,6 +14,7 @@ CREATE TABLE concierge_plans (
     since_seq       INTEGER NOT NULL,        -- bus messages after this one are still to be matched
     turns           INTEGER NOT NULL DEFAULT 0, -- plan turns in a row since the person last wrote
     due             INTEGER NOT NULL DEFAULT 0 CHECK (due IN (0, 1)), -- 1: what the plan waited for ended well, its next step may be done
+    offer           INTEGER NOT NULL DEFAULT 0 CHECK (offer IN (0, 1, 2)), -- the due step: 0 no turn was given for it yet, 1 its turn runs, 2 that turn ended without doing it
     held            TEXT NULL CHECK (held IS NULL OR held = 'cloud'),
     created_at      TEXT NOT NULL,
     expires_at      TEXT NOT NULL,
