@@ -216,6 +216,22 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
         Assert.Single(Read());
     }
 
+    [Theory]
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task KeepValue_IsRefusedWhileTheStoreFails_AndTheEntryStays(string how)
+    {
+        await Team();
+        Planted(Old);
+        Move();
+        _engine.ReadyChecklist.Probe = new FakeDependencyProbe { StoreFails = _ => FakeDependencyProbe.StoreFailure(how) };
+        var refused = await Assert.ThrowsAsync<RpcException>(() => Keep(Actor.Window, "Twilio account"));
+        Assert.Equal("no_value", refused.Code);
+        Assert.DoesNotContain(FakeDependencyProbe.StoreFailureText, refused.Message, StringComparison.Ordinal);
+        Assert.Single(Read());
+    }
+
     [Fact]
     public async Task KeepValue_ForANameWithNoEntry_IsRefused()
     {
