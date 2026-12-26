@@ -243,7 +243,7 @@ public sealed partial class TeamRepos
     }
 
     /// <summary>How often, and how long apart, a read or the replacing write of a manifest is tried when another program has the file.</summary>
-    private const int JournalTries = 6;
+    private const int JournalTries = 12;
 
     private const int JournalPauseMs = 25;
 
