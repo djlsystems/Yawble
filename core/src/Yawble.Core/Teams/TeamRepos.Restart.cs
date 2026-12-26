@@ -261,29 +261,102 @@ public sealed partial class TeamRepos
     public async Task<BackupDeletePlan> GitBranchBackupDeleteAsync(long teamId, string team, string backupId, string? confirm, CancellationToken ct = default)
     {
         var (folder, found) = FindBackup(backupId, teamId, team, allowGoneTeam: true);
-        return await WithTeamLock(found.TeamId, () =>
+        return await WithTeamLock(found.TeamId, async () =>
         {
             var m = ReadJournal(folder) ?? found;
             var gone = RestartGoneWhy(m);
             if (BackupDeleteRefusal(folder, m, gone) is { } refusal) throw refusal;
             long size = 0;
             try { size = Ops.FolderWalk.Size(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a folder being changed */ }
+            var copy = await TeamCopyOfDeleteAsync(m, gone, ct);
             var text = $"Delete the backup of {m.Member}'s {m.Branch} in {m.Repo} made {m.At}: {FormatSize(size)} in {folder}. "
                 + "The old commits and the old clone folder are gone for good, and the branch cannot be put back afterwards."
-                + (gone is null ? "" : $" {char.ToUpperInvariant(gone[0])}{gone[1..]}, so this is the last copy of the old clone and the old commits"
-                    + (m.Phase == RestartPhases.Done ? "." : ", and the restart it belongs to was never finished."));
+                + (gone is null ? "" : $" {char.ToUpperInvariant(gone[0])}{gone[1..]}, so this is the last copy of the old clone"
+                    + (copy?.OldCommitsStay == true ? "" : " and the old commits")
+                    + (m.Phase == RestartPhases.Done ? "." : ", and the restart it belongs to was never finished."))
+                + (copy is null ? "" : " " + copy.Words);
             var token = Token("delete:" + m.Id + "\n" + m.Phase + "\n" + text + "\n" + size.ToString(CultureInfo.InvariantCulture));
             var stale = confirm is not null && !string.Equals(confirm, token, StringComparison.Ordinal);
             var plan = new BackupDeletePlan(text, size, token, stale);
-            if (confirm is null || stale) return Task.FromResult(plan);
+            if (confirm is null || stale) return plan;
+            // The team's copy moves first: when that fails, the backup stays whole.
+            if (copy is not null)
+            {
+                try { if (await ApplyTeamCopyOfDeleteAsync(m, copy, team, ct) is { } notMoved) throw new TeamGitRefusal("delete_failed", $"{notMoved}. Backup {m.Id} is kept whole; nothing was deleted."); }
+                catch (GitException e) { throw new TeamGitRefusal("delete_failed", $"{PushRefusal.OneLine(PersonGitPush.Redact(e.Message), 200)}. Backup {m.Id} is kept whole; nothing was deleted."); }
+            }
             var left = DeleteBackupFolder(folder, m);
             if (left.Count > 0)
                 throw new TeamGitRefusal("delete_failed", $"backup {m.Id} could not be deleted completely ({string.Join("; ", left.Take(3).Select(l => PushRefusal.OneLine(l, 200)))}"
                     + $"{(left.Count > 3 ? $"; and {left.Count - 3} more" : "")}): what is left stays listed, and it can be deleted again when nothing has those files open.");
             _restartProblems.TryRemove(m.Id, out _);
             _log?.Invoke($"team {m.Team}: deleted backup {m.Id} of {m.Member}'s {m.Branch}");
-            return Task.FromResult(plan with { Result = $"Backup {m.Id} is deleted: the old clone folder and the old commits are gone." });
+            return plan with { Result = $"Backup {m.Id} is deleted: the old clone folder and the old commits are gone." + (copy is null ? "" : " " + copy.Done) };
         }, ct);
+    }
+
+    /// <summary>What deleting an unfinished restart's backup does to the team's copy of the branch: <c>Words</c> for the plan, <c>Done</c> for the result.</summary>
+    private sealed record TeamCopyAction(TeamRepo Repo, string Words, string Done, string? MoveFrom, string? MoveTo, bool Expire, string? TrackingTo, bool OldCommitsStay);
+
+    /// <summary>
+    /// For an unfinished restart whose member (or clone record) is gone while its team and repository exist: where GitHub's copy is
+    /// decides where the team's copy goes, so a member hired again under the same name does not start from the old commits. Null when
+    /// there is nothing to say (a restore, a finished restart, a team or repository that is gone). Refused <c>push_failed</c> when
+    /// origin cannot be asked while the push may have landed.
+    /// </summary>
+    private async Task<TeamCopyAction?> TeamCopyOfDeleteAsync(RestartManifest m, string? gone, CancellationToken ct)
+    {
+        if (m.Kind != RestartKinds.Restart || m.Phase == RestartPhases.Done || gone is null || m.BaseSha is not { } baseSha) return null;
+        if (!TeamExists(m.TeamId) || ResolveRestartRepo(m) is not { } repo) return null;
+        var branch = m.Branch;
+        var current = await RevAsync(repo.Path, "refs/heads/" + branch, ct);
+        string? tracking = null;
+        var landed = m.Phase is RestartPhases.Pushed or RestartPhases.Moved;
+        if (m.Phase == RestartPhases.Pushing)
+        {
+            var tip = await OriginTipAsync(repo.Path, branch, ct);
+            if (!tip.Reachable)
+                throw new TeamGitRefusal("push_failed", $"origin cannot be asked whether the push of {branch} went through ({tip.Error}), so the team's copy cannot be settled. Nothing changed; try again.");
+            if (tip.Sha == baseSha)
+            {
+                landed = true;
+                tracking = baseSha;
+            }
+        }
+        string Where(string? sha) => sha is null ? "none" : Short(sha);
+        if (!landed)
+        {
+            var stays = $"GitHub's copy of {branch} {(m.Phase == RestartPhases.Pushing ? "is still at the old commit" : "was never changed")}, so the team's copy ({Where(current)}) and GitHub's both stay where they are, with the old commits.";
+            return new TeamCopyAction(repo, stays, "The team's copy and GitHub's copy of the branch were left as they are.", null, null, false, null, current is not null && current != baseSha);
+        }
+        if (current is null)
+            return new TeamCopyAction(repo, $"The team has no copy of {branch}, so there is nothing to move.", "The team has no copy of the branch.", null, null, true, tracking, false);
+        if (current == baseSha)
+            return new TeamCopyAction(repo, $"The team's copy of {branch} is already at the base commit {Short(baseSha)}.", $"The team's copy of the branch is at the base commit {Short(baseSha)}.", null, null, true, tracking, false);
+        if (current != m.TeamSha)
+            return new TeamCopyAction(repo, $"The team's copy of {branch} is at {Short(current)}, neither the commit the restart recorded ({Where(m.TeamSha)}) nor the base ({Short(baseSha)}): it is not moved and stays where it is.",
+                $"The team's copy of the branch stays at {Short(current)}.", null, null, false, null, true);
+        return new TeamCopyAction(repo, $"GitHub's copy of {branch} is already at the base commit, so the team's copy moves from {Short(current)} (the old commits) to {Short(baseSha)} (the base): a member hired again starts from there.",
+            $"The team's copy of the branch moved from {Short(current)} to the base commit {Short(baseSha)}.", current, baseSha, true, tracking, false);
+    }
+
+    /// <summary>Does what <see cref="TeamCopyOfDeleteAsync"/> said; null when done, else why it could not be (nothing is deleted then).</summary>
+    private async Task<string?> ApplyTeamCopyOfDeleteAsync(RestartManifest m, TeamCopyAction copy, string team, CancellationToken ct)
+    {
+        var path = copy.Repo.Path;
+        var branch = m.Branch;
+        if (copy.MoveTo is { } to)
+        {
+            if (await MoveTeamCopyAsync(path, branch, to, copy.MoveFrom, $"restart {branch} from {m.BaseBranch}", ct) is { } notMoved) return notMoved;
+        }
+        if (copy.TrackingTo is { } t) await Git.TryRunAsync(path, ["update-ref", "refs/remotes/origin/" + branch, t], ct);
+        if (copy.Expire)
+        {
+            await ExpireBranchReflogsAsync(path, branch, false, ct);
+            if (m.OriginChanged) await ExpireBranchReflogsAsync(path, branch, true, ct);
+        }
+        if (copy.MoveTo is not null) await TryUpdateSharedLockedAsync(team, copy.Repo, ct);
+        return null;
     }
 
     /// <summary>The one rule of the delete: why backup <paramref name="m"/> may not be deleted now (a link, an unfinished restart that can still finish, a restore that uses it), else null.</summary>

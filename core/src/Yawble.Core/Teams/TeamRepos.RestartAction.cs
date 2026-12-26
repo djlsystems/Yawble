@@ -473,15 +473,14 @@ public sealed partial class TeamRepos
                 {
                     if (current != m.TeamSha)
                         return Open($"the team's copy of {branch} is at {(current is null ? "none" : Short(current))}, not at the commit recorded for the {(restore ? "restore" : "restart")} ({(m.TeamSha is null ? "none" : Short(m.TeamSha))})");
-                    var moved = await Git.TryRunAsync(path, ["update-ref", "-m", restore ? $"restore {branch} from backup {m.RestoresId}" : $"restart {branch} from {m.BaseBranch}",
-                        "refs/heads/" + branch, teamTarget, m.TeamSha ?? new string('0', 40)], ct);
-                    if (moved.ExitCode != 0) return Open($"the team's copy of {branch} could not be moved: {PushRefusal.OneLine(moved.Stderr, 200)}");
+                    if (await MoveTeamCopyAsync(path, branch, teamTarget, m.TeamSha,
+                            restore ? $"restore {branch} from backup {m.RestoresId}" : $"restart {branch} from {m.BaseBranch}", ct) is { } notMoved)
+                        return Open(notMoved);
                 }
-                // No ref, and no reflog entry, keeps the old commits in the team repository: they are in the backup.
-                await Git.TryRunAsync(path, ["reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/heads/" + branch], ct);
+                await ExpireBranchReflogsAsync(path, branch, false, ct);
             }
             // Origin's remote-tracking ref too, also when the team has no copy of its own.
-            if (m.OriginChanged) await Git.TryRunAsync(path, ["reflog", "expire", "--expire=now", "--expire-unreachable=now", "refs/remotes/origin/" + branch], ct);
+            if (m.OriginChanged) await ExpireBranchReflogsAsync(path, branch, true, ct);
             ResetCloneRow(m);
             Reach(folder, m, RestartPhases.Moved);
         }
@@ -502,6 +501,17 @@ public sealed partial class TeamRepos
         }
         return new RestartAdvance(true, false, null, "", originUpdated);
     }
+
+    /// <summary>Moves the team's copy of <paramref name="branch"/> to <paramref name="target"/> with a compare-and-swap on <paramref name="expected"/> (null: no copy yet). Null when moved, else why not.</summary>
+    private async Task<string?> MoveTeamCopyAsync(string path, string branch, string target, string? expected, string message, CancellationToken ct)
+    {
+        var moved = await Git.TryRunAsync(path, ["update-ref", "-m", message, "refs/heads/" + branch, target, expected ?? new string('0', 40)], ct);
+        return moved.ExitCode == 0 ? null : $"the team's copy of {branch} could not be moved: {PushRefusal.OneLine(moved.Stderr, 200)}";
+    }
+
+    /// <summary>No ref, and no reflog entry, keeps the old commits in the team repository: they are in the backup. <paramref name="tracking"/>: origin's remote-tracking ref of the branch instead of the team's copy.</summary>
+    private async Task ExpireBranchReflogsAsync(string path, string branch, bool tracking, CancellationToken ct) =>
+        await Git.TryRunAsync(path, ["reflog", "expire", "--expire=now", "--expire-unreachable=now", (tracking ? "refs/remotes/origin/" : "refs/heads/") + branch], ct);
 
     /// <summary>
     /// The new clone: made in a temporary folder beside the clone folder and renamed into place, so a stop halfway never leaves a half
