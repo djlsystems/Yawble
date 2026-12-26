@@ -183,6 +183,10 @@ public class DeliverablePullRequestTests
             Assert.Contains("unable to access the origin", result.Reason);
             Assert.Equal(DeliverablePullRequest.PushFailed, result.Push);
             Assert.Empty(fake.Opened);
+            // A refused push: the short reason, as the publish reports it.
+            var refused = new TeamPublishReport(TeamPublishResult.Rejected, ["team/alpha"], PushRefusal.ReasonOf([("team/alpha", PushRefusal.Rewritten)]), []);
+            Assert.Equal("team/alpha is not on main's origin (the push did not go: team/alpha: rewritten after it was pushed), so no pull request was opened",
+                Assert.Single(await With(f, fake).OpenPullRequestsAsync(manager, 41, "t", "b", refused, Ct)).Reason);
             // The same branch not on origin with a publish that did not fail: not pushed, never "failed".
             Assert.Equal(DeliverablePullRequest.NotPushed,
                 Assert.Single(await With(f, fake).OpenPullRequestsAsync(manager, 41, "t", "b", TeamPublishReport.Nothing, Ct)).Push);
