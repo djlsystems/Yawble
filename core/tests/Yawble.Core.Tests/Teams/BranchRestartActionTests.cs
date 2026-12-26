@@ -404,7 +404,7 @@ public class BranchRestartActionTests
         };
         var result = (await GoAsync(r)).Result!;
         Assert.False(result.Finished);
-        Assert.Contains("cannot start until then", result.Message);
+        Assert.Contains("cannot start until it is finished", result.Message);
         Assert.Contains("disk is full", result.Message);
         Assert.Equal(r.Trunk, TeamRef(r));
         Assert.Empty(Directory.GetDirectories(Path.GetDirectoryName(r.AdaClone)!, "repo.restart-*"));

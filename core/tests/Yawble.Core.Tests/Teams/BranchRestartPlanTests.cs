@@ -447,8 +447,6 @@ public class BranchRestartPlanTests
         Assert.Contains("Put", restore.Plan.Text);
         Assert.Equal(restore.Token, (await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, null, Ct)).Token);
         Assert.True((await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, "old", Ct)).Stale);
-        var notBuilt = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, restore.Token, Ct));
-        Assert.Equal("not_built", notBuilt.Code);
         var running = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", _ => Task.FromResult<string?>("run 3"), null, Ct));
         Assert.Equal("running", running.Code);
         // An unfinished restart holds the member's other backups back too, and cannot be put back or deleted itself.
@@ -457,13 +455,12 @@ public class BranchRestartPlanTests
         Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "done-1", Idle, null, Ct))).Code);
         Assert.Equal("no_such_backup", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", "..", Idle, null, Ct))).Code);
 
-        var del = f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", null);
+        var del = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "done-1", null, Ct);
         Assert.False(del.Stale);
         Assert.True(del.SizeBytes > 0);
         Assert.Contains("cannot be put back", del.Text);
-        Assert.True(f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", "old").Stale);
-        Assert.Equal("not_built", Assert.Throws<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "done-1", del.Token)).Code);
-        Assert.Equal("unfinished", Assert.Throws<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeletePlan(r.Ada.TeamId, "Alpha", "open-1", null)).Code);
+        Assert.True((await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "done-1", "old", Ct)).Stale);
+        Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", "open-1", null, Ct))).Code);
         Assert.True(Directory.Exists(Path.Combine(f.Repos.BranchRestartsRoot, "done-1", TeamRepos.RestartCloneFolder)));
     }
 

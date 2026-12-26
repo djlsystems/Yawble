@@ -36,11 +36,19 @@ public sealed record RestartAnswer(RestartPlan Plan, string Token, bool Stale)
 }
 
 /// <summary>What deleting a backup would remove, and its token.</summary>
-public sealed record BackupDeletePlan(string Text, long SizeBytes, string Token, bool Stale);
+public sealed record BackupDeletePlan(string Text, long SizeBytes, string Token, bool Stale)
+{
+    /// <summary>Only after a confirmed delete: what it did.</summary>
+    public string? Result { get; init; }
+}
 
 /// <summary>A backup folder (the journal of one restart), as the list shows it.</summary>
 public sealed record BranchBackup(string Id, string Repo, string Branch, string Member, string At, string Path, long SizeBytes,
-    string? CloneSha, string? TeamSha, string? OriginSha, string State, bool CanRestore, string? WhyNot);
+    string? CloneSha, string? TeamSha, string? OriginSha, string State, bool CanRestore, string? WhyNot)
+{
+    /// <summary>The team it belongs to no longer exists: any team's dialog lists it, so it can be deleted.</summary>
+    public bool Orphan { get; init; }
+}
 
 /// <summary>The journal of one restart: <c>manifest.json</c> in its backup folder. <c>Phase</c> is one of <see cref="RestartPhases"/>.</summary>
 public sealed class RestartManifest
@@ -59,6 +67,29 @@ public sealed class RestartManifest
     public bool OriginChanged { get; set; }
     public string At { get; set; } = "";
     public string Phase { get; set; } = RestartPhases.Prepared;
+
+    /// <summary><see cref="RestartKinds.Restart"/> (a branch started again) or <see cref="RestartKinds.Restore"/> (an old branch put back; the copies recorded are the ones it replaced).</summary>
+    public string Kind { get; set; } = RestartKinds.Restart;
+
+    /// <summary>A restore only: the backup it puts back, and the commits the team's copy and origin's copy are set to.</summary>
+    public string? RestoresId { get; set; }
+    public string? ToTeamSha { get; set; }
+    public string? ToOriginSha { get; set; }
+
+    /// <summary>A backup that was put back: when, and the restore (a backup of its own) that did it.</summary>
+    public string? RestoredAt { get; set; }
+    public string? RestoredBy { get; set; }
+
+    /// <summary>When a delete of this backup failed halfway: what is left of it can no longer be put back, only deleted.</summary>
+    public string? DeleteTriedAt { get; set; }
+
+    public RestartManifest Copy() => (RestartManifest)MemberwiseClone();
+}
+
+public static class RestartKinds
+{
+    public const string Restart = "restart";
+    public const string Restore = "restore";
 }
 
 public static class RestartPhases
@@ -104,14 +135,7 @@ public sealed partial class TeamRepos
         if (!Directory.Exists(root)) return list;
         foreach (var dir in Directory.EnumerateDirectories(root).Order(StringComparer.Ordinal))
         {
-            RestartManifest? manifest = null;
-            try
-            {
-                var file = Path.Combine(dir, RestartManifestFile);
-                if (File.Exists(file)) manifest = JsonSerializer.Deserialize<RestartManifest>(File.ReadAllText(file), RestartJson);
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { /* listed as unreadable */ }
-            list.Add((dir, manifest));
+            list.Add((dir, ReadJournal(dir)));
         }
         return list;
     }
@@ -131,7 +155,7 @@ public sealed partial class TeamRepos
     /// <summary>
     /// The plan to start <paramref name="member"/>'s branch again from the base branch, or, with <paramref name="confirm"/>, the
     /// plan made again and compared with the token the person was shown: another token answers <c>Stale</c> with the new plan and
-    /// changes nothing. A matching token is refused (code <c>not_built</c>): the action itself is not built yet. Refused
+    /// changes nothing. A matching token does it (<see cref="RunRestartLockedAsync"/>). Refused
     /// (<see cref="TeamGitRefusal"/>): <c>no_such_member</c>, <c>protected</c>, <c>running</c> (a run or an open terminal, as
     /// <paramref name="running"/> says), <c>unfinished</c> (an earlier restart of this branch is not finished), <c>clone</c>
     /// (the clone folder or its .git is a link), <c>no_base</c> and <c>checked_out</c>.
@@ -145,7 +169,7 @@ public sealed partial class TeamRepos
         {
             var user = await RestartUserAsync(teamId, team, shown, repo, member, running, ct);
             var plan = await RestartPlanLockedAsync(teamId, shown, repo, user, restore: null, ct);
-            var answer = await AnswerAsync(plan, "restart", confirm, built: true);
+            var answer = await AnswerAsync(plan, "restart", confirm);
             if (confirm is null || answer.Stale) return answer;
             var result = await RunRestartLockedAsync(teamId, team, shown, repo, user, plan, running, ct);
             return answer with { Result = result };
@@ -167,11 +191,19 @@ public sealed partial class TeamRepos
                 continue;
             }
             var done = m.Phase == RestartPhases.Done;
+            var gone = RestartGoneWhy(m);
             string? whyNot = null;
-            if (!done) whyNot = $"the restart is not finished (it stopped at {m.Phase}); the app finishes it by itself";
+            if (!done)
+                whyNot = gone is not null
+                    ? $"{gone}, so the {(m.Kind == RestartKinds.Restore ? "restore" : "restart")} cannot be finished; delete this backup when its old clone and commits are not needed"
+                    : $"the {(m.Kind == RestartKinds.Restore ? "restore" : "restart")} is not finished (it stopped at {m.Phase}); {RetryWords(m.Member)}";
+            else if (m.DeleteTriedAt is not null) whyNot = $"a delete of this backup failed halfway on {m.DeleteTriedAt}: what is left can only be deleted";
+            else if (m.RestoredAt is not null)
+                whyNot = $"it was put back on {m.RestoredAt}" + (m.RestoredBy is null ? "" : $"; what {m.Member} had before is in backup {m.RestoredBy}");
             else if (m.CloneSha is not null && !Directory.Exists(Path.Combine(folder, RestartCloneFolder))) whyNot = "the old clone folder is no longer in the backup";
+            else if (gone is not null) whyNot = gone;
             list.Add(new BranchBackup(id, m.Repo, m.Branch, m.Member, m.At, folder, size, m.CloneSha, m.TeamSha, m.OriginSha,
-                done ? "ready" : "unfinished", whyNot is null, whyNot));
+                done ? "ready" : "unfinished", whyNot is null, whyNot) { Orphan = !TeamExists(m.TeamId) });
         }
         list.Reverse();
         return list;
@@ -185,46 +217,106 @@ public sealed partial class TeamRepos
     public async Task<RestartAnswer> GitBranchRestoreAsync(long teamId, string team, string backupId,
         Func<CancellationToken, Task<string?>>? running, string? confirm = null, CancellationToken ct = default)
     {
-        var (folder, m) = FindBackup(backupId, teamId, team);
-        var repoName = m.Repo == MainRepoName ? null : m.Repo;
+        var (folder, found) = FindBackup(backupId, teamId, team);
+        var repoName = found.Repo == MainRepoName ? null : found.Repo;
         var repo = await GitRepoAsync(teamId, team, repoName, ct);
         return await WithTeamLock(teamId, async () =>
         {
+            // Read again under the lock: what the plan shows and the action does is what is on disk now.
+            var m = ReadJournal(folder) ?? found;
             if (m.Phase != RestartPhases.Done)
-                throw new TeamGitRefusal("unfinished", $"the restart of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): the app finishes it by itself. Nothing changed.");
-            if (m.CloneSha is not null && !Directory.Exists(Path.Combine(folder, RestartCloneFolder)))
+                throw new TeamGitRefusal("unfinished", $"the {(m.Kind == RestartKinds.Restore ? "restore" : "restart")} of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): {RetryWords(m.Member)}. Nothing changed.");
+            if (m.RestoredAt is not null)
+                throw new TeamGitRefusal("no_way_back", $"backup {m.Id} was already put back on {m.RestoredAt}. Nothing changed.");
+            if (m.DeleteTriedAt is not null)
+                throw new TeamGitRefusal("no_way_back", $"a delete of backup {m.Id} failed halfway on {m.DeleteTriedAt}, so it cannot be put back. Nothing changed.");
+            var oldClone = Path.Combine(folder, RestartCloneFolder);
+            if (m.CloneSha is not null && !Directory.Exists(oldClone))
                 throw new TeamGitRefusal("no_way_back", $"backup {m.Id} no longer holds the old clone folder, so the branch cannot be put back. Nothing changed.");
+            if (Directory.Exists(oldClone) && Ops.PathLinks.IsLink(oldClone))
+                throw new TeamGitRefusal("no_way_back", $"the old clone folder in backup {m.Id} is a link, so it is not moved. Nothing changed.");
             if (m.TeamSha is null && m.CloneSha is null)
                 throw new TeamGitRefusal("no_way_back", $"backup {m.Id} holds no commit of {m.Branch}. Nothing changed.");
             var user = await RestartUserAsync(teamId, team, m.Repo, repo, m.Member, running, ct);
+            if (!string.Equals(user.Branch, m.Branch, StringComparison.Ordinal))
+                throw new TeamGitRefusal("no_way_back", $"{user.Member} is on {user.Branch} now, not on {m.Branch} as in backup {m.Id}. Nothing changed.");
             var plan = await RestartPlanLockedAsync(teamId, m.Repo, repo, user, new RestoreTo(m.CloneSha, m.TeamSha, m.OriginSha), ct, m);
-            return await AnswerAsync(plan, "restore:" + m.Id, confirm);
+            var answer = await AnswerAsync(plan, "restore:" + m.Id, confirm);
+            if (confirm is null || answer.Stale) return answer;
+            var result = await RunRestartLockedAsync(teamId, team, m.Repo, repo, user, plan, running, ct, restoreOf: m);
+            return answer with { Result = result };
         }, ct);
     }
 
-    /// <summary>What deleting the backup removes: its size, and the way back it takes with it. With <paramref name="confirm"/> as the others.</summary>
-    public BackupDeletePlan GitBranchBackupDeletePlan(long teamId, string team, string backupId, string? confirm)
+    /// <summary>
+    /// What deleting the backup removes (its size and the way back it takes with it), and, with a matching <paramref name="confirm"/>,
+    /// the delete itself: only that one folder under <see cref="BranchRestartsFolder"/>, links inside never followed, the manifest last,
+    /// so a delete that stops halfway (a locked file) leaves a listed backup that can be deleted again. Refused: <c>no_such_backup</c>,
+    /// <c>link</c> (the folder is a link), <c>unfinished</c> (its restart or restore, or a restore that uses it, is not finished; not
+    /// when its team, member or repository no longer exists: then the plan says it is the last copy), <c>delete_failed</c>.
+    /// </summary>
+    public async Task<BackupDeletePlan> GitBranchBackupDeleteAsync(long teamId, string team, string backupId, string? confirm, CancellationToken ct = default)
     {
-        var (folder, m) = FindBackup(backupId, teamId, team);
-        long size = 0;
-        try { size = Ops.FolderWalk.Size(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a folder being changed */ }
-        if (m.Phase != RestartPhases.Done)
-            throw new TeamGitRefusal("unfinished", $"the restart of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): its folder is needed to finish it. Nothing changed.");
-        var text = $"Delete the backup of {m.Member}'s {m.Branch} in {m.Repo} made {m.At}: {FormatSize(size)} in {folder}. "
-            + "The old commits and the old clone folder are gone for good, and the branch cannot be put back afterwards.";
-        var token = Token("delete:" + m.Id + "\n" + text + "\n" + size.ToString(CultureInfo.InvariantCulture));
-        var stale = confirm is not null && !string.Equals(confirm, token, StringComparison.Ordinal);
-        if (confirm is not null && !stale) throw new TeamGitRefusal("not_built", NotBuilt);
-        return new BackupDeletePlan(text, size, token, stale);
+        var (folder, found) = FindBackup(backupId, teamId, team, allowGoneTeam: true);
+        return await WithTeamLock(found.TeamId, () =>
+        {
+            var m = ReadJournal(folder) ?? found;
+            if (Ops.PathLinks.IsLink(BranchRestartsRoot) || Ops.PathLinks.IsLink(folder))
+                throw new TeamGitRefusal("link", $"backup {m.Id} is a link (or junction), so nothing is deleted through it. Nothing changed.");
+            var gone = RestartGoneWhy(m);
+            if (m.Phase != RestartPhases.Done && gone is null)
+                throw new TeamGitRefusal("unfinished", $"the {(m.Kind == RestartKinds.Restore ? "putting back" : "restart")} of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): its folder is needed to finish it. Nothing changed.");
+            if (OpenRestarts(m.TeamId).FirstOrDefault(o => string.Equals(o.RestoresId, m.Id, StringComparison.Ordinal)) is { } using_)
+                throw new TeamGitRefusal("unfinished", $"backup {m.Id} is being put back by {using_.Id}, which is not finished yet: its folder is needed to finish it. Nothing changed.");
+            long size = 0;
+            try { size = Ops.FolderWalk.Size(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a folder being changed */ }
+            var text = $"Delete the backup of {m.Member}'s {m.Branch} in {m.Repo} made {m.At}: {FormatSize(size)} in {folder}. "
+                + "The old commits and the old clone folder are gone for good, and the branch cannot be put back afterwards."
+                + (gone is null ? "" : $" {char.ToUpperInvariant(gone[0])}{gone[1..]}, so this is the last copy of the old clone and the old commits"
+                    + (m.Phase == RestartPhases.Done ? "." : ", and the restart it belongs to was never finished."));
+            var token = Token("delete:" + m.Id + "\n" + m.Phase + "\n" + text + "\n" + size.ToString(CultureInfo.InvariantCulture));
+            var stale = confirm is not null && !string.Equals(confirm, token, StringComparison.Ordinal);
+            var plan = new BackupDeletePlan(text, size, token, stale);
+            if (confirm is null || stale) return Task.FromResult(plan);
+            var left = DeleteBackupFolder(folder, m);
+            if (left.Count > 0)
+                throw new TeamGitRefusal("delete_failed", $"backup {m.Id} could not be deleted completely ({string.Join("; ", left.Take(3).Select(l => PushRefusal.OneLine(l, 200)))}"
+                    + $"{(left.Count > 3 ? $"; and {left.Count - 3} more" : "")}): what is left stays listed, and it can be deleted again when nothing has those files open.");
+            _restartProblems.TryRemove(m.Id, out _);
+            _log?.Invoke($"team {m.Team}: deleted backup {m.Id} of {m.Member}'s {m.Branch}");
+            return Task.FromResult(plan with { Result = $"Backup {m.Id} is deleted: the old clone folder and the old commits are gone." });
+        }, ct);
+    }
+
+    /// <summary>Everything in the backup folder goes (links removed, never followed), the manifest last; what could not be removed is returned.</summary>
+    private List<string> DeleteBackupFolder(string folder, RestartManifest m)
+    {
+        var left = new List<string>();
+        // Said first, so a delete that stops halfway leaves a backup that says it can only be deleted now.
+        m.DeleteTriedAt = Now();
+        SaveManifest(folder, m);
+        foreach (var entry in Directory.EnumerateFileSystemEntries(folder).ToList())
+        {
+            if (string.Equals(Path.GetFileName(entry), RestartManifestFile, StringComparison.Ordinal)) continue;
+            var link = Ops.PathLinks.IsLink(entry);
+            var directory = !link && (File.GetAttributes(entry) & FileAttributes.Directory) != 0;
+            left.AddRange(Ops.TreeRemoval.Attempt(entry, directory).Left);
+        }
+        if (left.Count > 0) return left;
+        Ops.TreeRemoval.Remove(folder, left);
+        if (!Directory.Exists(folder))
+        {
+            _journalsSeen.TryRemove(Path.GetFileName(folder), out _);
+            _busyJournals.TryRemove(Path.GetFileName(folder), out _);
+        }
+        return left;
     }
 
     /// <summary>The team a backup belongs to (its journal's), or 0 when the journal cannot be read.</summary>
     public long BackupTeamId(string backupId) =>
         RestartJournals().FirstOrDefault(j => string.Equals(Path.GetFileName(j.Folder), backupId, StringComparison.Ordinal)).Manifest?.TeamId ?? 0;
 
-    private const string NotBuilt = "putting a branch back and deleting a backup are not built yet: nothing was changed";
-
-    private (string Folder, RestartManifest Manifest) FindBackup(string backupId, long teamId, string team)
+    private (string Folder, RestartManifest Manifest) FindBackup(string backupId, long teamId, string team, bool allowGoneTeam = false)
     {
         var id = (backupId ?? "").Trim();
         // The id is a folder name under the restarts folder: never a path.
@@ -235,19 +327,18 @@ public sealed partial class TeamRepos
         if (found.Folder is null) throw new TeamGitRefusal("no_such_backup", $"there is no backup '{backupId}'");
         if (found.Manifest is null)
             throw new TeamGitRefusal("no_such_backup", $"backup {id} cannot be read (its journal is missing or damaged). Nothing changed.");
-        if (found.Manifest.TeamId != teamId) throw new TeamGitRefusal("no_such_backup", $"team {team} has no backup '{backupId}'");
+        // A backup of a team that no longer exists belongs to nobody: any team's dialog may delete it (never put it back).
+        if (found.Manifest.TeamId != teamId && !(allowGoneTeam && !TeamExists(found.Manifest.TeamId)))
+            throw new TeamGitRefusal("no_such_backup", $"team {team} has no backup '{backupId}'");
         return (found.Folder, found.Manifest);
     }
-
     private static string Token(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
-    private static Task<RestartAnswer> AnswerAsync(RestartPlan plan, string kind, string? confirm, bool built = false)
+    private static Task<RestartAnswer> AnswerAsync(RestartPlan plan, string kind, string? confirm)
     {
         var token = Token(kind + "\n" + JsonSerializer.Serialize(plan, RestartJson));
         if (confirm is null) return Task.FromResult(new RestartAnswer(plan, token, false));
-        if (!string.Equals(confirm, token, StringComparison.Ordinal)) return Task.FromResult(new RestartAnswer(plan, token, true));
-        if (built) return Task.FromResult(new RestartAnswer(plan, token, false));
-        throw new TeamGitRefusal("not_built", NotBuilt);
+        return Task.FromResult(new RestartAnswer(plan, token, !string.Equals(confirm, token, StringComparison.Ordinal)));
     }
 
     /// <summary>The member's clone row of the repository, after the refusals that need nothing else: no such member, the base branch, a run or open terminal, an unfinished restart.</summary>
@@ -261,7 +352,9 @@ public sealed partial class TeamRepos
         if (running is not null && await running(ct) is { } why)
             throw new TeamGitRefusal("running", $"{user.Member} is running ({why}), so its clone may still move: start the branch again after the run ends or the terminal is closed. Nothing changed.");
         if (UnfinishedRestartOf(teamId, user.Member, shown) is { } open)
-            throw new TeamGitRefusal("unfinished", $"an earlier restart of {user.Member}'s {open.Branch} (backup {open.Id}) is not finished yet (it stopped at {open.Phase}): the app finishes it by itself. Nothing changed.");
+            throw new TeamGitRefusal("unfinished", $"an earlier restart of {user.Member}'s {open.Branch} (backup {open.Id}) is not finished yet (it stopped at {open.Phase}): {RetryWords(user.Member)}. Nothing changed.");
+        if (!_busyJournals.IsEmpty)
+            throw new TeamGitRefusal("unfinished", "a restart's journal cannot be read just now (another program has it open): try again in a moment. Nothing changed.");
         return user;
     }
 
@@ -332,6 +425,7 @@ public sealed partial class TeamRepos
 
             // Every lost commit counts, not only the listed ones: a branch that holds just an older one is named too.
             var alsoIn = new List<RestartAlsoIn>();
+            var alsoInIncomplete = false;
             if (restore is null && seenAll.Count > 0)
             {
                 var users = RepoUsers(path);
@@ -347,7 +441,7 @@ public sealed partial class TeamRepos
                     var held = await Git.TryRunAsync(path, ["for-each-ref", .. chunk.Select(s => "--contains=" + s), "--format=%(refname)", "refs/heads/"], ct);
                     if (held.ExitCode != 0)
                     {
-                        failedTips.Add("the branches that hold them");
+                        alsoInIncomplete = true;
                         continue;
                     }
                     foreach (var r in held.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
@@ -362,10 +456,13 @@ public sealed partial class TeamRepos
 
             var targetOrigin = restore is null ? newSha : restore.OriginSha;
             var pushes = PushesToOrigin(teamId);
-            // Origin with no copy of the branch is left alone: a restart never creates one there.
-            var originChanges = hasOrigin && pushes && targetOrigin is not null && originSha is not null && originSha != targetOrigin;
+            // Origin with no copy of the branch is left alone: a restart never creates one there. A restore changes origin only when
+            // the restart it undoes did.
+            var originWasChanged = backup is null || backup.OriginChanged;
+            var originChanges = hasOrigin && pushes && originWasChanged && targetOrigin is not null && originSha is not null && originSha != targetOrigin;
             var originNote = !hasOrigin ? "There is no origin: only this computer changes."
                 : !pushes ? "Pushing to origin is off for this team: only this computer changes."
+                : !originWasChanged ? "Origin is left alone: that restart did not change it, so there is nothing to put back there."
                 : originSha is null ? $"Origin has no copy of {branch}: origin is left alone."
                 : targetOrigin is null ? "Origin's copy is left as it is."
                 : originSha == targetOrigin ? "Origin's copy is already there."
@@ -374,7 +471,7 @@ public sealed partial class TeamRepos
             try { if (Directory.Exists(user.ClonePath)) size = Ops.FolderWalk.Size(user.ClonePath); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* counted as far as read */ }
             var backupPath = BranchRestartsRoot;
             var text = RestartText(shown, user, repo.BaseBranch, newSha, cloneSha, headSha, cloneNote, teamSha, originSha, originNote, lost, count, alsoIn, backupPath, size, restore, backup,
-                failedTips);
+                failedTips, alsoInIncomplete);
             return new RestartPlan(shown, branch, user.Member, repo.BaseBranch, newSha, cloneSha, headSha, cloneNote, teamSha, originSha, originChanges,
                 originNote, lost, count, alsoIn, backupPath, size, text) { RestoreTo = restore };
         }
@@ -448,7 +545,7 @@ public sealed partial class TeamRepos
 
     private string RestartText(string repo, RepoUser user, string baseBranch, string newSha, string? cloneSha, string? headSha, string? cloneNote,
         string? teamSha, string? originSha, string originNote, IReadOnlyList<RestartCommit> lost, int lostCount, IReadOnlyList<RestartAlsoIn> alsoIn,
-        string backupPath, long size, RestoreTo? restore, RestartManifest? backup, IReadOnlyList<string> failedComparisons)
+        string backupPath, long size, RestoreTo? restore, RestartManifest? backup, IReadOnlyList<string> failedComparisons, bool alsoInIncomplete)
     {
         var b = new StringBuilder();
         string Sha(string? s) => s is null ? "none" : Short(s);
@@ -461,7 +558,7 @@ public sealed partial class TeamRepos
         if (cloneNote is not null) b.Append(cloneNote[..1].ToUpperInvariant() + cloneNote[1..] + ". ");
         b.Append(originNote).Append(' ');
         if (restore is not null)
-            b.Append($"Each copy gets its old commit back (clone {Sha(restore.CloneSha)}, team {Sha(restore.TeamSha)}, origin {Sha(restore.OriginSha)}); what {user.Member} made since is kept in a backup of its own. ");
+            b.Append($"The clone folder comes back as it was (at {Sha(restore.CloneSha)}) and the team's copy goes back to {Sha(restore.TeamSha)}; what {user.Member} has now is kept in a backup of its own, so this can be undone. ");
         if (lostCount > 0)
             b.Append(restore is null
                 ? $"{lostCount} commit{(lostCount == 1 ? "" : "s")} with no equivalent in {baseBranch} would no longer be on the branch{(lostCount > MaxTidyCommits ? $" (the first {MaxTidyCommits} are listed)" : "")}. "
@@ -472,6 +569,8 @@ public sealed partial class TeamRepos
             b.Append("No commit made since would be lost. ");
         if (failedComparisons.Count > 0)
             b.Append($"git could not compare {string.Join(", ", failedComparisons)} with {baseBranch}, so commits there may be missing from this list; they are kept in the backup. ");
+        if (alsoInIncomplete)
+            b.Append("git could not list every branch that holds these commits, so the list of other branches that hold them may be incomplete. ");
         if (alsoIn.Count > 0)
             b.Append("These branches hold some of those commits, and a merge from them brings the commits back: "
                 + string.Join(", ", alsoIn.Select(a => a.Member is null ? a.Branch : $"{a.Branch} ({a.Member})")) + ". ");

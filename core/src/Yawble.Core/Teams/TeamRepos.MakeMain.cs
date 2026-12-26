@@ -142,6 +142,11 @@ public sealed partial class TeamRepos
             if (busy.Count > 0)
                 throw new TeamGitRefusal("running", $"{string.Join(", ", busy)} {(busy.Count == 1 ? "is" : "are")} running: make {extra.Name} the main repository when they have finished. Nothing changed.");
 
+            // The clone records and the repositories' roles change here: an unfinished restart (or restore) finishes against the repository
+            // and clone record it was made with, so it is finished first.
+            if (OpenRestarts(teamId).FirstOrDefault() is { } openRestart)
+                throw new TeamGitRefusal("unfinished", $"{OpenRestartWords(openRestart)}: make {extra.Name} the main repository after it is finished. Nothing changed.");
+
             var members = TeamMembers(teamId);
             var clones = new List<(string Member, string RepoLabel, string RepoPath, string Clone)>();
             foreach (var (_, member) in members)
