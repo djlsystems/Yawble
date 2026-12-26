@@ -157,6 +157,100 @@ public partial class TeamMoveReadyTests
         Assert.NotNull(Json(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection))["fields"]);
     }
 
+    private const string NotChecked = "This could not be checked now", OpenLater = "open this page again later: it is checked each time the list is read";
+
+    /// <summary>A move that leaves a Connection, a sign-in and an MCP server's variables to do, with a probe that asks nothing of the real computer.</summary>
+    private static async Task<(MoveRig R, FakeDependencyProbe Probe)> StoreItems()
+    {
+        var r = await MoveRig.Start(Ct);
+        r.SrcApi("Drive", "https://drive.example.com", r.SrcConn("Drive", "oauth", MoveRig.FieldsJson(("client_secret", true, null))));
+        SeedShared3(r);
+        r.TargetEngine.LinkCreator = r.Create;
+        var probe = new FakeDependencyProbe();
+        r.TargetEngine.ReadyChecklist.Probe = probe;
+        return (r, probe);
+    }
+
+    private static readonly string[] StoreSubjects = [TeamReadyChecklist.MadeConnection, TeamReadyChecklist.MadeSignIn, TeamReadyChecklist.MadeMcpEnv];
+
+    private static void AssertNotChecked(ReadyItem item)
+    {
+        var json = Json(item);
+        Assert.Equal((NotChecked, OpenLater), (json["fails"]!.GetValue<string>(), json["fix"]!.GetValue<string>()));
+        Assert.True(json["unchecked"]!.GetValue<bool>());
+        Assert.DoesNotContain(FakeDependencyProbe.StoreFailureText, json.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task WhileTheStoreFails_AMovesItemsSayTheyCouldNotBeChecked_AndTheirWordsAreBackWhenItAnswers(string how)
+    {
+        var (r, probe) = await StoreItems();
+        await using var _ = r;
+        var (result, before) = await Move(r);
+        var team = result.Import.TeamId;
+
+        probe.StoreFails = _ => FakeDependencyProbe.StoreFailure(how);
+        for (var read = 0; read < 2; read++)
+        {
+            var now = await r.TargetEngine.ReadyChecklistAsync(team, Ct);
+            Assert.Equal(before.Select(i => (i.Kind, i.Name, i.Subject)), now.Select(i => (i.Kind, i.Name, i.Subject)));
+            foreach (var subject in StoreSubjects) Assert.Contains(now, i => i.Subject == subject);
+            Assert.All(now.Where(i => StoreSubjects.Contains(i.Subject)), AssertNotChecked);
+        }
+        // The sentence is for the reader only: nothing of it is stored.
+        Assert.All(r.TargetEngine.ReadyChecklist.Stored(team).Where(i => StoreSubjects.Contains(i.Subject)), i => Assert.Equal(("", ""), (i.Fails, i.Fix)));
+
+        probe.StoreFails = null;
+        var again = await r.TargetEngine.ReadyChecklistAsync(team, Ct);
+        Assert.Equal(before.Select(i => Json(i).ToJsonString()), again.Select(i => Json(i).ToJsonString()));
+        Assert.DoesNotContain(again, i => Json(i).ContainsKey("unchecked"));
+
+        // What works now is off the list; the server still lacks a variable of its own.
+        probe.Connections.Add((team, "Drive"));
+        probe.Connections.Add((team, "Shared3"));
+        var left = await r.TargetEngine.ReadyChecklistAsync(team, Ct);
+        Assert.Equal([TeamReadyChecklist.MadeMcpEnv], left.Select(i => i.Subject).Where(s => StoreSubjects.Contains(s)));
+    }
+
+    [Theory]
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task AStoreThatFailsDuringTheMove_LosesNoItem(string how)
+    {
+        var (r, probe) = await StoreItems();
+        await using var _ = r;
+        probe.StoreFails = _ => FakeDependencyProbe.StoreFailure(how);
+        var (result, items) = await Move(r);
+        foreach (var subject in StoreSubjects) Assert.Contains(items, i => i.Subject == subject);
+        Assert.All(items.Where(i => StoreSubjects.Contains(i.Subject)), AssertNotChecked);
+
+        probe.StoreFails = null;
+        var again = await r.TargetEngine.ReadyChecklistAsync(result.Import.TeamId, Ct);
+        foreach (var subject in StoreSubjects) Assert.NotNull(Json(again.First(i => i.Subject == subject))["what"]);
+    }
+
+    [Fact]
+    public async Task ADatabaseErrorOnOneItem_SaysThatItCouldNotBeChecked_AndTheOthersKeepTheirWords()
+    {
+        await using var r = await Package();
+        r.TargetEngine.ReadyChecklist.Probe = new FakeDependencyProbe();
+        var (result, before) = await Move(r);
+        var team = result.Import.TeamId;
+
+        r.Target("ALTER TABLE host_task_approvals RENAME TO approvals_away");
+        var now = await r.TargetEngine.ReadyChecklistAsync(team, Ct);
+        AssertNotChecked(Assert.Single(now, i => i.Subject == TeamReadyChecklist.AsksEachRun));
+        static IEnumerable<string> Others(IEnumerable<ReadyItem> items) => items.Where(i => i.Subject != TeamReadyChecklist.AsksEachRun).Select(i => Json(i).ToJsonString());
+        Assert.Equal(Others(before), Others(now));
+
+        r.Target("ALTER TABLE approvals_away RENAME TO host_task_approvals");
+        Assert.Equal(before.Select(i => Json(i).ToJsonString()), (await r.TargetEngine.ReadyChecklistAsync(team, Ct)).Select(i => Json(i).ToJsonString()));
+    }
+
     [Fact]
     public async Task ASignInToDoAgain_AndAnMcpServersOwnVariables_AreItemsOfTheirOwn_TiedToTheirRows()
     {

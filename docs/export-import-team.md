@@ -329,6 +329,9 @@ is not listed. The team can work while items are open.
 
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
+- **This could not be checked now** means that Yawble could not read what it needs to check the item, for example because
+  the file of this computer's credential store cannot be read. It does not mean that the item fails. Open the page again
+  later: each item is checked every time the list is read.
 - A Connection or an integration you left for later, or whose link failed, has the same row here as in
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for

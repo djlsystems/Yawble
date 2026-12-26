@@ -40,6 +40,33 @@ public sealed class FakeDependencyProbe : IDependencyProbe
     public bool CliInstalled(string cli) => Ask($"cli:{cli}", () => InstalledClis.Contains(cli));
     public bool CliSignedIn(string cli) => Ask($"signin:{cli}", () => SignedInClis.Contains(cli));
     public bool ConnectionExists(long teamId, string name) => Ask($"connection:{name}", () => Connections.Contains((teamId, name)));
+
+    /// <summary>What asking the credential store about the Connection of this name throws; null (or an answer of null): the store answers.</summary>
+    public Func<string, Exception?>? StoreFails { get; set; }
+
+    /// <summary>The Connections not confirmed at this computer's window; every other one is.</summary>
+    public HashSet<string> Unconfirmed { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>What <see cref="StoreFailure"/> says: it must not reach an item.</summary>
+    public const string StoreFailureText = "store-path-marker-17";
+
+    /// <summary>The ways a credential store fails: "io" (its file is in use), "store" (it is locked), "access" (its file may not be read).</summary>
+    public static Exception StoreFailure(string how) => how switch
+    {
+        "io" => new IOException(StoreFailureText),
+        "store" => new Yawble.Core.Credentials.CredentialStoreException(StoreFailureText),
+        "access" => new UnauthorizedAccessException(StoreFailureText),
+        _ => throw new ArgumentException(how),
+    };
+
+    public ConnectionState ConnectionStateOf(long teamId, string name, IReadOnlyCollection<string> fields)
+    {
+        if (StoreFails?.Invoke(name) is { } failure) throw failure;
+        return ConnectionExists(teamId, name) ? ConnectionState.Ready : ConnectionState.Missing;
+    }
+
+    public bool ConnectionConfirmed(long teamId, string name) => !Unconfirmed.Contains(name);
+
     public bool FolderMappable(long teamId, string binding) => Ask($"folder:{binding}", () => MappableFolders.Contains(binding));
     public bool ModelKnown(string cli, string model) => Ask($"model:{cli}/{model}", () => !UnknownModels.Contains((cli, model)));
 }

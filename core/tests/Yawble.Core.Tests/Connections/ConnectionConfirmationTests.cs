@@ -227,6 +227,76 @@ public sealed class ConnectionConfirmationTests : IAsyncDisposable
         Assert.True(svc.IsConfirmed(id));
     }
 
+    private string StoredText(long id, string column)
+    {
+        using var c = Db.Open(_db.ConnectionString);
+        return (string)c.Scalar($"SELECT {column} FROM connections WHERE id = $i;", ("$i", id))!;
+    }
+
+    public static TheoryData<string> Unreadable => new() { "{not json", "{\"a\":1}", "[1,2]", "[{\"key\":\"sid\"}]" };
+
+    [Theory]
+    [MemberData(nameof(Unreadable))]
+    public void FieldsDamagedWhileRunning_SavedAgainWithItsKey_AtTheWindow_SavesAndIsUsable_AndConfirmed(string corrupt)
+    {
+        var id = Make(Viewer);
+        SetFields(id, corrupt);
+
+        SaveAgain(_svc, Window, id);
+
+        Assert.Equal(Other, _svc.Secrets(id)["token"]);
+        Assert.Equal("untested", _svc.Get(id)!.Status);
+        Assert.True(_svc.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(Unreadable))]
+    public void FieldsDamagedWhileRunning_SavedAgainWithItsKey_OverTheLink_SavesAndIsUsable_ButNotConfirmed(string corrupt)
+    {
+        var id = Make(Window);
+        Assert.True(_svc.IsConfirmed(id));
+        SetFields(id, corrupt);
+
+        SaveAgain(_svc, Viewer, id);
+
+        Assert.Equal(Other, _svc.Secrets(id)["token"]);
+        Assert.Equal("untested", _svc.Get(id)!.Status);
+        Assert.False(_svc.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(Unreadable))]
+    public void FieldsDamagedWhileRunning_SavedAgainWithoutItsKey_IsRefused_AndChangesNothing(string corrupt)
+    {
+        var id = Make(Window);
+        SetFields(id, corrupt);
+
+        var e = Assert.Throws<ArgumentException>(() => Save(Viewer, id));
+
+        Assert.Equal("'Auth token' is required", e.Message);
+        Assert.Equal(corrupt, StoredText(id, "fields"));
+        Assert.Equal(Value, _store.Get(ConnectionService.Key(StoredText(id, "store_key"), "token")));
+        Assert.True(_svc.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(Unreadable))]
+    public void Secrets_AreEmptyForFieldsDamagedWhileRunning_AndAFailingStoreStillThrows(string corrupt)
+    {
+        var store = new RefusingStore(_store);
+        var svc = new ConnectionService(store, _db.ConnectionString, log: _ => { });
+        long id;
+        using (Actor.Use(Window)) id = svc.Save(null, "Twilio account", Twilio, Token(Value)).Id;
+
+        store.Refuse = true;
+        Assert.Throws<Yawble.Core.Credentials.CredentialStoreException>(() => svc.Secrets(id));
+        store.Refuse = false;
+        Assert.Equal(Value, svc.Secrets(id)["token"]);
+
+        SetFields(id, corrupt);
+        Assert.Empty(svc.Secrets(id));
+    }
+
     [Fact]
     public void ASecretThatCouldNotBeRead_WithFieldsThatCan_StillComparesTheFields_SoAnUnchangedSaveKeepsTheConfirmation()
     {

@@ -321,6 +321,43 @@ public partial class TeamImportLinksTests : IDisposable
         Assert.Contains("not available", (await pc.LinkItems(copy.TeamId)).Single(i => i.Link!["key"]!.GetValue<string>() == Key("cli", ids["cli"])).Fails);
     }
 
+    [Theory]
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task WhenTheCredentialStoreFailsAtTheImport_TheListIsWritten_TheChosenLinkIsMade_AndALaterReadIsRight(string how)
+    {
+        var pc = await NewPc("pc");
+        var alpha = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        var conn = pc.Sql("INSERT INTO connections (name, store_key, kind, fields, created_at, updated_at) VALUES ('Release keys', 'k1', 'secret', '[{\"key\":\"token\",\"label\":\"Token\",\"secret\":true}]', 't', 't')");
+        pc.AddProgram(alpha, "build", "[" + Pc.Binding("GH_TOKEN", conn, "Release keys") + "]");
+        var (cli, mcp) = (pc.Add("cli", "cli-one"), pc.Add("mcp", "mcp-one"));
+        pc.Link("cli", cli, alpha);
+        pc.Link("mcp", mcp, alpha);
+        var file = await Export(pc, alpha);
+        pc.Probe.StoreFails = _ => FakeDependencyProbe.StoreFailure(how);
+
+        var copy = await pc.Engine.ImportTeamAsync(file, "Alpha copy", Ct, goAheadAnyway: true, asCopy: true, linking: Choose(("cli", cli)));
+
+        Assert.Multiple(
+            () => Assert.True(pc.IsLinked("cli", cli, copy.TeamId), "the chosen link was not made"),
+            () => Assert.True(pc.Scalar($"SELECT count(*) FROM team_ready_items WHERE team_id = {copy.TeamId}") > 0, "no list was written"));
+        var items = await pc.Items(copy.TeamId);
+        var unknown = Assert.Single(items, i => i.Kind == "secret" && i.Name == "Release keys");
+        Assert.Equal("This could not be checked now", unknown.Fails);
+        Assert.True(unknown.ToJson()["unchecked"]!.GetValue<bool>());
+        Assert.Contains(items, i => i.Kind == "programWaiting" && i.Name == "build");
+        Assert.Equal([Key("mcp", mcp)], (await pc.LinkItems(copy.TeamId)).Select(i => i.Link!["key"]!.GetValue<string>())); // left for later
+        Assert.DoesNotContain(_logLines, l => l.Contains("checklist was not written", StringComparison.Ordinal));
+
+        pc.Probe.StoreFails = null;
+        var known = Assert.Single(await pc.Items(copy.TeamId), i => i.Kind == "secret" && i.Name == "Release keys");
+        Assert.Equal("calls through the Connection Release keys fail", known.Fails);
+        Assert.False(known.ToJson().ContainsKey("unchecked"));
+        pc.Probe.Connections.Add((copy.TeamId, "Release keys"));
+        Assert.DoesNotContain(await pc.Items(copy.TeamId), i => i.Kind == "secret");
+    }
+
     // ---- teams.readyLink
 
     [Fact]

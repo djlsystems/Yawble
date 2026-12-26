@@ -75,7 +75,7 @@ public sealed partial class BusEngine
             var item = ReadyChecklist.StoredConfirm(teamId, name) ?? throw new BusRefusal("no_such_item", "the Ready box has nothing to keep for this Connection");
             ConnectionState state;
             try { state = ReadyChecklist.Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
-            catch (Exception e) when (e is Credentials.CredentialStoreException) { throw new BusRefusal("no_value", "this computer cannot say whether a value is here: try again"); }
+            catch (Exception e) when (TeamReadyChecklist.StoreFailed(e)) { throw new BusRefusal("no_value", "this computer cannot say whether a value is here: try again"); }
             if (state != ConnectionState.Ready) throw new BusRefusal("no_value", $"there is no value here for {item.Name}: enter it first");
             ReadyChecklist.RemoveConfirm(teamId, item.Name);
         }, ct);

@@ -466,6 +466,33 @@ describe('Keep this value in the Ready box', () => {
       .toBe('This team was imported or moved here. It can work now; what is listed here fails until you fix it.');
   });
 
+  describe('an item that could not be checked', () => {
+    const unchecked: ReadyItem = {
+      kind: 'secret', name: 'Billing', fails: 'This could not be checked now', fix: 'open this page again later: it is checked each time the list is read', unchecked: true,
+    };
+    const other: ReadyItem = { kind: 'secret', name: 'AZURE_TOKEN', fails: 'no value for it', fix: 'set it' };
+    const intro = (...list: ReadyItem[]) => box(list).w.get('[data-test=ready-intro]').text();
+    const start = 'This team was imported or moved here. It can work now; ';
+
+    it('shows its sentence alone, without "Fails until done:", and keeps its fix; other entries are as before', () => {
+      const rows = box([unchecked, other]).w.findAll('[data-test=ready-item]');
+      expect(rows[0].get('[data-test=ready-fails]').text()).toBe('This could not be checked now');
+      expect(rows[0].get('[data-test=ready-fix]').text()).toBe('Fix: open this page again later: it is checked each time the list is read');
+      expect(rows[1].get('[data-test=ready-fails]').text()).toBe('Fails until done: no value for it');
+    });
+
+    it('the intro does not say that everything listed fails, alone or beside a keepable entry', () => {
+      expect(intro(unchecked, other)).toBe(`${start}what is listed here needs your attention, and what could be checked fails until you fix it.`);
+      expect(intro(unchecked, skipped(true), other))
+        .toBe(`${start}what is listed here needs your attention, and what could be checked and is not marked "To check" fails until you fix it.`);
+    });
+
+    it('without one, both intros keep their words', () => {
+      expect(intro(other)).toBe(`${start}what is listed here fails until you fix it.`);
+      expect(intro(skipped(true), other)).toBe(`${start}what is listed here needs your attention, and what is not marked "To check" fails until you fix it.`);
+    });
+  });
+
   it('a refusal stands beside the row and nothing is asked again', async () => {
     const { w } = box([skipped(true)], () => { throw new Error('there is no value here for Twilio account: enter it first'); });
     await w.get('[data-test=ready-keep]').trigger('click');
