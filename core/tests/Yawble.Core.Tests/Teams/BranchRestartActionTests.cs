@@ -885,6 +885,32 @@ public class BranchRestartActionTests
         Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
     }
 
+    /// <summary>The step the rehire test above leaves out: after the backup is deleted the member really starts, with a clone made
+    /// through git's local transport. It skips inside an agent's sandbox, so it runs on the host.</summary>
+    [Fact]
+    public async Task AMemberHiredAgainUnderTheSameName_StartsAfterTheBackupIsDeleted_AndGetsACloneAtTheBaseCommit()
+    {
+        Assert.SkipWhen(SandboxGit.InsideWindowsSandbox, SandboxGit.Reason);
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        Sql(f, "DELETE FROM member_clones WHERE member_id = $m;", ("$m", r.Ada.Id));
+        Sql(f, "DELETE FROM members WHERE id = $m;", ("$m", r.Ada.Id));
+        MemberRef again;
+        using (var store = f.Db.OpenStore()) again = store.AddMember(r.Ada.TeamId, "Ada", MemberRole.Member, "claude");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => f.Repos.PrepareAsync(again, Ct));
+
+        var listed = Assert.Single(f.Repos.GitBranchBackups());
+        var plan = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, null, Ct);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, plan.Token, Ct);
+
+        var started = await f.Repos.PrepareAsync(again, Ct);
+        Assert.True(Directory.Exists(Path.Combine(started.ClonePath, ".git")));
+        Assert.Equal(r.Trunk, Rev(started.ClonePath, "HEAD"));
+        Assert.Equal(r.AdaBranch, AgentGit.Host(started.ClonePath, "rev-parse", "--abbrev-ref", "HEAD"));
+        Assert.False(File.Exists(Path.Combine(started.ClonePath, Wip)));
+    }
+
     [Fact]
     public async Task AMemberWithoutACloneRecordOfTheAddedRepository_CanOnlyDeleteItsUnfinishedBackup_WhileOneWithTheRecordCannot()
     {
