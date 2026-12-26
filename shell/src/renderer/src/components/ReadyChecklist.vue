@@ -37,6 +37,10 @@ function saysItAll(it: ReadyItem): boolean {
 const choices = useLinkChoices(() => props.items.flatMap((i) => (i.link ? [i.link] : [])));
 /** The key of the entry being linked: one at a time. */
 const linking = ref<string | null>(null);
+/** The name of the Connection whose value is being kept: one at a time. */
+const keeping = ref<string | null>(null);
+/** The last refusal of keeping a value, beside the row it is about. */
+const keepRefused = ref<{ name: string; text: string } | null>(null);
 /** The last refusal, beside the row it is about. */
 const refused = ref<{ key: string; text: string } | null>(null);
 
@@ -60,6 +64,21 @@ async function doLink(link: ImportLink) {
     refused.value = { key: link.key, text: errorText(e) };
   } finally { linking.value = null; }
 }
+/** Keeping the present value is the person's own act at this computer's window: never offered to a viewer or in a remote view. */
+function canKeep(it: ReadyItem): boolean {
+  return !!it.keepable && !!props.teamId && !readOnly.value && !props.api?.remote;
+}
+async function keepValue(it: ReadyItem) {
+  if (!props.teamId || keeping.value !== null) return;
+  keeping.value = it.name;
+  keepRefused.value = null;
+  try {
+    await resolveApi(props.api).call('teams.readyKeepValue', { teamId: props.teamId, name: it.name });
+    emit('linked');
+  } catch (e) {
+    keepRefused.value = { name: it.name, text: errorText(e) };
+  } finally { keeping.value = null; }
+}
 </script>
 
 <template>
@@ -73,6 +92,10 @@ async function doLink(link: ImportLink) {
         <ReadyValues v-if="it.what === 'connection' || it.what === 'mcpEnv' || it.what === 'signIn'" :item="it" :api="api" @saved="emit('linked')" />
         <ReadyAllow v-if="it.what === 'integration' || it.what === 'program'" :item="it" :team-id="teamId" :api="api" @allowed="emit('linked')" />
         <div v-if="!saysItAll(it) && !(!readOnly && (fieldsTypable(it) || it.what === 'integration' || it.what === 'program'))" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
+        <div v-if="canKeep(it)" class="small keep">
+          <button type="button" data-test="ready-keep" :disabled="keeping !== null" @click="keepValue(it)"><BusyLabel :busy="keeping === it.name" text="Keeping...">Keep this value</BusyLabel></button>
+          <p v-if="keepRefused?.name === it.name" class="error small" role="alert" data-test="ready-keep-refused">{{ keepRefused.text }}</p>
+        </div>
         <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)">
           <div v-if="hasChoice(it.link)">
             <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>

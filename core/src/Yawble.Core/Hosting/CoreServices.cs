@@ -655,6 +655,7 @@ public sealed class CoreServices : IAsyncDisposable
             detectedCli: cli => Clis.DetectOneAsync(cli, CancellationToken.None).GetAwaiter().GetResult(),
             connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)),
             connectionState: (_, name, fields) => Yawble.Core.Teams.ConnectionReadiness.Of(connections, name, fields),
+            connectionConfirmed: (_, name) => connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) is { } e && connections.IsConfirmed(e.Id),
             bindingPath: (teamId, binding) =>
             {
                 using var c = Yawble.Core.Storage.Db.OpenReadOnly(database);

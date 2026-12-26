@@ -279,6 +279,13 @@ confirmed by the app's own window only: a new Connection, **Save** (also with no
 that was started there. A save, or a sign-in, from the cloud viewer, the Concierge, an external client, a trigger or an
 agent never confirms. What was saved over the cloud does not count, even when nothing in it changed.
 
+Every secret a move left this way has its own entry, also when the Connection already holds a value, and the entry stays on
+each later read. When a value is there it says so: the team keeps working with the value that is here, which may be the old
+one. The entry is done when the Connection is confirmed at the window (a save or a sign-in) and has its value; confirmed
+with no value, the plain entry for a missing value takes its place. Or press **Keep this value**: that says the present
+value is right and takes the entry away, without confirming the Connection, so a later move still leaves its secret to you.
+**Keep this value** is shown at the window only and is refused with no value here. The entry never stops the team from running.
+
 The confirmation is taken away, in the same step, by anything outside the window that changes where the Connection
 leads: its name, kind, a plain field's value, the set of its fields, or a sign-in's client ID or addresses. It is also
 taken away when an API, a website, a mailbox, an MCP server or a program's Connection binding is made or changed outside

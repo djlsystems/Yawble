@@ -350,7 +350,7 @@ one. **It works only at the computer's own window.** Over the Cloud Link it is r
 
 These calls of a move are the computer's own window's too, refused over the Cloud Link at every access and not on its
 allow list: `teams.moveKeyPending`, `teams.moveKeyAnswer` (the key code), `teams.moveRemovePreview` and
-`teams.moveRemoveCreated` (Remove what the move made). See [Cloud Link](cloud-link.md#capabilities-in-the-hello).
+`teams.moveRemoveCreated` (Remove what the move made), `teams.readyKeepValue` (Keep this value). See [Cloud Link](cloud-link.md#capabilities-in-the-hello).
 
 ### Watches
 
