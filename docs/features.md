@@ -953,7 +953,16 @@ public https sites that are not on their allowlist, without a network request fo
     you type, the matches highlighted), and the status chips **Open**, **Needs you**, **Done**, **Closed/Expired** and
     **All**, each with its count. A summary line ("5 open · 1 needs you · 12 completed today") with a tiny sparkline of
     today's starts and completions per hour. The filters are remembered and kept in the page's address.
-  - **Work over time**: a chart below the filters, of the deliverables the filters show (the core's
+  - **Order on the page**: the filters and status chips, then three tiles, then the chart, then the table.
+  - **Tiles**: **teams** (yours, without the archived ones); **agents working now** (in the chosen team when the page is
+    filtered to one, else in all your teams); and **in progress / completed**, for example "3 / 14" with "since Nov 25"
+    under it. In progress is the deliverables open now. Completed is the ones completed over the chart's range, each
+    counted on the day it completed, from the first day of the chart's first period: a week, month, quarter or year
+    begins before the range's first day when that day falls inside it, and the date names the day the count begins (with
+    the year when it is not this year). Both follow the team, text, goal and **Retrospectives** filters and not the
+    status chip. A number that is loading or cannot be known is a dash, never 0; the tiles show without the chart too.
+    On a phone they are one compact row.
+  - **Work over time**: a chart below the tiles, of the deliverables the filters show (the core's
     `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Four lines: **Deliverables**
     per period (left axis; the tooltip splits them into completed, open and closed), and on a shared right axis in
     hours **Agent hours (all agents added up)**, **Busy hours** and **Script run time**. The chart has three measures of
@@ -970,7 +979,8 @@ public https sites that are not on their allowlist, without a network request fo
     among them); the arrow keys step through the periods. A range
     (last 7 days to last 5 years, remembered) and a period switch **Day / Week / Month / Quarter / Year** (Day up to 30
     days, Week up to about 6 months, Month up to 2 years, else Quarter, until you pick one; your pick is remembered for
-    the page). Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
+    the page). A range of more than 1000 of the picked period (Last 5 years by Day) shows the next larger one that fits;
+    your pick stays remembered. Periods are in this computer's time zone: the page sends the zone with each ask, and the axis, tooltip and
     table show local dates, never an ISO or UTC time. A core without the method shows no chart. The same chart is
     the cloud's `<yawble-work-chart>` widget ([work-chart-widget.md](work-chart-widget.md)).
   - **Columns**: **Status** (an icon and a word: Running, Needs you, Waiting (for a slot, the lease or a wake-up),

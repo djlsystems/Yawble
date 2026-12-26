@@ -68,12 +68,12 @@ const WIDTHS = [['desktop', false], ['phone', true]] as const;
 describe('every view reads the work chart', () => {
   for (const [who, access] of VIEWS) {
     for (const [width, phone] of WIDTHS) {
-      it(`${who} on a ${width}: stats.workSeries is asked once and the chart drawn`, async () => {
+      it(`${who} on a ${width}: stats.workSeries is asked once for the chart and once for the tile, and the chart drawn`, async () => {
         phoneWidth(phone);
         applyRemoteAccess(access);
         const f = fake(true);
         const w = await page(f);
-        expect(asked(f)).toBe(1);
+        expect(asked(f)).toBe(2);
         expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
         expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
         expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
@@ -86,7 +86,7 @@ describe('every view reads the work chart', () => {
     phoneWidth(true);
     const f = fake(false);
     const w = await page(f);
-    expect(asked(f)).toBe(1);
+    expect(asked(f)).toBe(2);
     expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
   });
 });

@@ -149,11 +149,13 @@ describe('the work chart on the Deliverables page', () => {
     const before = countOf(f, 'stats.workSeries');
     await w.find('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromises();
-    expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
-    expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
-    expect(lastOf(f, 'stats.workSeries').filter.state).toBe('all');
+    // The chip All is the tile's own question, answered less than a minute ago: the chart draws that answer.
+    expect(countOf(f, 'stats.workSeries')).toBe(before);
+    expect(f.calls.filter((c) => c.method === 'stats.workSeries').map((c) => c.params.filter)).toContainEqual(withoutLimit(lastOf(f, 'deliverables.list')));
+    expect(lastOf(f, 'deliverables.list').state).toBe('all');
     await w.find('[data-test=deliverables-team-filter]').setValue('tm2');
     await flushPromises();
+    expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
     expect(lastOf(f, 'stats.workSeries').filter).toEqual({ teamId: 'tm2', state: 'all' });
     expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
     expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);
@@ -178,7 +180,7 @@ describe('the work chart on the Deliverables page', () => {
     expect(countOf(f, 'stats.workSeries')).toBe(before);
     vi.setSystemTime(NOW + 61_000);
     await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
-    expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
+    expect(countOf(f, 'stats.workSeries')).toBe(before + 2); // the chart's question and the tile's
   });
 
   it('a longer range gets its default bucket; a chosen bucket is remembered for the page', async () => {
@@ -212,14 +214,14 @@ describe('the work chart on the Deliverables page', () => {
   it('a core without stats.workSeries: no chart and no error, the list as before', async () => {
     const f = fake('missing');
     const w = await page(f);
-    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(countOf(f, 'stats.workSeries')).toBe(2); // the chart's question and the tile's
     expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(false);
     expect(w.find('[data-test=deliverables-error]').exists()).toBe(false);
     expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
     // The poll does not ask it again every few seconds.
     await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
     await flushPromises();
-    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(countOf(f, 'stats.workSeries')).toBe(2);
   });
 
   it('a remote view draws it too, a Visitor as well as full access: it only reads', async () => {
@@ -228,7 +230,7 @@ describe('the work chart on the Deliverables page', () => {
       const f = fake();
       (f.api as unknown as { remote: boolean }).remote = true;
       const w = await page(f);
-      expect(countOf(f, 'stats.workSeries'), access).toBe(1);
+      expect(countOf(f, 'stats.workSeries'), access).toBe(2);
       expect(w.find('[data-test=deliverables-work-chart]').exists(), access).toBe(true);
       expect(w.find('[data-test=only-on-computer]').exists(), access).toBe(false);
       expect(w.findAll('[data-test=deliverables-row]')).toHaveLength(1);
@@ -239,7 +241,7 @@ describe('the work chart on the Deliverables page', () => {
   it('the desktop window draws it', async () => {
     const f = fake();
     const w = await page(f);
-    expect(countOf(f, 'stats.workSeries')).toBe(1);
+    expect(countOf(f, 'stats.workSeries')).toBe(2);
     expect(w.find('[data-test=only-on-computer]').exists()).toBe(false);
   });
 });

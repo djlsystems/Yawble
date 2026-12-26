@@ -20,7 +20,8 @@ import { deliverablePane } from './deliverablePaneSize';
 import AssignGoalDialog from '../goals/AssignGoalDialog.vue';
 import WorkChart from '../charts/WorkChart.vue';
 import '../charts/workChart.css';
-import { defaultBucket, rememberedBucket } from '../charts/workChart';
+import { completedOver, defaultBucket, fittingBucket, given, rememberedBucket } from '../charts/workChart';
+import DeliverablesTiles from './DeliverablesTiles.vue';
 import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
   Chips, DefaultFilters, formatHash, inChip, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows,
@@ -33,7 +34,7 @@ import {
  * on its way. The filters are remembered and kept in the hash (#deliverables?t=<team uid>&q=..&s=open&sel=ENG-D12).
  * Each row has a checkbox; with any ticked, a bar over the table offers what can be done to all of them at once.
  */
-const props = defineProps<{ teams: TeamSummary[]; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
+const props = defineProps<{ teams: TeamSummary[]; teamsLoading?: boolean; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
 const emit = defineEmits<{ openTeam: [teamId: TeamUid]; board: [teamId: TeamUid | null]; backlog: [] }>();
 const api = resolveApi(props.api);
 const phone = useNarrow();
@@ -76,6 +77,8 @@ watch(() => props.request?.seq, () => applyRequest(props.request));
 
 // ---- loading ----
 const answer = ref<DeliverablesListAnswer | null>(null);
+/** The filter that answer was asked with, its state aside. */
+const answerOf = ref('');
 const error = ref<string | null>(null);
 const Limit = 500;
 let asked = 0;
@@ -103,6 +106,7 @@ async function load() {
     if (n !== asked) return; // a newer filter asked meanwhile
     noteFresh(a.deliverables);
     answer.value = a;
+    answerOf.value = JSON.stringify(allStates(filter));
     error.value = null;
   } catch (e) {
     if (n !== asked) return;
@@ -115,6 +119,8 @@ async function load() {
 // ---- the work chart: stats.workSeries with the list's filter over the chosen range, in this computer's zone ----
 // Asked again when the filter, the range or the period changes, and with the list's poll at most once a minute. A
 // core without the method (or any error) hides the chart quietly; the next change asks again.
+// The Deliverables tile counts what was completed whatever the status chip, so its question is the same one with every
+// state (`whole`). With the chip All that is the chart's question too: asked once, and both show the one answer.
 const ChartKey = 'deliverables';
 const ChartRanges = [
   { id: '7d', label: 'Last 7 days', days: 7 }, { id: '30d', label: 'Last 30 days', days: 30 }, { id: '90d', label: 'Last 90 days', days: 90 },
@@ -135,39 +141,77 @@ function rangeOf(id: ChartRangeId, now = new Date()): { from: Date; to: Date } {
   return { from, to: now };
 }
 const chartBucket = ref<WorkBucketSize>(rememberedBucket(ChartKey) ?? defaultBucket(rangeOf(chartRange.value).from, rangeOf(chartRange.value).to));
+/** The bucket asked with: the chosen one, or the next larger when the core would refuse the range in it (the choice stays remembered). */
+function askedBucket(): WorkBucketSize { const { from, to } = rangeOf(chartRange.value); return fittingBucket(chartBucket.value, from, to); }
 const series = ref<WorkBucket[] | null>(null);
-/** The bucket the shown series is in (the switch shows the chosen one at once; the lines change when the answer comes). */
-const seriesBucket = ref<WorkBucketSize>(chartBucket.value);
+/** The bucket the shown series is in (the switch shows it; both change when the answer comes). */
+const seriesBucket = ref<WorkBucketSize>(askedBucket());
+const allStates = (filter: Record<string, unknown>) => ({ ...filter, state: 'all' });
+const questionOf = (filter: Record<string, unknown>) => JSON.stringify([filter, chartRange.value, askedBucket()]);
+/** One stats.workSeries answer's periods, or null for an error or an older core. */
+async function askSeries(filter: Record<string, unknown>, bucket: WorkBucketSize): Promise<WorkBucket[] | null> {
+  const { from, to } = rangeOf(chartRange.value);
+  try {
+    const a = await api.call('stats.workSeries', { filter, bucket, from: from.toISOString(), to: to.toISOString(), ...zoneParam });
+    return Array.isArray(a?.buckets) ? a.buckets : null;
+  } catch { return null; } // asked again on the next change, or a minute on with the poll
+}
+/** The answer for every state (the tile's, and the chart's with the chip All), with the question it answers. */
+const whole = ref<{ key: string; bucket: WorkBucketSize; buckets: WorkBucket[] | null } | null>(null);
+let wholeAsked = 0;
+let wholeLast = '';
+let wholeAt = 0;
+async function loadWhole(filter: Record<string, unknown>) {
+  const key = questionOf(filter);
+  if (key === wholeLast && Date.now() - wholeAt < 60_000) return; // the same question, asked less than a minute ago
+  if (key !== wholeLast) whole.value = null; // another question: a repeat keeps its number until the new answer
+  wholeLast = key; wholeAt = Date.now();
+  const n = ++wholeAsked;
+  const bucket = askedBucket();
+  const buckets = await askSeries(filter, bucket);
+  if (n !== wholeAsked) return;
+  whole.value = { key, bucket, buckets };
+  drawWhole();
+}
+/** With the chip All the chart shows the tile's own answer, as soon as it is there. */
+function drawWhole() {
+  const a = whole.value;
+  if (!a || a.key !== questionOf(listFilter())) return;
+  series.value = a.buckets;
+  seriesBucket.value = a.bucket;
+}
 let chartAsked = 0;
 let chartLast = '';
 let chartAt = 0;
 async function loadChart(filter: Record<string, unknown> = listFilter()) {
-  const key = JSON.stringify([filter, chartRange.value, chartBucket.value]);
-  if (key === chartLast && Date.now() - chartAt < 60_000) return; // the same question, asked less than a minute ago
+  void loadWhole(allStates(filter));
+  if (filter.state === 'all') { chartLast = ''; ++chartAsked; drawWhole(); return; }
+  const key = questionOf(filter);
+  if (key === chartLast && Date.now() - chartAt < 60_000) return;
   chartLast = key; chartAt = Date.now();
   const n = ++chartAsked;
-  const bucket = chartBucket.value;
-  const { from, to } = rangeOf(chartRange.value);
-  try {
-    const a = await api.call('stats.workSeries', { filter, bucket, from: from.toISOString(), to: to.toISOString(), ...zoneParam });
-    if (n !== chartAsked) return;
-    series.value = Array.isArray(a?.buckets) ? a.buckets : null;
-    seriesBucket.value = bucket;
-  } catch {
-    if (n !== chartAsked) return;
-    series.value = null; // asked again on the next change, or a minute on with the poll
-  }
+  const bucket = askedBucket();
+  const buckets = await askSeries(filter, bucket);
+  if (n !== chartAsked) return;
+  series.value = buckets;
+  if (buckets) seriesBucket.value = bucket;
 }
 function setChartRange(v: string) {
   const r = ChartRanges.find((x) => x.id === v);
   if (!r) return;
   chartRange.value = r.id;
   try { localStorage.setItem(RangeStore, r.id); } catch { /* not remembered */ }
-  // No period chosen on this page yet: the new range's default.
-  if (!rememberedBucket(ChartKey)) { const { from, to } = rangeOf(r.id); chartBucket.value = defaultBucket(from, to); }
+  // The period chosen on this page; none yet: the new range's default.
+  const { from, to } = rangeOf(r.id);
+  chartBucket.value = rememberedBucket(ChartKey) ?? defaultBucket(from, to);
   void loadChart();
 }
 function setChartBucket(b: WorkBucketSize) { chartBucket.value = b; void loadChart(); }
+
+// ---- the tiles above the chart: a number is shown only while it answers what the page asks now, else a dash ----
+const tileCompleted = computed(() => (whole.value?.key === questionOf(allStates(listFilter())) ? completedOver(whole.value.buckets) : null));
+/** The list's open count is taken before its state filter: it stands for every chip, but only for its own team, text, goal and toggle. */
+const tileInProgress = computed(() => (!error.value && answerOf.value === JSON.stringify(allStates(listFilter())) ? given(answer.value?.counts?.open) : null));
 
 // ---- the goals every row's picker offers: one goals.list with each load (an older core without goals: none) ----
 const goals = ref<Goal[] | null>(null);
@@ -386,6 +430,7 @@ const paneStore = deliverablePane.store;
           </span>
         </div>
         <p v-if="summary && phone && !open" class="summary muted phone-sum" data-test="deliverables-summary">{{ summary }}</p>
+        <DeliverablesTiles v-show="!(phone && open)" :teams="teamsLoading ? null : teams" :team-id="filters.teamId" :in-progress="tileInProgress" :completed="tileCompleted" />
         <section v-if="series" v-show="!(phone && open)" class="work" aria-label="Work over time" data-test="deliverables-work-chart">
           <div class="work-head">
             <h3>Work over time</h3>
