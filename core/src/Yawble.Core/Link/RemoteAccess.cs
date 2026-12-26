@@ -259,7 +259,7 @@ public static class RemoteAccess
             // macOS asks on the computer's own screen: refused to every viewer (AllowSignInRead).
             "agents.allowSignInRead",
             "runs.stop",
-            "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.setWatch",
+            "concierge.send", "concierge.stop", "concierge.rename", "concierge.delete", "concierge.setTeam", "concierge.unwatch", "concierge.planStop", "concierge.setWatch",
             "concierge.notesRestore",
             "board.clearDone", "board.restore", "board.move", "board.edit", "board.comment",
             "backlog.add", "backlog.archive", "backlog.delete", "backlog.dispatch", "backlog.dispatchNew", "backlog.edit", "backlog.move",

@@ -115,6 +115,39 @@ public sealed class ConciergeTools(
     /// </summary>
     public bool AskedForProgram { get; private set; }
 
+    /// <summary>The chats' plans, given by the service; null: no plan can be recorded here.</summary>
+    public ConciergePlans? Plans { get; init; }
+
+    /// <summary>The person's message that started this turn, given by the service; null in every turn no message of theirs started.</summary>
+    public long? PersonMessageId { get; init; }
+
+    /// <summary>
+    /// Whether this turn's message came from anywhere but the window here. Not the same as the turn's own
+    /// <see cref="ConciergeTurn.Remote"/>, which is false for a cloud viewer with full access.
+    /// </summary>
+    private readonly bool _fromElsewhere = Remote(remote) || turn?.Remote == true;
+
+    /// <summary>plan_record and plan_stop: only in the turn of the person's own message, written in the app's window on this computer.</summary>
+    private async Task<string> PlanAsync(string name, JsonObject args, CancellationToken ct)
+    {
+        if (companion || conversationId is null || _actingFor.Via == Provenance.Actor.External)
+            throw new ArgumentException($"refused: {name} is only for the person's own chats in the app's window. Nothing was changed.");
+        if (_fromElsewhere)
+            throw new ArgumentException($"refused: {name} works only when the person wrote their message in the app's window on this computer, not through the Cloud Link. Nothing was changed.");
+        if (!_turn.ByPerson || _turn.Approved is not null || PersonMessageId is not { } message) throw new ArgumentException(ConciergeActions.ReviewRefusal(name));
+        if (Plans is not { } plans) throw new ArgumentException($"refused: {name} is not available here. Nothing was changed.");
+        if (name == ConciergePlans.StopTool)
+        {
+            if (args.Count > 0) throw new ArgumentException($"{name} takes no arguments");
+            return plans.Active(conversationId) is { } active && plans.Stop(conversationId, active.Id)
+                ? "ok: the plan is stopped; the app says in this chat which steps were not done."
+                : throw new ArgumentException("this chat has no plan to stop.");
+        }
+        var plan = await plans.RecordAsync(conversationId, message, args, actions, ct);
+        return $"ok: recorded plan {plan.Id}, waiting for {plan.Team} to finish deliverable {plan.Deliverable}, until {ConciergeTime.Text(plan.ExpiresAt)}:\n" +
+               string.Join("\n", plan.Steps.Select(s => $"{s.N}. {s.Team}: {s.Text}{(s.Needs is null ? "" : " (the person is asked first)")}"));
+    }
+
     public async Task<BusReply> HandleAsync(byte[] body, CancellationToken ct)
     {
         JsonNode? parsed;
@@ -164,7 +197,10 @@ public sealed class ConciergeTools(
                 break;
             case "tools/call":
                 var p = message["params"] as JsonObject;
-                var (text, isError) = await CallToolAsync(p?["name"]?.GetValue<string>() ?? "", p?["arguments"] as JsonObject ?? [], ct);
+                var called = p?["name"]?.GetValue<string>() ?? "";
+                var (text, isError) = !ConciergePlans.Offered && ConciergePlans.Names.Contains(called)
+                    ? ($"unknown tool: {called}", true)
+                    : await CallToolAsync(called, p?["arguments"] as JsonObject ?? [], ct);
                 result = Result(text, isError);
                 break;
             default:
@@ -178,7 +214,7 @@ public sealed class ConciergeTools(
     /// caller (the companion offers a subset of them by name).
     /// </summary>
     public static JsonArray Definitions(bool withActions) => withActions
-        ? [.. ConciergeReadTools.Append(Tools()).Select(t => t!.DeepClone()), .. ConciergeActions.Tools().Select(t => t!.DeepClone()), .. ConciergeHostTasks.Tools()]
+        ? [.. ConciergeReadTools.Append(Tools()).Select(t => t!.DeepClone()), .. ConciergeActions.Tools().Select(t => t!.DeepClone()), .. ConciergeHostTasks.Tools(), .. ConciergePlans.Offered ? ConciergePlans.Tools() : []]
         : ConciergeReadTools.Append(Tools());
 
     /// <summary>
@@ -196,6 +232,7 @@ public sealed class ConciergeTools(
             if (_turn.Remote && LocalOnly.Contains(name)) throw new ArgumentException(ConciergeActions.RemoteRefusal(name));
             var text = name switch
             {
+                ConciergePlans.RecordTool or ConciergePlans.StopTool => await PlanAsync(name, args, ct),
                 "team_list" => await TeamListAsync(ct),
                 "team_current" => teamInFocus() is { } t ? $"The person has team '{t}' in focus in this conversation." : "No team is in focus; the conversation is about all teams.",
                 "team_status" => await TeamStatusAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),

@@ -26,6 +26,7 @@ public sealed class ConciergeService
     public const string Team = "_concierge";
     public const string TurnEvent = "concierge.turn";
     public const string UpdateEvent = "concierge.update";
+    public const string PlanEvent = "concierge.plan";
     public static readonly TimeSpan WatchEvery = TimeSpan.FromSeconds(2);
     public static readonly string[] Prefixes = ["concierge."];
     public static readonly TimeSpan PushEvery = TimeSpan.FromMilliseconds(250);
@@ -48,6 +49,7 @@ public sealed class ConciergeService
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, Turn> _turns = new();
     private readonly ConciergeWatcher _watcher;
+    private readonly ConciergePlans _plans;
     private readonly TimeSpan _followUpAfter;
     /// <summary>Conversations whose updates asked for a review turn, and when it may start (updates settle first).</summary>
     private readonly ConcurrentDictionary<string, DateTimeOffset> _followUps = new();
@@ -116,6 +118,7 @@ public sealed class ConciergeService
         AgentResolver = agentResolver;
         _clock = clock ?? TimeProvider.System;
         _watcher = new ConciergeWatcher(store, bus, _clock);
+        _plans = new ConciergePlans(store, bus, _clock) { Changed = PublishPlan, Posted = PublishUpdate };
         _followUpAfter = followUpAfter ?? TimeSpan.FromSeconds(5);
         _registry.Added += Attach;
     }
@@ -138,6 +141,7 @@ public sealed class ConciergeService
         "concierge.setTeam" => await SetTeamAsync(Id(p), TeamId(p), ct),
         "concierge.read" => Read(Id(p)),
         "concierge.unwatch" => new JsonObject { ["stopped"] = EndWatch(Id(p), WatchId(p)) },
+        "concierge.planStop" => new JsonObject { ["stopped"] = _plans.Stop(Id(p), PlanId(p)) },
         "concierge.setWatch" => SetWatch(Id(p), WatchId(p), p.Flag("followUp")),
         // Settings > Concierge: the default agent for new conversations (null = the first available on this computer).
         "concierge.defaults" => await DefaultsAsync(ct),
@@ -391,8 +395,24 @@ public sealed class ConciergeService
         node["messages"] = new JsonArray(_store.Messages(id).Select(m => (JsonNode?)MessageJson(m)).ToArray());
         node["turn"] = _turns.TryGetValue(id, out var turn) ? TurnJson(turn, "running", null) : null;
         node["watches"] = new JsonArray(_store.ActiveWatches(id).Select(w => (JsonNode?)WatchJson(w)).ToArray());
+        node["plan"] = ConciergePlans.ToJson(_plans.Active(id));
         return node;
     }
+
+    /// <summary>The chat's plan as it is now (null: none active), to every window that shows the chat.</summary>
+    private void PublishPlan(string conversationId) => _events.Publish(PlanEvent, new JsonObject
+    {
+        ["conversationId"] = conversationId,
+        ["plan"] = ConciergePlans.ToJson(_plans.Active(conversationId)),
+    });
+
+    /// <summary>An Update that was just kept in the chat, to every window.</summary>
+    private void PublishUpdate(string conversationId, long messageId) => _events.Publish(UpdateEvent, new JsonObject
+    {
+        ["conversationId"] = conversationId,
+        ["message"] = MessageJson(_store.Message(messageId)!),
+        ["unread"] = _store.Get(conversationId)?.Unread ?? 0,
+    });
 
     private static JsonObject WatchJson(WatchRow w) => new()
     {
@@ -491,9 +511,10 @@ public sealed class ConciergeService
             }
             _followUps.TryRemove(id, out _);
             var carriesOn = _carryOn.TryRemove(id, out _) && text is null;
+            long? personMessage = null;
             if (text is not null)
             {
-                _store.AddMessage(id, "user", text);
+                personMessage = _store.AddMessage(id, "user", text);
                 _store.MarkRead(id);
                 _carriedOn.TryRemove(id, out _);
                 // The person goes on with the plan: its retrospective waits for its end (what cost time is still remembered).
@@ -518,7 +539,7 @@ public sealed class ConciergeService
             // window; its reads still keep to what a cloud viewer may see.
             var actsRemote = remote && !(byPerson && Link.RemoteAccess.Permits(Provenance.Actor.Current));
             var scope = new ConciergeTurn(id, byPerson, actsRemote, carriesOn);
-            var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope);
+            var tools = new ConciergeTools(_bus, _store, _ui, () => focus, id, _clock, Actions?.ForTurn(scope), remote, scope) { Plans = _plans, PersonMessageId = personMessage };
             var lessons = new Skills.SkillCatalog(_store.ConnectionString).ConciergeRetrosNow();
             var notes = _store.NotesNow();
             var notesLimit = _store.NotesLimit();
@@ -764,6 +785,8 @@ public sealed class ConciergeService
     private static long WatchId(RpcArgs p) =>
         p["watchId"] is JsonValue v && v.TryGetValue<long>(out var id) ? id : throw new RpcException("bad_params", "watchId is required");
 
+    private static long PlanId(RpcArgs p) => p.OptLong("planId") ?? throw new RpcException("bad_params", "planId is required");
+
     /// <summary>
     /// Whether a turn that carried on was the end of a plan worth looking back on: it asked for no further program, the
     /// newest result was a success, and something cost time on the way. Asked once: what cost time is then forgotten.
@@ -889,7 +912,9 @@ public sealed class ConciergeService
         Approvals?.Forget(id);
         _remote.TryRemove(id, out _);
         var title = _store.Get(id)?.Title;
+        var hadPlan = _plans.Active(id) is not null;
         var gone = _store.Delete(id);
+        if (gone && hadPlan) PublishPlan(id);
         if (gone && Deletions is { } record)
         {
             var actor = Provenance.Actor.Current ?? Provenance.Actor.Window;

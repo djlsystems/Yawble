@@ -645,6 +645,32 @@ public sealed class HostTaskService
         if (_store.TaskById(taskId) is { Allowed: false } entry && _store.PendingAsk(entry.Id) is null) _store.Delete(entry.Id);
     }
 
+    /// <summary>
+    /// What a <c>program_request</c> would ask for, checked as a request is and with nothing made, asked or run: its
+    /// definition, and the entry of the team's list it would run as (<see cref="RequestProgramAsync"/>), if one holds the command.
+    /// </summary>
+    public (HostTaskDef Def, HostTask? Listed) PlannedProgram(long teamId, ProgramRequest request)
+    {
+        var def = DefinitionOf(teamId, request);
+        HostTaskRules.Validate(def);
+        def = HostTaskRules.ValidateBindings(def, _connections);
+        var listed = _store.Tasks(teamId).Where(t => SameCommand(t.Def, def)).OrderByDescending(t => t.Allowed).FirstOrDefault();
+        return (def with { Name = listed?.Def.Name ?? request.Name?.Trim() ?? "" }, listed);
+    }
+
+    /// <summary>Why a program could not run later with these values: no command for this system, no such repository, or a value that fails. Null: nothing known now.</summary>
+    public async Task<string?> PlannedRefusalAsync(long teamId, HostTaskDef def, IReadOnlyDictionary<string, string> values, CancellationToken ct = default)
+    {
+        if (def.ForOs(HostOs.Current) is not { } here) return HostOs.NotSetUp(HostOs.Current);
+        RepoGit? git = null;
+        if (here.Folder is null)
+        {
+            if (_repoOf(teamId, here.Repo) is not { } repo) return $"the repository '{here.Repo}' is not a repository of this team on this computer.";
+            git = new RepoGit(_git, repo.Path);
+        }
+        return (await TaskParams.FillAsync(here, values, git, _store.TeamName(teamId), ct)).Refusal;
+    }
+
     /// <summary>The entry a request describes: the place resolved to a repository of the team or one of its folders, and the secret to a Connection.</summary>
     private HostTaskDef DefinitionOf(long teamId, ProgramRequest r)
     {

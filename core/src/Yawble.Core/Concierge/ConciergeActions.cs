@@ -785,6 +785,15 @@ public sealed class ConciergeActions(
         return (team, ConciergeReadTools.RepoNamed(list, args.OptText("repo", trim: false), r => r.Name, team.Name));
     }
 
+    /// <summary>The repository of the team a plan's step names (default the main one), by the name the team has it under; refused when there is none.</summary>
+    internal async Task<string> PlanRepoAsync(TeamSummary team, string? repo, CancellationToken ct) =>
+        ConciergeReadTools.RepoNamed(await repos(team, ct), repo, r => r.Name, team.Name).Name;
+
+    /// <summary>The member of the team a plan's step names, as the team writes it; refused when there is none.</summary>
+    internal async Task<string> PlanMemberAsync(TeamSummary team, string member, CancellationToken ct) =>
+        (await bus.AgentCardsAsync(team.Id, ct)).Select(c => c.Member.Name).FirstOrDefault(m => string.Equals(m, member, StringComparison.OrdinalIgnoreCase))
+        ?? throw new ArgumentException($"{team.Name} has no member '{member}'.");
+
     private async Task<TeamSummary> TeamAsync(string name, CancellationToken ct)
     {
         var teams = await bus.TeamsAsync(ct);

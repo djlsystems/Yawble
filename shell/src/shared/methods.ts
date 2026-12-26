@@ -366,6 +366,7 @@ export const CORE_METHODS = {
   'concierge.setWatch': m<{ id: string; watchId: number; followUp?: boolean }, ConciergeWatch>(),
   'concierge.stop': m<{ id: string }, { stopped: boolean }>(),
   'concierge.unwatch': m<{ id: string; watchId: number }, { stopped: boolean }>(),
+  'concierge.planStop': m<{ id: string; planId: number }, { stopped: boolean }>(),
 
   'credentials.status': m<None, CredentialStatus>(),
 
