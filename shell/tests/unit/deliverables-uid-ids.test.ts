@@ -69,7 +69,7 @@ describe('the page.ts filters with uids and identifiers', () => {
   });
 
   it('the hash keeps t=<uid> and sel=ENG-D12 and reads them back', () => {
-    const f = { teamId: PAY, q: '', sort: { key: 'default' as const, desc: false } };
+    const f = { ...DefaultFilters, teamId: PAY };
     const h = formatHash(f, 'ENG-D12');
     expect(h).toBe(`#deliverables?t=${PAY}&sel=ENG-D12`);
     expect(parseHash(h)).toEqual({ teamId: PAY, selected: 'ENG-D12' });
@@ -81,7 +81,7 @@ describe('the page.ts filters with uids and identifiers', () => {
 
   it('the remembered filter keeps a uid; of a stored one only the sort counts', () => {
     localStorage.setItem(StorageKey, JSON.stringify({ teamId: 3, q: 'x', chip: 'done', sort: { key: 'team', desc: true } }));
-    expect(loadFilters()).toEqual({ teamId: null, q: '', sort: { key: 'team', desc: true } });
+    expect(loadFilters()).toEqual({ teamId: null, status: null, q: '', sort: { key: 'team', desc: true } });
     saveFilters({ ...DefaultFilters, teamId: BILL });
     expect(loadFilters().teamId).toBe(BILL);
   });

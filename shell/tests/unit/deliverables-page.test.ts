@@ -137,7 +137,7 @@ describe('the pure parts (page.ts)', () => {
 
   it('the hash keeps the filters and the selection, never with keys the remote hash reads', () => {
     const f = { teamId: String(PAY), q: 'b006 ada', sort: { key: 'last' as const, desc: true } };
-    const h = formatHash(f, 'ENG-D12');
+    const h = formatHash({ ...f, status: 'waiting' }, 'ENG-D12'); // the status is not written
     expect(h).toBe(`#deliverables?t=${PAY}&q=b006+ada&o=last.desc&sel=ENG-D12`);
     expect(h).not.toMatch(/[?&](team|deliverable)=/);
     expect(parseHash(h)).toEqual({ ...f, selected: 'ENG-D12' });
@@ -147,7 +147,7 @@ describe('the pure parts (page.ts)', () => {
   });
 
   it('the filters are remembered, the sort in localStorage; a broken one reads as the default order', () => {
-    const f = { teamId: String(BILL), q: 'x', sort: { key: 'team' as const, desc: true } };
+    const f = { teamId: String(BILL), status: 'pending' as const, q: 'x', sort: { key: 'team' as const, desc: true } };
     saveFilters(f);
     expect(loadFilters()).toEqual(f);
     localStorage.setItem(StorageKey, '{nope');

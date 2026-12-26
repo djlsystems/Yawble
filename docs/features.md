@@ -957,11 +957,15 @@ public https sites that are not on their allowlist, without a network request fo
     names the day the count begins (with the year when it is not this year). With a team chosen, all three count that team
     only; a text or a goal narrows the deliverables, not the teams or the agents. A number that is loading or cannot be
     known is a dash, never 0; the tiles show without the chart too. On a phone they are one compact row.
-  - **Filters**: a team (or all teams), and free text: every word, in any order and any case, in the id, title, item, team
-    or member names (it filters as you type, the matches highlighted). They apply to the tiles, the chart and the table.
+  - **Filters**: a team (or all teams), a status (or all statuses), and free text: every word, in any order and any case,
+    in the id, title, item, team or member names (it filters as you type, the matches highlighted). The team and the text
+    apply to the tiles, the chart and the table; the status to the table only. The statuses are those of the cloud's
+    Deliverables tab: **Being worked** (Running), **Waiting**, **Waiting, nobody on it** (Needs you, Idle and Stopped),
+    **Completed**, **Closed** and **Expired**.
     Opened from a goal, the page shows that goal's deliverables and a label with its name; the label's × shows every
-    goal's again. **Clear filters** shows while a team, a text or a goal is on, and clears all three. The team and the text
-    stay while you move between pages and are kept in the page's address; a fresh start of the app begins without them.
+    goal's again. **Clear filters** shows while a team, a status, a text or a goal is on, and clears them all. The team, the
+    status and the text stay while you move between pages, the team and the text in the page's address too; a fresh start
+    of the app begins without them.
   - **Work over time**: a chart below the tiles, of the deliverables the filters show (the core's
     `stats.workSeries`, asked with the list's own filter, again whenever a filter changes). Four lines: **Deliverables**
     per period (left axis; the tooltip splits them into completed, open and closed), and on a shared right axis in

@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
-// The Deliverables page's two filters, the team drop-down and the text box, against a FAKE core that filters as the core
+// The Deliverables page's filters, the team and status drop-downs and the text box, against a FAKE core that filters as the core
 // does: what a text finds (TEXTS, the list of examples), what each filter applies to, how long it is remembered, what an
 // old stored filter or address does, and the ways into the page.
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DeliverableRow, TeamSummary } from '../../src/shared/coreTypes';
+import type { DeliverableRow, DeliverableRowStatus, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
-import { DefaultFilters, matchesText, saveFilters, StorageKey } from '../../src/renderer/src/deliverables/page';
+import { DefaultFilters, matchesText, saveFilters, statusChoiceOf, StorageKey } from '../../src/renderer/src/deliverables/page';
 
 const row = (id: string, p: Partial<DeliverableRow> = {}) => ({
   id, title: `Deliverable ${id}`, owner: 'Manager', ownerId: 1, state: 'open', status: 'idle', undeclared: false, busy: [], ending: null, startedAt: '2026-11-19T08:00:00Z',
@@ -55,7 +55,7 @@ const RETRO = row('ENG-D6', { title: 'Look back', state: 'completed', status: 'c
 const TEAMS = [{ id: 'tm1', name: 'payments', running: 1 }, { id: 'tm2', name: 'web', running: 2 }, { id: 'tm3', name: 'web', running: 4 }] as TeamSummary[];
 
 function fake() {
-  const lists: any[] = [];
+  const lists: any[] = [], series: any[] = [];
   const api = { call: async (method: string, p: any) => {
     if (method === 'deliverables.list') {
       lists.push(p);
@@ -64,10 +64,11 @@ function fake() {
     }
     if (method === 'deliverables.get') return { deliverable: [...ROWS, RETRO].find((w) => w.id === p.deliverable), cards: [], messages: [], spec: null, backlog: true };
     if (method === 'goals.list') return { goals: [{ id: 4, name: 'Launch' }] };
+    if (method === 'stats.workSeries') series.push(p);
     if (method === 'stats.workSeries') return { buckets: [{ start: '2026-11-19T00:00:00Z', deliverables: { open: 0, completed: 1, closed: 0 }, agentMs: 0, scriptMs: 0 }] };
     return {};
   } } as unknown as YawbleApi;
-  return { api, lists };
+  return { api, lists, series };
 }
 let seq = 0;
 async function page(request?: Record<string, unknown>, f = fake()) {
@@ -78,10 +79,12 @@ async function page(request?: Record<string, unknown>, f = fake()) {
 type Page = Awaited<ReturnType<typeof page>>;
 const ids = (w: Page) => w.findAll('[data-test=deliverables-row]').map((r) => r.attributes('data-wf'));
 const team = (w: Page) => (w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value;
+const status = (w: Page) => (w.get('[data-test=deliverables-status-filter]').element as HTMLSelectElement).value;
 const text = (w: Page) => (w.get('[data-test=deliverables-search]').element as HTMLInputElement).value;
 const tile = (w: Page, t: string) => w.get(`[data-test=tile-${t}] .n`).text();
 const has = (w: Page, t: string) => w.find(`[data-test=${t}]`).exists();
 const pick = async (w: Page, id: string) => { await w.get('[data-test=deliverables-team-filter]').setValue(id); await flushPromises(); };
+const pickStatus = async (w: Page, id: string) => { await w.get('[data-test=deliverables-status-filter]').setValue(id); await flushPromises(); };
 const type = async (w: Page, q: string) => { await w.get('[data-test=deliverables-search]').setValue(q); await new Promise((r) => setTimeout(r, 220)); await flushPromises(); };
 const goal = { id: 4, name: 'Launch' };
 
@@ -92,12 +95,89 @@ describe('the text box finds', () => {
   for (const [q, found, why] of TEXTS) it(`${JSON.stringify(q)}: ${found ? 'found' : 'not found'} (${why})`, () => { expect(matchesText(REFUNDS, q)).toBe(found); });
 });
 
-describe('the two filters', () => {
+describe('the status drop-down', () => {
+  /** Every status of a row, under the choice the cloud lists it: OrgSummarySource's state, then the site's StatusOf. */
+  const UNDER: [status: DeliverableRowStatus, choice: string][] = [
+    ['running', 'working'], ['waiting', 'pending'], ['needs-you', 'waiting'], ['idle', 'waiting'], ['stopped', 'waiting'],
+    ['completed', 'completed'], ['closed', 'closed'], ['expired', 'expired'],
+  ];
+  it('puts every status under its choice; one that needs the person is under nobody on it, with a run on it too', () => {
+    for (const [s, choice] of UNDER) expect(statusChoiceOf(row('ENG-D1', { status: s })), s).toBe(choice);
+    expect(statusChoiceOf(row('ENG-D1', { status: 'needs-you', working: true }))).toBe('waiting');
+    expect(statusChoiceOf(row('ENG-D1', { status: 'new-one' as DeliverableRowStatus }))).toBe('waiting');
+  });
+
+  it('always offers the same choices in the same order, the first being All statuses', async () => {
+    const w = await page(); // no row is running or waiting
+    expect(w.get('[data-test=deliverables-status-filter]').attributes('aria-label')).toBe('Status');
+    expect(w.findAll('[data-test=deliverables-status-filter] option').map((o) => o.text()))
+      .toEqual(['All statuses', 'Being worked', 'Waiting', 'Waiting, nobody on it', 'Completed', 'Closed', 'Expired']);
+    expect(status(w)).toBe('');
+  });
+
+  it('filters the list only: the tiles, the chart and both questions stay as they are', async () => {
+    const f = fake();
+    const w = await page(undefined, f);
+    const rest = () => [tile(w, 'teams'), tile(w, 'agents'), tile(w, 'deliverables'), w.get('[data-test=deliverables-work-chart]').html()];
+    const before = rest();
+    const asked = [f.lists.length, f.series.length];
+    const want: [string, string[]][] = [['working', []], ['pending', []], ['waiting', ['ENG-D1', 'ENG-D3']], ['completed', ['ENG-D2']], ['closed', ['ENG-D5']], ['expired', ['ENG-D4']], ['', ALL_NEWEST_FIRST]];
+    for (const [s, rows] of want) {
+      await pickStatus(w, s);
+      expect(ids(w), s).toEqual(rows);
+      expect(rest(), s).toEqual(before);
+    }
+    expect([f.lists.length, f.series.length]).toEqual(asked);
+    await pickStatus(w, 'closed');
+    await pick(w, 'tm3'); // another question, asked without the status
+    expect(ids(w)).toEqual(['ENG-D5']);
+    expect(f.lists.at(-1).state).toBe('all');
+    expect(f.series.at(-1).filter).toEqual({ teamId: 'tm3', state: 'all' });
+  });
+
+  it('Clear filters shows for it and clears it; no match gives the same line and link', async () => {
+    const w = await page();
+    await pickStatus(w, 'completed');
+    await w.get('[data-test=deliverables-clear]').trigger('click');
+    await flushPromises();
+    expect([status(w), ids(w), has(w, 'deliverables-clear')]).toEqual(['', ALL_NEWEST_FIRST, false]);
+    await pickStatus(w, 'working');
+    expect(w.get('[data-test=deliverables-empty]').text()).toBe('No deliverables that match Clear filters');
+    await w.get('[data-test=deliverables-empty-clear]').trigger('click');
+    await flushPromises();
+    expect([status(w), ids(w)]).toEqual(['', ALL_NEWEST_FIRST]);
+  });
+
+  it('is kept between two visits of the page, in neither the address nor the storage; a fresh start begins without it', async () => {
+    const w = await page();
+    await pickStatus(w, 'expired');
+    expect(location.hash).toBe('#deliverables');
+    w.unmount();
+    expect(localStorage.getItem(StorageKey)).not.toContain('expired');
+    const v = await page();
+    expect([status(v), ids(v)]).toEqual(['expired', ['ENG-D4']]);
+    vi.resetModules(); // a new window reads the page's files anew
+    const fresh = await import('../../src/renderer/src/deliverables/page');
+    expect(fresh.loadFilters().status).toBeNull();
+  });
+
+  it('is cleared when the page is opened at one deliverable or for a goal', async () => {
+    for (const request of [{ deliverable: 'ENG-D1' }, { goal }]) {
+      saveFilters({ ...DefaultFilters, status: 'closed' });
+      const w = await page(request);
+      expect(status(w)).toBe('');
+      expect(ids(w)).toContain('ENG-D1');
+      w.unmount();
+    }
+  });
+});
+
+describe('the filters', () => {
   it('stand in this order between the chart and the list; every deliverable shows, the newest activity first', async () => {
     const f = fake();
     const w = await page(undefined, f);
     const html = w.html();
-    const order = ['deliverables-tiles', 'deliverables-work-chart', 'deliverables-team-filter', 'deliverables-search', 'deliverables-table'].map((t) => html.indexOf(`data-test="${t}"`));
+    const order = ['deliverables-tiles', 'deliverables-work-chart', 'deliverables-team-filter', 'deliverables-status-filter', 'deliverables-search', 'deliverables-table'].map((t) => html.indexOf(`data-test="${t}"`));
     expect(order.every((x) => x > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(w.findAll('[data-test=deliverables-team-filter] option')[0].text()).toBe('All teams');
@@ -176,19 +256,19 @@ describe('what is remembered', () => {
   });
 
   it('a fresh start begins with All teams and no text, in the stored sort', async () => {
-    saveFilters({ teamId: 'tm1', q: 'refund', sort: { key: 'title', desc: true } });
+    saveFilters({ ...DefaultFilters, teamId: 'tm1', q: 'refund', sort: { key: 'title', desc: true } });
     vi.resetModules(); // a new window reads the page's files anew
     const fresh = await import('../../src/renderer/src/deliverables/page');
-    expect(fresh.loadFilters()).toEqual({ teamId: null, q: '', sort: { key: 'title', desc: true } });
+    expect(fresh.loadFilters()).toEqual({ teamId: null, status: null, q: '', sort: { key: 'title', desc: true } });
   });
 
   it('a chip, team and text stored by an earlier version, and an old s= in the address, hide nothing', async () => {
-    localStorage.setItem(StorageKey, JSON.stringify({ teamId: 'tm2', q: 'zzz', chip: 'done', sort: { key: 'default', desc: false } }));
+    localStorage.setItem(StorageKey, JSON.stringify({ teamId: 'tm2', q: 'zzz', chip: 'done', status: 'closed', sort: { key: 'default', desc: false } }));
     history.replaceState(null, '', '/#deliverables?s=needs-you');
     const f = fake();
     const w = await page(undefined, f);
     expect(ids(w)).toEqual(ALL_NEWEST_FIRST);
-    expect([team(w), text(w), f.lists.at(-1).state]).toEqual(['', '', 'all']);
+    expect([team(w), status(w), text(w), f.lists.at(-1).state]).toEqual(['', '', '', 'all']);
     expect(location.hash).toBe('#deliverables');
   });
 

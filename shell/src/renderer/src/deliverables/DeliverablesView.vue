@@ -25,14 +25,14 @@ import DeliverablesTiles from './DeliverablesTiles.vue';
 import type { WorkBucket, WorkBucketSize } from '../../../shared/workSeries';
 import {
   formatHash, isDeliverablesHash, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows,
-  teamUidOf, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
+  statusChoiceOf, StatusChoices, teamUidOf, type Filters, type GoalFilter, type SortKey, type DeliverablesRequest,
 } from './page';
 
 /**
  * The Deliverables page: every team's deliverables in one table, whatever their state, under three tiles and the work
  * chart. Read with deliverables.list; the core filters by team, text and goal, and the page applies the same filters to
- * what it has while an answer is on its way. The filters are kept in the hash (#deliverables?t=<team uid>&q=..&sel=ENG-D12)
- * and, while the window is open, between visits. The Managers' retrospectives are left out, but for one opened by itself.
+ * what it has while an answer is on its way. The status filter narrows the table only, in the page. The filters are kept
+ * while the window is open, between visits; the team and the text in the hash too (#deliverables?t=<team uid>&q=..&sel=ENG-D12). The Managers' retrospectives are left out, but for one opened by itself.
  * Each row has a checkbox; with any ticked, a bar over the table offers what can be done to all of them at once.
  */
 const props = defineProps<{ teams: TeamSummary[]; teamsLoading?: boolean; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
@@ -62,11 +62,11 @@ function applyRequest(r: DeliverablesRequest | null | undefined) {
   const f = { ...filters.value };
   if (r.teamId !== undefined) f.teamId = teamUidOf(r.teamId); // a number (an old id) is no team: every team shows
   // Opened at a goal: every one of its deliverables, whatever its team.
-  if (r.goal !== undefined) { goalFilter.value = r.goal ?? null; if (r.goal) { f.q = ''; f.teamId = teamUidOf(r.teamId); } }
-  // Opened at one deliverable: no text, no team and no goal but the request's own, so its row is in the table.
+  if (r.goal !== undefined) { goalFilter.value = r.goal ?? null; if (r.goal) { f.q = ''; f.status = null; f.teamId = teamUidOf(r.teamId); } }
+  // Opened at one deliverable: no text, no status, no team and no goal but the request's own, so its row is in the table.
   if (r.deliverable != null) {
     if (r.goal === undefined) goalFilter.value = null;
-    f.q = ''; f.teamId = teamUidOf(r.teamId);
+    f.q = ''; f.status = null; f.teamId = teamUidOf(r.teamId);
     selected.value = r.deliverable; cursor.value = r.deliverable; notFound.value = null; single.value = null;
   }
   filters.value = f;
@@ -238,7 +238,7 @@ const shown = computed(() => {
   const inGoal = (w: DeliverableRow) => !g || w.goal === undefined || (g.id === 'none' ? !w.goal : w.goal?.id === g.id);
   // A retrospective: only the one the page was opened at.
   const inRetros = (w: DeliverableRow) => w.retroOf == null || w.id === selected.value;
-  const rows = rowsAll.value.filter((w) => (f.teamId === null || String(w.teamId) === f.teamId) && matchesText(w, f.q) && inGoal(w) && inRetros(w));
+  const rows = rowsAll.value.filter((w) => (f.teamId === null || String(w.teamId) === f.teamId) && (f.status === null || statusChoiceOf(w) === f.status) && matchesText(w, f.q) && inGoal(w) && inRetros(w));
   return sortRows(rows, f.sort);
 });
 const backlogReadable = computed(() => answer.value?.backlog ?? true);
@@ -265,8 +265,8 @@ watch([selected, answer], ([id, a]) => {
   if (id === null || !a || single.value?.id === id || (a.deliverables ?? []).some((w) => w.id === id)) return;
   void readSingle(id);
 }, { immediate: true });
-/** A team, a text or a goal is on: Clear filters shows, and clears all three. */
-const filtered = computed(() => filters.value.teamId !== null || !!filters.value.q.trim() || !!goalFilter.value);
+/** A team, a status, a text or a goal is on: Clear filters shows, and clears them all. */
+const filtered = computed(() => filters.value.teamId !== null || filters.value.status !== null || !!filters.value.q.trim() || !!goalFilter.value);
 
 // ---- rows that appear after the first answer ease in ----
 const seen = new Set<Ident>();
@@ -282,7 +282,8 @@ function noteFresh(rows: DeliverableRow[]) {
 // ---- sorting ----
 function sortBy(key: SortKey) { filters.value = { ...filters.value, sort: nextSort(filters.value.sort, key) }; }
 function setTeam(v: string) { filters.value = { ...filters.value, teamId: v || null }; }
-function clearFilters() { goalFilter.value = null; filters.value = { ...filters.value, teamId: null, q: '' }; }
+function setStatus(v: string) { filters.value = { ...filters.value, status: StatusChoices.find((s) => s.id === v)?.id ?? null }; }
+function clearFilters() { goalFilter.value = null; filters.value = { ...filters.value, teamId: null, status: null, q: '' }; }
 
 // ---- selection and the keyboard: up/down move the selection, Enter opens the pane, Esc closes it ----
 function select(w: DeliverableRow) { cursor.value = w.id; selected.value = w.id; notFound.value = null; }
@@ -372,6 +373,10 @@ const paneStore = deliverablePane.store;
             <option value="">All teams</option>
             <option v-for="t in teamOptions" :key="t.id" :value="t.id">{{ t.name }}</option>
           </select>
+          <select :value="filters.status ?? ''" data-test="deliverables-status-filter" title="Status" aria-label="Status" @change="setStatus(($event.target as HTMLSelectElement).value)">
+            <option value="">All statuses</option>
+            <option v-for="s in StatusChoices" :key="s.id" :value="s.id">{{ s.label }}</option>
+          </select>
           <input v-model="filters.q" class="search" type="search" placeholder="Filter: id, title, item, team, member" aria-label="Filter the deliverables" data-test="deliverables-search" />
           <span v-if="goalFilter" class="goal-chip" data-test="deliverables-goal-chip" :title="`Only the deliverables of ${goalFilter.id === 'none' ? 'no goal' : `the goal ${goalFilter.name}`}`">
             <Icon name="goals" :size="13" />{{ goalFilter.id === 'none' ? 'No goal' : `Goal: ${goalFilter.name}` }}
@@ -379,7 +384,7 @@ const paneStore = deliverablePane.store;
           </span>
           <button v-if="filtered" type="button" class="link" data-test="deliverables-clear" @click="clearFilters">Clear filters</button>
         </div>
-        <p v-if="error"class="error" data-test="deliverables-error">{{ error }}</p>
+        <p v-if="error" class="error" data-test="deliverables-error">{{ error }}</p>
         <p v-if="notFound" class="note" role="status" data-test="deliverables-not-found">{{ notFound }}
           <button class="link" data-test="deliverables-not-found-dismiss" @click="notFound = null">Dismiss</button></p>
         <p v-if="answer?.truncated" class="muted small" data-test="deliverables-truncated">Only the newest {{ Limit }} and every open one are listed. Choose a team or type more text to find an older one.</p>
@@ -454,7 +459,7 @@ const paneStore = deliverablePane.store;
   .wf-main { padding: 4px 10px 16px; }
   .wrap { min-height: 0; margin-top: 4px; display: block; }
   .filters { gap: 6px; margin-bottom: 8px; }
-  .filters select { flex: 1 1 100%; min-width: 0; max-width: 100%; }
+  .filters select { flex: 1 1 40%; min-width: 0; max-width: 100%; } /* the two drop-downs share a row */
   .search { width: auto; flex: 1 1 100%; min-width: 0; }
   .filters select, .search, .link { min-height: 44px; box-sizing: border-box; }
   .work { padding: 8px; }

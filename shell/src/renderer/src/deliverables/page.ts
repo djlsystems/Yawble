@@ -32,6 +32,23 @@ export const StatusLooks: Record<DeliverableRowStatus, StatusLook> = {
 export function statusLook(w: Pick<DeliverableRow, 'status' | 'state'>): StatusLook {
   return StatusLooks[w.status] ?? (w.state === 'open' ? StatusLooks.idle : StatusLooks.closed);
 }
+/**
+ * The Status filter's choices, in this order and in these words on the cloud's Deliverables tab too (yawble-cloud's
+ * dashboard.js STATUSES and statusLabel). All are always offered.
+ */
+export type StatusChoice = 'working' | 'pending' | 'waiting' | 'completed' | 'closed' | 'expired';
+export const StatusChoices: readonly { id: StatusChoice; label: string }[] = [
+  { id: 'working', label: 'Being worked' }, { id: 'pending', label: 'Waiting' }, { id: 'waiting', label: 'Waiting, nobody on it' },
+  { id: 'completed', label: 'Completed' }, { id: 'closed', label: 'Closed' }, { id: 'expired', label: 'Expired' },
+];
+/**
+ * The choice a row falls under, as the cloud lists it: the core sends a row that needs the person as waiting on a person,
+ * also while a run is on it, and an idle or stopped one as worked by nobody; the site puts all three under "nobody on it".
+ */
+export function statusChoiceOf(w: Pick<DeliverableRow, 'status' | 'state'>): StatusChoice {
+  const s = statusLook(w).status;
+  return s === 'running' ? 'working' : s === 'waiting' ? 'pending' : s === 'needs-you' || s === 'idle' || s === 'stopped' ? 'waiting' : s;
+}
 const WaitingFor: Record<string, string> = {
   slot: 'Waiting for a run slot', lease: 'Waiting for the heavy-work lease', wake: 'Waiting for a wake-up',
   // Undelivered work that is in no run queue says what it waits for, in the waiting.ts words.
@@ -151,14 +168,15 @@ export function timeBar(time: ItemTime | null | undefined): BarSegment[] {
 }
 
 // ---- the filters: in the hash (#deliverables?t=<team uid>&q=..&sel=ENG-D12) and remembered ----
-// The team and the text are remembered in this window's memory: they stay while the person moves between pages, and a
-// fresh start begins without them. Only the sort outlasts the window (localStorage).
+// The team, the status and the text are remembered in this window's memory: they stay while the person moves between
+// pages, and a fresh start begins without them. The status is not in the hash. Only the sort outlasts the window (localStorage).
 // Keys never named "team" or "deliverable": remoteHash.ts reads those as a link into the remote view.
 /** A team's uid ("a1b2c3...") or a deliverable's identifier ("ENG-D12"). A number is an old id the core no longer uses. */
 export type { Ident };
-export interface Filters { teamId: string | null; q: string; sort: Sort }
-export const DefaultFilters: Filters = { teamId: null, q: '', sort: { key: 'default', desc: false } };
-let kept: Pick<Filters, 'teamId' | 'q'> = { teamId: null, q: '' };
+/** `status` narrows the list only, in the page: it is not asked of the core, so the tiles and the chart do not follow it. */
+export interface Filters { teamId: string | null; status: StatusChoice | null; q: string; sort: Sort }
+export const DefaultFilters: Filters = { teamId: null, status: null, q: '', sort: { key: 'default', desc: false } };
+let kept: Pick<Filters, 'teamId' | 'status' | 'q'> = { teamId: null, status: null, q: '' };
 export const HashPrefix = '#deliverables';
 export const StorageKey = 'yawble.deliverables';
 /** A team uid read from a hash or a saved filter: a word that is not only digits (an old integer id is dropped, the page shows every team). */
@@ -192,7 +210,7 @@ export function formatHash(f: Filters, selected: Ident | null): string {
   const s = p.toString();
   return s ? `${HashPrefix}?${s}` : HashPrefix;
 }
-/** The filters the page opens with: this window's team and text, and the stored sort (anything else stored there is ignored). */
+/** The filters the page opens with: this window's team, status and text, and the stored sort (anything else stored there is ignored). */
 export function loadFilters(store: Pick<Storage, 'getItem'> | null = safeStorage()): Filters {
   let sort = { ...DefaultFilters.sort };
   try {
@@ -202,7 +220,7 @@ export function loadFilters(store: Pick<Storage, 'getItem'> | null = safeStorage
   return { ...kept, sort };
 }
 export function saveFilters(f: Filters, store: Pick<Storage, 'setItem'> | null = safeStorage()): void {
-  kept = { teamId: f.teamId, q: f.q };
+  kept = { teamId: f.teamId, status: f.status, q: f.q };
   try { store?.setItem(StorageKey, JSON.stringify({ sort: f.sort })); } catch { /* storage blocked: not remembered */ }
 }
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
