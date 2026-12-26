@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Yawble.Core.Connections;
+using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -133,13 +134,27 @@ public sealed partial class IntegrationService
         if (!_signingIn.TryAdd(key, 0)) throw new ArgumentException("a sign-in for this is already open in your browser: finish it there");
         try
         {
+            // what decides where the API's Connection leads, as stored: compared just before the tokens are saved, and again by the attach
+            var read = api is null ? null : ApiLeads(api.Id);
             long id;
-            try { id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct); }
+            try
+            {
+                id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct,
+                    api is null ? null : () => Equals(ApiLeads(api.Id), read));
+            }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
             {
                 if (api.ConnectionId != id) Conns.EntryChanged(id, atWindow);
-                Exec("UPDATE apis SET connection_id = $c, updated_at = $now WHERE id = $id;", ("$c", id), ("$now", Now()), ("$id", api.Id));
+                var attached = read is { } r && Exec("UPDATE apis SET connection_id = $c, updated_at = $now " +
+                    "WHERE id = $id AND base_url = $bu AND (CASE WHEN base_url = '' THEN docs_url END) IS $du AND auth IS $au AND kind = $k AND connection_id IS $oc;",
+                    ("$c", id), ("$now", Now()), ("$id", api.Id), ("$bu", r.BaseUrl), ("$du", r.DocsUrl), ("$au", r.Auth), ("$k", r.Kind), ("$oc", r.ConnectionId)) == 1;
+                if (!attached)
+                {
+                    // changed between the check and the attach: not left confirmed, and a Connection this sign-in made is removed
+                    if (id != existing?.Id) Conns.Remove(id); else Conns.EntryChanged(id, false);
+                    throw new ArgumentException(OAuthFlow.ChangedWhileOpen);
+                }
             }
             Conns.MarkStatus(id, "works", "signed in");
             var b = Conns.Brief(id)!;
@@ -150,6 +165,18 @@ public sealed partial class IntegrationService
             };
         }
         finally { _signingIn.TryRemove(key, out _); }
+    }
+
+    /// <summary>
+    /// What decides where an API's Connection leads, as stored: base address, sign-in definition, kind, Connection, and the documentation link
+    /// while there is no base address; null when the API is gone.
+    /// </summary>
+    private (string BaseUrl, string? DocsUrl, string? Auth, string Kind, long? ConnectionId)? ApiLeads(long id)
+    {
+        using var c = Open();
+        return c.Query("SELECT base_url, CASE WHEN base_url = '' THEN docs_url END, auth, kind, connection_id FROM apis WHERE id = $i;",
+            r => (BaseUrl: r.GetString(0), DocsUrl: r.StringOrNull(1), Auth: r.StringOrNull(2), Kind: r.GetString(3), ConnectionId: r.LongOrNull(4)), ("$i", id))
+            .Select(x => ((string BaseUrl, string? DocsUrl, string? Auth, string Kind, long? ConnectionId)?)x).FirstOrDefault();
     }
 
     /// <summary>The issuer an OpenID Connect discovery address belongs to (its "/.well-known/openid-configuration" taken off), or null.</summary>

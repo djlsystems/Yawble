@@ -640,12 +640,22 @@ public sealed partial class IntegrationService : IAsyncDisposable
             long? existing = s.ConnectionId is { } cid && Conns.Get(cid) is { Kind: "oauth" } v
                 && v.UsedBy.All(u => string.Equals(u, "MCP: " + s.Name, StringComparison.OrdinalIgnoreCase)) ? cid : null;
             _challenges.TryGetValue(s.Name, out var www);
+            // what decides where the Connection leads, as stored now: compared just before the tokens are saved, and again by the attach
+            var read = McpLeads(s.Id);
             long id;
-            try { id = await OAuth.SignInAsync(s.Name, new Uri(s.Url), www, existing, ct); }
+            try { id = await OAuth.SignInAsync(s.Name, new Uri(s.Url), www, existing, ct, () => Equals(McpLeads(s.Id), read)); }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (id != s.ConnectionId || s.Auth?.Type != "oauth") Conns.EntryChanged(id, atWindow);
-            Exec("UPDATE mcp_servers SET auth = $au, connection_id = $cid, status = NULL, updated_at = $now WHERE id = $id;",
-                ("$au", McpAuthJson(new McpAuth("oauth", null)).ToJsonString()), ("$cid", id), ("$now", Now()), ("$id", s.Id));
+            var attached = read is { } r && Exec("UPDATE mcp_servers SET auth = $au, connection_id = $cid, status = NULL, updated_at = $now " +
+                "WHERE id = $id AND transport = $tr AND url IS $url AND auth IS $oa AND connection_id IS $oc;",
+                ("$au", McpAuthJson(new McpAuth("oauth", null)).ToJsonString()), ("$cid", id), ("$now", Now()), ("$id", s.Id),
+                ("$tr", r.Transport), ("$url", r.Url), ("$oa", r.Auth), ("$oc", r.ConnectionId)) == 1;
+            if (!attached)
+            {
+                // changed between the check and the attach: not left confirmed, and a Connection this sign-in made is removed
+                if (id != s.ConnectionId) Conns.Remove(id); else Conns.EntryChanged(id, false);
+                throw new ArgumentException(OAuthFlow.ChangedWhileOpen);
+            }
             DropOrphanedConnection(s.Name, s.ConnectionId, id);
             _challenges.TryRemove(s.Name, out _);
             if (_clients.TryRemove(s.Name, out var old)) await old.DisposeAsync();
@@ -723,6 +733,15 @@ public sealed partial class IntegrationService : IAsyncDisposable
 
     private static McpAuth? McpAuthOf(string json) =>
         JsonNode.Parse(json) is JsonObject o && OptStr(o, "type") is { } t ? new McpAuth(t, OptStr(o, "header")) : null;
+
+    /// <summary>What decides where a server's Connection leads, as stored: transport, address, sign-in and Connection; null when the server is gone.</summary>
+    private (string Transport, string? Url, string? Auth, long? ConnectionId)? McpLeads(long id)
+    {
+        using var c = Open();
+        return c.Query("SELECT transport, url, auth, connection_id FROM mcp_servers WHERE id = $i;",
+            r => ((string, string?, string?, long?)?)(r.GetString(0), r.StringOrNull(1), r.StringOrNull(2), r.LongOrNull(3)), ("$i", id))
+            .Select(x => ((string Transport, string? Url, string? Auth, long? ConnectionId)?)x).FirstOrDefault();
+    }
 
     private McpServerRow? McpRow(string name) => McpRows().FirstOrDefault(s => string.Equals(s.Name, name.Trim(), StringComparison.OrdinalIgnoreCase));
 

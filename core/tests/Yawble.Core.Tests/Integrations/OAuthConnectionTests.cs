@@ -6,6 +6,7 @@ using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
+using Yawble.Core.Provenance;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Xunit;
@@ -313,6 +314,71 @@ public class OAuthConnectionTests
         }));
         Assert.Contains("spec", e.Message);
         Assert.Equal(2, r.Browser.Opened.Count); // nothing opened for it
+    }
+
+    private static void ChangeOverTheLink(Rig r, JsonObject edit)
+    {
+        using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+        edit["name"] = "notes";
+        r.Svc.DispatchAsync("integrations.apiSave", edit, Ct).GetAwaiter().GetResult();
+    }
+
+    private static JsonObject ChangedBase() => new() { ["baseUrl"] = "https://elsewhere.example.test/v1" };
+    private static JsonObject ChangedSignIn() => new() { ["auth"] = new JsonObject { ["type"] = "bearer" } };
+
+    public static TheoryData<bool> NewOrExisting => new() { false, true };
+
+    [Theory]
+    [MemberData(nameof(NewOrExisting))]
+    public async Task ABaseAddressChangedDuringTheSignInSavesAndConfirmsNothing(bool existing)
+    {
+        await using var r = await Rig.Make();
+        await AssertChangedDuringSignIn(r, existing, ChangedBase());
+    }
+
+    [Theory]
+    [MemberData(nameof(NewOrExisting))]
+    public async Task ASignInDefinitionChangedDuringTheSignInSavesAndConfirmsNothing(bool existing)
+    {
+        await using var r = await Rig.Make();
+        await AssertChangedDuringSignIn(r, existing, ChangedSignIn());
+    }
+
+    private static async Task AssertChangedDuringSignIn(Rig r, bool existing, JsonObject edit)
+    {
+        long? id = null;
+        if (existing) using (Actor.Use(Actor.Window)) id = await r.SignIn();
+        if (id is { } had) Assert.True(r.Conns.IsConfirmed(had));
+        r.Browser.OnOpen = () => ChangeOverTheLink(r, edit);
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn(connectionId: id));
+        Assert.Contains("sign in again", e.Message);
+        if (id is { } kept)
+        {
+            Assert.False(r.Conns.IsConfirmed(kept)); // the save over the link cleared it; the sign-in did not confirm it again
+            Assert.Equal(kept, Assert.Single(r.Conns.List()).Id);
+        }
+        else Assert.Empty(r.Conns.List());
+    }
+
+    [Fact]
+    public async Task AnApiDeletedDuringTheSignInSavesNothing()
+    {
+        await using var r = await Rig.Make();
+        r.Browser.OnOpen = () => r.Svc.DispatchAsync("integrations.apiRemove", new JsonObject { ["name"] = "notes" }, Ct).GetAwaiter().GetResult();
+        using var _ = Actor.Use(Actor.Window);
+        await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn());
+        Assert.Empty(r.Conns.List());
+    }
+
+    [Fact]
+    public async Task AnUnchangedApiSignInAtTheWindowConfirmsAndAttaches()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window)) id = await r.SignIn();
+        Assert.True(r.Conns.IsConfirmed(id));
+        Assert.Equal(["notes"], r.Conns.Get(id)!.UsedBy);
     }
 
     [Fact]
