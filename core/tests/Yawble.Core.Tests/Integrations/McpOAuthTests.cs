@@ -704,6 +704,26 @@ public class McpOAuthTests
     }
 
     [Fact]
+    public async Task AnApiThatBeganToUseTheConnectionDuringASignInAgainIsNotConfirmedByIt()
+    {
+        await using var s = await RemoteAsync();
+        long id;
+        using (Actor.Use(Actor.Window)) id = (await s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }))!["connection"]!["id"]!.GetValue<long>();
+        Assert.True(s.R.Conns.IsConfirmed(id));
+        s.R.Browser.OnOpen = () =>
+        {
+            using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+            s.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "notes", ["baseUrl"] = "https://api.notes.example/v1", ["connectionId"] = id }, Ct).GetAwaiter().GetResult();
+        };
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(s.R.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
     public async Task AServerChangedBetweenTheCheckAndTheAttachIsNotAttachedAndTheNewConnectionIsRemoved()
     {
         await using var s = await RemoteAsync();

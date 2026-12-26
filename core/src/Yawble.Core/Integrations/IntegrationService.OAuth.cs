@@ -88,6 +88,11 @@ public sealed partial class IntegrationService
                 throw new ArgumentException($"'{existing.Name}' is also used by {string.Join(", ", existing.UsedBy.Where(u => !string.Equals(u, api.Name, StringComparison.OrdinalIgnoreCase)))}; sign in as a new connection instead");
         }
 
+        // what decides where the API's Connection leads, as stored, and what the Connection signed in to again looks like: read before anything is awaited,
+        // compared just before the tokens are saved, and again by the attach
+        var read = api is null ? null : ApiLeads(api.Id);
+        var readConnection = existing is null ? default : ConnectionRead(existing.Id);
+
         Uri authorize, token;
         string? issuer = null;
         var issRequired = false;
@@ -134,16 +139,12 @@ public sealed partial class IntegrationService
         if (!_signingIn.TryAdd(key, 0)) throw new ArgumentException("a sign-in for this is already open in your browser: finish it there");
         try
         {
-            // what decides where the API's Connection leads, as stored: compared just before the tokens are saved, and again by the attach
-            var read = api is null ? null : ApiLeads(api.Id);
-            // a Connection signed in to again: its own plain fields, name and kind, and the entries that use it with the values they have now
-            var readConnection = existing is null ? null : ConnectionLeads(existing.Id);
             long id;
             try
             {
                 id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct,
                     api is null && existing is null ? null
-                        : () => (api is null || Equals(ApiLeads(api.Id), read)) && (existing is null || ConnectionLeads(existing.Id) == readConnection));
+                        : () => (api is null || Equals(ApiLeads(api.Id), read)) && (existing is null || ConnectionUnchanged(existing.Id, readConnection)));
             }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
@@ -196,8 +197,28 @@ public sealed partial class IntegrationService
         using var c = Open();
         lines.AddRange(c.Query("SELECT 'api ' || name || ' ' || base_url || ' ' || kind || ' ' || coalesce(auth, '') FROM apis WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
         lines.AddRange(c.Query("SELECT 'mcp ' || name || ' ' || transport || ' ' || coalesce(url, '') || ' ' || coalesce(auth, '') FROM mcp_servers WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
+        // the host programs that read it, with what decides what they run and which field they read (a program is not in UsedBy)
+        lines.AddRange(c.Query("""
+            SELECT 'task ' || t.team_id || '|' || t.name || '|' || t.repo || '|' || t.program || '|' || t.args || '|' || t.workdir || '|' || t.timeout_s || '|' || t.env_names || '|' || t.watch
+                || '|' || t.pin_mode || '|' || t.command_line_only || '|' || t.env_from_connections || '|' || coalesce(t.os_commands, '') || '|' || coalesce(t.params, '') || '|' || coalesce(t.folder, '')
+                || '|' || coalesce(t.description, '') || '|' || coalesce(t.check_after, '')
+            FROM host_tasks t
+            WHERE EXISTS (SELECT 1 FROM json_each(t.env_from_connections) b WHERE CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $s)
+            ORDER BY t.id;
+            """, r => r.GetString(0), ("$s", id.ToString(CultureInfo.InvariantCulture))));
+        lines.AddRange(c.Query("SELECT 'mailbox ' || id || ' ' || name FROM email_integrations WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
         return string.Join('\n', lines);
     }
+
+    /// <summary>What a Connection that is signed in to again looked like when the sign-in began: where it leads, and whether it was confirmed.</summary>
+    private (string? Leads, bool Confirmed) ConnectionRead(long id) => (ConnectionLeads(id), Conns.IsConfirmed(id));
+
+    /// <summary>
+    /// True when the Connection still leads where it did and was not unconfirmed since (by any change that takes the confirmation away).
+    /// A refresh of the tokens changes neither.
+    /// </summary>
+    private bool ConnectionUnchanged(long id, (string? Leads, bool Confirmed) read) =>
+        ConnectionLeads(id) == read.Leads && (!read.Confirmed || Conns.IsConfirmed(id));
 
     /// <summary>The issuer an OpenID Connect discovery address belongs to (its "/.well-known/openid-configuration" taken off), or null.</summary>
     private static Uri? OpenIdIssuer(string? openIdConnectUrl)

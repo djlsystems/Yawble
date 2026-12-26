@@ -642,8 +642,9 @@ public sealed partial class IntegrationService : IAsyncDisposable
             _challenges.TryGetValue(s.Name, out var www);
             // what decides where the Connection leads, as stored now: compared just before the tokens are saved, and again by the attach
             var read = McpLeads(s.Id);
+            var readConnection = existing is { } ex ? ConnectionRead(ex) : default;
             long id;
-            try { id = await OAuth.SignInAsync(s.Name, new Uri(s.Url), www, existing, ct, () => Equals(McpLeads(s.Id), read)); }
+            try { id = await OAuth.SignInAsync(s.Name, new Uri(s.Url), www, existing, ct, () => Equals(McpLeads(s.Id), read) && (existing is not { } e2 || ConnectionUnchanged(e2, readConnection))); }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (id != s.ConnectionId || s.Auth?.Type != "oauth") Conns.EntryChanged(id, atWindow);
             var attached = read is { } r && Exec("UPDATE mcp_servers SET auth = $au, connection_id = $cid, status = NULL, updated_at = $now " +

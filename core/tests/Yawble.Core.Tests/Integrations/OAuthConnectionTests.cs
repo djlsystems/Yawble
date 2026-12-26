@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Globalization;
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -7,6 +8,7 @@ using Yawble.Core.Connections;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
 using Yawble.Core.Provenance;
+using Yawble.Core.Tasks;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Xunit;
@@ -433,6 +435,98 @@ public class OAuthConnectionTests
         r.Browser.OnOpen = () => r.Rpc("integrations.connectionTest", new JsonObject { ["id"] = id }).GetAwaiter().GetResult();
         using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
         Assert.Equal(1, r.Refreshes);
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task ABaseAddressChangedDuringTheProviderLookupSavesAttachesAndConfirmsNothing()
+    {
+        // a spec that names no sign-in addresses: they are looked up at the provider, and the entry changes while that answer is being made
+        await using var r = await Rig.Make(Spec("", ""));
+        r.Http.Add(IdpMeta, _ =>
+        {
+            ChangeOverTheLink(r, ChangedBase());
+            var meta = new JsonObject
+            {
+                ["issuer"] = Idp, ["authorization_endpoint"] = Authorize, ["token_endpoint"] = TokenUrl,
+                ["code_challenge_methods_supported"] = new JsonArray("S256"),
+            };
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(meta.ToJsonString(), System.Text.Encoding.UTF8, "application/json") };
+        });
+        using var _ = Actor.Use(Actor.Window);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.Rpc("integrations.oauthSignIn", new JsonObject { ["api"] = "notes", ["clientId"] = "notes-app", ["provider"] = Idp }));
+        Assert.Contains("sign in again", e.Message);
+        Assert.Empty(r.Conns.List());
+        var api = ((JsonArray)(await r.Rpc("integrations.apiList"))!).Single(a => a!["name"]!.GetValue<string>() == "notes")!;
+        Assert.Equal("https://elsewhere.example.test/v1", api["baseUrl"]!.GetValue<string>());
+        Assert.Null(api["connectionId"]);
+    }
+
+    private static HostTaskDef ProgramReading(string name, long connection, params string[] args) =>
+        new(name, "repo", "dotnet", args, "", 60, [], []) { EnvFromConnections = [new EnvBinding("TOK", connection.ToString(CultureInfo.InvariantCulture), "access_token", "Notes sign-in")] };
+
+    private static void SaveProgramOverTheLink(Rig r, HostTaskDef def)
+    {
+        using var _ = Actor.Use(Actor.CloudViewer("viewer"));
+        new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, def, "viewer");
+    }
+
+    public static TheoryData<bool> ConfirmedAtTheStart => new() { true, false };
+
+    private static async Task<long> ConnectionForProgramAsync(Rig r, bool confirmed)
+    {
+        using (Actor.Use(confirmed ? Actor.Window : Actor.CloudViewer("viewer"))) return await PlainSignInAsync(r);
+    }
+
+    [Theory]
+    [MemberData(nameof(ConfirmedAtTheStart))]
+    public async Task AProgramBoundToAConnectionDuringASignInAgainIsNotConfirmedByIt(bool confirmed)
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionForProgramAsync(r, confirmed);
+        Assert.Equal(confirmed, r.Conns.IsConfirmed(id));
+        r.Browser.OnOpen = () => SaveProgramOverTheLink(r, ProgramReading("build", id));
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Theory]
+    [MemberData(nameof(ConfirmedAtTheStart))]
+    public async Task ABoundProgramChangedDuringASignInAgainIsNotConfirmedByIt(bool confirmed)
+    {
+        await using var r = await Rig.Make();
+        var id = await ConnectionForProgramAsync(r, confirmed);
+        using (Actor.Use(Actor.Window))
+        {
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id), "person");
+            if (confirmed) Assert.True(r.Conns.IsConfirmed(id));
+        }
+        r.Browser.OnOpen = () => SaveProgramOverTheLink(r, ProgramReading("build", id, "--other"));
+        using (Actor.Use(Actor.Window))
+        {
+            var e = await Assert.ThrowsAnyAsync<Exception>(() => PlainSignInAsync(r, id));
+            Assert.Contains("sign in again", e.Message);
+        }
+        Assert.False(r.Conns.IsConfirmed(id));
+    }
+
+    [Fact]
+    public async Task AConnectionWithABoundProgramThatNothingChangedIsConfirmedWhenSignedInAgainAtTheWindow()
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window))
+        {
+            id = await PlainSignInAsync(r);
+            new HostTaskStore(r.Db.ConnectionString, TimeProvider.System).Save(r.Alpha, ProgramReading("build", id), "person");
+        }
+        Assert.True(r.Conns.IsConfirmed(id));
+        r.Browser.OnOpen = () => r.Rpc("integrations.connectionTest", new JsonObject { ["id"] = id }).GetAwaiter().GetResult(); // a refresh meanwhile
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await PlainSignInAsync(r, id));
         Assert.True(r.Conns.IsConfirmed(id));
     }
 
