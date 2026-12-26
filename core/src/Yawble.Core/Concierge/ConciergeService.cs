@@ -569,7 +569,7 @@ public sealed class ConciergeService
             var built = ConciergePrompt.BuildTurn(await tools.TeamListAsync(ct), focus, notes.Text, _store.Messages(id), _clock.GetLocalNow(),
                 review: text is null, pending: Actions?.PendingIn(id), carriesOn: carriesOn,
                 waiting: Approvals?.PendingIn(id).Select(e => (e.Id, e.Tool, e.Plan)).ToList(), lessons: lessons.Body, retro: retro, notesLimit: notesLimit, lessonsLimit: lessonsLimit,
-                compact: compact, plan: plan is null ? null : ConciergePlans.Outline(plan));
+                compact: compact, plan: _plans.InPrompt(id) is { } shown ? ConciergePlans.ForPrompt(shown, byPerson, runsPlan: plan is not null) : null, runsPlan: plan is not null);
             if (compact) _lastCompaction = (notes.Version, _clock.GetUtcNow());
             else if (built.NeedsCompaction && CompactionAllowed(notes.Version)) _compactDue[id] = 0;
             // A turn whose prompt carries the notes (the lessons) whole may write them; one that saw only part must read them first.

@@ -319,10 +319,73 @@ public sealed partial class ConciergePlans
         if (plan.Held != held) Changed?.Invoke(conversationId);
     }
 
-    /// <summary>The plan's steps with their states, one line each, for the prompt of its turn.</summary>
-    public static string Outline(PlanRow plan)
+    // ------------------------------------------------------------------ what a turn's prompt says of it
+
+    /// <summary>The most one step takes in a prompt: in the plan's own turn, and in any other turn of its chat.</summary>
+    private const int StepChars = 250, StepCharsElsewhere = 130;
+
+    /// <summary>
+    /// The chat's active plan, or its newest one when that ended after the person last wrote (what follows then is about its
+    /// end); null: a prompt says nothing of a plan.
+    /// </summary>
+    public PlanRow? InPrompt(string conversationId) => Plans("""
+        p.conversation_id = $c AND p.id = (SELECT max(n.id) FROM concierge_plans n WHERE n.conversation_id = $c)
+        AND (p.state = 'active' OR p.ended_at >= (SELECT max(m.at) FROM concierge_messages m WHERE m.conversation_id = $c AND m.role = 'user'))
+        """, ("$c", conversationId)).FirstOrDefault();
+
+    /// <summary>The plan for a turn's prompt: its steps, what holds for it now, and what this turn may do about it.</summary>
+    /// <param name="byPerson">The turn of the person's message, which <see cref="PersonWrote"/> has seen.</param>
+    /// <param name="runsPlan">The turn the due step was offered to.</param>
+    public static string ForPrompt(PlanRow plan, bool byPerson, bool runsPlan)
     {
-        var next = Current(plan)?.N;
-        return string.Join("\n", plan.Steps.Select(s => $"{s.N}. {OneLine(s.Team)}: {s.Text} ({(s.N == next ? "due now" : s.State == "done" ? "done" : "later")})"));
+        if (plan.State == "done") return "The plan the person agreed to is done: every step of it was done. Nothing more follows by itself.";
+        if (plan.State != "active")
+            return "The plan the person agreed to has ended before all of it was done; its **Update** says why and what was not done. No step of it will be done any more: " +
+                   "the person asks for one in a message, or agrees to a new plan.";
+        return $"The person agreed to these steps on {ConciergeTime.Text(plan.AgreedAt)}. The app keeps them until {ConciergeTime.Text(plan.ExpiresAt)}, and only plan_next does one, exactly as recorded:\n" +
+               $"{Outline(plan, runsPlan ? StepChars : StepCharsElsewhere)}\n{Holds(plan, byPerson, runsPlan)}";
+    }
+
+    private static string Holds(PlanRow plan, bool byPerson, bool runsPlan)
+    {
+        var step = Current(plan);
+        if (plan.Held is not null)
+            return "The plan is paused: the person's last message came through the Cloud Link. It waits for a message from them in the app's window on this computer; until then no further step is done " +
+                   $"and plan_next is refused. Say so.{(step is { State: "asked" } ? $" Their click on request {step.Request} still counts." : "")} They can end the plan with Stop plan.";
+        var next = plan.Steps.FirstOrDefault(s => s.State == "pending")?.N;
+        var now = step switch
+        {
+            { State: "running" } => $"Step {step.N} is being done right now.",
+            { State: "asked" } when IsProgram(step.Tool) => $"Step {step.N} waits for the person's click on request {step.Request} (the bell, Needs you). A yes in the chat does not answer it.",
+            { State: "asked" } when byPerson => $"Step {step.N} waits for the person's click on request {step.Request} in the app's window. If their new message says yes to it, call plan_next: that is their yes.",
+            { State: "asked" } => $"Step {step.N} waits for the person's click on request {step.Request} in the app's window, or for a yes in their next message.",
+            { State: "pending" } when plan.Due && runsPlan => $"Step {step.N} is due, and this turn is for it.",
+            { State: "pending" } when plan.Due && byPerson && plan.Offer == 2 =>
+                $"The plan waits for the person's word to do step {step.N}. If their new message says yes to it, call plan_next now; without their yes, do not.",
+            { State: "pending" } when plan.Due && byPerson =>
+                $"Step {step.N} is due. If their new message says to go on, call plan_next now; if it is about something else, the app gives you a turn for the step after this one.",
+            { State: "pending" } when plan.Due => $"The plan waits for the person's word to do step {step.N}: a yes in their next message makes you do it. You cannot do it in this turn.",
+            _ => $"It waits for {WaitingFor(plan)}, so no step is due and plan_next is refused now. {(next is null ? "When that has ended well, the plan is done." : $"When that has ended well, the app gives you a turn for step {next}.")}",
+        };
+        return byPerson ? now + " If they want the plan to end, call plan_stop; if they agree to other steps, plan_record with the whole new list, which replaces this plan." : now;
+    }
+
+    /// <summary>The plan's steps with their states, one line of at most <paramref name="max"/> characters each: every step is there, and only its text is cut.</summary>
+    public static string Outline(PlanRow plan, int max = StepChars)
+    {
+        var current = Current(plan)?.N;
+        return string.Join("\n", plan.Steps.Select(s =>
+        {
+            var head = $"{s.N}. {Clip(OneLine(s.Team), 40)}: ";
+            var state = s.State switch
+            {
+                "done" => " (done)",
+                "running" => " (being done now)",
+                "asked" => " (waits for the person's answer)",
+                "waiting" => " (started, not over yet)",
+                _ => s.N != current ? " (later)" : plan.Due ? " (due now)" : " (next, not due yet)",
+            };
+            return head + Clip(s.Text, max - head.Length - state.Length) + state;
+        }));
     }
 }

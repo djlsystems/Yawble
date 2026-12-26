@@ -875,6 +875,7 @@ public sealed class ConciergeTools(
             ("follow_up", "boolean", "true to be woken to review the outcome when an update arrives (an extra agent turn); default false: the person just sees the update.", false),
             ("images", "string", ImagesParameter, false)),
         Tool("answer", "Answer an open decision of a team (question number from team_status) for the person, once they have told you the answer. " +
+                       "Say in it who really does the work: the team, the person or you, and you only for what you do in this turn or what is a recorded step of a plan. " +
                        "An old question (its deliverable has ended) is refused with reopen_needed and a question: ask the person exactly that, and only after their yes call again with reopen true.",
             ("team", "string", "The team's name.", true), ("question", "integer", "The question's number.", true),
             ("answer", "string", "The answer, as the person gave it.", true),
