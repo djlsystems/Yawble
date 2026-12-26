@@ -113,6 +113,42 @@ public class McpRemoteStoreTests
         Assert.Equal("y.js", row["args"]![0]!.GetValue<string>());
     }
 
+    private static void DamageFields(TempDb db, long id)
+    {
+        using var c = new SqliteConnection(db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "UPDATE connections SET fields = '{not json' WHERE id = $i;";
+        cmd.Parameters.AddWithValue("$i", id);
+        Assert.Equal(1, cmd.ExecuteNonQuery());
+    }
+
+    [Fact]
+    public async Task ANewValueRepairsAServersConnectionWhoseFieldsWereDamagedWhileRunning()
+    {
+        await using var r = Rig.Make();
+        await r.SaveLocal("fake");
+        var id = Assert.Single(r.Conns.List()).Id;
+        DamageFields(r.Db, id);
+
+        await r.SaveLocal("fake", "sk_live_REPLACEMENT_1234567890");
+
+        Assert.Equal(id, Assert.Single(r.Conns.List()).Id);
+        Assert.Equal("sk_live_REPLACEMENT_1234567890", r.Conns.Secrets(id)["API_KEY"]);
+        Assert.Equal(id, (await r.Row("fake"))["connection"]!["id"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task AServerWhoseConnectionsFieldsWereDamagedWhileRunning_AsksForTheValueWhenItIsNotGiven()
+    {
+        await using var r = Rig.Make();
+        await r.SaveLocal("fake");
+        DamageFields(r.Db, Assert.Single(r.Conns.List()).Id);
+
+        var e = await Assert.ThrowsAsync<Yawble.Core.Ipc.RpcException>(() => r.SaveLocal("fake", ""));
+        Assert.Contains("give a value for API_KEY", e.Message);
+    }
+
     [Fact]
     public async Task SameSecretsReuseTheConnection()
     {

@@ -443,8 +443,22 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         return items;
     }
 
-    /// <summary>The credential store could not be asked (it is locked, or its file cannot be read): nothing is known about the item, and the others are still listed.</summary>
-    private static bool StoreFailed(Exception e) => e is IOException or Credentials.CredentialStoreException;
+    /// <summary>The credential store could not be asked (its file cannot be read, for example): nothing is known about the item, and the others are still listed.</summary>
+    internal static bool StoreFailed(Exception e) => e is IOException or UnauthorizedAccessException or Credentials.CredentialStoreException;
+
+    private const string NotCheckedText = "This could not be checked now", NotCheckedFix = "open this page again later: it is checked each time the list is read";
+
+    /// <summary>
+    /// An item that could not be checked on this read. One with words stays as it was written; one stored without any (what a move wrote, or an import
+    /// while the store failed) says that it could not be checked, marked <c>unchecked</c>. For the reader only: it is never stored, so the next read
+    /// that can check it gives the usual words.
+    /// </summary>
+    private static ReadyItem NotChecked(ReadyItem item) => item.Fails.Length > 0 ? item : item with
+    {
+        Fails = NotCheckedText,
+        Fix = item.Fix.Length > 0 ? item.Fix : NotCheckedFix,
+        Detail = new JsonObject { ["unchecked"] = true },
+    };
 
     /// <summary>Whether a Connection of this name is here; false when the store cannot be asked.</summary>
     private bool ConnectionIsHere(long teamId, string name)
@@ -454,14 +468,14 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     }
 
     /// <summary>
-    /// A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is. It stays as it was written when
-    /// the credential store cannot be asked.
+    /// A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is. When the credential
+    /// store cannot be asked it is <see cref="NotChecked"/>.
     /// </summary>
     private ReadyItem? ConnectionItem(long teamId, ReadyItem item)
     {
         ConnectionState state;
         try { state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
-        catch (Exception e) when (StoreFailed(e)) { return item; }
+        catch (Exception e) when (StoreFailed(e)) { return NotChecked(item); }
         return state == ConnectionState.Ready ? null : ConnectionText(item, state);
     }
 
@@ -476,7 +490,7 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         ConnectionState state;
         bool confirmed;
         try { (state, confirmed) = (Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields), Probe.ConnectionConfirmed(teamId, item.Name)); }
-        catch (Exception e) when (StoreFailed(e)) { return item; }
+        catch (Exception e) when (StoreFailed(e)) { return NotChecked(item); }
         if (confirmed) return state == ConnectionState.Ready ? null : ConnectionText(plain, state);
         return ConfirmText(item, state, ReasonOf(item.Fix));
     }
@@ -532,7 +546,8 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     /// <summary>
     /// The same, from what the import reports to set again (<see cref="ImportedSecrets.SetAgainItems"/>), by kind: never one it
     /// restored or kept. One item per Connection, also when <paramref name="needs"/> names it too and several of its fields are
-    /// missing; it is listed only while it does not work here (<see cref="IDependencyProbe.ConnectionStateOf"/>).
+    /// missing; it is listed only while it does not work here (<see cref="IDependencyProbe.ConnectionStateOf"/>), or while the credential
+    /// store cannot say: then without words, and every other item is still listed.
     /// </summary>
     public static IReadOnlyList<ReadyItem> Items(TeamNeeds needs, IDependencyProbe probe, long teamId, IEnumerable<SecretToSet> toSet)
     {
@@ -567,16 +582,21 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         }
         foreach (var (name, token, fields) in connections.Values)
         {
-            var state = probe.ConnectionStateOf(teamId, name, fields);
+            // Null: the credential store cannot be asked. The item is then written without saying what fails, for a later read to say.
+            ConnectionState? state;
+            try { state = probe.ConnectionStateOf(teamId, name, fields); }
+            catch (Exception e) when (StoreFailed(e)) { state = null; }
             // A Connection a move left unwritten because it is not confirmed here is listed with the reason, also when a value is already
             // here, and stays listed until it is confirmed or the person keeps the value; its words are told again on each read.
             if (whyOf.TryGetValue(name, out var why))
             {
-                items.Add(ConfirmText(new ReadyItem(Secret, name, "", "", token ? ConfirmTokenSubject : ConfirmConnectionSubject, fields), state, why));
+                var left = new ReadyItem(Secret, name, "", why, token ? ConfirmTokenSubject : ConfirmConnectionSubject, fields);
+                items.Add(state is { } there ? ConfirmText(left, there, why) : left);
                 continue;
             }
             if (state == ConnectionState.Ready) continue;
-            items.Add(ConnectionText(new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields), state));
+            var plain = new ReadyItem(Secret, name, "", "", token ? TokenSubject : ConnectionSubject, fields);
+            items.Add(state is { } known ? ConnectionText(plain, known) : plain);
         }
         foreach (var cli in TeamDependencyCheck.AgentsToCheck(needs, probe))
         {

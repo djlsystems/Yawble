@@ -382,6 +382,25 @@ with no `scripts/test.ps1` gets one line and exit code 2. When a chosen step nee
 is recorded as its own step `npm ci` of the same run. As a host task (`YAWBLE_HOST_TASK`) the run's starter is
 `host-task:<task> (<team>)`.
 
+On Windows, when the `core` step runs, the worktree first gets the sandbox's `wxc-exec.exe`, at the version and sha256
+the tested commit pins in its `sandbox.lock.json`. `.toolchain` is not in git, and without that file every real Windows
+sandbox test skips. The file is copied from this checkout's `.toolchain` when version and sha256 match. Otherwise the
+commit's own `toolchain/fetch-wxc-exec.mjs` fetches it into the worktree, for 5 minutes at most. This checkout's
+`.toolchain` is only read.
+
+The run never fails because of it. When the file cannot be had (the fetch fails or takes too long, there is no node, or
+the commit has no lock, no pin for this platform or no fetch script), or when it is there and the sandbox still refuses
+to start, the exit code stays that of `test.ps1` and one line gives the reason. The same text is the run report's
+summary ([Host run reporting](host-run-reporting.md)):
+
+```
+The real Windows sandbox tests will be skipped: this commit has no sandbox.lock.json.
+::yawble summary The real Windows sandbox tests will be skipped: this commit has no sandbox.lock.json.
+```
+
+Tests that skip for another reason (a CLI that is not installed or not signed in, a switch that is off, Linux or macOS
+only) do not cause that line. With `YAWBLE_RUN_LINES_BY_CALLER=1` the `::yawble` line is left out.
+
 To offer it to teams as a host program, register `desktop-test-ref` with:
 
 - program `powershell`;

@@ -233,10 +233,83 @@ public class TeamReadyChecklistTests
         Assert.Equal("set Billing in Team settings > Environment", stored.Single(i => i.Subject == TeamReadyChecklist.EnvSubject).Fix);
     }
 
+    private const string NotChecked = "This could not be checked now", OpenLater = "open this page again later: it is checked each time the list is read";
+
+    /// <summary>What a team needs of which nothing is here: a Connection, a sign-in and one a move left unconfirmed, beside a variable, a CLI and a folder.</summary>
+    private static IReadOnlyList<ReadyItem> MixedItems(Rig rig) => TeamReadyChecklist.Items(
+        new TeamNeeds
+        {
+            Connections = [new() { Id = "u1", Name = "Billing" }],
+            Agents = [new() { Member = "Ada", Cli = "claude" }],
+            Folders = [new() { Binding = "work", SourcePath = @"D:\work" }],
+        }, rig.Probe, rig.Alpha,
+        [
+            new SecretToSet(SecretItem.TeamEnvKind, "API_TOKEN", ""),
+            new SecretToSet(SecretItem.IntegrationTokenKind, "Gmail", "access_token"),
+            new SecretToSet(SecretItem.ConnectionKind, "Twilio", "token") { Why = TeamSecrets.ConfirmReason },
+        ]);
+
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ACredentialStoreThatFails_KeepsTheConnectionItemsAsWritten_AndTheListStillAnswers(bool io)
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task Items_WhileTheStoreFails_ListEachConnectionWithoutWords_BesideEveryOtherItem_AndARereadSaysThem(string how)
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Probe.StoreFails = _ => FakeDependencyProbe.StoreFailure(how);
+        rig.List.Write(rig.Alpha, MixedItems(rig));
+
+        var stored = rig.List.Stored(rig.Alpha);
+        Assert.Equal(["API_TOKEN", "Billing", "Gmail", "Twilio", "claude", "work"], stored.Select(i => i.Name).Order(StringComparer.Ordinal));
+        ReadyItem Stored(string name) => stored.Single(i => i.Name == name);
+        Assert.Equal((TeamReadyChecklist.ConnectionSubject, "", ""), (Stored("Billing").Subject, Stored("Billing").Fails, Stored("Billing").Fix));
+        Assert.Equal((TeamReadyChecklist.TokenSubject, "", ""), (Stored("Gmail").Subject, Stored("Gmail").Fails, Stored("Gmail").Fix));
+        Assert.Equal((TeamReadyChecklist.ConfirmConnectionSubject, "", TeamSecrets.ConfirmReason), (Stored("Twilio").Subject, Stored("Twilio").Fails, Stored("Twilio").Fix));
+        Assert.Equal(["access_token"], Stored("Gmail").NamedFields);
+        Assert.Equal(["token"], Stored("Twilio").NamedFields);
+
+        var items = await rig.Items(rig.Alpha);
+        Assert.Equal(6, items.Count);
+        JsonObject Item(string name) => items.Single(i => i!["name"]!.GetValue<string>() == name)!.AsObject();
+        foreach (var (name, fix) in new[] { ("Billing", OpenLater), ("Gmail", OpenLater), ("Twilio", TeamSecrets.ConfirmReason) })
+        {
+            Assert.Equal((NotChecked, fix), (Item(name)["fails"]!.GetValue<string>(), Item(name)["fix"]!.GetValue<string>()));
+            Assert.True(Item(name)["unchecked"]!.GetValue<bool>());
+        }
+        foreach (var name in new[] { "API_TOKEN", "claude", "work" }) Assert.False(Item(name).ContainsKey("unchecked"));
+        Assert.DoesNotContain(FakeDependencyProbe.StoreFailureText, items.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(stored.Select(i => (i.Name, i.Fails, i.Fix)), rig.List.Stored(rig.Alpha).Select(i => (i.Name, i.Fails, i.Fix))); // a read stores nothing
+
+        // The store answers: Billing works and is off the list, Gmail is missing, Twilio has a value but is not confirmed.
+        rig.Probe.StoreFails = null;
+        rig.Probe.Connections.Add((rig.Alpha, "Billing"));
+        rig.Probe.Connections.Add((rig.Alpha, "Twilio"));
+        rig.Probe.Unconfirmed.Add("Twilio");
+        items = await rig.Items(rig.Alpha);
+        Assert.Equal(5, items.Count);
+        Assert.Equal("sign in to Gmail in Settings > Integrations > Connections", Item("Gmail")["fix"]!.GetValue<string>());
+        Assert.StartsWith("the move did not write the secret of the Connection Twilio", Item("Twilio")["fails"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.StartsWith(TeamSecrets.ConfirmReason, Item("Twilio")["fix"]!.GetValue<string>(), StringComparison.Ordinal);
+        Assert.True(Item("Twilio")["keepable"]!.GetValue<bool>());
+        Assert.DoesNotContain(items, i => i!.AsObject().ContainsKey("unchecked"));
+    }
+
+    [Fact]
+    public async Task Items_WhenTheStoreFailsForOneConnection_TheOthersHaveTheirWords()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Probe.StoreFails = name => name == "Billing" ? FakeDependencyProbe.StoreFailure("io") : null;
+        var items = MixedItems(rig);
+        Assert.Equal("", items.Single(i => i.Name == "Billing").Fails);
+        Assert.Equal("calls through the integration Gmail fail: it is not signed in", items.Single(i => i.Name == "Gmail").Fails);
+        Assert.Equal("calls through the Connection Twilio fail", items.Single(i => i.Name == "Twilio").Fails);
+    }
+
+    [Theory]
+    [InlineData("io")]
+    [InlineData("store")]
+    [InlineData("access")]
+    public async Task ACredentialStoreThatFails_KeepsTheConnectionItemsAsWritten_AndTheListStillAnswers(string how)
     {
         await using var rig = await Rig.StartAsync();
         var written = TeamReadyChecklist.Items(new TeamNeeds { Connections = [new() { Id = "u1", Name = "Billing" }] }, rig.Probe, rig.Alpha,
@@ -247,7 +320,7 @@ public class TeamReadyChecklistTests
         rig.List.Probe = new DependencyProbe(connectionState: (_, name, _) =>
         {
             asked.Add(name);
-            throw io ? new IOException("the store's file is in use") : new Yawble.Core.Credentials.CredentialStoreException("the store is locked");
+            throw FakeDependencyProbe.StoreFailure(how);
         });
 
         var items = await rig.Items(rig.Alpha);
@@ -256,6 +329,7 @@ public class TeamReadyChecklistTests
         Assert.Equal(rig.List.Stored(rig.Alpha).Select(i => (i.Name, i.Fails, i.Fix)),
             items.Select(i => (i!["name"]!.GetValue<string>(), i["fails"]!.GetValue<string>(), i["fix"]!.GetValue<string>())));
         Assert.Equal(4, items.Count);
+        Assert.DoesNotContain(items, i => i!.AsObject().ContainsKey("unchecked"));
     }
 
     [Fact]

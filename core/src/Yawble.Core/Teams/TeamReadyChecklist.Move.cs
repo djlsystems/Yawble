@@ -122,7 +122,7 @@ public sealed partial class TeamReadyChecklist
 
     // ------------------------------------------------------------------ read again
 
-    /// <summary>The item as the row says now; null when it is done or the row is gone. An item whose row cannot be read stays as it was written.</summary>
+    /// <summary>The item as the row says now; null when it is done or the row is gone. When its row or the credential store cannot be read it is <see cref="NotChecked"/>.</summary>
     private ReadyItem? MoveStillOpen(long teamId, ReadyItem item)
     {
         if (item.NamedFields.Count != 1 || !long.TryParse(item.NamedFields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return null;
@@ -137,7 +137,7 @@ public sealed partial class TeamReadyChecklist
                 _ => AsksEachRunNow(c, teamId, item, id),
             };
         }
-        catch (Exception e) when (e is SqliteException or JsonException or InvalidOperationException || StoreFailed(e)) { return item; }
+        catch (Exception e) when (e is SqliteException or JsonException or InvalidOperationException || StoreFailed(e)) { return NotChecked(item); }
     }
 
     private ReadyItem? MadeConnectionNow(SqliteConnection c, long teamId, ReadyItem item, long id)

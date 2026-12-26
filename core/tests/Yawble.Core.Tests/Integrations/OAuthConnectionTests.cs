@@ -814,6 +814,30 @@ public class OAuthConnectionTests
         Assert.Equal(At1, r.Conns.Secrets(id)["access_token"]);
     }
 
+    /// <summary>A Connection whose stored fields became unreadable while the app runs is signed in to again, with the client secret typed again or left out.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SigningInAgainRepairsAConnectionWhoseFieldsWereDamagedWhileRunning(bool secretGiven)
+    {
+        await using var r = await Rig.Make();
+        long id;
+        using (Actor.Use(Actor.Window)) id = await r.SignIn(secret: ClientSecret);
+        var tokenKey = ConnectionService.Key(r.Text($"SELECT store_key FROM connections WHERE id = {id}"), "access_token");
+        r.Store.Set(tokenKey, "at_OLD_notes_supersecret_0123"); // the fake provider gives the same token each time: tell the old one from the new
+        r.Text($"UPDATE connections SET fields = '{{not json' WHERE id = {id}");
+
+        using (Actor.Use(Actor.Window)) Assert.Equal(id, await r.SignIn(secret: secretGiven ? ClientSecret : null, connectionId: id));
+
+        Assert.Equal(id, Assert.Single(r.Conns.List()).Id);
+        var secrets = r.Conns.Secrets(id);
+        Assert.Equal(At1, secrets["access_token"]);
+        Assert.Equal(secretGiven, r.TokenForms[^1].ContainsKey("client_secret")); // left out: the stored one can no longer be found
+        Assert.Equal(secretGiven, secrets.ContainsKey("client_secret"));
+        Assert.Equal("works", r.Conns.Get(id)!.Status);
+        Assert.True(r.Conns.IsConfirmed(id));
+    }
+
     [Fact]
     public async Task TestRefreshes()
     {

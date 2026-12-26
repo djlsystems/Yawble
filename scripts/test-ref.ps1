@@ -18,7 +18,16 @@
 # With the e2e step chosen (-Only e2e, or every step), the Playwright JSON report shell\test-results\e2e-results.json
 # is copied from the worktree to the same path in this checkout before the worktree goes (an older one there is
 # deleted at the start). The npm ci step adds the run-report line `::yawble step npm ci`.
+# On Windows, with the core step chosen (-Only core, or every step), the worktree gets the sandbox's wxc-exec.exe before
+# test.ps1 starts: .toolchain is not in git, and without that file every real Windows sandbox test skips. Version and
+# sha256 are the ones the tested commit pins (its sandbox.lock.json). This checkout's .toolchain copy is used when both
+# match; otherwise the commit's own toolchain\fetch-wxc-exec.mjs fetches it into the worktree, for 5 minutes at most.
+# This checkout's .toolchain is only read. When the file cannot be had, or it is there and the sandbox still refuses to
+# start (the first such skip reason in test.ps1's output), the run goes on with its exit code unchanged and one line
+# says that the real Windows sandbox tests are skipped and why, repeated as `::yawble summary <text>`. No `::yawble`
+# line is added here when YAWBLE_RUN_LINES_BY_CALLER is 1.
 # YAWBLE_TEST_REF_NPM_CI (for scripts/tests/test-ref.tests.ps1 only): a node script that runs in place of npm ci.
+# YAWBLE_TEST_REF_FETCH_SECONDS (for the same tests only): the time limit of the wxc-exec.exe fetch, in seconds.
 # Written for Windows PowerShell 5.1 as well as PowerShell 7.
 param([string]$Ref, [string[]]$Only, [string]$Filter)
 $ErrorActionPreference = 'Stop'
@@ -40,6 +49,114 @@ $e2eReportOut = Join-Path $root $e2eReportPath
 $e2eChosen = ($onlyNames.Count -eq 0) -or ($onlyNames -contains 'e2e')
 if ($e2eChosen) {
     try { if (Test-Path -LiteralPath $e2eReportOut) { Remove-Item -LiteralPath $e2eReportOut -Force -ErrorAction Stop } } catch { }
+}
+
+# One plain line, and the same text as the run report's summary (docs/host-run-reporting.md: the last summary wins).
+function Write-SandboxNotice([string]$Text) {
+    $flat = ($Text -replace '\s+', ' ').Trim()
+    if ($flat.Length -gt 480) { $flat = $flat.Substring(0, 477) + '...' }
+    Write-Host $flat
+    if ($env:YAWBLE_RUN_LINES_BY_CALLER -ne '1') { Write-Host "::yawble summary $flat" }
+}
+
+function Get-Sha256([string]$Path) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        try { return ([BitConverter]::ToString($sha.ComputeHash($stream)) -replace '-', '').ToLowerInvariant() } finally { $stream.Dispose() }
+    } finally { $sha.Dispose() }
+}
+
+# Runs the commit's own fetch script for one platform; returns '' when it exits 0, else why not. Its output is read
+# through .NET, not PowerShell: with this script's output redirected, Windows PowerShell 5.1 makes a program's stderr
+# line an error record, which 'Stop' throws.
+function Invoke-WxcExecFetch([string]$Tree, [string]$Rid) {
+    $node = Get-Command node -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $node) { return 'it could not be fetched: node was not found' }
+    $seconds = 0
+    if (-not [int]::TryParse("$env:YAWBLE_TEST_REF_FETCH_SECONDS", [ref]$seconds) -or $seconds -le 0) { $seconds = 300 }
+    $info = New-Object Diagnostics.ProcessStartInfo
+    $info.FileName = $node.Source
+    $info.Arguments = '"{0}" --platform {1}' -f (Join-Path $Tree 'toolchain\fetch-wxc-exec.mjs'), $Rid
+    $info.WorkingDirectory = $Tree
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($info)
+    $done = $false
+    try {
+        $stdout = $process.StandardOutput.ReadToEndAsync()
+        $stderr = $process.StandardError.ReadToEndAsync()
+        $done = $process.WaitForExit($seconds * 1000)
+        if (-not $done) { return "fetching it took longer than $seconds seconds and was stopped" }
+        if ($process.ExitCode -eq 0) { return '' }
+        # The line that names the fault: the script's own FAILED line or node's error (not its stack), and its cause.
+        $lines = @()
+        foreach ($read in $stderr, $stdout) { if ($read.Wait(5000)) { $lines += @($read.Result -split '\r?\n' | Where-Object { $_.Trim() }) } }
+        $why = @($lines | Where-Object { $_ -match '^FAILED\b|^\w*Error\b.*:' }) + $lines | Select-Object -First 1
+        $cause = $lines | Where-Object { $_ -match '\[cause\]: ' } | Select-Object -First 1
+        if ($cause) { $why = "$why ($(($cause -replace '^.*?\[cause\]: ', '').TrimEnd(' {')))" }
+        if (-not $why) { $why = 'it printed nothing' }
+        return "fetching it failed (exit code $($process.ExitCode)): $("$why".Trim())"
+    } finally {
+        if (-not $done) {
+            # Also on Ctrl+C: the fetch and anything it started end before the worktree is removed.
+            $ErrorActionPreference = 'Continue'
+            try { & taskkill.exe /T /F /PID $process.Id 2>&1 | Out-Null } catch { }
+            try { if (-not $process.HasExited) { $process.Kill() } } catch { }
+            try { $process.WaitForExit(5000) | Out-Null } catch { }
+        }
+        $process.Dispose()
+    }
+}
+
+# Puts the wxc-exec.exe the commit in $Tree pins where its core build looks for it (.toolchain\<rid>\sandbox\<version>\),
+# from $Checkout's .toolchain or by fetching it. Returns '' when it is there, else why not.
+function Add-WxcExec([string]$Checkout, [string]$Tree) {
+    try {
+        $lockFile = Join-Path $Tree 'sandbox.lock.json'
+        if (-not (Test-Path -LiteralPath $lockFile -PathType Leaf)) { return 'this commit has no sandbox.lock.json' }
+        try { $lock = Get-Content -Raw -LiteralPath $lockFile | ConvertFrom-Json } catch { return "this commit's sandbox.lock.json could not be read" }
+        # The same platform name as Yawble.Core.csproj uses without a RuntimeIdentifier.
+        $rid = 'win-' + [Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString().ToLowerInvariant()
+        $version = "$($lock.release.version)"
+        $pin = "$($lock.wxcExec.files.$rid.sha256)"
+        if ($version -notmatch '^\w[\w.+-]*$' -or -not $pin) { return "this commit's sandbox.lock.json pins no wxc-exec.exe for $rid" }
+        $relative = ".toolchain\$rid\sandbox\$version\wxc-exec.exe"
+        $here = Join-Path $Checkout $relative
+        $there = Join-Path $Tree $relative
+        $miss = "this checkout has no wxc-exec.exe $version"
+        if (Test-Path -LiteralPath $here -PathType Leaf) {
+            if ((Get-Sha256 $here) -eq $pin) {
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $there) | Out-Null
+                Copy-Item -LiteralPath $here -Destination $there -Force
+                Write-Host "wxc-exec.exe $version ($rid) copied from this checkout's .toolchain."
+                return ''
+            }
+            $miss = "this checkout's wxc-exec.exe $version is not the pinned file (sha256 differs)"
+        }
+        if (-not (Test-Path -LiteralPath (Join-Path $Tree 'toolchain\fetch-wxc-exec.mjs') -PathType Leaf)) {
+            return "$miss, and this commit has no toolchain\fetch-wxc-exec.mjs"
+        }
+        $why = Invoke-WxcExecFetch $Tree $rid
+        if ($why) { return "$miss, and $why" }
+        if (-not (Test-Path -LiteralPath $there -PathType Leaf)) { return "$miss, and the fetch left no file" }
+        if ((Get-Sha256 $there) -ne $pin) { return "$miss, and the fetched file is not the pinned one (sha256 differs)" }
+        Write-Host "wxc-exec.exe $version ($rid) fetched: $miss."
+        return ''
+    } catch {
+        return "wxc-exec.exe could not be put in the worktree: $($_.Exception.Message)"
+    }
+}
+
+# Why the sandbox cannot start, from a skipped test's reason line, or ''. Only the texts of the core tests' own probe
+# (core/tests/Yawble.Core.Tests/Launch/RealSandboxHost.cs): "the sandbox cannot run here:" alone is not enough, because
+# tests written for Linux only say it on Windows too.
+function Get-SandboxRefusal([string]$Line) {
+    $probe = 'the sandbox refused a proxy-mode request: |the proxy-mode sandbox did not finish its probe|the probe exited -?\d+ in the proxy-mode sandbox|libmxc_ffi is not loadable: '
+    if ($Line -match "^\s+(?:.*\bthe sandbox cannot run here: )?((?:$probe).*)$") { return $Matches[1] }
+    return ''
 }
 
 $tree = Join-Path $env:TEMP ("ytr-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -129,8 +246,29 @@ try {
             $childArgs = @()
             if ($onlyNames.Count -gt 0) { $childArgs += @('-Only', ($onlyNames -join ',')) }
             if ($Filter) { $childArgs += @('-Filter', $Filter) }
+            # Watch the output for a sandbox that refuses to start only when wxc-exec.exe is in place: without it the
+            # notice has already been printed.
+            # Windows is asked of .NET: a caller with a reduced environment may not pass $env:OS on.
+            $watch = $false
+            if ([Environment]::OSVersion.Platform -eq 'Win32NT' -and ($onlyNames.Count -eq 0 -or $onlyNames -contains 'core')) {
+                $missing = Add-WxcExec $root $tree
+                if ($missing) { Write-SandboxNotice "The real Windows sandbox tests will be skipped: $missing." } else { $watch = $true }
+            }
             $shellExe = (Get-Process -Id $PID).Path
-            & $shellExe -NoProfile -ExecutionPolicy Bypass -File $script @childArgs | ForEach-Object { Write-Host "$_" }
+            $afterSkip = $false
+            & $shellExe -NoProfile -ExecutionPolicy Bypass -File $script @childArgs | ForEach-Object {
+                $line = "$_"
+                if ($watch) {
+                    # A skipped test's line, then its reason. The notice goes before the reason, so it is never the last line.
+                    $refusal = if ($afterSkip) { Get-SandboxRefusal $line } else { '' }
+                    if ($refusal) {
+                        Write-SandboxNotice "The real Windows sandbox tests were skipped, the sandbox did not start: $refusal"
+                        $watch = $false
+                    }
+                    $afterSkip = $line -cmatch '^skipped \S|\[SKIP\]\s*$'
+                }
+                Write-Host $line
+            }
             $code = $LASTEXITCODE
             if ($null -eq $code) { $code = 1 }
         }
