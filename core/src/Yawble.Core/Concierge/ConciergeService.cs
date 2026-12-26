@@ -621,7 +621,7 @@ public sealed class ConciergeService
     {
         _plans.Start();
         // The plans read no further than the watches have: an event is posted by the one or the other, never by both.
-        long? upTo = _plans.AnyActive ? await _bus.MaxSeqAsync(ct) : null;
+        var upTo = _plans.AnyActive ? await _bus.MaxSeqAsync(ct) : 0;
         foreach (var hit in await _watcher.PollAsync(ct))
         {
             _events.Publish(UpdateEvent, new JsonObject
@@ -634,12 +634,9 @@ public sealed class ConciergeService
             if (hit.FollowUp && hit.Deliverable is { } about && _plans.AwaitedIn(hit.ConversationId) == about) continue;
             if (hit.FollowUp) _followUps[hit.ConversationId] = _clock.GetUtcNow() + _followUpAfter; // settle: later updates push it back
         }
-        if (upTo is { } end)
-        {
-            foreach (var news in await _plans.PollAsync(_watcher, end, ct)) TurnFollows(news);
-            foreach (var id in _plans.ToOffer())
-                if (!_turns.ContainsKey(id) && !_planParked.ContainsKey(id)) _followUps.TryAdd(id, _clock.GetUtcNow() + _followUpAfter);
-        }
+        foreach (var news in await _plans.PollAsync(_watcher, upTo, ct)) TurnFollows(news);
+        foreach (var id in _plans.ToOffer())
+            if (!_turns.ContainsKey(id) && !_planParked.ContainsKey(id)) _followUps.TryAdd(id, _clock.GetUtcNow() + _followUpAfter);
         var now = _clock.GetUtcNow();
         foreach (var (id, due) in _followUps)
         {

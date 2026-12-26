@@ -576,7 +576,7 @@ public sealed class ConciergePlanStepTests : IAsyncLifetime
         Assert.NotEqual(request.Id, fresh.Id);
         Assert.Equal(fresh.Id, Plans.Active(id)!.Steps[0].Request);
         _approvals.Decide(fresh.Id, approve: false, "pat");
-        await No(Next((await PersonSays(id)).Tools), "did not approve step 1");
+        await No(Next((await PersonSays(id)).Tools), "this chat has no plan"); // Don't approve ended it
         Assert.True(HasBranch("old"));
     }
 

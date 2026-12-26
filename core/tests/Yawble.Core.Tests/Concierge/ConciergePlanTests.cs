@@ -271,17 +271,18 @@ public sealed class ConciergePlanTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task TheAgentIsNotOfferedThePlanTools_AndCannotCallThem()
+    public async Task TheAgentIsOfferedThePlanTools_AndCanCallThem()
     {
         var (id, tools) = await PersonSays();
-        Assert.False(ConciergePlans.Offered);
-        foreach (var withActions in new[] { false, true })
-            Assert.DoesNotContain(ConciergeTools.Definitions(withActions), t => ConciergePlans.Names.Contains(t!["name"]!.GetValue<string>()));
+        string[] Listed(bool withActions) => [.. ConciergeTools.Definitions(withActions).Select(t => t!["name"]!.GetValue<string>()).Where(ConciergePlans.Names.Contains)];
+        Assert.True(ConciergePlans.Offered);
+        Assert.Equal(["plan_record", "plan_next", "plan_stop"], Listed(withActions: true));
+        Assert.Empty(Listed(withActions: false));
         var body = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = 1, ["method"] = "tools/call", ["params"] = new JsonObject { ["name"] = "plan_record", ["arguments"] = Plan(TellStep()) } };
         var reply = await tools.HandleAsync(Encoding.UTF8.GetBytes(body.ToJsonString()), Ct);
-        Assert.Contains("unknown tool: plan_record", reply.Json);
-        Assert.Null(Get(id)["plan"]);
-        Assert.Equal(["plan_record", "plan_next", "plan_stop"],ConciergePlans.Tools().Select(t => t["name"]!.GetValue<string>()));
+        Assert.Contains("ok: recorded plan", reply.Json);
+        Assert.NotNull(Get(id)["plan"]);
+        Assert.DoesNotContain(Yawble.Core.Companion.CompanionTools.Definitions(Yawble.Core.Companion.CompanionLevel.Destructive), t => ConciergePlans.Names.Contains(t!["name"]!.GetValue<string>()));
     }
 
     // ------------------------------------------------------------------ the limits
