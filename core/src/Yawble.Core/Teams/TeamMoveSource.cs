@@ -42,6 +42,10 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     // The moves a cancel is putting back: their recorded state is still an open one, and no export starts from it.
     private readonly List<string> _cancelling = [];
 
+    // What the cloud was told of each finished upload, the package's key included, until the move ends: a message sent while the link was down is
+    // lost, so it is sent again at the next connect. In memory only, never on disk and never logged.
+    private readonly Dictionary<string, MoveUploaded> _uploaded = [];
+
     private sealed class Running(CancellationTokenSource cts)
     {
         public CancellationTokenSource Cts { get; } = cts;
@@ -379,8 +383,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 if (round >= 2) throw new MoveRefusal("incomplete", "the cloud still misses parts after sending them again");
             }
             cloud.Progress(rec.MoveId, "uploading", stored, stored, $"part {parts} of {parts}");
+            // Kept before the state says uploaded, so a connect that reads that state finds it. It may then be sent twice, which changes nothing.
+            var told = new MoveUploaded(rec.MoveId, Convert.ToBase64String(key), stored, parts, hash);
+            lock (_lock) _uploaded[rec.MoveId] = told;
             SetState(rec, Uploaded);
-            cloud.Uploaded(new MoveUploaded(rec.MoveId, Convert.ToBase64String(key), stored, parts, hash));
+            cloud.Uploaded(told);
         }
         catch (OperationCanceledException)
         {
@@ -389,6 +396,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         catch (Exception e)
         {
             var why = e is MoveRefusal or BusRefusal ? e.Message : "the move stopped on this computer: " + e.Message;
+            DropUploaded(rec.MoveId);
             await RestoreAsync(rec).ConfigureAwait(false);
             SetState(rec, Failed);
             DropKeyCheck(rec.MoveId);
@@ -433,6 +441,12 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         catch (BusRefusal) { /* the team is gone or already back */ }
     }
 
+    /// <summary>The move ended: its package's key leaves this computer's memory.</summary>
+    private void DropUploaded(string moveId)
+    {
+        lock (_lock) _uploaded.Remove(moveId);
+    }
+
     private void DeletePackage(string moveId)
     {
         try { File.Delete(PackageOf(moveId)); } catch (IOException) { } catch (UnauthorizedAccessException) { }
@@ -458,6 +472,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 await run.Cts.CancelAsync().ConfigureAwait(false);
                 try { await run.Task.WaitAsync(ct).ConfigureAwait(false); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             }
+            // Only now: an upload that was just ending may have kept its key after the cancel came.
+            DropUploaded(moveId);
             if (Load(moveId) is { } rec && Open(rec.State))
             {
                 await RestoreAsync(rec).ConfigureAwait(false);
@@ -483,13 +499,18 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
         SetState(rec with { MovedAt = Clock.GetUtcNow() }, Moved);
+        DropUploaded(moveId);
         DropKeyCheck(moveId);
         MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
         DeletePackage(moveId);
         return Moved;
     }
 
-    /// <summary>Called on a link connect: a move left open by a stopped process goes back to its team's prior state.</summary>
+    /// <summary>
+    /// Called on a link connect: a move left open by a stopped process goes back to its team's prior state. Of a move that ended uploaded the cloud
+    /// is told again, because the message may have been lost with the link or with a restart of the cloud; the cloud ignores one it no longer needs.
+    /// After a restart of this app the key is gone, and nothing is sent.
+    /// </summary>
     public async Task RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
     {
         if (!Directory.Exists(stateDir)) return;
@@ -503,7 +524,15 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             lock (_lock) running = _running.ContainsKey(id);
             if (!running && rec.State is Exporting or Uploading && !await cloudKnowsIt(id).ConfigureAwait(false))
                 await CancelAsync(id, "gone", ct).ConfigureAwait(false);
+            if (rec.State == Uploaded && ToldOf(id) is not null && await cloudKnowsIt(id).ConfigureAwait(false) && ToldOf(id) is { } told)
+                cloud.Uploaded(told); // looked up again after the wait: the move may have ended meanwhile
         }
+    }
+
+    /// <summary>What the cloud was told of the move's upload; null when this app no longer has it, or the move is being cancelled.</summary>
+    private MoveUploaded? ToldOf(string moveId)
+    {
+        lock (_lock) return _cancelling.Contains(moveId) ? null : _uploaded.GetValueOrDefault(moveId);
     }
 
     private sealed class Throttle(TimeSpan every)

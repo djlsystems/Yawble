@@ -403,6 +403,9 @@ What it means for you:
   copy. A copy that was still being received or unpacked cannot go on, because the key to the package lived only in
   memory, so the move fails and is put back. A put-back that did not finish is tried again each time the computer
   connects.
+- **A connection that drops just after the upload** does not stop the move. The old computer keeps the package's key in
+  memory until the move ends and sends it to the cloud again each time it connects. If its Yawble was restarted, the key
+  is gone and cannot be sent again.
 - **What you changed in the meantime is kept.** When the new computer puts a move back only after such a stop, at a
   later try, or because the move is cancelled, it keeps an entry that you changed since the move made it, with its
   Connection and secret. It also keeps a Connection that you have taken over, with its secret: you typed a key or an open
