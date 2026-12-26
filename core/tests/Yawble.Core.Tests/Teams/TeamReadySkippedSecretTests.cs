@@ -7,6 +7,7 @@ using Yawble.Core.Policy;
 using Yawble.Core.Provenance;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
+using Yawble.Core.Tests.Connections;
 using Yawble.Core.Ui;
 
 namespace Yawble.Core.Tests.Teams;
@@ -24,13 +25,26 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
     private static readonly string Moved = string.Concat("moved-value-", "from-away-2");
 
     private readonly TempDb _db = new();
-    private readonly MemoryCredentialStore _store = new();
+    private readonly IndexedStore _store = new();
     private readonly ConnectionService _svc;
     private readonly BusEngine _engine;
     private readonly DependencyProbe _probe;
     private readonly RpcDispatcher _rpc;
     private long _team;
     private string _uid = "";
+
+    /// <summary>A credential store that can say whether a key is stored, as the real ones do (the checklist reads a Connection's value from that).</summary>
+    private sealed class IndexedStore : Yawble.Core.Credentials.ICredentialStore, Yawble.Core.Ops.ICredentialIndex
+    {
+        private readonly MemoryCredentialStore _inner = new();
+        public string Kind => "indexed";
+        public IReadOnlyCollection<string> Keys => _inner.Keys;
+        public string? Get(string key) => _inner.Get(key);
+        public void Set(string key, string value) => _inner.Set(key, value);
+        public bool Delete(string key) => _inner.Delete(key);
+        public bool Has(string key) => _inner.Get(key) is not null;
+        public IReadOnlyList<string> KeysWithPrefix(string prefix) => [.. _inner.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))];
+    }
 
     private static IReadOnlyList<ConnectionField> Fields => [new("sid", "Account SID", false, "ACvalue"), new("token", "Auth token", true, null)];
 
@@ -68,7 +82,10 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
     private long Planted(string? value = null)
     {
         using var _ = Actor.Use(Actor.CloudViewer("viewer"));
-        return _svc.Save(null, "Twilio account", Fields, value is null ? new Dictionary<string, string>() : new Dictionary<string, string> { ["token"] = value }).Id;
+        var id = _svc.Save(null, "Twilio account", Fields, new Dictionary<string, string> { ["token"] = value ?? "placeholder-to-clear" }).Id;
+        // No value: the store loses it (the credential store of this computer was cleared).
+        if (value is null) foreach (var key in _store.Keys) _store.Delete(key);
+        return id;
     }
 
     /// <summary>The plain move's restore of the carried secret, and the checklist the import writes from what it left to set again.</summary>
@@ -82,7 +99,7 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
     private void Confirm(long id, IReadOnlyDictionary<string, string>? secrets = null)
     {
         using var _ = Actor.Use(Actor.Window);
-        _svc.Save(id, "Twilio account", Fields, secrets ?? new Dictionary<string, string>());
+        _svc.Save(id, "Twilio account", Fields, secrets ?? new Dictionary<string, string>(), takeOver: true);
     }
 
     private IReadOnlyList<ReadyItem> Read() => _engine.ReadyChecklist.Read(_team);

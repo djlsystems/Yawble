@@ -412,3 +412,44 @@ describe('a re-asked approval', () => {
     expect(w.findAll('[data-test=task-ask-warning-line]')).toHaveLength(2);
   });
 });
+
+describe('Keep this value in the Ready box', () => {
+  afterEach(() => applyRemoteAccess('full'));
+  const skipped = (keepable: boolean): ReadyItem => ({
+    kind: 'secret', name: 'Twilio account', fails: 'the move did not write the secret of the Connection Twilio account: the team works with the value that is here, which may be the old one',
+    fix: 'this Connection was made or changed outside this computer\'s window.', ...(keepable ? { keepable: true } : {}),
+  });
+  const box = (list: ReadyItem[], answer: (p: any) => unknown = () => ({ ok: true }), remote = false) => {
+    const { api, calls } = fakeApi({ 'teams.readyKeepValue': answer }, remote);
+    return { w: mount(ReadyChecklist, { props: { items: list, teamId: 'tm3' as any, api } }), calls };
+  };
+
+  it('is a core method with a team and a name', () => {
+    expect(Object.keys(CORE_METHODS)).toContain('teams.readyKeepValue');
+  });
+
+  it('sends the team and the Connection name, then asks for the list again', async () => {
+    const { w, calls } = box([skipped(true)]);
+    const button = w.get('[data-test=ready-keep]');
+    expect(button.text()).toBe('Keep this value');
+    await button.trigger('click');
+    await flushPromises();
+    expect(calls).toEqual([{ method: 'teams.readyKeepValue', params: { teamId: 'tm3', name: 'Twilio account' } }]);
+    expect(w.emitted('linked')).toHaveLength(1);
+  });
+
+  it('is not shown without a value here, to a read-only viewer or in a remote view', () => {
+    expect(box([skipped(false)]).w.find('[data-test=ready-keep]').exists()).toBe(false);
+    expect(box([skipped(true)], undefined, true).w.find('[data-test=ready-keep]').exists()).toBe(false);
+    applyRemoteAccess('read');
+    expect(box([skipped(true)]).w.find('[data-test=ready-keep]').exists()).toBe(false);
+  });
+
+  it('a refusal stands beside the row and nothing is asked again', async () => {
+    const { w } = box([skipped(true)], () => { throw new Error('there is no value here for Twilio account: enter it first'); });
+    await w.get('[data-test=ready-keep]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=ready-keep-refused]').text()).toContain('there is no value here');
+    expect(w.emitted('linked')).toBeUndefined();
+  });
+});
