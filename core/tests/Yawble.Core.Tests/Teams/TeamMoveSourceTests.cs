@@ -54,6 +54,12 @@ public class TeamMoveSourceTests : IDisposable
         public List<string> Calls { get; } = [];
         public List<(string State, long Done, long Total, string? Note)> Progresses { get; } = [];
         public MoveUploaded? Told { get; private set; }
+        /// <summary>Every time the key was told, in order.</summary>
+        public List<MoveUploaded> ToldAll { get; } = [];
+        public bool FailUploaded { get; set; }
+        /// <summary>Holds the seal, whatever is cancelled meanwhile: the upload then ends as if nothing had happened.</summary>
+        public TaskCompletionSource? SealGate { get; set; }
+        public TaskCompletionSource SealReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public HashSet<int> AlreadyHeld { get; } = [];
         public string? FailBegin { get; set; }
         public int PutFailures { get; set; }
@@ -83,15 +89,22 @@ public class TeamMoveSourceTests : IDisposable
             Parts[n] = stored;
         }
 
-        public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct)
+        public async Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct)
         {
             Calls.Add("seal");
-            if (SealIncomplete > 0) { SealIncomplete--; return Task.FromResult<IReadOnlyList<int>>([1]); }
-            return Task.FromResult<IReadOnlyList<int>>([]);
+            SealReached.TrySetResult();
+            if (SealGate is { } gate) await gate.Task;
+            if (SealIncomplete > 0) { SealIncomplete--; return [1]; }
+            return [];
         }
 
         public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, done, total, note));
-        public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
+        public void Uploaded(MoveUploaded uploaded)
+        {
+            if (FailUploaded) throw new InvalidOperationException("not sent");
+            Told = uploaded;
+            ToldAll.Add(uploaded);
+        }
         public void KeyAnswered(string moveId, bool same) => Calls.Add("key " + same);
     }
 
@@ -288,6 +301,137 @@ public class TeamMoveSourceTests : IDisposable
         Assert.Equal(["begin", "put1", "seal"], s.Cloud.Calls);
         Assert.Same(told, s.Cloud.Told);
         Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+    }
+
+    private async Task<Setup> UploadedMove()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+        Assert.Single(s.Cloud.ToldAll);
+        return s;
+    }
+
+    /// <summary>Writes the record back to uploaded, so that only a message still in memory decides whether the key is sent again.</summary>
+    private static void RecordAsUploaded(Setup s)
+    {
+        var file = Path.Combine(s.StateDir, MoveId + ".json");
+        var record = JsonNode.Parse(File.ReadAllText(file))!;
+        record["state"] = "uploaded";
+        File.WriteAllText(file, record.ToJsonString());
+    }
+
+    [Fact]
+    public async Task Recover_OfAnUploadedMove_SendsTheSameKeyAgain_AtEveryConnect_AndWritesItNowhere()
+    {
+        var s = await UploadedMove();
+        var told = s.Cloud.Told!;
+        Assert.True(told is { Bytes: > 0, Parts: 1, ContentKey.Length: 44, ManifestHash.Length: 64 });
+
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal([told, told], s.Cloud.ToldAll);
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal([told, told, told], s.Cloud.ToldAll);
+
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+        Assert.True(await PausedAsync(s));
+        var files = Directory.GetFiles(s.StateDir, "*", SearchOption.AllDirectories);
+        Assert.NotEmpty(files);
+        Assert.All(files, f => Assert.DoesNotContain(told.ContentKey, File.ReadAllText(f)));
+        Assert.All(s.Engine.Audit!.Recent(), r => Assert.DoesNotContain(told.ContentKey, r.ToString()));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Connected_SendsTheKeyAgain_WhenTheCloudKnowsTheMoveOrDoesNotAnswer(bool answers)
+    {
+        var s = await UploadedMove();
+        var link = new TeamMoveLink(s.Source, () => true) { AskWait = answers ? TimeSpan.FromSeconds(30) : TimeSpan.FromMilliseconds(20) };
+        await link.ConnectedAsync(m =>
+        {
+            if (answers) link.HandleAskResult(new JsonObject { ["moveIds"] = m["moveIds"]!.DeepClone() });
+            return Task.CompletedTask;
+        }, Ct);
+        Assert.Equal([s.Cloud.Told!, s.Cloud.Told!], s.Cloud.ToldAll);
+    }
+
+    [Fact]
+    public async Task Recover_OfAnUploadedMoveTheCloudDoesNotKnow_SendsNothing()
+    {
+        var s = await UploadedMove();
+        await s.Source.RecoverAsync(_ => Task.FromResult(false), Ct);
+        Assert.Single(s.Cloud.ToldAll);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+    }
+
+    [Fact]
+    public async Task Recover_AfterARestart_HasNoKeyToSend()
+    {
+        var s = await UploadedMove();
+        var again = new TeamMoveSource(s.Engine, s.Cloud, s.StateDir);
+        await again.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Single(s.Cloud.ToldAll);
+        Assert.Equal("uploaded", again.StateOf(MoveId));
+    }
+
+    [Theory]
+    [InlineData("cancel")]
+    [InlineData("finish")]
+    public async Task Recover_AfterTheMoveEnded_SendsNothing_AndTheKeyIsGoneFromMemory(string end)
+    {
+        var s = await UploadedMove();
+        if (end == "cancel") await s.Source.CancelAsync(MoveId, "person", Ct);
+        else await s.Source.FinishAsync(MoveId, Ct);
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Single(s.Cloud.ToldAll);
+        RecordAsUploaded(s);
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Single(s.Cloud.ToldAll);
+    }
+
+    [Fact]
+    public async Task Recover_AfterTheUploadFailedAtItsEnd_SendsNothing_AndTheKeyIsGoneFromMemory()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        s.Cloud.FailUploaded = true;
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Equal("failed", s.Source.StateOf(MoveId));
+        s.Cloud.FailUploaded = false;
+        RecordAsUploaded(s);
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Empty(s.Cloud.ToldAll);
+    }
+
+    [Fact]
+    public async Task Cancel_WhileTheUploadIsJustEnding_LeavesNoKeyInMemory()
+    {
+        var s = await NewSource();
+        await Frozen(s);
+        s.Cloud.SealGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Cloud.SealReached.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        var cancel = s.Source.CancelAsync(MoveId, "person", Ct);
+        s.Cloud.SealGate.SetResult();
+        Assert.Equal("restored", await cancel);
+        Assert.Equal("restored", s.Source.StateOf(MoveId));
+        Assert.False(await PausedAsync(s));
+        var told = s.Cloud.ToldAll.Count; // the ending upload may still have told it once
+        RecordAsUploaded(s);
+        await s.Source.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal(told, s.Cloud.ToldAll.Count);
+    }
+
+    [Fact]
+    public async Task Recover_WhoseMoveIsCancelledWhileTheCloudIsAsked_SendsNothing()
+    {
+        var s = await UploadedMove();
+        await s.Source.RecoverAsync(async _ => { await s.Source.CancelAsync(MoveId, "person", Ct); return true; }, Ct);
+        Assert.Single(s.Cloud.ToldAll);
     }
 
     /// <summary>A clock whose next reading waits: the source reads it under its lock, so the lock is held as long.</summary>
