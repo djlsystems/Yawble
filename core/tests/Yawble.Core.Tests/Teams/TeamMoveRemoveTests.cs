@@ -484,6 +484,23 @@ public class TeamMoveRemoveTests
     // ---- the confirmation
 
     [Fact]
+    public async Task ThePreview_FindsAnAliasThatNeedsItsKind_OnlyWhereItIsWrittenWithIt()
+    {
+        await using var r = await Package(Ct);
+        var made = r.Apply();
+        var mailbox = made.Created.Single(m => m.Type == TeamLinks.Email).Id;
+        MoveRig.Sql(r.TargetDb, "INSERT INTO integration_aliases (team_id, alias, kind, target_id, removed, kind_only, created_at) VALUES ($t, 'Texts', 'email', $i, 0, 1, '2026-01-01')", ("$t", r.TargetTeam), ("$i", mailbox));
+        foreach (var (watch, integration) in new[] { ("plain", "Texts"), ("with-kind", "email:texts") })
+            MoveRig.Sql(r.TargetDb, $"INSERT INTO watches (team_id, name, integration, args, key_field, event_name, interval_sec, created_at, updated_at) VALUES ($t, $n, $i, '[]', 'id', 'sms', 60, {MoveRig.At})",
+                ("$t", r.TargetTeam), ("$n", watch), ("$i", integration));
+
+        var items = r.Created.Preview(MoveRig.MoveId, r.TargetTeam, _ => [("plain", "integration('Texts')"), ("with kind", "integration('email:Texts')"), ("the api", "integration('api:Texts')")]);
+        var item = items.Single(i => i.Type == TeamLinks.Email);
+        Assert.Equal(["with kind"], item.Scripts);
+        Assert.Equal(["with-kind"], item.Watches);
+    }
+
+    [Fact]
     public async Task ThePreview_ListsEachEntryWithItsSecret_TheScriptsWatchesAndProgramsThatNameIt_AndWhatWillBeKept_AndChangesNothing()
     {
         await using var r = await Package(Ct);
