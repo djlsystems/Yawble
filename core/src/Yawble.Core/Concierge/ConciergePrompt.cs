@@ -307,7 +307,8 @@ public static class ConciergePrompt
         var maxChars = Math.Min(CommandLineChars, MaxChars + PlanSection(plan).Length + Math.Max(0, notesShown - NotesChars)
             + Math.Max(0, lessonsShown - Skills.ConciergeRetros.PromptBaseChars));
         var sb = new StringBuilder();
-        sb.AppendLine(Role.Trim());
+        // Its line breaks as one character each, whatever this was built from: the room is the notes'.
+        sb.AppendLine(Role.Trim().ReplaceLineEndings("\n"));
         sb.AppendLine();
         sb.AppendLine($"## Now\n{ConciergeTime.Text(now)}");
         sb.AppendLine();
