@@ -974,7 +974,7 @@ public class BranchRestartActionTests
         Assert.Equal(mainBefore, f.Repos.RepoOf(r.Ada.TeamId)!.Path);
         Assert.Equal(["cloud"], f.Repos.ExtrasOf(r.Ada.TeamId).Select(e => e.Name));
         Assert.Equal(RestartPhases.Pushed, OnlyJournal(r).Phase);
-        Assert.True(Directory.Exists(r.AdaClone));
+        Assert.Single(f.Repos.GitBranchBackups());
     }
 
     [Fact]
