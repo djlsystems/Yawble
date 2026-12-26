@@ -674,6 +674,22 @@ public class HostTaskCoverTests
         Assert.Equal(1, f.Svc.Store.Task(f.TeamId, "check")!.Def.RunsAtOnce);
     }
 
+    [Theory]
+    [InlineData(9)]
+    [InlineData(16)]
+    public async Task RunsAtOnce_NineToSixteen_IsSavedAndReadBack(int value)
+    {
+        using var f = new TaskFixture();
+        await SetUpAsync(f);
+        var def = (await Rpc(f, "tasks.list", new JsonObject { ["teamId"] = f.TeamId }))["tasks"]!.AsArray()
+            .Single(t => t!["def"]!["name"]!.GetValue<string>() == "check")!["def"]!.DeepClone().AsObject();
+        def["runsAtOnce"] = value;
+        await Rpc(f, "tasks.save", new JsonObject { ["teamId"] = f.TeamId, ["def"] = def });
+        Assert.Equal(value, f.Svc.Store.Task(f.TeamId, "check")!.Def.RunsAtOnce);
+        var listed = (await Rpc(f, "tasks.list", new JsonObject { ["teamId"] = f.TeamId }))["tasks"]!.AsArray().Single(t => t!["def"]!["name"]!.GetValue<string>() == "check")!;
+        Assert.Equal(value, listed["runsAtOnce"]!.GetValue<int>());
+    }
+
     [Fact]
     public async Task ChangingMoreThanRunsAtOnce_StillAsksAgain()
     {
