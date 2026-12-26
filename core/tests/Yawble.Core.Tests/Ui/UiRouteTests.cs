@@ -71,7 +71,11 @@ public class UiRouteTests
         docs.upload: change
         docs.write: change
         git.askTeam: change
+        git.branchBackupDelete: change
+        git.branchBackups: read
         git.branchRealign: change
+        git.branchRestart: change
+        git.branchRestore: change
         git.bringCurrent: change
         git.commitDiff: read
         git.commitRange: read

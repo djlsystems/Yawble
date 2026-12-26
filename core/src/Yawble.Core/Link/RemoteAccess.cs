@@ -138,7 +138,7 @@ public static class RemoteAccess
             // A team skill's versions and Team settings' "Lessons" line (Restore, skills.restore, is a change).
             "skills.versions", "teams.lessons", "skills.conciergeLessons",
             "triggers.list", "triggers.preview",
-            "git.status", "git.check", "git.tidyPlan",
+            "git.status", "git.check", "git.tidyPlan", "git.branchBackups",
             // The web address of a commit, branch, file, compare or pull request (reads only).
             "git.webLink",
             // The commit view: a commit, its file list and a file's diff.
@@ -253,7 +253,7 @@ public static class RemoteAccess
             "terminal.attach", "terminal.input", "terminal.resize", "terminal.openInteractive", "terminal.stop",
             "skills.save", "skills.delete", "skills.restore",
             "triggers.save", "triggers.delete", "triggers.runNow",
-            "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.install",
+            "git.fetch", "git.bringCurrent", "git.merge", "git.sync", "git.askTeam", "git.deleteBranches", "git.branchRealign", "git.branchRestart", "git.branchRestore", "git.branchBackupDelete", "git.install",
             "guardrail.start", "guardrail.stop",
             "agents.test", "agents.stopTest", "agents.setDefaultModel", "agents.checkForUpdates", "agents.install", "agents.update", "agents.signIn",
             // macOS asks on the computer's own screen: refused to every viewer (AllowSignInRead).
