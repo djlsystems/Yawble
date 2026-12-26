@@ -60,7 +60,7 @@
       "YAWBLE_GROK_AUTH_JSON=1",
       "YAWBLE_RUN_TOKEN=golden-run-token-0123456789abcdefghijklmnopqrstuv"
     ],
-    "timeout": 900000
+    "timeout": 3600000
   },
   "filesystem": {
     "readonlyPaths": [
