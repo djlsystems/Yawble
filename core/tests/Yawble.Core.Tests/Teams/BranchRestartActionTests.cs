@@ -854,6 +854,130 @@ public class BranchRestartActionTests
     }
 
     [Fact]
+    public async Task AMemberRemovedDuringARestartAndHiredAgainUnderTheSameName_IsHeldBackWithTheWayOut_AndStartsAfterTheBackupIsDeleted()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        Sql(f, "DELETE FROM member_clones WHERE member_id = $m;", ("$m", r.Ada.Id));
+        Sql(f, "DELETE FROM members WHERE id = $m;", ("$m", r.Ada.Id));
+        MemberRef again;
+        using (var store = f.Db.OpenStore()) again = store.AddMember(r.Ada.TeamId, "Ada", MemberRole.Member, "claude");
+
+        // The member of that name exists again but has no clone record: the restart can never be finished.
+        var listed = Assert.Single(f.Repos.GitBranchBackups());
+        Assert.Equal("unfinished", listed.State);
+        Assert.False(listed.CanRestore);
+        Assert.True(listed.CanDelete);
+        Assert.Contains("no clone of", listed.WhyNot);
+        Assert.Contains("delete this backup", listed.WhyNot);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => f.Repos.PrepareAsync(again, Ct));
+        Assert.Contains("cannot start yet", refused.Message);
+        Assert.Contains("deleted in the Git dialog", refused.Message);
+        Assert.Equal(RestartPhases.Pushed, OnlyJournal(r).Phase);
+
+        var plan = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, null, Ct);
+        Assert.Contains("last copy", plan.Text);
+        Assert.Contains("has no clone of", plan.Text);
+        var done = await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", listed.Id, plan.Token, Ct);
+        Assert.Contains("is deleted", done.Result);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.Null(f.Repos.UnfinishedRestartReason(r.Ada.TeamId, "Ada"));
+    }
+
+    [Fact]
+    public async Task AMemberWithoutACloneRecordOfTheAddedRepository_CanOnlyDeleteItsUnfinishedBackup_WhileOneWithTheRecordCannot()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        // The main repository's clone record is there: the restart is open, nothing deletes it.
+        var open = Assert.Single(f.Repos.GitBranchBackups());
+        Assert.False(open.CanDelete);
+        Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", open.Id, null, Ct))).Code);
+
+        // The same journal, made in an added repository: no extra clone record of that name, so it is the same as a removed member.
+        var extra = Path.Combine(f.Db.Dir, "extra-repo");
+        Directory.CreateDirectory(extra);
+        AgentGit.Host(extra, "init", "-q", "-b", "trunk");
+        Commit(extra, "x.txt", "x");
+        await f.Repos.AddExtraAsync(r.Ada.TeamId, "Alpha", "cloud", extra, null, writable: true, Ct);
+        var journal = f.Repos.RestartJournals().Single();
+        var m = journal.Manifest!.Copy();
+        m.Id = "extra-1";
+        m.Repo = "cloud";
+        var folder = Path.Combine(f.Repos.BranchRestartsRoot, m.Id);
+        Directory.CreateDirectory(folder);
+        f.Repos.SaveManifest(folder, m);
+        var listed = f.Repos.GitBranchBackups().Single(b => b.Id == "extra-1");
+        Assert.True(listed.CanDelete);
+        Assert.False(listed.CanRestore);
+        Assert.Contains("no clone of cloud", listed.WhyNot);
+    }
+
+    [Fact]
+    public async Task CanDelete_IsTrueForAFinishedBackup_AndAnUnfinishedOneThatIsGone_AndFalseForAnOpenOne_OneInUseByARestore_AndAnUnreadableJournal()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var done = (await GoAsync(r)).Result!;
+        var ready = Assert.Single(f.Repos.GitBranchBackups());
+        Assert.Equal("ready", ready.State);
+        Assert.True(ready.CanDelete);
+
+        // A restore that is not finished and uses the backup: the folder is needed.
+        var restore = f.Repos.ReadJournal(Path.Combine(f.Repos.BranchRestartsRoot, done.BackupId))!.Copy();
+        restore.Id = "restore-1";
+        restore.Kind = RestartKinds.Restore;
+        restore.RestoresId = done.BackupId;
+        restore.Phase = RestartPhases.Moved;
+        var restoreFolder = Path.Combine(f.Repos.BranchRestartsRoot, restore.Id);
+        Directory.CreateDirectory(restoreFolder);
+        f.Repos.SaveManifest(restoreFolder, restore);
+        var all = f.Repos.GitBranchBackups();
+        Assert.False(all.Single(b => b.Id == done.BackupId).CanDelete);
+        Assert.False(all.Single(b => b.Id == "restore-1").CanDelete);
+        Assert.Equal("unfinished", (await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", done.BackupId, null, Ct))).Code);
+
+        // The member is removed: both can only be deleted (the restore's own team and member are gone).
+        Sql(f, "DELETE FROM member_clones WHERE member_id = $m;", ("$m", r.Ada.Id));
+        Sql(f, "DELETE FROM members WHERE id = $m;", ("$m", r.Ada.Id));
+        all = f.Repos.GitBranchBackups();
+        Assert.True(all.Single(b => b.Id == "restore-1").CanDelete);
+        Assert.False(all.Single(b => b.Id == done.BackupId).CanDelete); // still used by the open restore
+
+        // An unreadable journal can be neither put back nor deleted.
+        var bad = Path.Combine(f.Repos.BranchRestartsRoot, "bad-1");
+        Directory.CreateDirectory(bad);
+        File.WriteAllText(Path.Combine(bad, TeamRepos.RestartManifestFile), "this is not json");
+        var unreadable = f.Repos.GitBranchBackups().Single(b => b.Id == "bad-1");
+        Assert.False(unreadable.CanDelete);
+        Assert.False(unreadable.CanRestore);
+    }
+
+    [Fact]
+    public async Task MakeMain_IsRefusedWithUnfinished_WhileARestartOfTheTeamIsOpen_AndNothingChanges()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var extra = Path.Combine(f.Db.Dir, "extra-repo");
+        Directory.CreateDirectory(extra);
+        AgentGit.Host(extra, "init", "-q", "-b", "trunk");
+        Commit(extra, "x.txt", "x");
+        await f.Repos.AddExtraAsync(r.Ada.TeamId, "Alpha", "cloud", extra, null, writable: true, Ct);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        var mainBefore = f.Repos.RepoOf(r.Ada.TeamId)!.Path;
+
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.MakeMainAsync(r.Ada.TeamId, "Alpha", "cloud", _ => Task.FromResult<IReadOnlyList<string>>([]), Ct));
+        Assert.Equal("unfinished", refused.Code);
+        Assert.Contains("after it is finished", refused.Message);
+        Assert.Equal(mainBefore, f.Repos.RepoOf(r.Ada.TeamId)!.Path);
+        Assert.Equal(["cloud"], f.Repos.ExtrasOf(r.Ada.TeamId).Select(e => e.Name));
+        Assert.Equal(RestartPhases.Pushed, OnlyJournal(r).Phase);
+        Assert.True(Directory.Exists(r.AdaClone));
+    }
+
+    [Fact]
     public async Task AResetThatRemovesTheWorkingCopies_IsRefused_WhileTheMembersRestartIsNotFinished()
     {
         using var f = new TeamsFixture();

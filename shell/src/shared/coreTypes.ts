@@ -2252,7 +2252,7 @@ export interface RestartPlan {
   /** Only the plan of git.branchRestore: the commit each copy gets back. */
   restoreTo?: { cloneSha: string | null; teamSha: string | null; originSha: string | null };
 }
-/** What git.branchRestart / git.branchRestore finished: finished false means the app goes on by itself (message says what is left). */
+/** What git.branchRestart / git.branchRestore finished: finished false means the restart stopped: the app does not go on by itself at once, it tries again when it starts, when the member's next run starts and when a session of the member is refused because of it (message says what is left). */
 export interface BranchRestartResult { message: string; backupId: string; originUpdated: boolean; finished: boolean }
 /** git.branchRestart params: without confirm the plan and its token; with the token the action (a token that no longer fits answers stale: true with the new plan, nothing changed). */
 export type BranchRestartParams = GitTeamRef & { repo?: string; member: string; confirm?: string };
@@ -2264,6 +2264,10 @@ export interface BranchBackup {
   id: string; repo: string; branch: string; member: string; at: string; path: string; sizeBytes: number;
   cloneSha: string | null; teamSha: string | null; originSha: string | null;
   state: 'ready' | 'unfinished'; canRestore: boolean; whyNot?: string;
+  /** git.branchBackupDelete would give a plan: finished, or its team/member/repository is gone, and no open restore uses it. False for an unreadable journal and a linked folder. */
+  canDelete: boolean;
+  /** Its team no longer exists (any team's dialog lists it). */
+  orphan?: true;
 }
 export type BranchBackupDeleteParams = GitTeamRef & { backupId: string; confirm?: string };
 export type BranchBackupDeleteAnswer = { plan: { text: string; sizeBytes: number }; token: string; stale?: true } | { result: { message: string } };
