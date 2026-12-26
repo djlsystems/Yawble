@@ -243,7 +243,9 @@ public class LauncherTests
         Assert.Equal(gateway.RunToken, env["YAWBLE_RUN_TOKEN"]);
         // The proxy URL carries the run token as its password where the sandbox takes it (not on Linux).
         Assert.Equal(SandboxRequestCompiler.NetworkProxy(TargetOsExtensions.Host, gateway.Port, gateway.RunToken), seen!["runtimeConfig"]!["networkProxy"]!.GetValue<string>());
-        Assert.Equal(120_000, seen["process"]!["timeout"]!.GetValue<long>());
+        // The sandbox's own timeout is the run's bound (four times the 120 s limit), the gateway token's life that plus 5 min.
+        Assert.Equal(480_000, seen["process"]!["timeout"]!.GetValue<long>());
+        Assert.Equal(TimeSpan.FromSeconds(480) + TimeSpan.FromMinutes(5), gateway.Run.TokenLifetime);
         Assert.Equal("1", env["CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL"]);
         Assert.Equal("1", env["DISABLE_AUTOUPDATER"]);
         Assert.Equal("1", env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"]);

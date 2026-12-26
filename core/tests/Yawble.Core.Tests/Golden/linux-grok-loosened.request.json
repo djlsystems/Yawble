@@ -42,7 +42,7 @@
       "XDG_STATE_HOME=/home/alice/.local/share/yawble/teams/alpha/members/dev1/home/.local/state",
       "YAWBLE_RUN_TOKEN=golden-run-token-0123456789abcdefghijklmnopqrstuv"
     ],
-    "timeout": 14400000
+    "timeout": 57600000
   },
   "filesystem": {
     "readonlyPaths": [

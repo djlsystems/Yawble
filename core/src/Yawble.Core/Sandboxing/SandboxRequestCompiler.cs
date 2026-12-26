@@ -264,7 +264,7 @@ public static partial class SandboxRequestCompiler
             // Always explicit: an omitted env gives Windows the user-profile env, and the sandbox strips and
             // re-injects the proxy variables itself (from runtimeConfig.networkProxy, token included), so none are set here.
             ["env"] = new JsonArray(env.OrderBy(e => e.Key, StringComparer.Ordinal).Select(e => (JsonNode?)$"{e.Key}={e.Value}").ToArray()),
-            ["timeout"] = (long)policy.Compute.WallTimeoutSec * 1000,
+            ["timeout"] = (long)Bus.RunTimeRules.Bound(policy.Compute.WallTimeoutSec).TotalMilliseconds,
         };
         request["filesystem"] = new JsonObject
         {

@@ -65,9 +65,11 @@ Set in the global policy's `compute` block; an override may lower them, the loos
 | Field | Unit | What it does | Range |
 | --- | --- | --- | --- |
 | `idleTimeoutSec` | seconds | The core ends a headless run that makes no progress call for this long. Interactive sessions have no idle limit. A run waiting in the heavy-work queue is not idle. | 60 to 86400 |
-| `wallTimeoutSec` | seconds | The core ends a run this long after it started. | 60 to 86400 |
+| `wallTimeoutSec` | seconds | The core ends a run when its work time reaches this: the time since it started, minus the time it waited in the heavy-work queue. A run also ends at an upper bound from its start, waits included: four times this limit, at most 24 hours, and never less than the limit. | 60 to 86400 |
 
-Their reasons: `timeout: ended at the N s wall-clock limit` and `idle: no progress for N s`.
+Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress for N s`, and for the upper bound `timeout: ended at the upper bound of 40 min from its start, before its N s limit of work time was used; it waited 40 min for the heavy-work lease`.
+
+A run that ended at its limit after waiting in the queue says so: `timeout: ended at the N s wall-clock limit; it also waited 1 h 45 min for the heavy-work lease`. Which limit ended the run, and the time it waited, are fixed when the core decides to end the run. When both limits are reached at the same poll, the reason names the work-time limit.
 
 ## Run slots
 
@@ -80,7 +82,7 @@ raised limit admits queued runs at once, a lowered one never stops a running run
 A full build, a whole test suite or an image build takes the heavy-work lease first. `app.heavyWorkAtOnce` (1 to 16,
 default 1) is how many runs hold it at once. A run that asks while it is busy joins an ordered queue and is answered at
 once with its place; it is told when the lease is its own. A holder keeps it for at most 30 minutes, and gives it back
-when its step or its run ends. Script runs take the same lease, in the same queue.
+when its step or its run ends. Script runs take the same lease, in the same queue. The time a run waits in the queue does not count toward its `wallTimeoutSec`, only toward the upper bound. When 15 minutes or less of work time (or, while the run is queued, of time to the upper bound) are left, the lease answers (queued, still queued, granted) say how much is left and tell the member to hand back what it has now, naming the step not run, unless the step fits in the time left; a queued answer that says so does not also say "do not end your turn". A run with no run time (a probe, a script run) gets the plain answers.
 
 ## The disk quota
 

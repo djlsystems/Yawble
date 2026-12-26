@@ -68,13 +68,14 @@ public sealed class DoctorHostSystem(
 }
 
 /// <summary>The doctor's view of the teams, over the bus and its database.</summary>
-public sealed class DoctorHostTeams(BusEngine bus, string connectionString, TimeProvider? clock = null, TimeSpan? watchdog = null) : IDoctorTeams
+public sealed class DoctorHostTeams(BusEngine bus, string connectionString, TimeProvider? clock = null, TimeSpan? watchdog = null,
+    Func<int>? globalWallSec = null) : IDoctorTeams
 {
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 
     public async Task<IReadOnlyList<DoctorTeam>> ListAsync(CancellationToken ct)
     {
-        var stuck = Stuck();
+        var stuck = await StuckAsync(ct).ConfigureAwait(false);
         var result = new List<DoctorTeam>();
         var uids = (await bus.TeamKeysForScreenAsync(ct).ConfigureAwait(false)).ToDictionary(k => k.TeamId, k => k.Uid);
         var members = await bus.AllMemberRowsAsync(ct).ConfigureAwait(false);
@@ -127,19 +128,30 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
         return created is null ? _clock.GetUtcNow() : DateTimeOffset.Parse(created, System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Runs still "running" after longer than the watchdog (the global wall-clock timeout, default 2 h, plus slack).</summary>
-    private Dictionary<long, IReadOnlyList<StuckMember>> Stuck()
+    /// <summary>How long past its allowance a run may still be "running" before it is reported.</summary>
+    internal static readonly TimeSpan StuckSlack = TimeSpan.FromHours(1);
+
+    private const int DefaultWallTimeoutSec = 7200;
+
+    /// <summary>
+    /// Runs still "running" after longer than their allowance plus <see cref="StuckSlack"/>. The allowance is the run's own bound
+    /// (<see cref="RunTimeRules.Bound(TimeSpan)"/> of its limit, a member's override included) while the core runs it, else the bound of the
+    /// global wall-clock limit (<paramref name="globalWallSec"/>, default 2 h). A <c>watchdog</c> given to the constructor replaces both.
+    /// </summary>
+    private async Task<Dictionary<long, IReadOnlyList<StuckMember>>> StuckAsync(CancellationToken ct)
     {
-        var limit = watchdog ?? TimeSpan.FromHours(3);
+        var bounds = await bus.ActiveRunBoundsAsync(ct).ConfigureAwait(false);
+        var fallback = RunTimeRules.Bound(globalWallSec?.Invoke() ?? DefaultWallTimeoutSec) + StuckSlack;
         var now = _clock.GetUtcNow();
         var rows = new Dictionary<long, List<StuckMember>>();
         using var c = Storage.Db.Open(connectionString);
         using var cmd = c.CreateCommand();
-        cmd.CommandText = "SELECT m.team_id, m.name, r.started_at FROM runs r JOIN members m ON m.id = r.member_id WHERE r.state = 'running';";
+        cmd.CommandText = "SELECT m.team_id, m.name, r.started_at, r.id FROM runs r JOIN members m ON m.id = r.member_id WHERE r.state = 'running';";
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
             var running = now - DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture);
+            var limit = watchdog ?? (bounds.TryGetValue(reader.GetInt64(3), out var own) ? own + StuckSlack : fallback);
             if (running <= limit) continue;
             if (!rows.TryGetValue(reader.GetInt64(0), out var list)) rows[reader.GetInt64(0)] = list = [];
             list.Add(new StuckMember(reader.GetString(1), running));
