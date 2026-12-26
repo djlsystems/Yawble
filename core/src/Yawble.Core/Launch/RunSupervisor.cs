@@ -98,7 +98,12 @@ public sealed class RunSupervisor
     private readonly string? _runFolder;
     private readonly Action<string>? _log;
     private readonly DiskQuota? _disk;
+    private readonly Bus.IRunTime? _runTime;
 
+    /// <param name="runTime">
+    /// The run's time: with it the wall limit counts work time (the time since the start minus the time queued for the
+    /// heavy-work lease) and the run ends at its bound at the latest; without it the limit counts from the start.
+    /// </param>
     /// <param name="tree">macOS: the run's processes, followed while it runs and ended with it (<see cref="RunTree"/>).</param>
     /// <param name="treeGone">Called once the tree is ended (or the wait for it is up), before the run is reported done: the run's temp folder is removed there.</param>
     /// <param name="holders">macOS backstop: after the tree is reaped, the processes still holding <paramref name="runFolder"/> are adopted into it and reaped too.</param>
@@ -108,8 +113,10 @@ public sealed class RunSupervisor
     public RunSupervisor(ISandboxProcess process, int wallTimeoutSec, int idleTimeoutSec, RunActivity activity,
         IRunOutput? output, TimeProvider? clock = null, SupervisorOptions? options = null, IRunOutput? errorOutput = null,
         Func<DateTimeOffset?>? answeredAt = null, RunTree? tree = null, Action? treeGone = null,
-        IRunFolderHolders? holders = null, string? runFolder = null, Action<string>? log = null, DiskQuota? disk = null)
+        IRunFolderHolders? holders = null, string? runFolder = null, Action<string>? log = null, DiskQuota? disk = null,
+        Bus.IRunTime? runTime = null)
     {
+        _runTime = runTime;
         _disk = disk;
         _tree = tree;
         _treeGone = treeGone;
@@ -234,7 +241,9 @@ public sealed class RunSupervisor
 
     private SupervisedExit Supervise(CancellationToken shutdown, long started)
     {
-        var deadline = _clock.GetUtcNow() + _wall;
+        var begun = _clock.GetUtcNow();
+        var deadline = begun + _wall;
+        _runTime?.Begin(begun);
         while (true)
         {
             _tree?.Observe();
@@ -251,7 +260,7 @@ public sealed class RunSupervisor
             RunEnd? kill = null;
             if (shutdown.IsCancellationRequested) kill = RunEnd.Interrupted;
             else if (_stopRequested) kill = RunEnd.Stopped;
-            else if (now >= deadline) kill = RunEnd.Timeout;
+            else if (_runTime is { } time ? time.WorkLeft(now) <= TimeSpan.Zero || time.BoundLeft(now) <= TimeSpan.Zero : now >= deadline) kill = RunEnd.Timeout;
             else if (_idle != Timeout.InfiniteTimeSpan && now - _activity.Last >= _idle) kill = RunEnd.Idle;
             if (kill is { } reason) return KillAndReap(reason, started);
             if (_disk?.Check() is { } over) return KillAndReap(RunEnd.Failed, started) with { Limit = over };

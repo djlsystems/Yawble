@@ -186,6 +186,7 @@ internal sealed class HeavyLease
                 EndWait(run.RunId, ended: false); // a wait of the same run still going answers now: it has no place to wait in
                 _leaseNotices.TryRemove(run.RunId, out _);
                 if (queued > 0) run.IdleClock?.Resume();
+                if (queued > 0) run.RunTime?.QueueLeft(now);
                 if (held + queued > 0)
                 {
                     Logs.Diag.Debug("lease", $"lease: {run.Member.Qualified} {(held > 0 ? "released it" : "left the queue")}",
@@ -230,6 +231,7 @@ internal sealed class HeavyLease
         _leaseQueue.Add(new LeaseHold(run, step, now, NewLeaseUse(run, step, now)));
         place = _leaseQueue.Count - 1;
         run.IdleClock?.Hold();
+        run.RunTime?.QueueJoined(now);
         Logs.Diag.Debug("lease", $"lease: {run.Member.Qualified} queued for \"{step}\" at position {place + 1}",
             ("team", run.Member.Team), ("member", run.Member.Qualified), ("run", run.RunId), ("step", step));
         LeaseChanged?.Invoke();
@@ -326,6 +328,7 @@ internal sealed class HeavyLease
         foreach (var gone in _leaseQueue.Where(q => !LeaseRunGoes(q.Run.RunId)))
         {
             gone.Use.EndedAt ??= now;
+            gone.Run.RunTime?.QueueLeft(now);
             EndWait(gone.Run.RunId, ended: true); // its run's wait, if one is going, ends with it
         }
         var changed = _leaseQueue.RemoveAll(q => !LeaseRunGoes(q.Run.RunId)) > 0;
@@ -357,6 +360,7 @@ internal sealed class HeavyLease
             _leaseHolders.Add(next with { Since = now });
             next.Use.GrantedAt = now;
             next.Run.IdleClock?.Resume(); // a full idle window from now
+            next.Run.RunTime?.QueueLeft(now);
             // A script run's call, or an agent run's lease wait, waits for its turn; an agent's run that is not waiting
             // is told on its next tool call.
             if (_turns.TryGetValue(next.Run.RunId, out var turn)) turn.Turn.TrySetResult();

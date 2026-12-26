@@ -1133,9 +1133,14 @@ public sealed class SandboxLauncher(
         var activity = new RunActivity(_clock);
         // The heavy-work lease holds this run's idle watchdog while the run waits in the lease's queue.
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
+        // The run's time limit counts work time: the time it waits in the lease's queue is left out, up to the bound. A probe
+        // keeps its own wall clock.
+        var runTime = probe is null ? new RunTime(TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) : null;
+        if (request.Bus is { } timedRun && runTime is not null) timedRun.RunTime = runTime;
         var runNumber = request.Bus?.RunId ?? LocalRunNumbers.Next();
-        // The token outlives the wall-clock limit by a grace, and is revoked anyway when the gateway is disposed.
-        var tokenLifetime = (probe is { OwnWallClock: true } ? probe.MaxWall : TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) + TimeSpan.FromMinutes(5);
+        // The token outlives the run's longest time (its bound) by a grace, and is revoked anyway when the gateway is disposed.
+        var tokenLifetime = (probe is { OwnWallClock: true } ? probe.MaxWall
+            : runTime?.Bound ?? TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) + TimeSpan.FromMinutes(5);
         IRunGateway gateway;
         try
         {
@@ -1305,7 +1310,7 @@ public sealed class SandboxLauncher(
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
                         answer is null ? null : () => answer.At, tree,
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },
-                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk);
+                        Holders, runTemp, log is null ? null : line => log($"{runKey}: {line}"), disk, runTime);
                     var live = new LiveRun(runKey, request.Bus?.RunId, member.Team, member.Name, kind, process, supervisor, output, tree);
                     registry.Add(live);
                     SupervisedExit exit;

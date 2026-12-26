@@ -196,6 +196,12 @@ public sealed class RunContext
     /// </summary>
     public IRunIdleClock? IdleClock { get; internal set; }
 
+    /// <summary>
+    /// The run's time limit and what is left of it, set by the launcher beside <see cref="IdleClock"/> (null for a fake
+    /// runner, a probe): the heavy-work lease tells it when the run joins and leaves its queue.
+    /// </summary>
+    public IRunTime? RunTime { get; internal set; }
+
     /// <summary>lease: the computer's heavy-work slots (acquire, wait, release, status), with a queue.</summary>
     public Task<string> LeaseAsync(string action, string? what, CancellationToken ct = default) => _engine.LeaseAsync(this, action, what, ct);
 
@@ -278,6 +284,61 @@ public interface IRunIdleClock
     /// in the lease's queue. None for a clock that does not keep them.
     /// </summary>
     RunActivitySpans Spans(DateTimeOffset now) => RunActivitySpans.None;
+}
+
+/// <summary>
+/// One agent run's time limit (compute.wallTimeoutSec) as work time: the time since the run's start minus the time it
+/// waited in the heavy-work lease's queue. The run ends when work time reaches <see cref="Limit"/>, or when the time since
+/// its start reaches <see cref="Bound"/> (<see cref="RunTimeRules.Bound"/>), waits included. Read from the supervisor's
+/// thread at every poll: no member takes the bus gate.
+/// </summary>
+public interface IRunTime
+{
+    /// <summary>The run's own limit of work time.</summary>
+    TimeSpan Limit { get; }
+
+    /// <summary>The longest the run lasts from its start, waits included.</summary>
+    TimeSpan Bound { get; }
+
+    /// <summary>When the supervisor started the clock; null before.</summary>
+    DateTimeOffset? Started { get; }
+
+    /// <summary>The total time the run has been queued for the lease as of <paramref name="now"/>, a wait still going included.</summary>
+    TimeSpan Queued(DateTimeOffset now);
+
+    /// <summary>Work time left of <see cref="Limit"/> as of <paramref name="now"/>; zero or less when it is reached.</summary>
+    TimeSpan WorkLeft(DateTimeOffset now);
+
+    /// <summary>Time left to <see cref="Bound"/> as of <paramref name="now"/>; zero or less when it is reached.</summary>
+    TimeSpan BoundLeft(DateTimeOffset now);
+
+    /// <summary>The supervisor starts the clock (once; a second call changes nothing).</summary>
+    void Begin(DateTimeOffset now);
+
+    /// <summary>The run joins the lease's queue (a call while it is queued changes nothing).</summary>
+    void QueueJoined(DateTimeOffset now);
+
+    /// <summary>The run leaves the lease's queue: it was granted the lease, gave up its place or ended (a call while not queued changes nothing).</summary>
+    void QueueLeft(DateTimeOffset now);
+}
+
+/// <summary>The rules every user of a run's time limit shares.</summary>
+public static class RunTimeRules
+{
+    /// <summary>
+    /// The longest a run lasts from its start, waits included: the limit, or four times it up to the policy's own ceiling
+    /// (<see cref="Policy.FloorRules.TimeoutCeilingSec"/>), whichever is more. The sandbox request's timeout, the gateway token's
+    /// life and the doctor's check follow it.
+    /// </summary>
+    public static TimeSpan Bound(TimeSpan limit)
+    {
+        var ceiling = TimeSpan.FromSeconds(Policy.FloorRules.TimeoutCeilingSec);
+        var four = TimeSpan.FromTicks(limit.Ticks > long.MaxValue / 4 ? long.MaxValue : limit.Ticks * 4);
+        var scaled = four < ceiling ? four : ceiling;
+        return limit > scaled ? limit : scaled;
+    }
+
+    public static TimeSpan Bound(int limitSec) => Bound(TimeSpan.FromSeconds(limitSec));
 }
 
 /// <summary>A stretch of a run's time, start to end.</summary>

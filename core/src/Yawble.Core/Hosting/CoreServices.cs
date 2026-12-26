@@ -844,7 +844,7 @@ public sealed class CoreServices : IAsyncDisposable
             new Yawble.Core.Ops.DoctorHostSystem(_dataDir, () => _host.AppliedMigrations, Launch.Problem, Guardrail, Link.Status, logFolders, Launch.GatewayProbe),
             backups: new BackupListerAdapter(_host.Backups), Clis, new Yawble.Core.Ops.ConnectionSourceAdapter(Connections),
             Credentials.Store as Yawble.Core.Ops.ICredentialIndex,
-            new Yawble.Core.Ops.DoctorHostTeams(Bus, _database),
+            new Yawble.Core.Ops.DoctorHostTeams(Bus, _database, globalWallSec: () => Policies.GetGlobal().Compute.WallTimeoutSec),
             ledger: _issuedKeys, git: Git, runLeftovers: RunProcesses, kernelMemory: KernelMemory, yawbleAgent: _yawbleAgent,
             usageHolds: ct => Bus.UsageHoldsAsync(false, ct));
         _doctorRpc = new Yawble.Core.Ops.DoctorRpc(Doctor);
