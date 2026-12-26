@@ -192,7 +192,7 @@ public sealed class ConciergePlanGateProbeTests : IAsyncLifetime
             foreach (var name in names)
             {
                 var (text, isError) = await tools.CallToolAsync(name, [], Ct);
-                var blocked = isError && text.Contains("was not run", StringComparison.Ordinal);
+                var blocked = isError && (text.Contains("was not run", StringComparison.Ordinal) || text.Contains("not through the Cloud Link", StringComparison.Ordinal));
                 if (blocked) continue;
                 var fine = !changers.Contains(name) || (name == ConciergePlans.NextTool && kind == "plan's own turn");
                 report.Add($"{(fine ? "ok  " : "GATE")} {kind}: {name} -> {(isError ? "error" : "answered")}: {text.Split('\n')[0][..Math.Min(100, text.Split('\n')[0].Length)]}");
@@ -200,7 +200,7 @@ public sealed class ConciergePlanGateProbeTests : IAsyncLifetime
         }
         Directory.CreateDirectory(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS")!, "card3218"));
         File.WriteAllLines(Path.Combine(Environment.GetEnvironmentVariable("YAWBLE_TEAM_DOCS")!, "card3218", "gate-sweep.txt"), report);
-        Assert.Empty(report.Where(r => r.StartsWith("GATE", StringComparison.Ordinal)));
+        Assert.DoesNotContain(report, r => r.StartsWith("GATE", StringComparison.Ordinal));
 
         // A cloud viewer with full access: the plan tools are the person's, at this computer, in the window only.
         using var cloud = Actor.Use(Actor.CloudViewer("viewer"));
