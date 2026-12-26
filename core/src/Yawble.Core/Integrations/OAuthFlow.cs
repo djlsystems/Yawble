@@ -26,6 +26,8 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
     public const int MaxReplyBytes = 1024 * 1024;
     private static readonly TimeSpan RefreshAhead = TimeSpan.FromSeconds(60);
     private const string Expired = "the sign-in expired; sign in again";
+    /// <summary>What the person is told when the entry a sign-in was for changed while the browser was open.</summary>
+    public const string ChangedWhileOpen = "the entry changed while the sign-in was open, so nothing was saved; sign in again";
     private const string NotNow = "could not refresh the sign-in right now; try again";
 
     /// <summary>The fields the flow itself saves; extra fields may not reuse them.</summary>
@@ -47,11 +49,11 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
     /// when it still exists, else a new Connection named <paramref name="connectionName"/> (" 2", " 3" when that is taken).
     /// <paramref name="extraFields"/> (plain values) are saved after the flow's own fields.
     /// </summary>
-    public async Task<long> SignInAsync(string connectionName, OAuthClient client, long? existingConnectionId, IReadOnlyList<ConnectionField> extraFields, CancellationToken ct)
+    public async Task<long> SignInAsync(string connectionName, OAuthClient client, long? existingConnectionId, IReadOnlyList<ConnectionField> extraFields, CancellationToken ct, Func<bool>? unchanged = null)
     {
         CheckClient(connectionName, client, extraFields);
         await using var receiver = redirect();
-        return await SignInWithAsync(receiver, connectionName, client, existingConnectionId, extraFields, ct);
+        return await SignInWithAsync(receiver, connectionName, client, existingConnectionId, extraFields, ct, unchanged);
     }
 
     /// <summary>A redirect receiver for a caller that must know the redirect address before it has a client (dynamic registration).</summary>
@@ -59,7 +61,7 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
 
     /// <summary>The sign-in through a receiver the caller opened (and disposes).</summary>
     internal async Task<long> SignInWithAsync(IRedirectReceiver receiver, string connectionName, OAuthClient client, long? existingConnectionId,
-        IReadOnlyList<ConnectionField> extraFields, CancellationToken ct)
+        IReadOnlyList<ConnectionField> extraFields, CancellationToken ct, Func<bool>? unchanged = null)
     {
         CheckClient(connectionName, client, extraFields);
         // The sign-in ends long after its call: whether it started at this computer's window is read now, not when the tokens are saved.
@@ -130,6 +132,8 @@ public sealed class OAuthFlow(HttpMessageHandler handler, ConnectionService conn
         if (gate is not null) await gate.WaitAsync(ct);
         try
         {
+            // The entry the sign-in is for may have changed (or gone) while the browser was open: then nothing is saved, so nothing is confirmed.
+            if (unchanged is not null && !unchanged()) throw new McpException(ChangedWhileOpen);
             if (existingConnectionId is { } id && conns.Get(id) is { } view)
                 return conns.Save(id, view.Name, fields, secrets, kind: "oauth", takeOver: true, atWindow: atWindow).Id;
             var baseName = connectionName.Trim();
