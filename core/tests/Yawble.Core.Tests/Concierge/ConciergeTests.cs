@@ -270,6 +270,8 @@ public class ConciergeTests
     [InlineData("What is every team doing?", "What is every team doing?")]
     [InlineData("   \nline one\nline two", "line one")]
     [InlineData("", "New chat")]
+    [InlineData("123456789 123456789 123456789 123456789 123456789 1234567890", "123456789 123456789 123456789 123456789 123456789 1234567890")]
+    [InlineData("123456789 123456789 123456789 123456789 123456789 1234567 and more", "123456789 123456789 123456789 123456789 123456789 1234567\u2026")]
     public void ATitleIsTheFirstLine(string text, string title) => Assert.Equal(title, ConciergePrompt.Title(text));
 
     [Fact]

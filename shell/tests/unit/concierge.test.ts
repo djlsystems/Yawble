@@ -32,7 +32,7 @@ function fakeCore() {
         case 'concierge.send': {
           const c: Conversation = {
             id: 'c1', title: String(params!.text), cli: String(params!.cli), teamId: (params!.teamId as string) ?? null, team: 'payments',
-            createdAt: '', updatedAt: '', running: true, unread: 0, watching: 0, watches: [],
+            createdAt: '', updatedAt: '', running: true, unread: 0, watching: 0, watches: [], plan: null,
             messages: [{ id: 1, role: 'user', text: String(params!.text), at: '', state: null, error: null, tools: [], cli: null }],
             turn: { conversationId: 'c1', state: 'running', text: '', tools: [], error: null },
           };
@@ -225,7 +225,7 @@ describe('keeping tabs', () => {
     core.conversations.push({
       id: 'c9', title: 'README', cli: 'claude', teamId: null, team: null, createdAt: '', updatedAt: '', running: false, unread: 2, watching: 1,
       messages: [{ id: 1, role: 'user', text: 'Get payments a README', at: '', state: null, error: null, tools: [], cli: null }],
-      turn: null, watches: [watch],
+      turn: null, watches: [watch], plan: null,
     });
     const calls: string[] = [];
     const call = asLoose(core.api.call);

@@ -65,6 +65,7 @@ public class PushAccessTests
     [InlineData("overview.changed")]
     [InlineData("concierge.turn")]
     [InlineData("concierge.update")]
+    [InlineData("concierge.plan")]
     [InlineData("org.summaryChanged")]
     [InlineData("logs.tailEntry")]
     [InlineData("code.changed")]
@@ -81,8 +82,8 @@ public class PushAccessTests
     public void TheRefreshAndStateEventsAReadOnlyViewMayRead_AreRead(string name) => Assert.Equal(RemoteAccess.Read, PushAccess.Of(name));
 
     [Fact]
-    public void TheReadEvents_AreExactlyTheTwentyThreeListed() =>
-        Assert.Equal(23, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
+    public void TheReadEvents_AreExactlyTheTwentyFourListed() =>
+        Assert.Equal(24, PushAccess.Levels.Count(l => l.Value == RemoteAccess.Read));
 
     [Fact]
     public void APushGoesUpMarkedAsAnEvent_WithItsLeastAccess()

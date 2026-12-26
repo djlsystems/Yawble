@@ -37,7 +37,7 @@ public sealed class ConciergeTidyTests
     {
         var empty = new Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>((_, _, _) => Task.FromResult<JsonNode?>(new JsonObject()));
         var git = new HostGit(Path.Combine(f.Db.Dir, "empty.gitconfig"));
-        return new ConciergeActions(bus, empty, empty, new ConciergeGit(git, f.Repos.Pusher!),
+        return new ConciergeActions(bus, ConciergeBranchRestartTests.Routes(bus, f.Db.ConnectionString), empty, new ConciergeGit(git, f.Repos.Pusher!),
             (_, _) => Task.FromResult<IReadOnlyList<ActionRepo>>(repo is null ? [] : [repo]), book,
             turn: new ConciergeTurn("c1", byPerson: true, remote: false));
     }

@@ -4,7 +4,8 @@ using Yawble.Core.Teams;
 namespace Yawble.Core.Concierge;
 
 /// <summary>One repository the Concierge's git actions may act on: its folder, base branch and the member clones that could have a branch checked out.</summary>
-public sealed record ActionRepo(string Name, string Path, string BaseBranch, IReadOnlyList<string> MemberClones);
+/// <param name="Unfinished">Why a branch may not be moved, pushed or deleted because its restart is not finished (null: it may); asked again at the moment of acting.</param>
+public sealed record ActionRepo(string Name, string Path, string BaseBranch, IReadOnlyList<string> MemberClones, Func<string, string?>? Unfinished = null);
 
 /// <summary>What a destructive git action WOULD do: the exact text to show the person, and the key that pins it.</summary>
 public sealed record GitPlan(string Text, string Key, bool Empty, Func<CancellationToken, Task<string>> Run);
@@ -84,6 +85,11 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
                 if (names.Count > 0) sb.AppendLine($"- {branch}: REFUSED, it is the base/protected branch");
                 continue;
             }
+            if (repo.Unfinished?.Invoke(branch) is { } open)
+            {
+                sb.AppendLine($"- {branch}: REFUSED, {open}");
+                continue;
+            }
             if (refuse?.Invoke(branch) is { } why)
             {
                 sb.AppendLine($"- {branch}: REFUSED, {why}");
@@ -151,6 +157,7 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
             {
                 // Re-check at the moment of deleting: checked out since the list was shown, or moved on, means kept.
                 if ((await CheckedOutAsync(repo, token)).ContainsKey(branch)) { done.AppendLine($"- {branch}: kept (checked out meanwhile)"); continue; }
+                if (repo.Unfinished?.Invoke(branch) is { } open) { done.AppendLine($"- {branch}: kept ({open})"); continue; }
                 var r = await git.TryRunAsync(path, ["update-ref", "-d", "refs/heads/" + branch, sha], token);
                 if (r.ExitCode != 0) { done.AppendLine($"- {branch}: kept (it moved since the list was shown: {r.Stderr})"); continue; }
                 done.AppendLine($"- deleted {branch}; was {sha}; restore with: git branch {branch} {sha}");
@@ -159,6 +166,7 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
             }
             foreach (var (branch, sha) in remoteDeletable)
             {
+                if (repo.Unfinished?.Invoke(branch) is { } open) { done.AppendLine($"- origin/{branch}: kept ({open})"); continue; }
                 var r = await pusher.RunAsync(path, ["push", "--no-verify", $"--force-with-lease=refs/heads/{branch}:{sha}", "origin", "--delete", branch], token);
                 if (r.ExitCode != 0) { done.AppendLine($"- origin/{branch}: kept (it moved on origin since the list was shown, or the push failed: {PersonGitPush.Redact(r.Stderr)})"); continue; }
                 done.AppendLine($"- deleted origin/{branch}; was {sha}; restore with: git push origin {sha}:refs/heads/{branch}");
@@ -288,6 +296,7 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
     {
         var path = repo.Path;
         var sha = await RevAsync(path, "refs/heads/" + branch, ct) ?? throw new ArgumentException($"{repo.Name} has no branch {branch}");
+        if (repo.Unfinished?.Invoke(branch) is { } open) throw new ArgumentException($"{branch} is not pushed: {open}");
         if (await git.TryRunAsync(path, ["config", "--get", "remote.origin.url"], ct) is not { ExitCode: 0 })
             throw new ArgumentException($"{repo.Name} has no origin to push to");
         var push = await pusher.PushAsync(path, branch, ct);
@@ -303,6 +312,7 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
     {
         var path = repo.Path;
         if (Protected(repo, branch)) throw new ArgumentException($"{branch} is the base branch: nothing to sync it with");
+        if (repo.Unfinished?.Invoke(branch) is { } open) throw new ArgumentException($"{branch} is not synced: {open}");
         var sha = await RevAsync(path, "refs/heads/" + branch, ct) ?? throw new ArgumentException($"{repo.Name} has no branch {branch}");
         var baseSha = await RevAsync(path, "refs/heads/" + repo.BaseBranch, ct) ?? throw new ArgumentException($"{repo.Name} has no base branch {repo.BaseBranch}");
         if ((await CheckedOutAsync(repo, ct)).TryGetValue(branch, out var where))

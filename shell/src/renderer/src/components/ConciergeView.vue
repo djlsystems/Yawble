@@ -2,11 +2,12 @@
 import mark from '../assets/yawble-mark.png';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type {
-  ConciergeMessage, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, TeamSummary,
+  ConciergeMessage, ConciergePlan, ConciergePlanEvent, ConciergeTurnEvent, ConciergeUpdateEvent, ConciergeWatch, Conversation, TeamSummary,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import ChatMessage from './ChatMessage.vue';
+import ConciergePlanPanel from './ConciergePlan.vue';
 import Composer, { type AgentOption } from './Composer.vue';
 import Icon from './Icon.vue';
 import LoadingNote from './LoadingNote.vue';
@@ -39,6 +40,11 @@ onMounted(applyDraft);
 const api = resolveApi(props.api);
 
 const conversation = ref<Conversation | null>(null);
+// The chat's active plan (concierge.get, then the concierge.plan event). planVersion counts the events seen: a read that began
+// before one must not overwrite it with its older answer.
+const plan = ref<ConciergePlan | null>(null);
+const planError = ref<string | null>(null);
+let planVersion = 0;
 const pending = ref<ConciergeMessage | null>(null); // the person's message, shown before the core has it
 const turn = ref<ConciergeTurnEvent | null>(null);
 const error = ref<string | null>(null);
@@ -79,17 +85,21 @@ async function load() {
   if (!props.conversationId) {
     conversation.value = null;
     turn.value = null;
+    plan.value = null;
+    planError.value = null;
     cli.value = props.defaultCli;
     teamId.value = props.focusTeamId;
     return;
   }
   // Another chat than the one shown: clear it, so the thread shows the loading state, not the old chat, until it arrives.
-  if (conversation.value && conversation.value.id !== props.conversationId) { conversation.value = null; turn.value = null; }
+  if (conversation.value && conversation.value.id !== props.conversationId) { conversation.value = null; turn.value = null; plan.value = null; planError.value = null; }
   const id = props.conversationId;
+  const seen = planVersion;
   try {
     const c = await api.call('concierge.get', { id });
     if (id !== props.conversationId) return; // the person opened another chat meanwhile
     conversation.value = c;
+    if (seen === planVersion) plan.value = c.plan ?? null; // an event that came meanwhile is newer than this answer
     pending.value = null;
     turn.value = c.turn;
     cli.value = c.cli;
@@ -188,6 +198,31 @@ const watchTitle = (w: ConciergeWatch) =>
   `Until ${new Date(w.expiresAt).toLocaleString()}.\n` +
   (w.followUp ? 'The Concierge reviews each update (an agent turn).' : 'Updates are posted here; the Concierge is not woken for them.');
 
+/** The chat's plan changed: another chat's event changes nothing; null removes the panel. */
+function onPlan(e: ConciergePlanEvent) {
+  if (!props.conversationId || e.conversationId !== props.conversationId) return;
+  planVersion++;
+  plan.value = e.plan ?? null;
+  planError.value = null;
+}
+
+function stopPlan() {
+  const id = props.conversationId;
+  const p = plan.value;
+  if (!id || !p) return;
+  planError.value = null;
+  return work.run('plan-stop', async () => {
+    try {
+      const r = await api.call('concierge.planStop', { id, planId: p.id });
+      if (props.conversationId !== id) return; // another chat was opened meanwhile
+      if (!r.stopped) await load(); // not this chat's active plan any more: read the chat again
+    } catch (e) {
+      if (props.conversationId !== id || plan.value?.id !== p.id) return;
+      planError.value = errorText(e);
+    }
+  });
+}
+
 function onTurn(e: ConciergeTurnEvent) {
   if (!props.conversationId || e.conversationId !== props.conversationId) return;
   // A review turn the core started for a watch: show it running like any other.
@@ -207,6 +242,7 @@ onMounted(() => {
   api.getInfo().then((i) => { computerName.value = i.computerName?.trim() || null; }).catch(() => {});
   off = api.onEvent((e) => {
     if (e.event === 'concierge.turn') onTurn(e.data as ConciergeTurnEvent);
+    else if (e.event === 'concierge.plan') onPlan(e.data as ConciergePlanEvent);
     else if (e.event === 'concierge.update') onUpdate(e.data as ConciergeUpdateEvent);
   });
   void load();
@@ -245,6 +281,7 @@ watch(() => props.defaultCli, (c) => { if (!props.conversationId) cli.value = c;
         </div>
       </div>
       <div class="dock" :class="{ 'pickers-open': phone && pickersOpen }">
+        <ConciergePlanPanel v-if="plan" :plan="plan" :stopping="work.is('plan-stop')" :error="planError" @stop="stopPlan" />
         <div v-if="conversation?.watches?.length" class="watches" data-test="watches">
           <span class="w-label"><Icon name="eye" :size="13" />Keeping tabs on</span>
           <span v-for="w in conversation.watches" :key="w.id" class="watch" data-test="watch" :title="watchTitle(w)">

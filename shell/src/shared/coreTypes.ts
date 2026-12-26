@@ -1887,9 +1887,11 @@ export function isStoppedRun(r: { state?: string | null; failureClass?: string |
 //   concierge.setTeam {id, teamId}          -> ConversationSummary  (the team in focus; null: all teams)
 //   concierge.read   {id}                   -> {unread: 0}          (the person has seen its updates)
 //   concierge.unwatch {id, watchId}         -> {stopped}
+//   concierge.planStop {id, planId}         -> {stopped}            (false: not this chat's active plan)
 //   concierge.setWatch {id, watchId, followUp} -> ConciergeWatch    (wake the Concierge to review each update, or not)
 // Push: concierge.turn    ConciergeTurnEvent   (while a turn runs, and when it ends)
 // Push: concierge.update  ConciergeUpdateEvent (the core posted an update a watch was waiting for; no agent ran)
+// Push: concierge.plan    ConciergePlanEvent   (the chat's plan was recorded, changed or ended; null: none active)
 export interface ConversationSummary {
   id: string;
   title: string;
@@ -1916,6 +1918,35 @@ export interface ConciergeWatch {
   expiresAt: string;
 }
 
+/** One recorded call of a plan. Show every text as text, never as Markdown or HTML. */
+export interface ConciergePlanStep {
+  n: number;
+  tool: string;
+  team: string;
+  /** One line, at most 200 characters. */
+  text: string;
+  /** The whole call: the full instruction, or the whole command line. At most 8,000 characters. */
+  detail: string;
+  /** What the person will still be asked for. */
+  needs: 'click' | 'yes' | null;
+  /** next: comes next; asked: waits for the person; waiting: started, its deliverable or run is going. */
+  state: 'next' | 'later' | 'running' | 'asked' | 'waiting' | 'done';
+}
+
+/** The steps the person agreed to that come after a team's work. A chat has one active plan at most. */
+export interface ConciergePlan {
+  id: number;
+  /** When the person wrote the message that agreed to it. */
+  agreedAt: string;
+  expiresAt: string;
+  /** cloud: the person's last message came through the Cloud Link; one in the window goes on. */
+  held: 'cloud' | null;
+  waitingFor: string;
+  steps: ConciergePlanStep[];
+}
+
+export interface ConciergePlanEvent { conversationId: string; plan: ConciergePlan | null }
+
 export interface ConciergeUpdateEvent { conversationId: string; message: ConciergeMessage; unread: number }
 
 export interface ConciergeToolUse { name: string; detail: string | null }
@@ -1940,6 +1971,8 @@ export interface Conversation extends ConversationSummary {
   /** The turn in progress, if any: what the agent has said and done so far. */
   turn: ConciergeTurnEvent | null;
   watches: ConciergeWatch[];
+  /** The active plan; null: none. */
+  plan: ConciergePlan | null;
 }
 
 export interface ConciergeTurnEvent {
@@ -2235,6 +2268,42 @@ export type GitRepoParams = { teamId: TeamUid; repo?: string };
 export type GitDeleteBranchesParams = { teamId: TeamUid; repo?: string; branches: string[]; remote?: boolean; unmergedOk?: string[]; confirm?: string };
 /** git.branchRealign params: repo 'main' or absent is the main repository; expectOld/expectNew refuse a branch that moved since it was shown. */
 export type BranchRealignParams = GitTeamRef & { repo?: string; member: string; expectOld?: string; expectNew?: string };
+/** One commit a restart takes out of the branch. */
+export interface RestartCommit { sha: string; subject: string }
+/** Another branch whose copy in the team repository holds a commit that goes away (member null: the team branch or one nobody has). */
+export interface RestartAlsoIn { member: string | null; branch: string }
+/** What starting a member's branch again would change: every fact of it; the token that goes with it is a hash of all of them. */
+export interface RestartPlan {
+  repo: string; branch: string; member: string; baseBranch: string; newSha: string;
+  cloneSha: string | null; cloneHeadSha?: string; cloneNote?: string;
+  teamSha: string | null; originSha: string | null;
+  originChanges: boolean; originNote?: string;
+  /** At most 50, newest first; lostCount is the full count. */
+  lostCommits: RestartCommit[]; lostCount: number;
+  alsoIn: RestartAlsoIn[];
+  backupPath: string; sizeBytes: number; text: string;
+  /** Only the plan of git.branchRestore: the commit each copy gets back. */
+  restoreTo?: { cloneSha: string | null; teamSha: string | null; originSha: string | null };
+}
+/** What git.branchRestart / git.branchRestore finished: finished false means the restart stopped: the app does not go on by itself at once, it tries again when it starts, when the member's next run starts and when a session of the member is refused because of it (message says what is left). */
+export interface BranchRestartResult { message: string; backupId: string; originUpdated: boolean; finished: boolean }
+/** git.branchRestart params: without confirm the plan and its token; with the token the action (a token that no longer fits answers stale: true with the new plan, nothing changed). */
+export type BranchRestartParams = GitTeamRef & { repo?: string; member: string; confirm?: string };
+export type BranchRestartAnswer = { plan: RestartPlan; token: string; stale?: true } | { result: BranchRestartResult };
+/** git.branchRestore params: "Put the old branch back" from a backup. */
+export type BranchRestoreParams = GitTeamRef & { backupId: string; confirm?: string };
+/** One backup folder (the journal of one restart). */
+export interface BranchBackup {
+  id: string; repo: string; branch: string; member: string; at: string; path: string; sizeBytes: number;
+  cloneSha: string | null; teamSha: string | null; originSha: string | null;
+  state: 'ready' | 'unfinished'; canRestore: boolean; whyNot?: string;
+  /** git.branchBackupDelete would give a plan: finished, or its team/member/repository is gone, and no open restore uses it. False for an unreadable journal and a linked folder. */
+  canDelete: boolean;
+  /** Its team no longer exists (any team's dialog lists it). */
+  orphan?: true;
+}
+export type BranchBackupDeleteParams = GitTeamRef & { backupId: string; confirm?: string };
+export type BranchBackupDeleteAnswer = { plan: { text: string; sizeBytes: number }; token: string; stale?: true } | { result: { message: string } };
 /** git.webLink params: team is an id or a name (a numeric text counts as an id). */
 export type GitWebLinkParams = ({ teamId: TeamUid; team?: string | number } | { team: string | number; teamId?: TeamUid }) & { repo?: string } & GitWebLinkQuery;
 

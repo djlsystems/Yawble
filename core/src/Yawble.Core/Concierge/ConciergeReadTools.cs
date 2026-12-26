@@ -47,7 +47,7 @@ public sealed class ConciergeReadTools(
     public static readonly IReadOnlyList<string> LocalOnly = ["backup_now"];
 
     public static readonly IReadOnlyList<string> Names =
-        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", NeedsYou, RestartCheck, "team_git", "git_tidy_plan", "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
+        ["backlog_list", "backlog_item", "board_list", "board_card", "system_status", NeedsYou, RestartCheck, "team_git", "git_tidy_plan", BranchBackups, "git_merge_preview", "integrations_status", "usage", "doctor", "backup_now",
          "skills_list", "skills_get", .. ConciergeCodeTools.Names];
 
     public static bool Handles(string name) => Names.Contains(name);
@@ -57,6 +57,9 @@ public sealed class ConciergeReadTools(
 
     /// <summary>"What is in the bell, and why?": every item the bell shows, with why it needs the person and what resolves it.</summary>
     public const string NeedsYou = "needs_you";
+
+    /// <summary>The backups git_branch_restart (and git_branch_restore) made, with their size and what may be done with each.</summary>
+    public const string BranchBackups = "git_branch_backups";
 
     private readonly HostGit? _git = git ?? bus.Repos?.Git;
     private readonly Func<string?, CancellationToken, Task<IReadOnlyList<GitRepoTarget>>> _targets = gitTargets ?? ((team, ct) => TargetsFromAsync(bus, team, ct));
@@ -76,6 +79,7 @@ public sealed class ConciergeReadTools(
             RestartCheck => await RestartCheckAsync(ct),
             "team_git" => await TeamGitAsync(Optional(args, "team"), ct),
             "git_tidy_plan" => await TidyPlanAsync(Optional(args, "team"), ct),
+            BranchBackups => await BranchBackupsAsync(Required(args, "team"), ct),
             "git_merge_preview" => await MergePreviewAsync(Required(args, "team"), Optional(args, "repo"), ct),
             "integrations_status" => await IntegrationsAsync(ct),
             "usage" => await UsageAsync(Optional(args, "team"), Int(args, "days") ?? 7, ct),
@@ -159,6 +163,7 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             sb.AppendLine($"    {NeedsYouGuide.For(kind).Why}");
         }
+        await SecretBranchesOfEveryTeamAsync(sb, ct);
         if (kept is null) sb.AppendLine("Dismissed items: could not be read from here (check not run).");
         else
         {
@@ -172,6 +177,102 @@ public sealed class ConciergeReadTools(
         }
         sb.AppendLine("This is the state as of this call; check the live state of what an item names before acting, and say so if it has moved on.");
         return sb.ToString().TrimEnd();
+    }
+
+    // ------------------------------------------------------------------------------------------------ branches held by a secret
+
+    /// <summary>A branch origin still refuses because of a secret in one of its commits. <c>Member</c>: whose working branch it is, null for the team's.</summary>
+    private sealed record SecretBranch(string Repo, string Branch, string? Member, DateTimeOffset At);
+
+    /// <summary>How many of a team's newest push reports are looked through: a branch that is still refused is in the newest one that says anything.</summary>
+    private const int PushReportsRead = 50;
+
+    /// <summary>
+    /// The team's branches origin refused because of a secret in a commit, and that still hold it. The refusal is read where it
+    /// is kept, in the messages of the runs that ended (their push report); the newest report that settles a branch counts, so one
+    /// that was pushed, or refused for another reason, is not here. Then the repository is asked: a branch whose named commit is
+    /// gone (started again), or is on origin or in the base branch, is not here either.
+    /// </summary>
+    private async Task<IReadOnlyList<SecretBranch>> SecretBranchesAsync(TeamSummary team, CancellationToken ct)
+    {
+        if (connectionString is null || _git is null || bus.Repos is not { } repos) return [];
+        var refused = new List<(PushRefusal.SecretRefusal Refusal, DateTimeOffset At)>();
+        var settled = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (payload, at) in PushReports(connectionString, team.Id))
+        {
+            if (JsonNode.Parse(payload) is not JsonObject root || root["run"]?["push"] is not JsonObject push) continue;
+            List<string> Names(string key) => [.. (push[key] as JsonArray ?? []).Select(n => n?.GetValue<string>()).OfType<string>()];
+            var result = S(push, "result");
+            var branches = Names("branches");
+            settled.UnionWith(result == nameof(TeamPublishResult.Published) ? branches : Names("published"));
+            foreach (var r in PushRefusal.SecretRefusals(S(push, "reason"), branches))
+                if (settled.Add(r.Repo is null ? r.Branch : $"{r.Repo}: {r.Branch}")) refused.Add((r, at));
+            // A failed push also lists branches it never tried: those are left to an older report.
+            if (result == nameof(TeamPublishResult.Rejected)) settled.UnionWith(branches);
+        }
+        var held = new List<SecretBranch>();
+        foreach (var (r, at) in refused)
+        {
+            var extra = r.Repo is null ? null : repos.ExtrasOf(team.Id).FirstOrDefault(e => string.Equals(e.Name, r.Repo, StringComparison.OrdinalIgnoreCase));
+            var main = r.Repo is null ? repos.RepoOf(team.Id) : null;
+            if ((extra?.Path ?? main?.Path) is not { } path || (extra?.BaseBranch ?? main?.BaseBranch) is not { } baseBranch || !Directory.Exists(path)) continue;
+            // Its restart began and is not finished: nothing to start again.
+            if (repos.UnfinishedRestartOfBranch(team.Id, r.Branch) is not null) continue;
+            if (!await HoldsItAsync(path, "refs/heads/" + r.Branch, baseBranch, r.Commits, ct)) continue;
+            var member = repos.RepoUsers(path).FirstOrDefault(u => u.TeamId == team.Id && string.Equals(u.Branch, r.Branch, StringComparison.Ordinal))?.Member;
+            held.Add(new SecretBranch(r.Repo ?? TeamRepos.MainRepoName, r.Branch, member, at));
+        }
+        return held;
+    }
+
+    /// <summary>Whether the branch holds one of the named commits (any commit, when none was named) that neither origin nor the base branch has.</summary>
+    private async Task<bool> HoldsItAsync(string path, string branch, string baseBranch, IReadOnlyList<string> commits, CancellationToken ct)
+    {
+        if ((await Git(path, ["rev-parse", "--verify", "-q", branch], ct)).ExitCode != 0) return false;
+        string[] elsewhere = (await Git(path, ["rev-parse", "--verify", "-q", "refs/heads/" + baseBranch], ct)).ExitCode == 0
+            ? ["--not", "--remotes=origin", "refs/heads/" + baseBranch] : ["--not", "--remotes=origin"];
+        foreach (var tip in commits.Count == 0 ? [branch] : commits)
+        {
+            if (commits.Count > 0 && (await Git(path, ["merge-base", "--is-ancestor", tip, branch], ct)).ExitCode != 0) continue;
+            var own = await Git(path, ["rev-list", "--count", tip, .. elsewhere], ct);
+            if (own.ExitCode == 0 && own.Stdout.Trim() != "0") return true;
+        }
+        return false;
+    }
+
+    /// <summary>The push reports of the team's ended runs, newest first (the run's details in agent.completed and agent.failed).</summary>
+    private static List<(string Payload, DateTimeOffset At)> PushReports(string connectionString, long teamId)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        using var cmd = c.Command($"SELECT payload, occurred_at FROM messages WHERE team_id = $t AND type IN ($done, $failed) AND json_valid(payload) " +
+                                  $"AND instr(payload, '\"{TeamRepoRunner.PushDetail}\"') > 0 AND json_extract(payload, '$.run.{TeamRepoRunner.PushDetail}.result') IS NOT NULL " +
+                                  $"ORDER BY number DESC LIMIT {PushReportsRead};",
+            ("$t", teamId), ("$done", MessageTypes.Completed), ("$failed", MessageTypes.Failed));
+        using var r = cmd.ExecuteReader();
+        var list = new List<(string, DateTimeOffset)>();
+        while (r.Read()) list.Add((r.GetString(0), DateTimeOffset.Parse(r.GetString(1), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind)));
+        return list;
+    }
+
+    /// <summary>One such branch as needs_you and git_tidy_plan name it, with the call that starts it again (a member's branch only).</summary>
+    private static string SecretBranchLine(string team, SecretBranch b) =>
+        $"{b.Branch} in {b.Repo}: origin refused it at {UtcText(b.At)} because a commit holds something shaped like a secret; " +
+        (b.Member is null ? $"it is no member's working branch, so {ConciergeActions.RestartTool} does not apply to it: the person must sort out that commit"
+            : $"{ConciergeActions.RestartTool} (team {team}, repo {b.Repo}, member {b.Member}) starts it again from the base branch and keeps a backup, when the person asks");
+
+    private async Task SecretBranchesOfEveryTeamAsync(StringBuilder sb, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        foreach (var t in await bus.TeamsAsync(ct))
+        {
+            try { lines.AddRange((await SecretBranchesAsync(t, ct)).Select(b => $"- {t.Name}: {SecretBranchLine(t.Name, b)}")); }
+            catch (Exception e) when (e is GitException or IOException or SqliteException or JsonException) { lines.Add($"- {t.Name}: check not run: {e.Message}"); }
+        }
+        if (lines.Count == 0) return;
+        sb.AppendLine("Branches origin refuses because of a secret in an old commit (not in the bell, not counted above):");
+        foreach (var line in lines) sb.AppendLine(line);
+        sb.AppendLine($"    why it needs the person: {NeedsYouGuide.SecretInBranch.Why}");
+        sb.AppendLine($"    what resolves it: {NeedsYouGuide.SecretInBranch.Resolves}");
     }
 
     /// <summary>The deliverable, card and request ids an alert's id and fingerprint carry, by kind.</summary>
@@ -798,6 +899,34 @@ public sealed class ConciergeReadTools(
         }
     }
 
+    /// <summary>git_branch_backups: the Git dialog's list (git.branchBackups), each with its size and whether it may be put back or deleted, and why not.</summary>
+    private async Task<string> BranchBackupsAsync(string team, CancellationToken ct)
+    {
+        var t = await TeamNamedAsync(team, ct);
+        JsonObject? answer;
+        try { answer = await ui("git.branchBackups", new JsonObject { ["teamId"] = t.Id }, ct) as JsonObject; }
+        catch (Ipc.RpcException e) { throw new ArgumentException($"the backups could not be listed: {e.Message}"); }
+        if (answer?["backups"] is not JsonArray array) throw new ArgumentException("the backups could not be listed (check not run)");
+        var backups = array.OfType<JsonObject>().ToList();
+        if (backups.Count == 0) return $"{t.Name} has no backups of restarted branches.";
+        static long Bytes(JsonObject b) => b["sizeBytes"] is JsonValue v && v.TryGetValue<long>(out var n) ? n : 0;
+        static bool May(JsonObject b, string key) => b[key] is JsonValue v && v.TryGetValue<bool>(out var may) && may;
+        var sb = new StringBuilder($"Backups of restarted branches of {t.Name}, newest first: {backups.Count}, {SizeText(backups.Sum(Bytes))} in all. Nothing deletes one by itself.\n");
+        foreach (var b in backups)
+        {
+            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {S(b, "at")}";
+            sb.AppendLine($"- {S(b, "id")}: {whose}; {SizeText(Bytes(b))} in {S(b, "path")} [{S(b, "state")}]{(May(b, "orphan") ? " (its team no longer exists)" : "")}");
+            sb.AppendLine($"    put it back ({ConciergeActions.RestoreTool}): {(May(b, "canRestore") ? "yes" : "no")}; delete it ({ConciergeActions.BackupDeleteTool}): {(May(b, "canDelete") ? "yes" : "no")}");
+            if (S(b, "whyNot") is { Length: > 0 } why) sb.AppendLine($"    why not: {why}");
+            else if (!May(b, "canDelete")) sb.AppendLine("    why not: it is in use, or its folder is a link");
+        }
+        return sb.ToString().TrimEnd();
+    }
+
+    private static string SizeText(long bytes) => bytes >= 1L << 30 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 30):0.0} GB")
+        : bytes >= 1L << 20 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / (double)(1L << 20):0.0} MB")
+        : bytes >= 1L << 10 ? string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KB") : $"{bytes} bytes";
+
     /// <summary>git_tidy_plan: <see cref="TeamRepos.GitTidyPlanAsync"/> for the team (or every team), as text.</summary>
     private async Task<string> TidyPlanAsync(string? team, CancellationToken ct)
     {
@@ -815,10 +944,18 @@ public sealed class ConciergeReadTools(
                 continue;
             }
             if (plan.Repos.Count == 0) { if (team is not null) sb.AppendLine().AppendLine($"== {t.Name}: no repository yet."); continue; }
+            IReadOnlyList<SecretBranch> secrets = [];
+            string? secretsNotRead = null;
+            try { secrets = await SecretBranchesAsync(t, ct); }
+            catch (Exception e) when (e is GitException or IOException or SqliteException or JsonException) { secretsNotRead = e.Message; }
             foreach (var r in plan.Repos)
             {
                 sb.AppendLine().AppendLine($"== {t.Name}: {r.Repo} ({r.Path}); base branch {r.BaseBranch}");
                 foreach (var note in r.Notes) sb.AppendLine("  check not run: " + note);
+                if (secretsNotRead is not null) sb.AppendLine("  check not run: whether origin refuses a branch because of a secret: " + secretsNotRead);
+                var held = secrets.Where(s => string.Equals(s.Repo, r.Repo, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (held.Count > 0) sb.AppendLine($"  refused by origin because of a secret in an old commit ({held.Count}; each is also in its class below):");
+                foreach (var s in held) sb.AppendLine("    - " + SecretBranchLine(t.Name, s));
                 if (r.Branches.Count == 0) sb.AppendLine("  no branches besides the base.");
                 foreach (var (cls, heading) in TidyOrder)
                 {
@@ -1191,6 +1328,9 @@ public sealed class ConciergeReadTools(
                                            "working (a member's working branch, in use: kept); moved (the team's copy has commits the member's clone no longer has: the clone was reset or rebased; git_branch_realign fixes it); " +
                                            "own-work (commits of its own: needs a look); origin-only (only on origin, not in the base); scratch (a member clone's local-only branch). Reads only; use it for 'tidy branches', then in the same turn call git_branches_delete and git_branch_realign without confirm for the lists the person says yes to.",
             ("team", "string", "Only this team (optional).", false));
+        yield return Tool(BranchBackups, "The backups of a team's restarted branches (git_branch_restart makes one), newest first: whose branch, when, its size and folder, and whether it can be put back (git_branch_restore) or deleted (git_branch_backup_delete), with the reason when not. " +
+                                         "Offer only what the list allows. Reads only.",
+            ("team", "string", "The team.", true));
         yield return Tool("git_merge_preview", "What the Git dialog's Merge to main would do for a team now, in the dialog's own words: fast-forward, a merge commit, or a conflict " +
                                                "(nothing changes); the commits that would land and the files they change. Reads only (origin as of the last fetch). " +
                                                "Show it before the person merges; the merge itself is the person's button in the Git dialog.",

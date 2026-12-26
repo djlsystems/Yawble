@@ -668,7 +668,7 @@ public sealed class HostTaskRpc(HostTaskService tasks, Func<long, IReadOnlyList<
         parameters.Add(("exitCodes", "string", $"What the exit codes mean, such as \"0 passed, 1 tests failed\" (at most {HostTaskRules.MaxExitCodesLength} characters). Optional.", false));
         return Tool(name,
             forConcierge
-                ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next step of a plan they agreed to in a turn the app gives you after the previous step's result. The result is posted in this chat as an Update when the run is over."
+                ? RequestToolSays + " ONLY when the person asked for it in their latest message, or as the next of several programs they asked for, in the turn the app gives you after the previous one's result (never on your own, never a release or deploy they did not ask for). A recorded plan's step is done with plan_next, never with this tool. The result is posted in this chat as an Update when the run is over."
                 : RequestToolSays + " Only the team's Manager may ask: a member asks its Manager. You are woken with the person's answer and, when allowed, the result (exit code, output tail, log path).",
             [.. parameters]);
     }

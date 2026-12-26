@@ -29,9 +29,10 @@ public static class PushAccess
             // The same for the screens' own reads (teams.agents, monitor.snapshot, deliverables.list, app.overview), with no data.
             Ui.ChangeEvents.TeamsEvent,
             Ui.ChangeEvents.OverviewEvent,
-            // A Concierge chat's reply as it streams and the updates posted to it: what concierge.get reads.
+            // A Concierge chat's reply as it streams, the updates posted to it and its plan: what concierge.get reads.
             Concierge.ConciergeService.TurnEvent,
             Concierge.ConciergeService.UpdateEvent,
+            Concierge.ConciergeService.PlanEvent,
             // The org dashboard's summary and the live logs a viewer watches (org.summary.watch, logs.tail: reads).
             OrgSummaryService.ChangedEvent,
             Logs.LogTail.EntryEvent,

@@ -367,14 +367,15 @@ public static class LogSources
             ],
             "tm.name = @team", null,
             // A chat goes whole, by the one decision ConciergePrepare takes, with its folder. A watch that ended goes by when it
-            // ended, whichever chat it is in; an active watch is never touched.
+            // ended, whichever chat it is in; an active watch is never touched. A plan goes the same way, with its steps.
             new("concierge_messages", "at", 365,
-                "the chats with no activity since the cutoff: their messages, their ended watches and their folder, with the images saved in it. The newest chat, and a chat with a watch still active, are never pruned. Ended watches from before the cutoff go from every chat.",
+                "the chats with no activity since the cutoff: their messages, their ended watches and plans and their folder, with the images saved in it. The newest chat, and a chat with a watch or a plan still active, are never pruned. Ended watches and plans from before the cutoff go from every chat.",
                 Where: "conversation_id IN (SELECT id FROM temp.pruned_conversations)",
                 Prepare: ConciergePrepare,
                 Also:
                 [
                     new("concierge_watches", "COALESCE(ended_at, created_at)", null, "", Where: "state <> 'active'"),
+                    new("concierge_plans", "COALESCE(ended_at, created_at)", null, "", Where: "state <> 'active'"),
                     new("concierge_conversations", "updated_at", null, "", Where: "id IN (SELECT id FROM temp.pruned_conversations)",
                         FolderColumn: ConciergeFolder),
                 ])),
@@ -463,6 +464,8 @@ public static class LogSources
           AND h.max_seq < (SELECT seq FROM board_cursor WHERE id = 1)
           AND h.max_seq < coalesce((SELECT min(since_seq) FROM concierge_watches WHERE state = 'active'), h.max_seq + 1)
           AND NOT EXISTS (SELECT 1 FROM concierge_watches w WHERE w.state = 'active' AND w.deliverable = h.id)
+          AND h.max_seq < coalesce((SELECT min(since_seq) FROM concierge_plans WHERE state = 'active'), h.max_seq + 1)
+          AND NOT EXISTS (SELECT 1 FROM concierge_plans p LEFT JOIN concierge_plan_steps s ON s.plan_id = p.id WHERE p.state = 'active' AND h.id IN (p.deliverable, s.deliverable))
           AND NOT EXISTS (SELECT 1 FROM pending_deliveries p JOIN messages m ON m.seq = p.seq WHERE m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM wakes w JOIN messages m ON m.seq = w.causation_seq WHERE w.fired_seq IS NULL AND m.correlation_id = h.id)
           AND NOT EXISTS (SELECT 1 FROM messages q WHERE q.correlation_id = h.id AND q.type = '{Bus.MessageTypes.NeedsDecision}'
@@ -509,7 +512,8 @@ public static class LogSources
         SELECT c.id FROM concierge_conversations c
         WHERE {ChatActivity} < @cutoff
           AND c.id <> (SELECT n.id FROM concierge_conversations n ORDER BY n.updated_at DESC, n.rowid DESC LIMIT 1)
-          AND NOT EXISTS (SELECT 1 FROM concierge_watches w WHERE w.conversation_id = c.id AND w.state = 'active');
+          AND NOT EXISTS (SELECT 1 FROM concierge_watches w WHERE w.conversation_id = c.id AND w.state = 'active')
+          AND NOT EXISTS (SELECT 1 FROM concierge_plans p WHERE p.conversation_id = c.id AND p.state = 'active');
         """;
 
     /// <summary>

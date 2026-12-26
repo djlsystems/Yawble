@@ -54,12 +54,12 @@ public class TeamDataRegistryTests : IDisposable
         Assert.Equal(1, N(TeamDataGroup.Team));
         Assert.Equal(42, N(TeamDataGroup.TeamId));
         Assert.Equal(8, N(TeamDataGroup.Member));
-        Assert.Equal(10, N(TeamDataGroup.TeamName));
+        Assert.Equal(12, N(TeamDataGroup.TeamName));
         Assert.Equal(19, N(TeamDataGroup.Parent));
         Assert.Equal(4, N(TeamDataGroup.Bus));
         Assert.Equal(15, N(TeamDataGroup.Shared));
         Assert.Equal(16, N(TeamDataGroup.Computer));
-        Assert.Equal(115,TeamDataRegistry.Tables.Count);
+        Assert.Equal(117, TeamDataRegistry.Tables.Count);
     }
 
     [Fact]
