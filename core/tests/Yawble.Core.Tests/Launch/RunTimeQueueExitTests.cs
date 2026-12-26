@@ -117,7 +117,8 @@ public sealed class RunTimeQueueExitTests
         var kit = new Kit(86400);
         Assert.Equal(S(86400), kit.Time.Bound);
         kit.Advance(3600);
-        kit.Lease.Lease(kit.Me, "acquire", "tests");
+        // A holder's own lease lapses long before 23 h, so the queue is entered on the run's time directly.
+        kit.Time.QueueJoined(kit.Clock.Now);
         kit.Advance(86400 - 3600 - 1);
         Assert.Null(TimeLimitHit.Decide(kit.Time, kit.Clock.Now));
         kit.Advance(1);
