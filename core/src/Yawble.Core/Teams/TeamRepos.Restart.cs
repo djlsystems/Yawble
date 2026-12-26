@@ -48,6 +48,9 @@ public sealed record BranchBackup(string Id, string Repo, string Branch, string 
 {
     /// <summary>The team it belongs to no longer exists: any team's dialog lists it, so it can be deleted.</summary>
     public bool Orphan { get; init; }
+
+    /// <summary>git.branchBackupDelete would give a plan, not a refusal (the one rule is <c>TeamRepos.BackupDeleteRefusal</c>).</summary>
+    public bool CanDelete { get; init; }
 }
 
 /// <summary>The journal of one restart: <c>manifest.json</c> in its backup folder. <c>Phase</c> is one of <see cref="RestartPhases"/>.</summary>
@@ -203,7 +206,7 @@ public sealed partial class TeamRepos
             else if (m.CloneSha is not null && !Directory.Exists(Path.Combine(folder, RestartCloneFolder))) whyNot = "the old clone folder is no longer in the backup";
             else if (gone is not null) whyNot = gone;
             list.Add(new BranchBackup(id, m.Repo, m.Branch, m.Member, m.At, folder, size, m.CloneSha, m.TeamSha, m.OriginSha,
-                done ? "ready" : "unfinished", whyNot is null, whyNot) { Orphan = !TeamExists(m.TeamId) });
+                done ? "ready" : "unfinished", whyNot is null, whyNot) { Orphan = !TeamExists(m.TeamId), CanDelete = BackupDeleteRefusal(folder, m, gone) is null });
         }
         list.Reverse();
         return list;
@@ -261,13 +264,8 @@ public sealed partial class TeamRepos
         return await WithTeamLock(found.TeamId, () =>
         {
             var m = ReadJournal(folder) ?? found;
-            if (Ops.PathLinks.IsLink(BranchRestartsRoot) || Ops.PathLinks.IsLink(folder))
-                throw new TeamGitRefusal("link", $"backup {m.Id} is a link (or junction), so nothing is deleted through it. Nothing changed.");
             var gone = RestartGoneWhy(m);
-            if (m.Phase != RestartPhases.Done && gone is null)
-                throw new TeamGitRefusal("unfinished", $"the {(m.Kind == RestartKinds.Restore ? "putting back" : "restart")} of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): its folder is needed to finish it. Nothing changed.");
-            if (OpenRestarts(m.TeamId).FirstOrDefault(o => string.Equals(o.RestoresId, m.Id, StringComparison.Ordinal)) is { } using_)
-                throw new TeamGitRefusal("unfinished", $"backup {m.Id} is being put back by {using_.Id}, which is not finished yet: its folder is needed to finish it. Nothing changed.");
+            if (BackupDeleteRefusal(folder, m, gone) is { } refusal) throw refusal;
             long size = 0;
             try { size = Ops.FolderWalk.Size(folder); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a folder being changed */ }
             var text = $"Delete the backup of {m.Member}'s {m.Branch} in {m.Repo} made {m.At}: {FormatSize(size)} in {folder}. "
@@ -286,6 +284,18 @@ public sealed partial class TeamRepos
             _log?.Invoke($"team {m.Team}: deleted backup {m.Id} of {m.Member}'s {m.Branch}");
             return Task.FromResult(plan with { Result = $"Backup {m.Id} is deleted: the old clone folder and the old commits are gone." });
         }, ct);
+    }
+
+    /// <summary>The one rule of the delete: why backup <paramref name="m"/> may not be deleted now (a link, an unfinished restart that can still finish, a restore that uses it), else null.</summary>
+    private TeamGitRefusal? BackupDeleteRefusal(string folder, RestartManifest m, string? gone)
+    {
+        if (Ops.PathLinks.IsLink(BranchRestartsRoot) || Ops.PathLinks.IsLink(folder))
+            return new TeamGitRefusal("link", $"backup {m.Id} is a link (or junction), so nothing is deleted through it. Nothing changed.");
+        if (m.Phase != RestartPhases.Done && gone is null)
+            return new TeamGitRefusal("unfinished", $"the {(m.Kind == RestartKinds.Restore ? "putting back" : "restart")} of {m.Branch} (backup {m.Id}) is not finished yet (it stopped at {m.Phase}): its folder is needed to finish it. Nothing changed.");
+        if (OpenRestarts(m.TeamId).FirstOrDefault(o => string.Equals(o.RestoresId, m.Id, StringComparison.Ordinal)) is { } using_)
+            return new TeamGitRefusal("unfinished", $"backup {m.Id} is being put back by {using_.Id}, which is not finished yet: its folder is needed to finish it. Nothing changed.");
+        return null;
     }
 
     /// <summary>Everything in the backup folder goes (links removed, never followed), the manifest last; what could not be removed is returned.</summary>

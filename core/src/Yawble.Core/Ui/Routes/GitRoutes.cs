@@ -265,7 +265,7 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
         var o = new JsonObject
         {
             ["id"] = b.Id, ["repo"] = b.Repo, ["branch"] = b.Branch, ["member"] = b.Member, ["at"] = b.At, ["path"] = b.Path, ["sizeBytes"] = b.SizeBytes,
-            ["cloneSha"] = b.CloneSha, ["teamSha"] = b.TeamSha, ["originSha"] = b.OriginSha, ["state"] = b.State, ["canRestore"] = b.CanRestore,
+            ["cloneSha"] = b.CloneSha, ["teamSha"] = b.TeamSha, ["originSha"] = b.OriginSha, ["state"] = b.State, ["canRestore"] = b.CanRestore, ["canDelete"] = b.CanDelete,
         };
         if (b.WhyNot is not null) o["whyNot"] = b.WhyNot;
         if (b.Orphan) o["orphan"] = true;

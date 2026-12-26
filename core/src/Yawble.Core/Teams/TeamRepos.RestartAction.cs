@@ -93,7 +93,12 @@ public sealed partial class TeamRepos
         using (var c = Open())
             if (c.Scalar("SELECT 1 FROM members WHERE team_id = $t AND name = $n COLLATE NOCASE;", ("$t", m.TeamId), ("$n", m.Member)) is null)
                 return $"{m.Member} is no longer a member of team {m.Team}";
-        return ResolveRestartRepo(m) is null ? $"team {m.Team} no longer has the repository {m.Repo}" : null;
+        if (ResolveRestartRepo(m) is not { } repo) return $"team {m.Team} no longer has the repository {m.Repo}";
+        // A member removed and hired again under the same name has no clone record of the repository until it starts, and it cannot
+        // start while this restart is open: the restart can never be finished.
+        return RepoUsers(repo.Path).Any(u => u.TeamId == m.TeamId && string.Equals(u.Member, m.Member, StringComparison.OrdinalIgnoreCase))
+            ? null
+            : $"{m.Member} has no clone of {m.Repo} (it was removed and may have been hired again)";
     }
 
     // ------------------------------------------------------------------ the action
