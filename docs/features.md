@@ -1429,8 +1429,13 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
     says it is the last copy. When such a restart had already set GitHub's copy of the branch to the base (it stopped
     after the push, or the push may have landed and GitHub is asked), the delete first moves the team's copy to the base
     commit too, so a member hired again under that name does not start from the old commits; the plan says so. When
-    GitHub's copy was not changed, or the team's copy is at neither the recorded commit nor the base, both stay where
-    they are and the plan says they keep the old commits. When GitHub cannot be asked, the delete is refused
+    the restart never changed GitHub's copy (pushing was off), the team's copy still moves and the plan says only the
+    team's copy on this computer moves. In every case where the team's copy is at the base or has none, the shared copy
+    of the repository is refreshed too. When GitHub's copy was not changed, or the team's copy is at neither the recorded
+    commit nor the base, both stay where they are; the plan says they keep the old commits only when GitHub's copy is
+    known to hold them, and says what GitHub answered (the short commit, or that it has no such branch) when the push
+    may have landed but GitHub is somewhere else. The words "last copy of the old commits" are left out whenever either
+    copy keeps them. When GitHub cannot be asked, the delete is refused
     (`push_failed`) and nothing changes; when the team's copy cannot be moved, it is refused and the backup stays whole.
     A backup that is a link, one whose restart or restore is still open, and one that a
     restore in progress uses cannot be deleted, and an unreadable journal can be neither put back nor deleted. A delete

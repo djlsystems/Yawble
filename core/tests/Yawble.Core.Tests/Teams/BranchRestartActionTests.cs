@@ -1034,6 +1034,97 @@ public class BranchRestartActionTests
         AssertOldCommitsGone(r);
     }
 
+    /// <summary>The shared view's fetch through a bundle of the team repository, so no git transport between folders is needed.</summary>
+    private static void UseBundleFetch(TeamsFixture f)
+    {
+        f.Repos.SharedFetchSeam = (shared, repo, _) =>
+        {
+            var file = Path.Combine(f.Db.Dir, Guid.NewGuid().ToString("N") + ".bundle");
+            AgentGit.Host(repo, "bundle", "create", "-q", file, "--branches");
+            AgentGit.Host(shared, "fetch", "-q", "--no-tags", "--prune", file, "+refs/heads/*:refs/heads/*");
+            File.Delete(file);
+            return Task.CompletedTask;
+        };
+    }
+
+    private static string SharedBundleHeads(Rig r)
+    {
+        var shared = r.F.Repos.SharedRepoPath("Alpha");
+        return AgentGit.Host(shared, "bundle", "list-heads", Path.Combine(shared, TeamRepos.SharedBundleFile));
+    }
+
+    [Theory]
+    [InlineData(RestartPhases.Moved)]
+    [InlineData(RestartPhases.Pushed)]
+    public async Task ARestartStoppedAfterTheTeamsCopyWasMoved_RefreshesTheSharedBundleWhenTheBackupIsDeleted(string phase)
+    {
+        using var f = new TeamsFixture();
+        UseBundleFetch(f);
+        var r = await RigAsync(f);
+        await StopAtAsync(r, phase);
+        // The restart moved the team's copy to the base but stopped before the shared bundle was refreshed: the bundle still holds the old commit.
+        AgentGit.Host(r.Picked, "update-ref", "refs/heads/" + r.AdaBranch, r.Old);
+        await f.Repos.UpdateSharedAtAsync(f.Repos.SharedRepoPath("Alpha"), r.Picked, "trunk", Ct);
+        Assert.Contains(r.Old, SharedBundleHeads(r));
+        AgentGit.Host(r.Picked, "update-ref", "refs/heads/" + r.AdaBranch, r.Trunk);
+        await RemoveAdaAsync(r, true);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("already at the base", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.DoesNotContain(r.Old, SharedBundleHeads(r));
+        Assert.Contains(r.Trunk, SharedBundleHeads(r));
+    }
+
+    [Fact]
+    public async Task ARestartThatLeftGitHubAlone_StillMovesTheTeamsCopy_AndThePlanDoesNotSayGitHubIsAtTheBase()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        // Pushing was off: the restart went from moving straight to pushed and never changed GitHub's copy, which still holds the old commit.
+        var folder = Path.Combine(f.Repos.BranchRestartsRoot, OnlyJournal(r).Id);
+        var m = OnlyJournal(r).Copy();
+        m.OriginChanged = false;
+        f.Repos.SaveManifest(folder, m);
+        r.Origin.Refs[r.AdaBranch] = r.Old;
+        await RemoveAdaAsync(r, true);
+        r.Origin.Calls.Clear();
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("left GitHub's copy", plan.Text);
+        Assert.Contains("only the team's copy on this computer moves", plan.Text);
+        Assert.DoesNotContain("is already at the base", plan.Text);
+        Assert.DoesNotContain("last copy of the old clone and the old commits", plan.Text);
+        Assert.Contains("last copy of the old clone, and", plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.Equal(r.Trunk, TeamRef(r));
+        Assert.Equal(r.Old, r.Origin.Refs[r.AdaBranch]);
+        Assert.Empty(r.Origin.Calls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task APushStoppedBeforeItsAnswer_WithGitHubAtAThirdCommitOrWithoutTheBranch_LeavesBothCopiesAlone_AndNamesWhatIsThere(bool branchGone)
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await StopAtAsync(r, RestartPhases.Pushing);
+        var third = new string('b', 40);
+        if (branchGone) r.Origin.Refs.Remove(r.AdaBranch); else r.Origin.Refs[r.AdaBranch] = third;
+        await RemoveAdaAsync(r, false);
+        var (plan, id) = await PlanAsync(r);
+        Assert.Contains("stay where they are", plan.Text);
+        Assert.DoesNotContain("with the old commits", plan.Text);
+        Assert.DoesNotContain("still at the old commit", plan.Text);
+        Assert.Contains(branchGone ? "GitHub has no such branch" : third[..7], plan.Text);
+        await f.Repos.GitBranchBackupDeleteAsync(r.Ada.TeamId, "Alpha", id, plan.Token, Ct);
+        Assert.Empty(f.Repos.GitBranchBackups());
+        Assert.Equal(r.Old, TeamRef(r));
+        if (branchGone) Assert.False(r.Origin.Refs.ContainsKey(r.AdaBranch)); else Assert.Equal(third, r.Origin.Refs[r.AdaBranch]);
+    }
+
     [Fact]
     public async Task ATeamsCopyThatCannotBeMoved_RefusesTheDelete_AndTheBackupStaysWhole()
     {

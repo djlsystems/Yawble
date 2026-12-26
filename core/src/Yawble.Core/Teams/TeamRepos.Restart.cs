@@ -312,11 +312,13 @@ public sealed partial class TeamRepos
         var current = await RevAsync(repo.Path, "refs/heads/" + branch, ct);
         string? tracking = null;
         var landed = m.Phase is RestartPhases.Pushed or RestartPhases.Moved;
+        string? tipSha = null;
         if (m.Phase == RestartPhases.Pushing)
         {
             var tip = await OriginTipAsync(repo.Path, branch, ct);
             if (!tip.Reachable)
                 throw new TeamGitRefusal("push_failed", $"origin cannot be asked whether the push of {branch} went through ({tip.Error}), so the team's copy cannot be settled. Nothing changed; try again.");
+            tipSha = tip.Sha;
             if (tip.Sha == baseSha)
             {
                 landed = true;
@@ -324,20 +326,33 @@ public sealed partial class TeamRepos
             }
         }
         string Where(string? sha) => sha is null ? "none" : Short(sha);
+        // GitHub's copy is known to hold the old commit: the restart never touched it (pushing off), or the push has not gone through.
+        var originLeftAlone = landed && !m.OriginChanged && m.Phase != RestartPhases.Pushing;
+        var gitHubStays = m.OriginSha is not null && m.OriginSha != baseSha
+            && (originLeftAlone || (!landed && (m.Phase != RestartPhases.Pushing || tipSha == m.OriginSha)));
         if (!landed)
         {
-            var stays = $"GitHub's copy of {branch} {(m.Phase == RestartPhases.Pushing ? "is still at the old commit" : "was never changed")}, so the team's copy ({Where(current)}) and GitHub's both stay where they are, with the old commits.";
-            return new TeamCopyAction(repo, stays, "The team's copy and GitHub's copy of the branch were left as they are.", null, null, false, null, current is not null && current != baseSha);
+            string stays;
+            if (m.Phase != RestartPhases.Pushing)
+                stays = $"GitHub's copy of {branch} was never changed, so the team's copy ({Where(current)}) and GitHub's both stay where they are, with the old commits.";
+            else if (tipSha is not null && tipSha == m.OriginSha)
+                stays = $"GitHub's copy of {branch} is still at the old commit, so the team's copy ({Where(current)}) and GitHub's both stay where they are, with the old commits.";
+            else
+                stays = $"GitHub's copy of {branch} {(tipSha is null ? "does not exist (GitHub has no such branch)" : $"is at {Short(tipSha)}, neither the base commit nor the old commit")}, so the team's copy ({Where(current)}) and GitHub's both stay where they are.";
+            return new TeamCopyAction(repo, stays, "The team's copy and GitHub's copy of the branch were left as they are.", null, null, false, null, gitHubStays || (current is not null && current != baseSha));
         }
         if (current is null)
-            return new TeamCopyAction(repo, $"The team has no copy of {branch}, so there is nothing to move.", "The team has no copy of the branch.", null, null, true, tracking, false);
+            return new TeamCopyAction(repo, $"The team has no copy of {branch}, so there is nothing to move.", "The team has no copy of the branch.", null, null, true, tracking, gitHubStays);
         if (current == baseSha)
-            return new TeamCopyAction(repo, $"The team's copy of {branch} is already at the base commit {Short(baseSha)}.", $"The team's copy of the branch is at the base commit {Short(baseSha)}.", null, null, true, tracking, false);
+            return new TeamCopyAction(repo, $"The team's copy of {branch} is already at the base commit {Short(baseSha)}.", $"The team's copy of the branch is at the base commit {Short(baseSha)}.", null, null, true, tracking, gitHubStays);
         if (current != m.TeamSha)
             return new TeamCopyAction(repo, $"The team's copy of {branch} is at {Short(current)}, neither the commit the restart recorded ({Where(m.TeamSha)}) nor the base ({Short(baseSha)}): it is not moved and stays where it is.",
                 $"The team's copy of the branch stays at {Short(current)}.", null, null, false, null, true);
-        return new TeamCopyAction(repo, $"GitHub's copy of {branch} is already at the base commit, so the team's copy moves from {Short(current)} (the old commits) to {Short(baseSha)} (the base): a member hired again starts from there.",
-            $"The team's copy of the branch moved from {Short(current)} to the base commit {Short(baseSha)}.", current, baseSha, true, tracking, false);
+        var why = originLeftAlone
+            ? $"The restart left GitHub's copy of {branch} alone, and only the team's copy on this computer moves"
+            : $"GitHub's copy of {branch} is already at the base commit, so the team's copy moves";
+        return new TeamCopyAction(repo, $"{why} from {Short(current)} (the old commits) to {Short(baseSha)} (the base): a member hired again starts from there.",
+            $"The team's copy of the branch moved from {Short(current)} to the base commit {Short(baseSha)}.", current, baseSha, true, tracking, gitHubStays);
     }
 
     /// <summary>Does what <see cref="TeamCopyOfDeleteAsync"/> said; null when done, else why it could not be (nothing is deleted then).</summary>
@@ -355,7 +370,8 @@ public sealed partial class TeamRepos
             await ExpireBranchReflogsAsync(path, branch, false, ct);
             if (m.OriginChanged) await ExpireBranchReflogsAsync(path, branch, true, ct);
         }
-        if (copy.MoveTo is not null) await TryUpdateSharedLockedAsync(team, copy.Repo, ct);
+        // Every case where the team's copy is at the base or absent: a restart that stopped before its own refresh left old commits in the bundle.
+        if (copy.Expire) await TryUpdateSharedLockedAsync(team, copy.Repo, ct);
         return null;
     }
 
