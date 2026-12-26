@@ -1,6 +1,6 @@
 import { shallowRef } from 'vue';
 import {
-  DELIVERABLES_LIST, type ItemTime, type DeliverableCounts, type DeliverableItem, type DeliverableRow,
+  DELIVERABLES_LIST, type ItemTime, type DeliverableItem, type DeliverableRow,
   type DeliverableRowStatus, type DeliverablesListParams,
 } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
@@ -10,8 +10,8 @@ import { displayName } from '../faces/faces';
 import { categoryLabel, categoryVar, shares } from '../timeline/time';
 import { capitalized, holdText, waitSays } from '../waiting';
 
-// The Deliverables page's pure parts - the status looks, the text filter and its highlight, the chips, the default
-// order and the column sorts, the time bar, the summary line, the filters in the hash and in localStorage, and the
+// The Deliverables page's pure parts - the status looks, the text filter and its highlight, the default order and the
+// column sorts, the time bar, the filters in the hash and in the window's memory, the sort in localStorage, and the
 // requests other screens make to open the page (or the Backlog at an item). The core (deliverables.list / deliverables.get,
 // its contract in the team's documents) does the reading; nothing here calls it.
 
@@ -81,24 +81,6 @@ export function countdown(ms: number): string {
   return `${mm}m`;
 }
 
-// ---- the chips ----
-export type Chip = 'open' | 'needs-you' | 'done' | 'closed' | 'all';
-export const Chips: { id: Chip; label: string; count: keyof DeliverableCounts }[] = [
-  { id: 'open', label: 'Open', count: 'open' }, { id: 'needs-you', label: 'Needs you', count: 'needsYou' },
-  { id: 'done', label: 'Done', count: 'done' }, { id: 'closed', label: 'Closed/Expired', count: 'closed' }, { id: 'all', label: 'All', count: 'all' },
-];
-const isChip = (v: unknown): v is Chip => Chips.some((c) => c.id === v);
-/** Whether a row belongs under a chip (the core's state filter, applied here too while an answer is on its way). */
-export function inChip(w: Pick<DeliverableRow, 'status' | 'state'>, chip: Chip): boolean {
-  switch (chip) {
-    case 'all': return true;
-    case 'open': return w.state === 'open';
-    case 'needs-you': return w.status === 'needs-you';
-    case 'done': return w.status === 'completed';
-    case 'closed': return w.status === 'closed' || w.status === 'expired';
-  }
-}
-
 // ---- the text filter (the core's rule: every word matches one field) and its highlight ----
 export const words = (q: string): string[] => q.trim().toLowerCase().split(/\s+/).filter(Boolean);
 function fields(w: DeliverableRow): string[] {
@@ -133,17 +115,14 @@ const SortKeys: SortKey[] = ['default', 'status', 'id', 'title', 'item', 'team',
 /** The status column's order: what wants attention first. */
 const StatusRank: Record<DeliverableRowStatus, number> = { 'needs-you': 0, running: 1, waiting: 2, idle: 3, stopped: 4, completed: 5, closed: 6, expired: 7 };
 const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
-/** Default group: needs you, then running, then the other open ones, then the ended ones. */
-const group = (w: DeliverableRow) => (w.status === 'needs-you' ? 0 : w.status === 'running' ? 1 : w.state === 'open' ? 2 : 3);
-/** An ended row's end (an expired one: its last activity), an open one's last activity. */
-const endOf = (w: DeliverableRow) => t(w.state !== 'open' && w.endedAt ? w.endedAt : w.lastAt);
 export function elapsedMs(w: Pick<DeliverableRow, 'time'>): number { return w.time?.overallMs ?? 0; }
 /** A row's id as a sortable number: "ENG-D12" gives 12 (an older integer id is itself). */
 function idOrder(id: Ident): number { return Number(/(\d+)$/.exec(id)?.[1] ?? 0); }
+/** The rows in a column's order; `default` is the newest activity first, whatever the status. */
 export function sortRows(rows: readonly DeliverableRow[], sort: Sort): DeliverableRow[] {
   const cmp = (a: DeliverableRow, b: DeliverableRow): number => {
     switch (sort.key) {
-      case 'default': return group(a) - group(b) || endOf(b) - endOf(a) || idOrder(b.id) - idOrder(a.id);
+      case 'default': return t(b.lastAt) - t(a.lastAt) || idOrder(b.id) - idOrder(a.id);
       case 'status': return (StatusRank[a.status] ?? 9) - (StatusRank[b.status] ?? 9);
       case 'id': return idOrder(a.id) - idOrder(b.id);
       case 'title': return a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
@@ -171,32 +150,15 @@ export function timeBar(time: ItemTime | null | undefined): BarSegment[] {
   return parts.map((b, i) => ({ category: b.category, label: categoryLabel(b.category), ms: b.ms, pct: pct[i], color: categoryVar(b.category) }));
 }
 
-// ---- the summary line ----
-/** "5 open · 1 needs you · 12 completed today". */
-export function summaryLine(c: DeliverableCounts | null | undefined): string {
-  if (!c) return '';
-  return `${c.open} open · ${c.needsYou} need${c.needsYou === 1 ? 's' : ''} you · ${c.completedToday} completed today`;
-}
-/** Today's deliverables per hour (0..23, local time): how many started and how many completed. For the sparkline. */
-export function todayByHour(rows: readonly DeliverableRow[], now = Date.now()): { started: number[]; completed: number[] } {
-  const day = new Date(now); day.setHours(0, 0, 0, 0);
-  const from = day.getTime(), to = from + 86_400_000;
-  const started = new Array<number>(24).fill(0), completed = new Array<number>(24).fill(0);
-  for (const w of rows) {
-    const s = t(w.startedAt);
-    if (s >= from && s < to) started[new Date(s).getHours()]++;
-    const e = t(w.endedAt);
-    if (w.state === 'completed' && e >= from && e < to) completed[new Date(e).getHours()]++;
-  }
-  return { started, completed };
-}
-
-// ---- the filters: in the hash (#deliverables?t=<team uid>&q=..&s=open&sel=ENG-D12) and remembered (localStorage) ----
+// ---- the filters: in the hash (#deliverables?t=<team uid>&q=..&sel=ENG-D12) and remembered ----
+// The team and the text are remembered in this window's memory: they stay while the person moves between pages, and a
+// fresh start begins without them. Only the sort outlasts the window (localStorage).
 // Keys never named "team" or "deliverable": remoteHash.ts reads those as a link into the remote view.
 /** A team's uid ("a1b2c3...") or a deliverable's identifier ("ENG-D12"). A number is an old id the core no longer uses. */
 export type { Ident };
-export interface Filters { teamId: string | null; q: string; chip: Chip; sort: Sort }
-export const DefaultFilters: Filters = { teamId: null, q: '', chip: 'open', sort: { key: 'default', desc: false } };
+export interface Filters { teamId: string | null; q: string; sort: Sort }
+export const DefaultFilters: Filters = { teamId: null, q: '', sort: { key: 'default', desc: false } };
+let kept: Pick<Filters, 'teamId' | 'q'> = { teamId: null, q: '' };
 export const HashPrefix = '#deliverables';
 export const StorageKey = 'yawble.deliverables';
 /** A team uid read from a hash or a saved filter: a word that is not only digits (an old integer id is dropped, the page shows every team). */
@@ -216,8 +178,6 @@ export function parseHash(hash: string): (Partial<Filters> & { selected?: string
   const out: Partial<Filters> & { selected?: string | null } = {};
   if (p.has('t')) out.teamId = teamUidOf(p.get('t'));
   if (p.has('q')) out.q = p.get('q') ?? '';
-  const s = p.get('s');
-  if (isChip(s)) out.chip = s;
   const o = p.get('o');
   if (o) { const [key, dir] = o.split('.'); if (SortKeys.includes(key as SortKey)) out.sort = { key: key as SortKey, desc: dir === 'desc' }; }
   if (p.has('sel')) out.selected = deliverableIdentOf(p.get('sel'));
@@ -227,25 +187,23 @@ export function formatHash(f: Filters, selected: Ident | null): string {
   const p = new URLSearchParams();
   if (f.teamId !== null) p.set('t', String(f.teamId));
   if (f.q.trim()) p.set('q', f.q);
-  if (f.chip !== DefaultFilters.chip) p.set('s', f.chip);
   if (f.sort.key !== 'default') p.set('o', `${f.sort.key}.${f.sort.desc ? 'desc' : 'asc'}`);
   if (selected !== null) p.set('sel', String(selected));
   const s = p.toString();
   return s ? `${HashPrefix}?${s}` : HashPrefix;
 }
+/** The filters the page opens with: this window's team and text, and the stored sort (anything else stored there is ignored). */
 export function loadFilters(store: Pick<Storage, 'getItem'> | null = safeStorage()): Filters {
+  let sort = { ...DefaultFilters.sort };
   try {
     const v = JSON.parse(store?.getItem(StorageKey) ?? '{}') as Partial<Filters>;
-    return {
-      teamId: teamUidOf(v.teamId),
-      q: typeof v.q === 'string' ? v.q : '',
-      chip: isChip(v.chip) ? v.chip : DefaultFilters.chip,
-      sort: v.sort && SortKeys.includes(v.sort.key) ? { key: v.sort.key, desc: !!v.sort.desc } : { ...DefaultFilters.sort },
-    };
-  } catch { return { ...DefaultFilters, sort: { ...DefaultFilters.sort } }; }
+    if (v.sort && SortKeys.includes(v.sort.key)) sort = { key: v.sort.key, desc: !!v.sort.desc };
+  } catch { /* no storage, or broken: the default order */ }
+  return { ...kept, sort };
 }
 export function saveFilters(f: Filters, store: Pick<Storage, 'setItem'> | null = safeStorage()): void {
-  try { store?.setItem(StorageKey, JSON.stringify(f)); } catch { /* storage blocked: not remembered */ }
+  kept = { teamId: f.teamId, q: f.q };
+  try { store?.setItem(StorageKey, JSON.stringify({ sort: f.sort })); } catch { /* storage blocked: not remembered */ }
 }
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 
@@ -265,7 +223,7 @@ export async function deliverableItems(api: Pick<YawbleApi, 'call'>, o: Pick<Del
 }
 
 // ---- other screens ask to open the page, or the Backlog at an item (App.vue does it) ----
-/** A goal filter: a goal's id (or "none": the deliverables with no goal) and its name for the chip. */
+/** A goal filter: a goal's id (or "none": the deliverables with no goal) and its name for the label. */
 export interface GoalFilter { id: number | 'none'; name: string }
 export interface DeliverablesRequest { teamId?: Ident | null; deliverable?: Ident | null; goal?: GoalFilter | null; seq: number }
 /**

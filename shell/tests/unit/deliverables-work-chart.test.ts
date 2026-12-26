@@ -9,6 +9,7 @@ import type { DeliverableCounts, DeliverableRow, DeliverablesListAnswer, TeamSum
 import type { YawbleApi } from '../../src/shared/ipc';
 import type { WorkBucket } from '../../src/shared/workSeries';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
+import { DefaultFilters, saveFilters } from '../../src/renderer/src/deliverables/page';
 import { rememberBucket } from '../../src/renderer/src/charts/workChart';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
@@ -53,6 +54,7 @@ const withoutLimit = (p: Record<string, unknown>) => { const { limit: _limit, tz
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
+  saveFilters(DefaultFilters);
   localStorage.clear();
   history.replaceState(null, '', '/');
   vi.useFakeTimers({ toFake: ['Date'] });
@@ -76,10 +78,10 @@ describe('the work chart on the Deliverables page', () => {
     const chart = w.find('[data-test=deliverables-work-chart]');
     expect(chart.exists()).toBe(true);
     expect(chart.findAll('[data-test=work-chart-line-deliverables] [data-marker=circle]')).toHaveLength(2);
-    // Below the filter section.
+    // Above the filters and the list.
     const html = w.html();
-    expect(html.indexOf('data-test="deliverables-chips"')).toBeLessThan(html.indexOf('data-test="deliverables-work-chart"'));
-    expect(html.indexOf('data-test="deliverables-work-chart"')).toBeLessThan(html.indexOf('data-test="deliverables-table"'));
+    expect(html.indexOf('data-test="deliverables-work-chart"')).toBeLessThan(html.indexOf('data-test="deliverables-filters"'));
+    expect(html.indexOf('data-test="deliverables-filters"')).toBeLessThan(html.indexOf('data-test="deliverables-table"'));
   });
 
   it('a core with busy hours and agent counts: the Busy line, the agent line and the table columns, in local time', async () => {
@@ -112,7 +114,7 @@ describe('the work chart on the Deliverables page', () => {
     expect(chart.find('[data-test=work-chart-tooltip-agents]').exists()).toBe(false);
   });
 
-  it('deliverables.list is asked in the same zone as stats.workSeries, so "completed today" counts the chart\'s today', async () => {
+  it('deliverables.list is asked in the same zone as stats.workSeries', async () => {
     const f = fake();
     const w = await page(f);
     const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -121,9 +123,9 @@ describe('the work chart on the Deliverables page', () => {
     expect(lastOf(f, 'deliverables.list').tz).toBe(lastOf(f, 'stats.workSeries').tz);
     expect(lastOf(f, 'stats.workSeries').filter.tz).toBeUndefined(); // beside the chart's filter, not in it
     // After a filter change, and on the poll, both still carry it.
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
+    await w.find('[data-test=deliverables-team-filter]').setValue('tm2');
     await flushPromises();
-    expect(lastOf(f, 'deliverables.list')).toMatchObject({ state: 'all', tz: zone });
+    expect(lastOf(f, 'deliverables.list')).toMatchObject({ teamId: 'tm2', state: 'all', tz: zone });
     expect(lastOf(f, 'stats.workSeries').tz).toBe(zone);
     await (w.vm as unknown as { $: { setupState: { load: () => Promise<void> } } }).$.setupState.load();
     expect(lastOf(f, 'deliverables.list').tz).toBe(zone);
@@ -147,13 +149,10 @@ describe('the work chart on the Deliverables page', () => {
     const f = fake();
     const w = await page(f);
     const before = countOf(f, 'stats.workSeries');
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
-    expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
-    expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
-    expect(lastOf(f, 'stats.workSeries').filter.state).toBe('all');
+    expect(before).toBe(1); // one question for the chart and the tile
     await w.find('[data-test=deliverables-team-filter]').setValue('tm2');
     await flushPromises();
+    expect(countOf(f, 'stats.workSeries')).toBe(before + 1);
     expect(lastOf(f, 'stats.workSeries').filter).toEqual({ teamId: 'tm2', state: 'all' });
     expect(lastOf(f, 'stats.workSeries').filter).toEqual(withoutLimit(lastOf(f, 'deliverables.list')));
     expect(w.find('[data-test=deliverables-work-chart]').exists()).toBe(true);

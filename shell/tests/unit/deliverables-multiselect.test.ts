@@ -7,7 +7,7 @@ import type {
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesTable from '../../src/renderer/src/deliverables/DeliverablesTable.vue';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
-import { StorageKey } from '../../src/renderer/src/deliverables/page';
+import { DefaultFilters, saveFilters, StorageKey } from '../../src/renderer/src/deliverables/page';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 // The Deliverables page's checkboxes against a FAKE core: ticking rows (one, a Shift range, all shown), the bar that
@@ -54,7 +54,7 @@ async function page(f: Fake) {
 const assigns = (f: Fake) => f.calls.filter((c) => c.method === 'goals.assign').map((c) => c.params);
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { applyRemoteAccess('full'); try { localStorage.removeItem(StorageKey); history.replaceState(null, '', location.pathname); } catch { /* none */ } });
+beforeEach(() => { applyRemoteAccess('full'); saveFilters(DefaultFilters); try { localStorage.removeItem(StorageKey); history.replaceState(null, '', location.pathname); } catch { /* none */ } });
 afterEach(() => { applyRemoteAccess('full'); });
 
 describe('ticking deliverables', () => {

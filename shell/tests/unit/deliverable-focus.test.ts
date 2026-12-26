@@ -68,7 +68,7 @@ const teamFilter = (w: Awaited<ReturnType<typeof clickMonitorDeliverable>>) => (
 describe('a deliverable clicked on the Monitor', () => {
   beforeEach(() => { localStorage.clear(); sessionStorage.clear(); document.body.innerHTML = ''; calls.length = 0; history.replaceState(null, '', '/'); });
 
-  it('opens the Deliverables page at that deliverable: its team, All, selected, its pane open, no dialog', async () => {
+  it('opens the Deliverables page at that deliverable: its team, selected, its pane open, no dialog', async () => {
     const w = await clickMonitorDeliverable('ENG-D413');
     expect(w.find('[data-test=monitor-deliverable]').exists()).toBe(false); // the page, not the Monitor
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
@@ -76,7 +76,6 @@ describe('a deliverable clicked on the Monitor', () => {
     expect(selectedRows(w)).toEqual(['ENG-D413']);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D413');
     expect(teamFilter(w)).toBe('tm1');
-    expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect(w.find('[data-test=backlog-row]').exists()).toBe(false);
     w.unmount();
   });
@@ -87,6 +86,18 @@ describe('a deliverable clicked on the Monitor', () => {
     for (let i = 0; i < 4; i++) await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('is not opened again when the person comes back from the navigation; the filter they left stays', async () => {
+    const w = await clickMonitorDeliverable('ENG-D413');
+    await w.get('[data-test=deliverables-team-filter]').setValue('');
+    await w.get('[data-test=nav-backlog]').trigger('click');
+    await vi.waitFor(() => expect(w.find('[data-test=deliverables-view]').exists()).toBe(false));
+    await w.get('[data-test=nav-deliverables]').trigger('click');
+    for (let i = 0; i < 6; i++) await flushPromises();
+    expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
+    expect([teamFilter(w), selectedRows(w), w.find('[data-test=deliverable-pane]').exists()]).toEqual(['', [], false]);
     w.unmount();
   });
 

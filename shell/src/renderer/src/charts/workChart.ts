@@ -33,6 +33,51 @@ export function rememberBucket(key: string | null | undefined, bucket: WorkBucke
   try { localStorage.setItem(storeKey(key), bucket); } catch { /* no storage: not remembered */ }
 }
 
+/** The most periods one stats.workSeries call returns (the core's WorkSeries.MaxBuckets); more are refused. */
+export const MaxBuckets = 1000;
+/** A local day's place in the sequence of its bucket's periods (weeks start on Monday), so two places' difference counts periods. */
+function periodIndex(d: Date, bucket: WorkBucketSize): number {
+  const day = Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / Day);
+  switch (bucket) {
+    case 'day': return day;
+    case 'week': return Math.floor((day + 3) / 7); // 1 January 1970 was a Thursday
+    case 'month': return d.getFullYear() * 12 + d.getMonth();
+    case 'quarter': return d.getFullYear() * 4 + Math.floor(d.getMonth() / 3);
+    case 'year': return d.getFullYear();
+  }
+}
+/** How many periods the core gives for a range: from the one holding `from` until one reaches `to`, in the viewer's zone. */
+export function bucketsIn(from: Date, to: Date, bucket: WorkBucketSize): number {
+  const last = new Date(Math.max(from.getTime(), to.getTime() - 1)); // a range ending at a period's first instant does not enter it
+  return periodIndex(last, bucket) - periodIndex(from, bucket) + 1;
+}
+/** The bucket to ask with: the one given, or the next larger one the core does not refuse for the range (MaxBuckets). */
+export function fittingBucket(bucket: WorkBucketSize, from: Date, to: Date): WorkBucketSize {
+  return WORK_BUCKET_SIZES.slice(WORK_BUCKET_SIZES.indexOf(bucket)).find((b) => bucketsIn(from, to, b) <= MaxBuckets) ?? 'year';
+}
+
+/**
+ * The deliverables completed over a series and the instant its count begins: its first period's start, which is before
+ * the asked day when that falls inside a period. Null when it cannot be known (no answer, no periods, no counts).
+ */
+export function completedOver(buckets: readonly WorkBucket[] | null | undefined): { completed: number; since: string } | null {
+  if (!buckets?.length) return null;
+  let completed = 0;
+  for (const b of buckets) {
+    const n = given(b.deliverables?.completed);
+    if (n === null) return null;
+    completed += n;
+  }
+  return { completed, since: buckets[0].start };
+}
+/** "since Nov 25", the local day of an instant; with the year when it is not this year. Empty for no date. */
+export function sinceText(start: string, now = new Date()): string {
+  const d = new Date(start);
+  if (Number.isNaN(d.getTime())) return '';
+  const year = d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' as const };
+  return `since ${d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...year })}`;
+}
+
 export const BucketLabels: Record<WorkBucketSize, string> = { day: 'Day', week: 'Week', month: 'Month', quarter: 'Quarter', year: 'Year' };
 
 /** A period's short label (the x axis), in the viewer's local zone. */

@@ -136,13 +136,12 @@ describe("each team's card lists its recent deliverables", () => {
     const w = await teamsPage();
     await w.findAll('[data-test=team-deliverable]').find((r) => r.attributes('data-id') === '4')!.trigger('click');
     for (let i = 0; i < 6; i++) await flushPromises();
-    // The Deliverables page, not a dialog over the list: filtered to the tile's team, on All, #4 selected with its pane open.
+    // The Deliverables page, not a dialog over the list: filtered to the tile's team, #4 selected with its pane open.
     await vi.waitFor(() => expect(w.find('[data-test=deliverable-pane]').exists()).toBe(true));
     expect(w.find('[data-test=deliverables-view]').exists()).toBe(true);
     expect(w.find('[data-test=team-card]').exists()).toBe(false);
     expect(w.find('[data-test=deliverables]').exists()).toBe(false);
     expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('tmpay1');
-    expect(w.get('[data-test=deliverables-chip-all]').classes()).toContain('on');
     expect(pageAsked.at(-1)).toMatchObject({ teamId: 'tmpay1', state: 'all' });
     expect(w.get('[data-test=deliverables-row][data-wf="4"]').attributes('aria-selected')).toBe('true');
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('4');

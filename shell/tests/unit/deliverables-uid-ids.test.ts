@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // The Deliverables page with the core's shapes: a team is its uid, a deliverable is "ENG-D12". The page opens at an
-// identifier, filters by uid, keeps both in the hash and the saved filter, and drops an old integer instead of showing nothing.
+// identifier, filters by uid, keeps both in the hash and the remembered filter, and drops an old integer instead of showing nothing.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
@@ -51,7 +51,7 @@ const rowIds = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=de
 const selectedRows = (w: Awaited<ReturnType<typeof page>>) => w.findAll('[data-test=deliverables-row]').filter((r) => r.classes().includes('sel')).map((r) => r.attributes('data-wf'));
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
+beforeEach(() => { saveFilters(DefaultFilters); localStorage.clear(); history.replaceState(null, '', '/'); });
 
 describe('the page.ts filters with uids and identifiers', () => {
   it('reads a team uid and a deliverable identifier; an old integer is none', () => {
@@ -69,21 +69,21 @@ describe('the page.ts filters with uids and identifiers', () => {
   });
 
   it('the hash keeps t=<uid> and sel=ENG-D12 and reads them back', () => {
-    const f = { teamId: PAY, q: '', chip: 'all' as const, sort: { key: 'default' as const, desc: false } };
+    const f = { teamId: PAY, q: '', sort: { key: 'default' as const, desc: false } };
     const h = formatHash(f, 'ENG-D12');
-    expect(h).toBe(`#deliverables?t=${PAY}&s=all&sel=ENG-D12`);
-    expect(parseHash(h)).toEqual({ teamId: PAY, chip: 'all', selected: 'ENG-D12' });
+    expect(h).toBe(`#deliverables?t=${PAY}&sel=ENG-D12`);
+    expect(parseHash(h)).toEqual({ teamId: PAY, selected: 'ENG-D12' });
   });
 
   it('an old integer t= or sel= in a hash is dropped, not kept as a filter', () => {
     expect(parseHash('#deliverables?t=3&sel=12')).toEqual({ teamId: null, selected: null });
   });
 
-  it('the saved filter keeps a uid; an integer saved before the change reads as every team', () => {
-    saveFilters({ ...DefaultFilters, teamId: BILL, chip: 'all' });
-    expect(loadFilters().teamId).toBe(BILL);
+  it('the remembered filter keeps a uid; of a stored one only the sort counts', () => {
     localStorage.setItem(StorageKey, JSON.stringify({ teamId: 3, q: 'x', chip: 'done', sort: { key: 'team', desc: true } }));
-    expect(loadFilters()).toEqual({ teamId: null, q: 'x', chip: 'done', sort: { key: 'team', desc: true } });
+    expect(loadFilters()).toEqual({ teamId: null, q: '', sort: { key: 'team', desc: true } });
+    saveFilters({ ...DefaultFilters, teamId: BILL });
+    expect(loadFilters().teamId).toBe(BILL);
   });
 
   it('sorts identifiers by their number', () => {
@@ -94,16 +94,15 @@ describe('the page.ts filters with uids and identifiers', () => {
 });
 
 describe('the Deliverables page with uid teams and identifier deliverables', () => {
-  it('opens at "ENG-D32" from a team tile or a Monitor node: selected, its pane open, the team the filter, All', async () => {
+  it('opens at "ENG-D32" from a team tile or a Monitor node: selected, its pane open, the team the filter', async () => {
     const f = fake();
     const w = await page(f, { teamId: PAY, deliverable: 'ENG-D32' });
     expect(selectedRows(w)).toEqual(['ENG-D32']);
     expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D32');
     expect((w.get('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe(PAY);
-    expect(w.get('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect(f.lists().at(-1)).toMatchObject({ teamId: PAY, state: 'all' });
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
-    expect(location.hash).toBe(`#deliverables?t=${PAY}&s=all&sel=ENG-D32`);
+    expect(location.hash).toBe(`#deliverables?t=${PAY}&sel=ENG-D32`);
   });
 
   it('an old one outside the rows is read with deliverables.get by its identifier', async () => {
@@ -152,8 +151,8 @@ describe('the Deliverables page with uid teams and identifier deliverables', () 
     expect(w.find('[data-test=deliverables-not-found]').exists()).toBe(false);
   });
 
-  it('a saved uid filter is applied on the next open', async () => {
-    saveFilters({ ...DefaultFilters, teamId: BILL, chip: 'all' });
+  it('a remembered uid filter is applied on the next open', async () => {
+    saveFilters({ ...DefaultFilters, teamId: BILL });
     const f = fake();
     const w = await page(f);
     expect(f.lists().at(-1)).toMatchObject({ teamId: BILL });

@@ -1,7 +1,7 @@
 // The Deliverables page in a real browser (headless Chrome), on remote.html against the FAKE core of
 // phone-remote.spec.ts answering the core's deliverables contract (deliverables.list / deliverables.get, canned). At 1280 and 375 px,
 // light and dark, with full access and as a Visitor (read-only: no actions). Opened at #deliverables (the page's own link):
-// the table, the chips, a row's pane with its spec, cards, activity and time; on a phone the pane takes the page and
+// the tiles, the table, a row's pane with its spec, cards, activity and time; on a phone the pane takes the page and
 // Back returns to the list; the page never scrolls sideways. Screenshots go to $YAWBLE_TEAM_DOCS/deliverables-page.
 //
 //   npx playwright test deliverables-page      (E2E_SKIP_BUILD=1 reuses out/e2e/renderer)
@@ -38,24 +38,19 @@ const noSideScroll = async (page: import('@playwright/test').Page) =>
   page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
 
 for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280, 800, 'dark'], ['full', 375, 740, 'light'], ['full', 375, 740, 'dark'], ['read', 1280, 800, 'dark'], ['read', 375, 740, 'light']] as const) {
-  test(`${access === 'read' ? 'a Visitor' : 'full access'} at ${w}px (${theme}): the table, the chips and a deliverable's pane`, async ({ browser }) => {
+  test(`${access === 'read' ? 'a Visitor' : 'full access'} at ${w}px (${theme}): the tiles, the table and a deliverable's pane`, async ({ browser }) => {
     const { s, page, ctx, errors } = await open(browser, access, w, h, theme);
     const tag = `${access === 'read' ? 'visitor' : 'full'}-${w}-${theme}`;
-    // Open (the default chip): needs you first, then running, then the other open ones
-    await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(4);
-    await expect(page.locator('[data-test=deliverables-row]').first()).toHaveAttribute('data-wf', 'ENG-D12');
-    await expect(page.locator('[data-test=deliverables-chip-open]')).toContainText('4');
-    await expect(page.locator('[data-test=deliverables-summary]')).toContainText('4 open · 1 needs you · 1 completed today');
+    // Every deliverable, ended ones too, the newest activity first; the tiles above
+    await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
+    await expect(page.locator('[data-test=deliverables-row]').first()).toHaveAttribute('data-wf', 'ENG-D10');
+    await expect(page.locator('[data-test=deliverables-row]').last()).toHaveAttribute('data-status', 'expired');
+    await expect(page.locator('[data-test=tile-deliverables] .n')).toHaveText(/^4 \/ /);
+    for (const t of ['tile-teams', 'tile-agents', 'tile-deliverables', 'deliverables-team-filter', 'deliverables-search']) await expect(page.locator(`[data-test=${t}]`)).toBeVisible();
     await expect(page.locator('[data-test=nav-deliverables]')).toHaveCount(1);
     expect(s.core.calls).toContain('deliverables.list');
     expect(await noSideScroll(page), 'the page never scrolls sideways').toBe(true);
     if (shots) await page.screenshot({ path: path.join(shots, `list-${tag}.png`) });
-
-    // All: the ended ones too, after the open ones
-    await page.locator('[data-test=deliverables-chip-all]').click();
-    await expect(page.locator('[data-test=deliverables-row]')).toHaveCount(7);
-    await expect(page.locator('[data-test=deliverables-row]').last()).toHaveAttribute('data-status', /expired|closed/);
-    if (shots && w === 1280) await page.screenshot({ path: path.join(shots, `all-${tag}.png`) });
 
     // A row's pane: spec, cards, activity, time; actions for full access only
     await page.locator('[data-test=deliverables-row][data-wf="ENG-D10"]').click();
@@ -89,8 +84,7 @@ for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280
 }
 
 test('the item link opens the Backlog at that item; the filters live in the address', async ({ browser }) => {
-  const { page, ctx, errors } = await open(browser, 'full', 1280, 800, 'light', '#deliverables?s=all&q=refund');
-  await expect(page.locator('[data-test=deliverables-chip-all]')).toHaveAttribute('aria-selected', 'true');
+  const { page, ctx, errors } = await open(browser, 'full', 1280, 800, 'light', '#deliverables?q=refund');
   await expect(page.locator('[data-test=deliverables-search]')).toHaveValue('refund');
   await expect(page.locator('[data-test=deliverables-hit]').first()).toBeVisible();
   if (shots) await page.screenshot({ path: path.join(shots, 'filtered-full-1280-light.png') });

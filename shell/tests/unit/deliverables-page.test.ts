@@ -8,15 +8,15 @@ import type {
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import {
-  backlogRequest, DefaultFilters, formatHash, highlight, inChip, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows, statusTip,
-  StorageKey, summaryLine, timeBar, deliverablesRequest,
+  backlogRequest, DefaultFilters, formatHash, highlight, loadFilters, matchesText, nextSort, parseHash, saveFilters, sortRows, statusTip,
+  StorageKey, timeBar, deliverablesRequest,
 } from '../../src/renderer/src/deliverables/page';
 import { closeTimeline, timelineTarget } from '../../src/renderer/src/timeline/time';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 
 // The Deliverables page against a FAKE core answering the core's deliverables contract:
-// the filters (team, text with highlight, chips with counts), the hash and localStorage, the default order and the column
+// the filters (team, text with highlight), the hash and what is remembered, the default order and the column
 // sorts, the ticking elapsed time and its time bar, the Timeline link, the item link, the pane (spec, cards, activity,
 // time), the actions (asked first, none for a Visitor) and reduced motion. Fakes only.
 
@@ -86,6 +86,7 @@ const lastList = (f: Fake) => [...f.calls].reverse().find((c) => c.method === 'd
 
 enableAutoUnmount(afterEach);
 beforeEach(() => {
+  saveFilters(DefaultFilters);
   localStorage.clear();
   history.replaceState(null, '', '/');
   vi.spyOn(Date, 'now').mockReturnValue(NOW);
@@ -102,14 +103,6 @@ afterEach(() => {
 });
 
 describe('the pure parts (page.ts)', () => {
-  it('chips: Open is every open one; Needs you, Done and Closed/Expired by status', () => {
-    expect(rows.filter((w) => inChip(w, 'open')).map((w) => w.id)).toEqual(['ENG-D11', 'ENG-D12', 'ENG-D13']);
-    expect(rows.filter((w) => inChip(w, 'needs-you')).map((w) => w.id)).toEqual(['ENG-D12']);
-    expect(rows.filter((w) => inChip(w, 'done')).map((w) => w.id)).toEqual(['ENG-D10']);
-    expect(rows.filter((w) => inChip(w, 'closed')).map((w) => w.id)).toEqual(['ENG-D14']);
-    expect(rows.filter((w) => inChip(w, 'all'))).toHaveLength(5);
-  });
-
   it('text: every word must match one field (id, title, item, team, member); the matches are highlighted', () => {
     expect(rows.filter((w) => matchesText(w, 'b006 ada')).map((w) => w.id)).toEqual(['ENG-D11']);
     expect(rows.filter((w) => matchesText(w, 'ENG-D13')).map((w) => w.id)).toEqual(['ENG-D13']);
@@ -119,8 +112,8 @@ describe('the pure parts (page.ts)', () => {
     expect(highlight('abc', '')).toEqual([{ text: 'abc', hit: false }]);
   });
 
-  it('the default order: needs you, running, other open, then ended ones newest end first', () => {
-    expect(sortRows(rows, { key: 'default', desc: false }).map((w) => w.id)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13', 'ENG-D14', 'ENG-D10']);
+  it('the default order: the newest activity first, whatever the status', () => {
+    expect(sortRows(rows, { key: 'default', desc: false }).map((w) => w.id)).toEqual(['ENG-D11', 'ENG-D14', 'ENG-D12', 'ENG-D10', 'ENG-D13']);
   });
 
   it('column sorts, and a header click flips the direction', () => {
@@ -143,9 +136,9 @@ describe('the pure parts (page.ts)', () => {
   });
 
   it('the hash keeps the filters and the selection, never with keys the remote hash reads', () => {
-    const f = { teamId: String(PAY), q: 'b006 ada', chip: 'needs-you' as const, sort: { key: 'last' as const, desc: true } };
+    const f = { teamId: String(PAY), q: 'b006 ada', sort: { key: 'last' as const, desc: true } };
     const h = formatHash(f, 'ENG-D12');
-    expect(h).toBe(`#deliverables?t=${PAY}&q=b006+ada&s=needs-you&o=last.desc&sel=ENG-D12`);
+    expect(h).toBe(`#deliverables?t=${PAY}&q=b006+ada&o=last.desc&sel=ENG-D12`);
     expect(h).not.toMatch(/[?&](team|deliverable)=/);
     expect(parseHash(h)).toEqual({ ...f, selected: 'ENG-D12' });
     expect(formatHash(DefaultFilters, null)).toBe('#deliverables');
@@ -153,44 +146,28 @@ describe('the pure parts (page.ts)', () => {
     expect(parseHash('#deliverables?s=bogus&t=-1')).toEqual({ teamId: null });
   });
 
-  it('localStorage remembers the filters; anything broken reads as the defaults', () => {
-    const f = { teamId: String(BILL), q: 'x', chip: 'done' as const, sort: { key: 'team' as const, desc: true } };
+  it('the filters are remembered, the sort in localStorage; a broken one reads as the default order', () => {
+    const f = { teamId: String(BILL), q: 'x', sort: { key: 'team' as const, desc: true } };
     saveFilters(f);
     expect(loadFilters()).toEqual(f);
     localStorage.setItem(StorageKey, '{nope');
-    expect(loadFilters()).toEqual(DefaultFilters);
+    expect(loadFilters()).toEqual({ ...f, sort: DefaultFilters.sort });
   });
 
-  it('the summary line and the idle tooltip with its expiry countdown', () => {
-    expect(summaryLine(counts)).toBe('3 open · 1 needs you · 1 completed today');
+  it('the idle tooltip with its expiry countdown', () => {
     expect(statusTip(rows[3], NOW)).toBe('Open, nobody is working it. Expires in 5h 0m if nothing happens in it');
     expect(statusTip({ ...rows[3], status: 'waiting', waitingFor: 'lease' }, NOW)).toBe('Waiting for the heavy-work lease');
   });
 });
 
 describe('the Deliverables page', () => {
-  it('opens on the Open chip (default order), with the chips counted and the summary line', async () => {
+  it('opens on every deliverable, the newest activity first', async () => {
     const f = fake();
     const w = await page(f);
-    expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
-    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
-    expect(w.get('[data-test=deliverables-chip-open]').text()).toContain('3');
-    expect(w.get('[data-test=deliverables-chip-needs-you]').text()).toContain('1');
-    expect(w.get('[data-test=deliverables-chip-all]').text()).toContain('5');
-    expect(w.get('[data-test=deliverables-summary]').text()).toContain('3 open · 1 needs you · 1 completed today');
-    expect(w.findAll('[data-test=deliverables-status]').map((s) => s.text())).toEqual(['Needs you', 'Running', 'Idle']);
-    w.unmount();
-  });
-
-  it('a chip asks the core with that state and shows its rows; the choice is in the hash and remembered', async () => {
-    const f = fake();
-    const w = await page(f);
-    await w.get('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
-    expect(lastList(f).state).toBe('all');
-    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13', 'ENG-D14', 'ENG-D10']);
-    expect(location.hash).toBe('#deliverables?s=all');
-    expect(JSON.parse(localStorage.getItem(StorageKey)!).chip).toBe('all');
+    expect(lastList(f)).toEqual({ state: 'all', limit: 500, tz: ZONE });
+    expect(ids(w)).toEqual(['ENG-D11', 'ENG-D14', 'ENG-D12', 'ENG-D10', 'ENG-D13']);
+    expect(w.findAll('[data-test=deliverables-status]').map((s) => s.text())).toEqual(['Running', 'Closed', 'Needs you', 'Completed', 'Idle']);
+    expect(location.hash).toBe('#deliverables');
     w.unmount();
     expect(location.hash).toBe(''); // the hash goes with the page
   });
@@ -212,8 +189,8 @@ describe('the Deliverables page', () => {
     const w = mount(DeliverablesView, { props: { teams: [], api: f.api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromisesFake();
     await w.get('[data-test=deliverables-search]').setValue('refund');
-    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11']);
-    expect(w.findAll('[data-test=deliverables-hit]').map((m) => m.text())).toEqual(['Refund', 'refund']);
+    expect(ids(w)).toEqual(['ENG-D11', 'ENG-D12', 'ENG-D10']);
+    expect(w.findAll('[data-test=deliverables-hit]').map((m) => m.text())).toEqual(['refund', 'Refund', 'Refund']);
     expect(f.calls.filter((c) => c.method === 'deliverables.list' && c.params.q)).toEqual([]);
     vi.advanceTimersByTime(250);
     await flushPromisesFake();
@@ -222,7 +199,7 @@ describe('the Deliverables page', () => {
   });
 
   it('opens with the filters a #deliverables hash names', async () => {
-    history.replaceState(null, '', `/#deliverables?t=${PAY}&s=all`);
+    history.replaceState(null, '', `/#deliverables?t=${PAY}`);
     const f = fake();
     const w = await page(f);
     expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
@@ -230,7 +207,7 @@ describe('the Deliverables page', () => {
     w.unmount();
   });
 
-  it('a request opens it at a deliverable: its team, All and that deliverable selected', async () => {
+  it('a request opens it at a deliverable: its team and that deliverable selected', async () => {
     const f = fake();
     const w = await page(f, { request: { teamId: PAY, deliverable: 'ENG-D14', seq: 1 } });
     expect(lastList(f)).toEqual({ teamId: PAY, state: 'all', limit: 500, tz: ZONE });
@@ -241,9 +218,9 @@ describe('the Deliverables page', () => {
   it('a header click sorts by that column, again the other way', async () => {
     const w = await page();
     await w.get('[data-test=deliverables-sort-title]').trigger('click');
-    expect(ids(w)).toEqual(['ENG-D13', 'ENG-D11', 'ENG-D12']);
+    expect(ids(w)).toEqual(['ENG-D14', 'ENG-D13', 'ENG-D11', 'ENG-D12', 'ENG-D10']);
     await w.get('[data-test=deliverables-sort-title]').trigger('click');
-    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
+    expect(ids(w)).toEqual(['ENG-D10', 'ENG-D12', 'ENG-D11', 'ENG-D13', 'ENG-D14']);
     expect(w.get('[data-test=deliverables-sort-title]').attributes('aria-sort')).toBe('descending');
     w.unmount();
   });
@@ -254,8 +231,6 @@ describe('the Deliverables page', () => {
     const f = fake();
     f.list = rows;
     const w = mount(DeliverablesView, { props: { teams: [], api: f.api, pollMs: 600_000 }, attachTo: document.body });
-    await flushPromisesFake();
-    await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromisesFake();
     const value = (id: string) => w.get(`[data-wf="${id}"] [data-test=overall-time-value]`).text();
     expect(value('ENG-D11')).toBe('1h 30m 00s');
@@ -396,63 +371,43 @@ describe('the Deliverables page', () => {
     const key = (k: string) => window.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
     key('ArrowDown');
     await flushPromises();
-    expect(w.get('[data-wf="ENG-D12"]').classes()).toContain('cur');
+    expect(w.get('[data-wf="ENG-D11"]').classes()).toContain('cur');
     key('ArrowDown');
     await flushPromises();
-    expect(w.get('[data-wf="ENG-D11"]').classes()).toContain('cur');
+    expect(w.get('[data-wf="ENG-D14"]').classes()).toContain('cur');
     key('ArrowUp'); key('ArrowDown');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     key('Enter');
     await flushPromises();
-    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D11');
+    expect(w.get('[data-test=deliverable-pane]').attributes('data-id')).toBe('ENG-D14');
     key('Escape');
     await flushPromises();
     expect(w.find('[data-test=deliverable-pane]').exists()).toBe(false);
     w.unmount();
   });
 
-  it('retrospectives are left out until the Retrospectives toggle asks for them; each says what it looks back on', async () => {
+  it('retrospectives are never asked for, and one the core sends all the same is not shown', async () => {
     const f = fake();
     const retro = row({ id: 'ENG-D15', status: 'completed', title: 'Deliverable 10 is complete: do its retrospective', retroOf: 'ENG-D10', endedAt: iso(2), lastAt: iso(2) });
     const inner = f.api.call;
     f.api = { call: async (method: string, params: any) => {
       const a = await (inner as any)(method, params);
       if (method !== 'deliverables.list') return a;
-      return { ...a, deliverables: params.retros ? [retro, ...rows] : rows, counts: { ...counts, retros: 1 } };
+      return { ...a, deliverables: [retro, ...rows], counts: { ...counts, retros: 1 } };
     } } as unknown as YawbleApi;
     const w = await page(f);
-    await w.get('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
-    expect(lastList(f).retros).toBeUndefined();
-    expect(ids(w)).not.toContain('ENG-D15');
-    expect(w.get('[data-test=deliverables-retros-count]').text()).toBe('1');
-
-    await w.get('[data-test=deliverables-retros-toggle]').setValue(true);
-    await flushPromises();
-    expect(lastList(f).retros).toBe(true);
-    expect(ids(w)).toContain('ENG-D15');
-    const tag = w.findAll('[data-test=deliverables-row]').find((r) => r.attributes('data-wf') === 'ENG-D15')!.get('[data-test=deliverables-retro-tag]');
-    expect(tag.text()).toBe('Retro of ENG-D10');
-    expect(w.findAll('[data-test=deliverables-retro-tag]')).toHaveLength(1);
-
-    await w.get('[data-test=deliverables-retros-toggle]').setValue(false);
-    await flushPromises();
+    expect('retros' in lastList(f)).toBe(false);
+    expect(ids(w)).toHaveLength(5);
     expect(ids(w)).not.toContain('ENG-D15');
     w.unmount();
   });
 
-  it('no retrospectives (or an older core): no toggle', async () => {
-    const w = await page();
-    expect(w.find('[data-test=deliverables-retros]').exists()).toBe(false);
-    w.unmount();
-  });
-
-  it('nothing open: a friendly empty state with a button to the Backlog', async () => {
+  it('no deliverable yet: a friendly empty state with a button to the Backlog', async () => {
     const f = fake();
     f.list = [];
     const w = await page(f);
-    expect(w.get('[data-test=deliverables-empty]').text()).toContain('All quiet');
+    expect(w.get('[data-test=deliverables-empty]').text()).toContain('No deliverables yet.');
     await w.get('[data-test=deliverables-empty-backlog]').trigger('click');
     expect(w.emitted('backlog')).toHaveLength(1);
     w.unmount();
@@ -463,22 +418,20 @@ describe('the Deliverables page', () => {
     const f = fake();
     const w = mount(DeliverablesView, { props: { teams: [{ id: PAY, name: 'payments' }, { id: BILL, name: 'billing' }] as TeamSummary[], api: f.api, pollMs: 600_000 }, attachTo: document.body });
     await flushPromisesFake();
-    for (const c of ['needs-you', 'done', 'closed', 'all', 'open']) { await w.get(`[data-test=deliverables-chip-${c}]`).trigger('click'); await flushPromisesFake(); }
     await w.get('[data-test=deliverables-team-filter]').setValue(BILL);
     await w.get('[data-test=deliverables-search]').setValue('  b006 ada ');
     vi.advanceTimersByTime(250);
     await flushPromisesFake();
     await w.get('[data-test=deliverables-team-filter]').setValue('');
-    await w.get('[data-test=deliverables-chip-all]').trigger('click');
     await flushPromisesFake();
     await w.get('[data-wf="ENG-D11"]').trigger('click');
     await flushPromisesFake();
     const lists = f.calls.filter((c) => c.method === 'deliverables.list').map((c) => c.params);
-    expect(lists.length).toBeGreaterThan(6);
+    expect(lists.length).toBeGreaterThan(2);
     for (const p of lists) {
       expect(Object.keys(p).every((k) => ['teamId', 'q', 'state', 'limit', 'tz'].includes(k))).toBe(true);
       expect(p.tz).toBe(ZONE);
-      expect(['all', 'open', 'needs-you', 'done', 'closed']).toContain(p.state);
+      expect(p.state).toBe('all');
       expect(Number.isInteger(p.limit) && p.limit >= 1 && p.limit <= 1000).toBe(true);
       if ('teamId' in p) expect(typeof p.teamId).toBe('string');
       if ('q' in p) expect(p.q).toBe(p.q.trim());
@@ -488,12 +441,15 @@ describe('the Deliverables page', () => {
     w.unmount();
   });
 
-  it('says when the core cut ended rows off (truncated)', async () => {
+  it('says when the core cut ended rows off (truncated), in the same words with a filter on', async () => {
     const f = fake();
     const call = asLoose(f.api.call);
     f.api.call = (async (m: string, p: any) => (m === 'deliverables.list' ? { ...(await call(m, p)) as object, truncated: true } : call(m, p))) as YawbleApi['call'];
     const w = await page(f);
-    expect(w.get('[data-test=deliverables-truncated]').text()).toContain('newest 500');
+    expect(w.get('[data-test=deliverables-truncated]').text()).toBe('Only the newest 500 and every open one are listed. Choose a team or type more text to find an older one.');
+    await w.get('[data-test=deliverables-team-filter]').setValue(BILL);
+    await flushPromises();
+    expect(w.get('[data-test=deliverables-truncated]').text()).toContain('type more text');
     w.unmount();
   });
 
@@ -506,8 +462,8 @@ describe('the Deliverables page', () => {
       return call(m, p);
     }) as YawbleApi['call'];
     const w = await page(f);
-    expect(lastList(f)).toEqual({ state: 'open', limit: 500, tz: ZONE });
-    expect(ids(w)).toEqual(['ENG-D12', 'ENG-D11', 'ENG-D13']);
+    expect(lastList(f)).toEqual({ state: 'all', limit: 500, tz: ZONE });
+    expect(ids(w)).toHaveLength(5);
     expect(w.find('[data-test=deliverables-error]').exists()).toBe(false);
     w.unmount();
   });

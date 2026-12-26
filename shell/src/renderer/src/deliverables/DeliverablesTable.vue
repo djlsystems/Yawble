@@ -15,7 +15,7 @@ import TimeBar from './TimeBar.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
 import StallLine from '../components/StallLine.vue';
 import GoalPicker from '../goals/GoalPicker.vue';
-import { highlight, statusLook, statusTip, type Chip, type Filters, type Ident, type SortKey } from './page';
+import { highlight, statusLook, statusTip, type Filters, type Ident, type SortKey } from './page';
 
 /**
  * The Deliverables page's table: the rows the page shows, their checkboxes, the sortable headers, and what the table
@@ -23,7 +23,7 @@ import { highlight, statusLook, statusTip, type Chip, type Filters, type Ident, 
  * draws them and says what was clicked.
  */
 const props = defineProps<{
-  rows: DeliverableRow[]; q: string; chip: Chip; sort: Filters['sort']; selected: Ident | null; cursor: Ident | null;
+  rows: DeliverableRow[]; q: string; sort: Filters['sort']; selected: Ident | null; cursor: Ident | null;
   fresh: Set<Ident>; picked: Set<Ident>; allPicked: boolean; somePicked: boolean; api: YawbleApi; backlog: boolean;
   goals: Goal[]; narrow: boolean; loading: boolean; loaded: boolean; filteredOut: boolean;
 }>();
@@ -105,12 +105,11 @@ const timeline = (w: DeliverableRow) => openTimeline({ kind: 'deliverable', id: 
       <tr v-else-if="loaded && !rows.length">
         <td :colspan="columns()" class="empty" data-test="deliverables-empty">
           <template v-if="filteredOut">
-            <p>Nothing matches these filters.</p>
-            <button data-test="deliverables-empty-clear" @click="emit('clearFilters')">Show all deliverables</button>
+            <p>No deliverables that match <button type="button" class="link" data-test="deliverables-empty-clear" @click="emit('clearFilters')">Clear filters</button></p>
           </template>
           <template v-else>
             <svg class="empty-art" viewBox="0 0 64 40" aria-hidden="true"><rect x="4" y="6" width="18" height="12" rx="3" /><rect x="42" y="22" width="18" height="12" rx="3" /><path d="M22 12h10v16h10" /></svg>
-            <p>{{ chip === 'open' || chip === 'needs-you' ? 'All quiet: nothing open right now.' : 'No deliverables yet.' }}</p>
+            <p>No deliverables yet.</p>
             <p class="muted small">A deliverable starts when you dispatch a backlog item to a team, or tell a Manager something.</p>
             <button class="primary" data-test="deliverables-empty-backlog" @click="emit('backlog')">Go to the Backlog</button>
           </template>
@@ -176,6 +175,7 @@ mark { background: color-mix(in srgb, var(--pill-yellow-bg) 85%, transparent); c
 .when { white-space: nowrap; }
 .empty { text-align: center; padding: 36px 12px; }
 .empty p { margin: 6px 0; }
+.link { border: 0; background: transparent; color: var(--accent); padding: 0 0 0 6px; font-size: 12.5px; cursor: pointer; }
 .empty-art { width: 80px; height: 50px; margin-bottom: 6px; }
 .empty-art rect, .empty-art path { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; opacity: .7; }
 .empty-art path { stroke-dasharray: 3 3; }

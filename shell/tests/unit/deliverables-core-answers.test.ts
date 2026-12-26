@@ -14,7 +14,7 @@ import type { DeliverableDetail, DeliverablesListAnswer, TeamSummary } from '../
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
 import ItemLink from '../../src/renderer/src/deliverables/ItemLink.vue';
-import { backlogRequest, sortRows, statusTip, timeBar, deliverablesRequest } from '../../src/renderer/src/deliverables/page';
+import { backlogRequest, DefaultFilters, saveFilters, sortRows, statusTip, timeBar, deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { closeTimeline, timelineTarget } from '../../src/renderer/src/timeline/time';
 import { confirmState } from '../../src/renderer/src/confirm';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
@@ -59,7 +59,7 @@ const f0 = (_w: W) => (lastFake?.calls ?? []).filter((c) => c.method === 'delive
 const rowOf = (w: W, id: string | number) => w.find(`[data-test=deliverables-row][data-wf="${id}"]`);
 
 enableAutoUnmount(afterEach);
-beforeEach(() => { localStorage.clear(); history.replaceState(null, '', '/'); });
+beforeEach(() => { saveFilters(DefaultFilters); localStorage.clear(); history.replaceState(null, '', '/'); });
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
@@ -72,16 +72,12 @@ afterEach(() => {
 });
 
 describe('the real core answers, as the page shows them', () => {
-  it('Open (the default): needs you first, then running, then the waiting ones; chips and summary from the core counts', async () => {
+  it('every deliverable in the core\'s own order, the newest activity first; in progress from the core counts', async () => {
     const w = await page();
-    expect(ids(w)[0]).toBe(n('dee'));
-    expect(ids(w)[1]).toBe(n('lead'));
-    expect(ids(w).slice(2).sort()).toEqual([n('cy'), n('eve')].sort());
-    expect(w.find('[data-test=deliverables-chip-open] [data-test=deliverables-chip-count]').text()).toBe('4');
-    expect(w.find('[data-test=deliverables-chip-needs-you] [data-test=deliverables-chip-count]').text()).toBe('1');
-    expect(w.find('[data-test=deliverables-chip-closed] [data-test=deliverables-chip-count]').text()).toBe('2');
-    expect(w.find('[data-test=deliverables-summary]').text()).toContain('4 open · 1 needs you · 1 completed today');
-    // The page asks only the contract's parameters, which include tz (the page's zone for "completed today").
+    expect(ids(w)).toEqual(ALL.deliverables.map((d) => Number(d.id)));
+    expect(ids(w)).toEqual(['eve', 'dee', 'cy', 'lead', 'expired', 'dispatched', 'archived'].map(n));
+    expect(w.find('[data-test=tile-deliverables] .n').text()).toBe('4 / –'); // no work series in this fake
+    // The page asks only the contract's parameters, which include tz (the page's zone).
     for (const c of f0(w)) expect(Object.keys(c).every((k) => ['teamId', 'q', 'state', 'limit', 'tz'].includes(k))).toBe(true);
   });
 
@@ -104,12 +100,8 @@ describe('the real core answers, as the page shows them', () => {
     expect(eve[0]).toMatch(/Eve: queued for a run slot$/);
   });
 
-  it('All: the ended rows after the open ones; Item links open the Backlog at the item (the archived one in the archive)', async () => {
+  it('Item links open the Backlog at the item (the archived one in the archive)', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
-    expect(ids(w)).toHaveLength(7);
-    expect(ids(w).slice(4).sort()).toEqual([n('dispatched'), n('archived'), n('expired')].sort());
     const link = rowOf(w, n('dispatched')).find('[data-test=deliverable-item-link]');
     expect(link.text()).toBe(String(ID.spec));
     expect(rowOf(w, n('dispatched')).find('[data-test=deliverables-title]').text()).toBe('Deliverables page'); // never the dispatch sentence
@@ -122,7 +114,7 @@ describe('the real core answers, as the page shows them', () => {
 
   it('the time bar\'s segments are the core breakdown (same categories, same order, grow by ms)', async () => {
     const w = await page();
-    for (const row of OPEN.deliverables) {
+    for (const row of ALL.deliverables) {
       const segs = rowOf(w, row.id).findAll('[data-test=deliverable-time-seg]');
       expect(segs.map((s) => s.attributes('data-category'))).toEqual(row.time!.breakdown.filter((b) => b.ms > 0).map((b) => b.category));
       expect(segs.map((s) => s.attributes('style'))).toEqual(row.time!.breakdown.filter((b) => b.ms > 0).map((b) => expect.stringContaining(`flex-grow: ${b.ms}`)));
@@ -147,8 +139,6 @@ describe('the real core answers, as the page shows them', () => {
 
   it('the pane on the dispatched one: its spec rendered (core\'s markdown), the item link, no actions once ended', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await rowOf(w, n('dispatched')).trigger('click');
     await flushPromises();
     const pane = w.find('[data-test=deliverable-pane]');
@@ -177,8 +167,6 @@ describe('the real core answers, as the page shows them', () => {
     const f = fake();
     f.shape = (a) => { a.backlog = false; if ('spec' in a) a.spec = null; return a; };
     const w = await page(f);
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     expect(rowOf(w, n('dispatched')).find('[data-test=deliverable-item-link]').exists()).toBe(false);
     expect(rowOf(w, n('dispatched')).find('[data-test=deliverable-item-text]').text()).toBe(String(ID.spec));
     await rowOf(w, n('dispatched')).trigger('click');
@@ -196,8 +184,6 @@ describe('time (spec: elapsed ticks live while open on the shared 1 s timer; Ine
     // A core clock an hour off (another computer through the Cloud Link): the page must not jump by it.
     f.shape = (a) => { if ('now' in a) a.now = '2026-11-19T11:00:00Z'; return a; };
     const w = await page(f);
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     const value = (id: number) => rowOf(w, id).find('[data-test=overall-time-value]').text();
     const lead0 = value(n('lead')), done0 = value(n('dispatched'));
     await vi.advanceTimersByTimeAsync(5_000);
@@ -225,14 +211,12 @@ describe('the text filter on the real rows (spec: "over id, title, item label, t
     await w.find('[data-test=deliverables-search]').setValue('ben');
     expect(ids(w)).toEqual([n('lead')]);
     await w.find('[data-test=deliverables-search]').setValue('cloud');
-    expect(ids(w).sort()).toEqual([n('dee'), n('eve')].sort());
+    expect(ids(w)).toEqual(['eve', 'dee', 'expired', 'archived'].map(n)); // the ended ones too
     expect(rowOf(w, n('dee')).find('td.tm mark').text()).toBe('Cloud');
   });
 
   it('typing an item label filters to it and highlights the title, team or id matches', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await w.find('[data-test=deliverables-search]').setValue(String(ID.spec).toLowerCase());
     expect(ids(w)).toEqual([n('dispatched')]);
   });
@@ -240,8 +224,6 @@ describe('the text filter on the real rows (spec: "over id, title, item label, t
   // The item label is one of the filter's fields: the Item cell (ItemLink) takes the filter (q) and marks the match.
   it('the matched item label is highlighted in the Item column', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await w.find('[data-test=deliverables-search]').setValue(String(ID.spec));
     expect(rowOf(w, n('dispatched')).find('td.itm mark').exists()).toBe(true);
   });
@@ -250,8 +232,6 @@ describe('the text filter on the real rows (spec: "over id, title, item label, t
   // plain-label (no backlog read) cases; a partial match marks only its part.
   it('the highlighted label is still the link; archived items too; only the matched part is marked', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await w.find('[data-test=deliverables-search]').setValue(String(ID.old).toLowerCase());
     const link = rowOf(w, n('archived')).find('td.itm [data-test=deliverable-item-link]');
     expect(link.find('mark').text()).toBe(String(ID.old));
@@ -268,37 +248,27 @@ describe('the text filter on the real rows (spec: "over id, title, item label, t
     const f = fake();
     f.shape = (a) => (a && 'deliverables' in a ? { ...a, backlog: false } : a);
     const w = await page(f);
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await w.find('[data-test=deliverables-search]').setValue(String(ID.spec));
     const plain = rowOf(w, n('dispatched')).find('td.itm [data-test=deliverable-item-text]');
     expect(plain.find('mark').text()).toBe(String(ID.spec));
     expect(rowOf(w, n('dispatched')).find('[data-test=deliverable-item-link]').exists()).toBe(false);
   });
 
-  // The page opens on Open, its default; Clear shows only once the filters differ and puts the defaults back.
-  it('Clear is hidden at the defaults and resets to them', async () => {
+  it('Clear filters is hidden without a filter and takes the text away', async () => {
     const w = await page();
-    expect(w.find('[data-test=deliverables-chip-open]').attributes('aria-selected')).toBe('true');
     expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
     await w.find('[data-test=deliverables-search]').setValue('cloud');
     await w.find('[data-test=deliverables-clear]').trigger('click');
     await flushPromises();
-    expect(w.find('[data-test=deliverables-chip-open]').attributes('aria-selected')).toBe('true');
     expect((w.find('[data-test=deliverables-search]').element as HTMLInputElement).value).toBe('');
     expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
   });
 });
 
 describe('the pure rules on the real rows', () => {
-  it('the default order puts needs-you, then running, then the other open ones, then the ended ones by end time', () => {
-    const order = sortRows(ALL.deliverables, { key: 'default', desc: false }).map((w) => w.status);
-    expect(order.slice(0, 2)).toEqual(['needs-you', 'running']);
-    expect(order.slice(2, 4)).toEqual(['waiting', 'waiting']);
-    expect(order.slice(4).every((s) => ['completed', 'closed', 'expired'].includes(s))).toBe(true);
-    const ended = sortRows(ALL.deliverables, { key: 'default', desc: false }).slice(4).map((w) => Date.parse(w.endedAt!));
-    expect([...ended].sort((a, b) => b - a)).toEqual(ended);
+  it('the default order is the newest activity first, as the core lists them', () => {
+    const shuffled = [...ALL.deliverables].sort((a, b) => a.title.localeCompare(b.title));
+    expect(sortRows(shuffled, { key: 'default', desc: false }).map((w) => w.id)).toEqual(ALL.deliverables.map((w) => w.id));
   });
 
   it('statusTip for every row has words (no raw status leaks)', () => {
@@ -307,11 +277,9 @@ describe('the pure rules on the real rows', () => {
 });
 
 // What the Deliverables page's own tests did not cover.
-describe('the filter mark stays on the Deliverables table; Clear and the defaults', () => {
+describe('the filter mark stays on the Deliverables table; Clear filters', () => {
   it('with the filter on, the pane\'s item link (another ItemLink user) is not marked while the row is', async () => {
     const w = await page();
-    await w.find('[data-test=deliverables-chip-all]').trigger('click');
-    await flushPromises();
     await w.find('[data-test=deliverables-search]').setValue(String(ID.spec));
     await rowOf(w, n('dispatched')).trigger('click');
     await flushPromises();
@@ -330,7 +298,7 @@ describe('the filter mark stays on the Deliverables table; Clear and the default
     }
   });
 
-  it('a team alone shows Clear; Clear goes back to Open with no team and no text', async () => {
+  it('a team alone shows Clear filters, which goes back to all teams', async () => {
     const w = await page();
     expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
     await w.find('[data-test=deliverables-team-filter]').setValue(String(n('web')));
@@ -339,23 +307,21 @@ describe('the filter mark stays on the Deliverables table; Clear and the default
     await w.find('[data-test=deliverables-clear]').trigger('click');
     await flushPromises();
     expect((w.find('[data-test=deliverables-team-filter]').element as HTMLSelectElement).value).toBe('');
-    expect(w.find('[data-test=deliverables-chip-open]').attributes('aria-selected')).toBe('true');
     expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
     // Spaces only count as no text.
     await w.find('[data-test=deliverables-search]').setValue('   ');
     expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
   });
 
-  it('the empty state\'s Show all deliverables still goes to All (no text)', async () => {
+  it('the empty state\'s Clear filters brings every row back', async () => {
     const w = await page();
     await w.find('[data-test=deliverables-search]').setValue('zzz-no-such');
     await flushPromises();
     expect(w.find('[data-test=deliverables-empty-clear]').exists()).toBe(true);
     await w.find('[data-test=deliverables-empty-clear]').trigger('click');
     await flushPromises();
-    expect(w.find('[data-test=deliverables-chip-all]').attributes('aria-selected')).toBe('true');
     expect((w.find('[data-test=deliverables-search]').element as HTMLInputElement).value).toBe('');
     expect(ids(w).length).toBe(ALL.deliverables.length);
-    expect(w.find('[data-test=deliverables-clear]').exists()).toBe(true); // All is not the default
+    expect(w.find('[data-test=deliverables-clear]').exists()).toBe(false);
   });
 });

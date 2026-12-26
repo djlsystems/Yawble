@@ -67,7 +67,7 @@ test('the Teams list tile rows read expired for #9, with its last activity as th
   await ctx.close();
 });
 
-/** The team page's Deliverables button: the Deliverables page, filtered to the team; then the All chip (ended ones too). */
+/** The team page's Deliverables button: the Deliverables page, filtered to the team (ended ones too). */
 async function deliverablesPage(page: Page) {
   await teams(page);
   await page.locator('[data-test=team-open-payments]').click();
@@ -75,7 +75,6 @@ async function deliverablesPage(page: Page) {
   await expect(page.locator('[data-test=deliverables-view]')).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('[data-test=deliverables-team-filter]')).toHaveValue(TEAM1_UID);
   await expect(page.locator('[role=dialog]')).toHaveCount(0);
-  await page.locator('[data-test=deliverables-chip-all]').click();
 }
 
 test("the Deliverables page's pane: #9 Expired with no Extend; an expiring one says when, and Extend (confirmed) sends bus.deliverableExtend", async ({ browser }) => {
