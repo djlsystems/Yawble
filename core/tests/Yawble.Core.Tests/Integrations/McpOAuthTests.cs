@@ -5,7 +5,6 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Integrations;
-using Yawble.Core.Provenance;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Xunit;
@@ -44,13 +43,10 @@ public class McpOAuthTests
     {
         public List<Uri> Opened { get; } = [];
         public Exception? Fail;
-        /// <summary>Runs while the person is "in the browser": a change made to an entry during the sign-in.</summary>
-        public Action? OnOpen;
         public void Open(Uri url)
         {
             if (Fail is not null) throw Fail;
             lock (Opened) Opened.Add(url);
-            OnOpen?.Invoke();
         }
     }
 
@@ -658,107 +654,6 @@ public class McpOAuthTests
             ["secrets"] = new JsonObject { ["token"] = "tok_plain_0123456789" },
         });
         Assert.Equal("remote token", Assert.Single(s.R.Conns.List()).Name);
-    }
-
-    private const string MovedUrl = "https://elsewhere.example.test/mcp";
-
-    private static void SaveOverTheLink(ServiceRig s, string url)
-    {
-        using var _ = Actor.Use(Actor.CloudViewer("viewer"));
-        s.Svc.DispatchAsync("integrations.mcpSave", new JsonObject { ["name"] = "remote", ["transport"] = "http", ["url"] = url }, Ct).GetAwaiter().GetResult();
-    }
-
-    private static async Task<ServiceRig> RemoteAsync()
-    {
-        var s = ServiceRig.Make();
-        await s.Rpc("integrations.mcpSave", new JsonObject { ["name"] = "remote", ["transport"] = "http", ["url"] = McpUrl, ["auth"] = new JsonObject { ["type"] = "none" } });
-        return s;
-    }
-
-    [Fact]
-    public async Task AnAddressChangedOverTheLinkDuringANewSignInSavesAndConfirmsNothing()
-    {
-        await using var s = await RemoteAsync();
-        s.R.Browser.OnOpen = () => SaveOverTheLink(s, MovedUrl);
-        using var _ = Actor.Use(Actor.Window);
-        var e = await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
-        Assert.Contains("sign in again", e.Message);
-        Assert.Empty(s.R.Conns.List());
-        var row = ((JsonArray)(await s.Rpc("integrations.mcpList"))!)[0]!;
-        Assert.Equal(MovedUrl, row["url"]!.GetValue<string>());
-        Assert.NotEqual("oauth", row["auth"]!["type"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task AnAddressChangedOverTheLinkDuringASignInAgainLeavesTheConnectionUnconfirmed()
-    {
-        await using var s = await RemoteAsync();
-        long id;
-        using (Actor.Use(Actor.Window)) id = (await s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }))!["connection"]!["id"]!.GetValue<long>();
-        Assert.True(s.R.Conns.IsConfirmed(id));
-        s.R.Browser.OnOpen = () => SaveOverTheLink(s, MovedUrl);
-        using (Actor.Use(Actor.Window))
-            await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
-        Assert.False(s.R.Conns.IsConfirmed(id)); // the save over the link cleared it, and the sign-in did not confirm it again
-        Assert.Equal(id, Assert.Single(s.R.Conns.List()).Id);
-    }
-
-    [Fact]
-    public async Task AnApiThatBeganToUseTheConnectionDuringASignInAgainIsNotConfirmedByIt()
-    {
-        await using var s = await RemoteAsync();
-        long id;
-        using (Actor.Use(Actor.Window)) id = (await s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }))!["connection"]!["id"]!.GetValue<long>();
-        Assert.True(s.R.Conns.IsConfirmed(id));
-        s.R.Browser.OnOpen = () =>
-        {
-            using var _ = Actor.Use(Actor.CloudViewer("viewer"));
-            s.Svc.DispatchAsync("integrations.apiSave", new JsonObject { ["name"] = "notes", ["baseUrl"] = "https://api.notes.example/v1", ["connectionId"] = id }, Ct).GetAwaiter().GetResult();
-        };
-        using (Actor.Use(Actor.Window))
-        {
-            var e = await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
-            Assert.Contains("sign in again", e.Message);
-        }
-        Assert.False(s.R.Conns.IsConfirmed(id));
-    }
-
-    [Fact]
-    public async Task AServerChangedBetweenTheCheckAndTheAttachIsNotAttachedAndTheNewConnectionIsRemoved()
-    {
-        await using var s = await RemoteAsync();
-        var fired = false;
-        // the tokens are saved (and the Connection confirmed) just before the attach: a change right there is the narrowest window
-        s.R.Conns.Changed = () => { if (fired) return; fired = true; SaveOverTheLink(s, MovedUrl); };
-        using var _ = Actor.Use(Actor.Window);
-        var e = await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
-        Assert.True(fired);
-        Assert.Contains("sign in again", e.Message);
-        Assert.Empty(s.R.Conns.List());
-        Assert.NotEqual("oauth", ((JsonArray)(await s.Rpc("integrations.mcpList"))!)[0]!["auth"]!["type"]!.GetValue<string>());
-    }
-
-    [Fact]
-    public async Task AServerDeletedDuringTheSignInSavesNothing()
-    {
-        await using var s = await RemoteAsync();
-        s.R.Browser.OnOpen = () => s.Svc.DispatchAsync("integrations.mcpRemove", new JsonObject { ["name"] = "remote" }, Ct).GetAwaiter().GetResult();
-        using var _ = Actor.Use(Actor.Window);
-        await Assert.ThrowsAnyAsync<Exception>(() => s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }));
-        Assert.Empty(s.R.Conns.List());
-    }
-
-    [Fact]
-    public async Task AnUnchangedSignInAtTheWindowConfirms_AndOneStartedOverTheLinkDoesNot()
-    {
-        await using var s = await RemoteAsync();
-        long id;
-        using (Actor.Use(Actor.Window)) id = (await s.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }))!["connection"]!["id"]!.GetValue<long>();
-        Assert.True(s.R.Conns.IsConfirmed(id));
-        await using var t = await RemoteAsync();
-        long other;
-        using (Actor.Use(Actor.CloudViewer("viewer"))) other = (await t.Rpc("integrations.mcpSignIn", new JsonObject { ["name"] = "remote" }))!["connection"]!["id"]!.GetValue<long>();
-        Assert.False(t.R.Conns.IsConfirmed(other));
     }
 
     [Fact]

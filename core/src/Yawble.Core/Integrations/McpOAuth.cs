@@ -30,7 +30,7 @@ public sealed class McpOAuth(OAuthFlow flow)
 
     // ------------------------------------------------------------------ signing in
 
-    public async Task<long> SignInAsync(string server, Uri mcpUrl, string? wwwAuthenticate, long? existingConnectionId, CancellationToken ct, Func<bool>? unchanged = null)
+    public async Task<long> SignInAsync(string server, Uri mcpUrl, string? wwwAuthenticate, long? existingConnectionId, CancellationToken ct)
     {
         var resource = mcpUrl.AbsoluteUri;
         var (asUrl, prmScopes, fromOrigin) = await ProtectedResourceAsync(mcpUrl, wwwAuthenticate, ct);
@@ -55,7 +55,7 @@ public sealed class McpOAuth(OAuthFlow flow)
 
         var client = new OAuthClient(clientId, clientSecret, provider.AuthorizeEndpoint, provider.TokenEndpoint, prmScopes, resource,
             OAuthHttp.Str(meta["issuer"]), provider.IssRequired);
-        return await flow.SignInWithAsync(receiver, $"{server} sign-in", client, existingConnectionId, [], ct, unchanged);
+        return await flow.SignInWithAsync(receiver, $"{server} sign-in", client, existingConnectionId, [], ct);
     }
 
     /// <summary>The authorization server named by the protected-resource metadata, and the scopes it lists.</summary>

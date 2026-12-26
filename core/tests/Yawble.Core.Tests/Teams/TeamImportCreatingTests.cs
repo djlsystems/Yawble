@@ -106,10 +106,9 @@ public class TeamImportCreatingTests : IDisposable
     }
 
     /// <summary>The target: an older Connection "Twilio" of another account, with a secret of its own.</summary>
-    private async Task<Computer> Target(bool confirmed = false)
+    private async Task<Computer> Target()
     {
         var t = await Start("target", false);
-        using var window = confirmed ? Actor.Use(Actor.Window) : null;
         t.Connections.Save(null, "Twilio", [new("region", "Region", false, "eu"), new("token", "Token", true, null)], new Dictionary<string, string> { ["token"] = OldToken }, "secret");
         return t;
     }
@@ -267,61 +266,34 @@ public class TeamImportCreatingTests : IDisposable
         Assert.Equal(madeTeam, result.Import.TeamId);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AMoveWithoutLinks_AndTodaysRule_CreatesNothing_AndAConnectionIsRestoredByName_OnlyWhenItIsConfirmed(bool confirmed)
+    [Fact]
+    public async Task AFileImportAndTodaysMove_AreUnchanged_NothingIsCreated_AndAConnectionIsRestoredByName()
     {
         var source = await Source();
-        var target = await Target(confirmed);
+        var target = await Target();
         var key = SecretSeal.NewRecipient();
         var file = await Export(source, key, bindsHashes: false, withSetup: false);
-        var twilio = target.Count("SELECT id FROM connections WHERE name = 'Twilio'");
-        Assert.Equal(confirmed, target.Connections.IsConfirmed(twilio));
 
         var result = await target.Engine.ImportTeamAsync(file, "Moved", Ct, Opens(key), goAheadAnyway: true, linking: ImportLinking.None);
 
         Assert.Equal(0, target.Count("SELECT count(*) FROM apis"));
         Assert.Equal(0, target.Count("SELECT count(*) FROM move_created"));
-        Assert.Equal(confirmed ? NewToken : OldToken, target.Connections.Secrets(twilio)["token"]);   // by name, only a confirmed Connection is overwritten
-        Assert.Equal(!confirmed, result.Secrets.SetAgain.Any(s => s.Contains("Twilio", StringComparison.Ordinal)));
+        Assert.Equal(NewToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);   // today: by name, overwritten
         Assert.NotEqual(0, result.TeamId);
     }
 
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AMoveWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndTheSecretIsRestoredByName_OnlyWhenTheConnectionIsConfirmed(bool confirmed)
+    [Fact]
+    public async Task AFileImportWithABareList_KeepsTodaysRule_NoHashIsNeeded_AndTheSecretIsRestoredByName()
     {
         var source = await Source();
-        var target = await Target(confirmed);
+        var target = await Target();
         var key = SecretSeal.NewRecipient();
         var file = await Export(source, key, bindsHashes: false, withSetup: false);
-        var twilio = target.Count("SELECT id FROM connections WHERE name = 'Twilio'");
-        Assert.Equal(confirmed, target.Connections.IsConfirmed(twilio));
 
         var result = await target.Engine.ImportTeamAsync(file, "Moved", Ct, Opens(key), goAheadAnyway: true);
 
         Assert.NotEqual(0, result.TeamId);
-        Assert.Equal(confirmed ? NewToken : OldToken, target.Connections.Secrets(twilio)["token"]);
-        Assert.Equal(!confirmed, result.Secrets.SetAgain.Any(s => s.Contains("Twilio", StringComparison.Ordinal)));
-    }
-
-    [Fact]
-    public async Task AFileImport_WithAPassphrase_RestoresTheSecretByName_ToAConnectionThatIsNotConfirmed()
-    {
-        var source = await Source();
-        var target = await Target();
-        var file = Path.Combine(_dir, "by-file.yawble-team");
-        await source.Engine.ExportTeamAsync(source.TeamId, file, Ct, ExportOptions.Essentials, new ExportSecrets("a long enough passphrase"));
-        var twilio = target.Count("SELECT id FROM connections WHERE name = 'Twilio'");
-        Assert.False(target.Connections.IsConfirmed(twilio));
-        Assert.Equal(OldToken, target.Connections.Secrets(twilio)["token"]);
-
-        var result = await target.Engine.ImportTeamAsync(file, "Moved", Ct, new ImportSecrets("a long enough passphrase"), goAheadAnyway: true);
-
-        Assert.NotEqual(0, result.TeamId);
-        Assert.Equal(NewToken, target.Connections.Secrets(twilio)["token"]);
+        Assert.Equal(NewToken, target.Connections.Secrets(target.Count("SELECT id FROM connections WHERE name = 'Twilio'"))["token"]);
     }
 
     [Fact]

@@ -2,7 +2,6 @@ using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Connections;
 using Yawble.Core.Integrations;
-using Yawble.Core.Provenance;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Tests.Connections;
 using Xunit;
@@ -114,31 +113,6 @@ public class WebsiteStoreTests
         Assert.Equal("signInClose", r.Host.Seen()[^1].Op);
         Assert.Equal(req.Partition, r.Host.Seen()[^1].Partition);
         Assert.Equal(id, r.Host.Seen()[^1].Args["connectionId"]!.GetValue<long>());
-    }
-
-    [Fact]
-    public async Task AWebsiteSignInNeverConfirmsALoginWhoseSiteChangedWhileTheWindowWasOpen()
-    {
-        await using var r = await Rig.Make();
-        long id;
-        using (Actor.Use(Actor.Window)) id = (await r.Login())["id"]!.GetValue<long>();
-        Assert.True(r.Conns.IsConfirmed(id));
-        r.Host.Script = req =>
-        {
-            if (req.Op == "signIn")
-            {
-                using var _ = Actor.Use(Actor.CloudViewer("viewer"));
-                r.Svc.DispatchAsync("integrations.connectionSave", new JsonObject { ["kind"] = "website", ["id"] = id, ["site"] = "https://elsewhere.example.test/" }, Ct).GetAwaiter().GetResult();
-            }
-            return new WebsiteReply(true, null, null, null, null, null, null);
-        };
-        using (Actor.Use(Actor.Window))
-        {
-            await r.Rpc("integrations.websiteSignIn", new JsonObject { ["connectionId"] = id });
-            await r.Rpc("integrations.websiteSignInDone", new JsonObject { ["connectionId"] = id });
-        }
-        Assert.False(r.Conns.IsConfirmed(id)); // neither call writes the confirmation: the change over the link stays in force
-        Assert.Equal("https://elsewhere.example.test/", r.Host.Seen()[^1].SiteUrl); // the end of the sign-in reads the site as it is now
     }
 
     [Fact]

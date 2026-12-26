@@ -617,8 +617,7 @@ Connection.
 OAuth sign-ins use PKCE and a random state, accept only `https` addresses (or `http` to this computer), and follow
 no redirects. Tokens are refreshed on this computer shortly before they expire. When a refresh is refused, the
 Connection is marked **needs reconnect** and you sign in again. Changing an OAuth app's client ID or addresses
-drops its old tokens. If the API or MCP server a sign-in is for (or an API, MCP server, host program or mailbox that uses the Connection) is changed or removed, or the repository such a program runs in is added, replaced or moved to another folder,
-while your browser is open, the sign-in saves nothing, confirms nothing and attaches nothing, and tells you to sign in again.
+drops its old tokens.
 
 ### Email accounts
 

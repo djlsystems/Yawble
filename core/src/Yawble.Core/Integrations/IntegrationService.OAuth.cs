@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Yawble.Core.Connections;
-using Yawble.Core.Storage;
 
 namespace Yawble.Core.Integrations;
 
@@ -88,11 +87,6 @@ public sealed partial class IntegrationService
                 throw new ArgumentException($"'{existing.Name}' is also used by {string.Join(", ", existing.UsedBy.Where(u => !string.Equals(u, api.Name, StringComparison.OrdinalIgnoreCase)))}; sign in as a new connection instead");
         }
 
-        // what decides where the API's Connection leads, as stored, and what the Connection signed in to again looks like: read before anything is awaited,
-        // compared just before the tokens are saved, and again by the attach
-        var read = api is null ? null : ApiLeads(api.Id);
-        var readConnection = existing is null ? default : ConnectionRead(existing.Id);
-
         Uri authorize, token;
         string? issuer = null;
         var issRequired = false;
@@ -140,25 +134,12 @@ public sealed partial class IntegrationService
         try
         {
             long id;
-            try
-            {
-                id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct,
-                    api is null && existing is null ? null
-                        : () => (api is null || Equals(ApiLeads(api.Id), read)) && (existing is null || ConnectionUnchanged(existing.Id, readConnection)));
-            }
+            try { id = await OAuthFlow.SignInAsync(name, new OAuthClient(clientId, clientSecret, authorize, token, scopes, null, issuer, issRequired), existing?.Id, extra, ct); }
             catch (McpException e) { throw new ArgumentException(CliRunner.Redact(e.Message)); }
             if (api is not null)
             {
                 if (api.ConnectionId != id) Conns.EntryChanged(id, atWindow);
-                var attached = read is { } r && Exec("UPDATE apis SET connection_id = $c, updated_at = $now " +
-                    "WHERE id = $id AND base_url = $bu AND (CASE WHEN base_url = '' THEN docs_url END) IS $du AND auth IS $au AND kind = $k AND connection_id IS $oc;",
-                    ("$c", id), ("$now", Now()), ("$id", api.Id), ("$bu", r.BaseUrl), ("$du", r.DocsUrl), ("$au", r.Auth), ("$k", r.Kind), ("$oc", r.ConnectionId)) == 1;
-                if (!attached)
-                {
-                    // changed between the check and the attach: not left confirmed, and a Connection this sign-in made is removed
-                    if (id != existing?.Id) Conns.Remove(id); else Conns.EntryChanged(id, false);
-                    throw new ArgumentException(OAuthFlow.ChangedWhileOpen);
-                }
+                Exec("UPDATE apis SET connection_id = $c, updated_at = $now WHERE id = $id;", ("$c", id), ("$now", Now()), ("$id", api.Id));
             }
             Conns.MarkStatus(id, "works", "signed in");
             var b = Conns.Brief(id)!;
@@ -170,59 +151,6 @@ public sealed partial class IntegrationService
         }
         finally { _signingIn.TryRemove(key, out _); }
     }
-
-    /// <summary>
-    /// What decides where an API's Connection leads, as stored: base address, sign-in definition, kind, Connection, and the documentation link
-    /// while there is no base address; null when the API is gone.
-    /// </summary>
-    private (string BaseUrl, string? DocsUrl, string? Auth, string Kind, long? ConnectionId)? ApiLeads(long id)
-    {
-        using var c = Open();
-        return c.Query("SELECT base_url, CASE WHEN base_url = '' THEN docs_url END, auth, kind, connection_id FROM apis WHERE id = $i;",
-            r => (BaseUrl: r.GetString(0), DocsUrl: r.StringOrNull(1), Auth: r.StringOrNull(2), Kind: r.GetString(3), ConnectionId: r.LongOrNull(4)), ("$i", id))
-            .Select(x => ((string BaseUrl, string? DocsUrl, string? Auth, string Kind, long? ConnectionId)?)x).FirstOrDefault();
-    }
-
-    /// <summary>
-    /// What decides where a Connection that is signed in to again leads: its name, kind and plain fields (not the tokens, their expiry or the
-    /// granted scopes, which every refresh changes), and every API and MCP server that uses it with the values that decide where it leads, and
-    /// the names of the other entries that use it. Null when the Connection is gone.
-    /// </summary>
-    private string? ConnectionLeads(long id)
-    {
-        if (Conns.Get(id) is not { } v) return null;
-        var lines = new List<string> { "name=" + v.Name, "kind=" + v.Kind };
-        lines.AddRange(v.Fields.Where(f => !f.Secret && f.Key is not ("expires_at" or "granted_scopes")).OrderBy(f => f.Key, StringComparer.Ordinal).Select(f => $"field {f.Key}={f.Shown}"));
-        lines.AddRange(v.UsedBy.OrderBy(u => u, StringComparer.Ordinal).Select(u => "used by " + u));
-        using var c = Open();
-        lines.AddRange(c.Query("SELECT 'api ' || name || ' ' || base_url || ' ' || kind || ' ' || coalesce(auth, '') FROM apis WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
-        lines.AddRange(c.Query("SELECT 'mcp ' || name || ' ' || transport || ' ' || coalesce(url, '') || ' ' || coalesce(auth, '') FROM mcp_servers WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
-        // the host programs that read it, with what decides what they run and which field they read (a program is not in UsedBy),
-        // and the folder, base branch and writable flag their repository name leads to
-        lines.AddRange(c.Query("""
-            SELECT 'task ' || t.team_id || '|' || t.name || '|' || t.repo || '|' || t.program || '|' || t.args || '|' || t.workdir || '|' || t.timeout_s || '|' || t.env_names || '|' || t.watch
-                || '|' || t.pin_mode || '|' || t.command_line_only || '|' || t.env_from_connections || '|' || coalesce(t.os_commands, '') || '|' || coalesce(t.params, '') || '|' || coalesce(t.folder, '')
-                || '|' || coalesce(t.description, '') || '|' || coalesce(t.check_after, '')
-                || '|' || CASE WHEN lower(t.repo) = 'main'
-                    THEN coalesce((SELECT 'main:' || r.path || '|' || r.base_branch FROM team_repos r WHERE r.team_id = t.team_id), 'leads nowhere')
-                    ELSE coalesce((SELECT 'extra:' || x.path || '|' || x.base_branch || '|' || x.writable FROM team_extra_repos x WHERE x.team_id = t.team_id AND lower(x.name) = lower(t.repo)), 'leads nowhere') END
-            FROM host_tasks t
-            WHERE EXISTS (SELECT 1 FROM json_each(t.env_from_connections) b WHERE CAST(json_extract(b.value, '$.connectionId') AS TEXT) = $s)
-            ORDER BY t.id;
-            """, r => r.GetString(0), ("$s", id.ToString(CultureInfo.InvariantCulture))));
-        lines.AddRange(c.Query("SELECT 'mailbox ' || id || ' ' || name FROM email_integrations WHERE connection_id = $i ORDER BY id;", r => r.GetString(0), ("$i", id)));
-        return string.Join('\n', lines);
-    }
-
-    /// <summary>What a Connection that is signed in to again looked like when the sign-in began: where it leads, and whether it was confirmed.</summary>
-    private (string? Leads, bool Confirmed) ConnectionRead(long id) => (ConnectionLeads(id), Conns.IsConfirmed(id));
-
-    /// <summary>
-    /// True when the Connection still leads where it did and was not unconfirmed since (by any change that takes the confirmation away).
-    /// A refresh of the tokens changes neither.
-    /// </summary>
-    private bool ConnectionUnchanged(long id, (string? Leads, bool Confirmed) read) =>
-        ConnectionLeads(id) == read.Leads && (!read.Confirmed || Conns.IsConfirmed(id));
 
     /// <summary>The issuer an OpenID Connect discovery address belongs to (its "/.well-known/openid-configuration" taken off), or null.</summary>
     private static Uri? OpenIdIssuer(string? openIdConnectUrl)
