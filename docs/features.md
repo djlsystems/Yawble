@@ -1355,8 +1355,43 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   marked old. **Delete…** on a branch first shows exactly what will be deleted, here and on origin; nothing is deleted
   until you press **Delete**. A branch whose commits are not merged is deleted only when you tick that you accept
   losing them. If the branches changed since the plan, the dialog says so and shows the new plan. By itself the app
-  never forces, rebases or stashes. The one forced update is realigning a member's branch to its clone, which runs only
-  after you say yes.
+  never forces, rebases or stashes. Two actions move a branch backwards, and each runs only after you say yes:
+  realigning a member's branch to its clone, and **Start again from** the base branch (below).
+- **Start again from `<base>`…** (in **Tidy branches**, on every member branch, also one listed as working; not on a
+  scratch branch of a clone) sets the member's branch back to the tip of the repository's base branch, and the button
+  names that branch. It is for a member whose branch has gone wrong.
+  - Plan, before anything changes: the old and new commit of the member's clone, of the team's copy and of origin's
+    copy; the commits with no equivalent on the base branch (the newest 50 are listed, with the full count); that files
+    not committed are kept in the backup only; the backup folder and its size; the other branches in the team's
+    repository that still hold those commits; and **Only this computer changes** when there is no origin, pushing is
+    off for the team, or origin has no copy of the branch (a restart never creates one there).
+  - One yes does it. If anything the plan showed changed since, nothing is changed: the dialog shows the new plan and
+    asks again. A refusal shows inside the dialog in the core's words. The core refuses when the member has a run or an
+    open terminal, when the branch is the base branch, when an earlier restart of the member is not finished, when the
+    clone folder is a link, when the base branch has no commit, when the branch is checked out in another folder, and
+    when the team has no such member with a clone. If origin refuses the push or cannot be reached, the restart is
+    rolled back and nothing is changed.
+  - What it does: the member's clone folder moves into a backup, with a bundle of the old commits; the team's copy is
+    set to the base tip, and so is origin's copy when origin has one and pushing is on (a push with
+    `--force-with-lease` on the commit last fetched); then a new clone is made in its place.
+  - The backup is the folder `data/branch-restarts/<id>` in the app's data folder (the clone folder, `old-commits.bundle`
+    and `manifest.json`). A member's sandbox never gets that folder. **Backups of restarted branches** in the Tidy
+    panel lists every backup with member, branch, date and size, and says why one is not finished or cannot be put
+    back. A backup of a team that no longer exists says so and is listed in every team's dialog.
+  - **Put the old branch back…** is the way back: the same two steps (plan, then one yes). The clone the member has now
+    goes to a backup of its own first. It is refused when the backup's restart is not finished, when it was already
+    put back or a delete of it failed halfway, when it no longer holds the old clone folder, when that folder is a
+    link, when it holds no commit of the branch, or when the member is on another branch now. A backup of a team that no longer exists can only be deleted.
+  - **Delete backup…** shows what it frees and that the old commits and the old clone folder are gone for good, then
+    deletes after one yes. A finished backup can be deleted. An unfinished one can only when its team, member or
+    repository no longer exists, or the member has no clone of the repository (removed and hired again); the plan then
+    says it is the last copy. A backup that is a link, one whose restart or restore is still open, and one that a
+    restore in progress uses cannot be deleted, and an unreadable journal can be neither put back nor deleted. A delete
+    that stops halfway (a file is locked) leaves the backup listed, and it can then only be deleted.
+  - A restart that stops before it is finished (origin cannot be reached, a folder is locked, the app quits) is not
+    finished until the app tries again: when the app starts, when the member's next run starts and when a session of
+    the member is refused because of it. There is no timer. Until then the member cannot start a run or a session,
+    and the branch cannot be moved, pushed or deleted.
 - A banner shows when branches could not be brought up to date on their own.
 - Each member's working copy has a read-only code browser.
   - It never follows a link and never shows `.git` or likely secrets.
