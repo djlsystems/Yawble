@@ -155,7 +155,19 @@ public class TeamPublishTests
             Assert.Equal(TeamPublishResult.Rejected, report.Result);
             Assert.Equal(["members/alpha/ada"], report.Branches);
             Assert.Equal(["team/alpha"], report.Published);
+            Assert.Equal("members/alpha/ada: rewritten after it was pushed", report.Reason);
             Assert.NotEqual("", AgentGit.Host(bare, "rev-parse", "refs/heads/team/alpha"));
+
+            // Origin's own hook refuses the Manager's next push: each refused branch has its own reason.
+            var hook = Path.Combine(bare, "hooks", "update");
+            Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
+            File.WriteAllText(hook, "#!/bin/sh\ncase \"$1\" in refs/heads/team/*) exit 1;; esac\nexit 0\n");
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await Commit(f, manager, "m2.txt");
+            var both = await f.PublishAsync(manager, Ct);
+            Assert.Equal(TeamPublishResult.Rejected, both.Result);
+            Assert.Equal(["members/alpha/ada", "team/alpha"], both.Branches);
+            Assert.Equal("members/alpha/ada: rewritten after it was pushed; team/alpha: origin refused it: hook declined", both.Reason);
         }
     }
 

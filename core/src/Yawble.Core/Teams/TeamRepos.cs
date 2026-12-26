@@ -1715,7 +1715,7 @@ public sealed partial class TeamRepos
 
             var published = new List<string>();
             var rejected = new List<string>();
-            string? rejection = null;
+            var refusals = new List<(string? Branch, string Why)>(); // one per refused branch
             for (var i = 0; i < unpublished.Count; i++)
             {
                 // Origin has a branch at one of this one's parent paths (members/<team> for members/<team>/<name>):
@@ -1728,11 +1728,11 @@ public sealed partial class TeamRepos
                 {
                     rejected.Add(unpublished[i]);
                     var held = OldBranchUser(RepoUsers(repo.Path), blocker);
-                    rejection ??= $"{unpublished[i]} was not pushed: origin has a branch {blocker}, and git cannot keep a branch and branches under its name at once. "
+                    refusals.Add((null, $"{unpublished[i]} was not pushed: origin has a branch {blocker}, and git cannot keep a branch and branches under its name at once. "
                         + (held is null
                             ? $"Delete {blocker} on origin in the Git dialog (Fetch first so it is listed); {unpublished[i]} is pushed at the next run's end."
                             : $"It is the old branch of {Holder(held, member.TeamId)}, who is still on it: it moves to {BranchFor(held.Team, held.Member)} "
-                              + "at that member's next start, and can be deleted on origin in the Git dialog after that.");
+                              + "at that member's next start, and can be deleted on origin in the Git dialog after that.")));
                     continue;
                 }
                 var run = await Pusher.PushAsync(repo.Path, unpublished[i], ct);
@@ -1745,21 +1745,23 @@ public sealed partial class TeamRepos
                 if (PersonGitPush.IsRefused(output))
                 {
                     rejected.Add(unpublished[i]);
-                    rejection ??= output;
+                    refusals.Add((unpublished[i], PushRefusal.WhyOf(output)));
                     continue;
                 }
                 // which branch, git's exit code and the remote (its URL redacted).
                 Logs.Diag.Warning("teams", $"team {member.Team}: push of {unpublished[i]} to origin failed (exit {run.ExitCode}): {output}",
                     ("team", member.Team), ("branch", unpublished[i]), ("status", run.ExitCode), ("remote", PersonGitPush.Redact(origin.Stdout)),
                     ("repo", repo.Path));
-                return new TeamPublishReport(TeamPublishResult.PushFailed, [.. rejected, .. unpublished.Skip(i)], output, published);
+                var failure = PushRefusal.OneLine(output, 600);
+                return new TeamPublishReport(TeamPublishResult.PushFailed, [.. rejected, .. unpublished.Skip(i)],
+                    refusals.Count == 0 ? failure : $"{failure}; {PushRefusal.ReasonOf(refusals)}", published);
             }
             // One line per publish (every branch it pushed), at debug: the Monitor and the Manager's notice say it too.
             if (published.Count > 0)
                 Logs.Diag.Debug("teams", $"team {member.Team}: pushed {string.Join(", ", published)} to origin",
                     ("team", member.Team), ("member", member.Qualified), ("repo", repo.Path));
             return rejected.Count > 0
-                ? new TeamPublishReport(TeamPublishResult.Rejected, rejected, rejection, published)
+                ? new TeamPublishReport(TeamPublishResult.Rejected, rejected, PushRefusal.ReasonOf(refusals), published)
                 : new TeamPublishReport(TeamPublishResult.Published, published);
         }
         catch (Exception ex) when (ex is GitException or IOException or UnauthorizedAccessException)
