@@ -487,14 +487,14 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
     const b = backupList().find((x) => x.id === p?.backupId);
     if (!b) throw Object.assign(new Error('There is no such backup.'), { code: 'no_such_backup' });
     if (!b.canRestore) throw Object.assign(new Error(b.whyNot ?? 'It cannot be put back.'), { code: b.state === 'unfinished' ? 'unfinished' : 'no_way_back' });
-    if (!p?.confirm) return { plan: { ...restartPlan(0), restoreTo: { cloneSha: b.cloneSha, teamSha: b.teamSha, originSha: b.originSha }, cloneSha: RESTART_NEW_SHA, teamSha: RESTART_NEW_SHA, originSha: RESTART_NEW_SHA, lostCount: 2, lostCommits: [{ sha: '99aa88bb77cc66dd', subject: 'A commit made since the restart' }, { sha: '55ee44dd33cc22bb', subject: 'Another one' }] }, token: `restore-${b.id}` };
+    if (!p?.confirm) return { plan: { ...restartPlan(0), branch: b.branch, member: b.member, repo: b.repo, alsoIn: [], restoreTo: { cloneSha: b.cloneSha, teamSha: b.teamSha, originSha: b.originSha }, cloneSha: RESTART_NEW_SHA, teamSha: RESTART_NEW_SHA, originSha: RESTART_NEW_SHA, lostCount: 2, lostCommits: [{ sha: '99aa88bb77cc66dd', subject: 'A commit made since the restart' }, { sha: '55ee44dd33cc22bb', subject: 'Another one' }] }, token: `restore-${b.id}` };
     restart.restored.add(b.id);
     return { result: { message: `Put members/payments/testerben back to its old commits.`, backupId: b.id, originUpdated: true, finished: true } };
   },
   'git.branchBackupDelete': (p) => {
     const b = backupList().find((x) => x.id === p?.backupId);
     if (!b) throw Object.assign(new Error('There is no such backup.'), { code: 'no_such_backup' });
-    if (b.state === 'unfinished') throw Object.assign(new Error(b.whyNot ?? 'The restart is not finished yet.'), { code: 'unfinished' });
+    if (!b.canDelete) throw Object.assign(new Error(b.whyNot ?? 'It cannot be deleted now.'), { code: 'unfinished' });
     if (!p?.confirm) return { plan: { text: `Delete the backup of ${b.member}'s ${b.branch} (${b.path}). Its old clone folder and old commits are gone for good.`, sizeBytes: b.sizeBytes }, token: `delete-${b.id}` };
     restart.deletedBackups.add(b.id);
     return { result: { message: `Deleted the backup ${b.id}.` } };
@@ -547,19 +547,24 @@ function restartPlan(generation: number) {
     text: 'The plan in sentences.',
   };
 }
-/** The backups list: one ready, one the app is finishing, one whose journal cannot be read, one that cannot be put back; the
+/** The backups list: one ready, one unfinished that cannot be deleted, one unfinished that can (its member is gone), one whose journal cannot be read, one that cannot be put back, one of a team that no longer exists; the
  * restart just made adds one. */
 function backupList() {
   const base = { repo: 'payments', branch: 'members/payments/testerben', member: 'TesterBen', cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA };
   const all = [
-    ...(restart.done.has('TesterBen') ? [{ id: RESTART_BACKUP_ID, ...base, at: '2026-12-26T18:19:00', path: `${RESTART_BACKUP_PATH}\\${RESTART_BACKUP_ID}`, sizeBytes: 148_234_567, state: 'ready', canRestore: true }] : []),
+    ...(restart.done.has('TesterBen') ? [{ id: RESTART_BACKUP_ID, ...base, at: '2026-12-26T18:19:00', path: `${RESTART_BACKUP_PATH}\\${RESTART_BACKUP_ID}`, sizeBytes: 148_234_567, state: 'ready', canRestore: true, canDelete: true }] : []),
     { id: '20261220-101500-developerada', ...base, member: 'DeveloperAda', branch: 'members/payments/developerada-and-a-very-long-suffix-that-must-wrap-on-a-phone', at: '2026-12-20T10:15:00',
-      path: `${RESTART_BACKUP_PATH}\\20261220-101500-developerada`, sizeBytes: 2_345_678, state: 'ready', canRestore: true },
-    { id: '20261225-090000-testerben', ...base, at: '2026-12-25T09:00:00', path: `${RESTART_BACKUP_PATH}\\20261225-090000-testerben`, sizeBytes: 90_000_000, state: 'unfinished', canRestore: false },
+      path: `${RESTART_BACKUP_PATH}\\20261220-101500-developerada`, sizeBytes: 2_345_678, state: 'ready', canRestore: true, canDelete: true },
+    { id: '20261225-090000-testerben', ...base, at: '2026-12-25T09:00:00', path: `${RESTART_BACKUP_PATH}\\20261225-090000-testerben`, sizeBytes: 90_000_000, state: 'unfinished', canRestore: false, canDelete: false,
+      whyNot: 'the restart is not finished (it stopped at moving the clone); it is tried again when the app starts, when the next run of TesterBen starts and when a session of TesterBen is refused because of it' },
+    { id: '20261222-140000-mara', ...base, member: 'Mara', branch: 'members/payments/mara', at: '2026-12-22T14:00:00', path: `${RESTART_BACKUP_PATH}\\20261222-140000-mara`, sizeBytes: 31_000_000, state: 'unfinished', canRestore: false, canDelete: true,
+      whyNot: 'member Mara no longer exists, so the restart cannot be finished; delete this backup when its old clone and commits are not needed' },
     { id: '20261224-120000-broken', repo: '', branch: '', member: '', at: '', path: `${RESTART_BACKUP_PATH}\\20261224-120000-broken`, sizeBytes: 4096, cloneSha: null, teamSha: null, originSha: null,
-      state: 'unfinished', canRestore: false, whyNot: 'Its journal (manifest.json) cannot be read: the file is damaged. Nothing was changed by it.' },
+      state: 'unfinished', canRestore: false, canDelete: false, whyNot: 'Its journal (manifest.json) cannot be read: the file is damaged. Nothing was changed by it.' },
     { id: '20261201-080000-kofi', ...base, member: 'Kofi', branch: 'members/payments/kofi', at: '2026-12-01T08:00:00', path: `${RESTART_BACKUP_PATH}\\20261201-080000-kofi`, sizeBytes: 12_000_000,
-      state: 'ready', canRestore: false, whyNot: 'The old clone folder is no longer in the backup and none of its commits can be found.' },
+      state: 'ready', canRestore: false, canDelete: true, whyNot: 'The old clone folder is no longer in the backup and none of its commits can be found.' },
+    { id: '20261110-100000-oldteam', repo: 'billing', branch: 'members/billing/lena', member: 'Lena', at: '2026-11-10T10:00:00', path: `${RESTART_BACKUP_PATH}\\20261110-100000-oldteam`, sizeBytes: 5_000_000, cloneSha: TIDY_CLONE_SHA, teamSha: TIDY_TEAM_SHA, originSha: TIDY_TEAM_SHA,
+      state: 'ready', canRestore: false, canDelete: true, orphan: true, whyNot: 'its team no longer exists' },
   ];
   return all.filter((b) => !restart.deletedBackups.has(b.id));
 }
@@ -759,7 +764,7 @@ export function createFakeCore() {
     resetTidy() { tidy.deleted.clear(); tidy.realigned.clear(); restart.generation = 1; restart.staleNext = false; restart.unfinishedResult = false; restart.done.clear(); restart.restored.clear(); restart.deletedBackups.clear(); },
     /** The next "Start again" confirm answers a stale plan (one more commit), as the core does when the facts moved. */
     setRestartStale(on: boolean) { restart.staleNext = on; },
-    /** The next "Start again" ends with finished: false (the app goes on by itself). */
+    /** The next "Start again" ends with finished: false (the restart stopped; the app tries again later). */
     setRestartUnfinished(on: boolean) { restart.unfinishedResult = on; },
     /** The Git previews fixture: the Git dialog's repository with an origin, counts and previews (off: the plain status); resets what moved. */
     setGitPreview(on: boolean) { gitPreview.on = on; gitPreview.merged = false; gitPreview.broughtCurrent = false; gitPreview.synced = false; gitPreview.deleted.clear(); },

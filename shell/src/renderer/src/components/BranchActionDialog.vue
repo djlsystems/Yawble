@@ -156,7 +156,7 @@ onMounted(async () => { await nextTick(); cancelBtn.value?.focus(); void loadPla
           <p class="small path" data-test="restart-backup">
             The backup goes in <code>{{ plan.backupPath }}</code> ({{ sizeText(plan.sizeBytes) }}).
           </p>
-          <div v-if="plan.alsoIn.length" class="small" data-test="restart-also-in">
+          <div v-if="kind === 'restart' && plan.alsoIn.length" class="small" data-test="restart-also-in">
             Other branches in the team's repository still hold these commits; a merge from them brings the commits back:
             <ul class="commits"><li v-for="(a, i) in plan.alsoIn" :key="i"><code>{{ a.branch }}</code><template v-if="a.member"> ({{ a.member }})</template></li></ul>
           </div>

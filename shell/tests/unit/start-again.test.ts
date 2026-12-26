@@ -24,7 +24,7 @@ const planOf = (over: Partial<RestartPlan> = {}): RestartPlan => ({
 });
 const backup = (over: Partial<BranchBackup> = {}): BranchBackup => ({
   id: 'b1', repo: 'payments', branch: 'members/payments/marlo', member: 'Marlo', at: '2026-12-26T18:19:00', path: 'C:\\data\\branch-restarts\\b1',
-  sizeBytes: 2048, cloneSha: 'aaa', teamSha: 'bbb', originSha: 'ccc', state: 'ready', canRestore: true, ...over,
+  sizeBytes: 2048, cloneSha: 'aaa', teamSha: 'bbb', originSha: 'ccc', state: 'ready', canRestore: true, canDelete: true, ...over,
 });
 
 type Handler = (method: string, p: Record<string, unknown>) => unknown;
@@ -146,6 +146,8 @@ describe('one yes', () => {
     ['protected', 'main is the base branch.', 'Refused: main is the base branch.'],
     ['unfinished', 'An earlier restart is not finished yet.', 'Refused: An earlier restart is not finished yet.'],
     ['push_rejected', 'GitHub refused it.', 'Refused: GitHub refused it.'],
+    ['link', 'backup b1 is a link.', 'Refused: backup b1 is a link.'],
+    ['delete_failed', 'backup b1 could not be deleted completely.', 'Refused: backup b1 could not be deleted completely.'],
     ['git_failed', 'git exited 128', 'git exited 128'],
   ])('a %s answer to the yes shows inside the dialog', async (code, message, shown) => {
     const w = await open((_m, p) => { if (p.confirm) throw refusal(code, message); return { plan: planOf(), token: 't' }; });
@@ -200,8 +202,11 @@ describe('while it works', () => {
 describe('the backups', () => {
   const list = [
     backup(),
-    backup({ id: 'b2', state: 'unfinished', canRestore: false }),
-    backup({ id: 'b3', repo: '', branch: '', member: '', at: '', state: 'unfinished', canRestore: false, whyNot: 'Its journal cannot be read: the file is damaged.' }),
+    backup({ id: 'b2', state: 'unfinished', canRestore: false, canDelete: false }),
+    backup({ id: 'b3', repo: '', branch: '', member: '', at: '', state: 'unfinished', canRestore: false, canDelete: false, whyNot: 'Its journal cannot be read: the file is damaged.' }),
+    backup({ id: 'b5', member: 'Mara', branch: 'members/payments/mara', state: 'unfinished', canRestore: false, canDelete: true, whyNot: 'Mara no longer exists, so the restart cannot be finished.' }),
+    backup({ id: 'b6', canRestore: false, orphan: true, whyNot: 'its team no longer exists' }),
+    backup({ id: 'b7', canDelete: false }),
     backup({ id: 'b4', canRestore: false, whyNot: 'The old clone folder is gone.' }),
   ];
   it('lists member, branch, date and size, and says why one is not ready or cannot be put back', async () => {
@@ -209,13 +214,30 @@ describe('the backups', () => {
     expect(text('[data-test=backup-b1] [data-test=backup-title]')).toBe('Marlo: members/payments/marlo');
     expect(text('[data-test=backup-b1] [data-test=backup-at]')).toBe('2026-12-26 18:19');
     expect(text('[data-test=backup-b1] [data-test=backup-size]')).toBe('2 KB');
-    expect(text('[data-test=backup-b2] [data-test=backup-unfinished]')).toBe('The app is finishing it.');
+    expect(text('[data-test=backup-b2] [data-test=backup-unfinished]')).toBe('Unfinished: no reason was given.');
     expect(text('[data-test=backup-b3] [data-test=backup-title]')).toBe('Backup b3');
-    expect(text('[data-test=backup-b3] [data-test=backup-unfinished]')).toBe('Its journal cannot be read: the file is damaged.');
+    expect(text('[data-test=backup-b3] [data-test=backup-unfinished]')).toBe('Unfinished: Its journal cannot be read: the file is damaged.');
     expect(text('[data-test=backup-b4] [data-test=backup-why-not]')).toBe('It cannot be put back: The old clone folder is gone.');
     expect((q('[data-test=backup-b4] [data-test=backup-restore]') as HTMLButtonElement).disabled).toBe(true);
     expect(q('[data-test=backup-b2] [data-test=backup-restore]')).toBeNull();
     expect(q('[data-test=backup-b2] [data-test=backup-delete]')).toBeNull();
+    expect(q('[data-test=backup-b3] [data-test=backup-delete]')).toBeNull();
+    expect(q('[data-test=backup-b3] [data-test=backup-restore]')).toBeNull();
+  });
+  it('Delete backup follows canDelete: an unfinished backup that can be deleted shows its reason and the button', async () => {
+    await open(() => ({}), 'main', list);
+    expect(text('[data-test=backup-b5] [data-test=backup-unfinished]')).toBe('Unfinished: Mara no longer exists, so the restart cannot be finished.');
+    expect(q('[data-test=backup-b5] [data-test=backup-delete]')).not.toBeNull();
+    expect(q('[data-test=backup-b5] [data-test=backup-restore]')).toBeNull();
+    expect(q('[data-test=backup-b7] [data-test=backup-delete]')).toBeNull();
+    expect(text('[data-test=backup-b7] [data-test=backup-no-delete]')).toBe('It cannot be deleted now.');
+    expect(q('[data-test=backup-b1] [data-test=backup-delete]')).not.toBeNull();
+  });
+  it('a backup of a team that no longer exists says so on its row', async () => {
+    await open(() => ({}), 'main', list);
+    expect(text('[data-test=backup-b6] [data-test=backup-orphan]')).toBe('Its team no longer exists.');
+    expect(q('[data-test=backup-b1] [data-test=backup-orphan]')).toBeNull();
+    expect(q('[data-test=backup-b6] [data-test=backup-delete]')).not.toBeNull();
   });
   it('Put the old branch back asks twice: the plan, then one yes with its token', async () => {
     await open((m, p) => (m === 'git.branchRestore'
@@ -223,6 +245,7 @@ describe('the backups', () => {
         : { plan: planOf({ restoreTo: { cloneSha: 'aaaaaaaaaaaa', teamSha: 'bbbbbbbbbbbb', originSha: 'cccccccccccc' } }), token: 'rt' }) : {}), 'main', list);
     await click('[data-test=backup-b1] [data-test=backup-restore]');
     expect(text('[data-test=restart-copy-team]')).toContain('→ bbbbbbbbbb');
+    expect(q('[data-test=restart-also-in]')).toBeNull();
     await click('[data-test=branch-action-yes]');
     const rs = calls.filter((c) => c.method === 'git.branchRestore');
     expect(rs.map((c) => [c.p.backupId, c.p.confirm])).toEqual([['b1', undefined], ['b1', 'rt']]);
