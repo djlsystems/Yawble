@@ -1405,6 +1405,19 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   losing them. If the branches changed since the plan, the dialog says so and shows the new plan. By itself the app
   never forces, rebases or stashes. Two actions move a branch backwards, and each runs only after you say yes:
   realigning a member's branch to its clone, and **Start again from** the base branch (below).
+- A member's work that does not merge with its synced branch waits at `refs/sandbox/fetch/<branch>` and shows as that
+  member's conflict. Realign, **Start again from** and **Put the old branch back** move that branch by hand, so each
+  also sets that ref (to the clone's commit, to the base commit, or removes it) and clears the member's conflict and
+  the conflict text left in the member's clone row, in the same step under the team's lock; a realign that is refused or
+  fails, and one that only plans, change neither. A realign of a branch already at its clone clears them too, and a
+  rolled-back restart keeps them. **Sync now** looks at each member's clone first (never running git inside it): when
+  the clone's branch no longer has the parked commit (it was reset or amended), the ref is set to the clone's tip and
+  git judges again, so a reset clone's conflict goes and an amended commit that still conflicts stays, now about the
+  new commit. A conflict is never dropped while the clone's branch still has the parked commit, or when the clone
+  cannot be read, has no such branch or has an unfinished restart. The same holds in a writable extra repository.
+  **Sync now** answers with `remaining`: one plain sentence for each member conflict it left (what clears it, or why
+  the clone could not be looked at), and one when other lines of the notice stay; empty when nothing is left. The team
+  branch's own conflict is in the note and not repeated there.
 - **Start again from `<base>`…** (in **Tidy branches**, on every member branch, also one listed as working; not on a
   scratch branch of a clone) sets the member's branch back to the tip of the repository's base branch, and the button
   names that branch. It is for a member whose branch has gone wrong.

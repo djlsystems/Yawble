@@ -658,10 +658,16 @@ public class TeamSyncConflictTests
         using var _f = f;
         var parked = Staged(repo, AdaBranch);
 
-        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+        var now = await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
 
         Assert.Equal(parked, Staged(repo, AdaBranch));
         Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        // Remaining says why the conflict stays, and what clears it.
+        var line = Assert.Single(now.Remaining);
+        Assert.StartsWith("Sync now cannot clear Ada's conflict on members/alpha/ada: Ada's clone could not be looked at (", line);
+        Assert.Contains("Ada can merge members/alpha/ada from the team bundle and resolve the conflicts, or in Git, Tidy branches, you can realign the branch to the clone or start it again from main.", line);
+        // A plain sync (the one before a deliverable) leaves the field empty.
+        Assert.Empty((await f.Repos.SyncBranchesAsync(ada.TeamId, "Alpha", "9", Ct, force: true)).Remaining);
     }
 
     [Fact]
@@ -671,8 +677,9 @@ public class TeamSyncConflictTests
         using var _f = f;
         var parked = Staged(repo, AdaBranch);
 
-        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+        var now = await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
 
+        Assert.StartsWith("Sync now cannot clear Ada's conflict on members/alpha/ada: Ada's clone still has that work. Ada can merge", Assert.Single(now.Remaining));
         Assert.Equal(parked, Staged(repo, AdaBranch));
         Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
         Assert.Equal("", AgentGit.Host(repo, "for-each-ref", "refs/sandbox/lookat/")); // the temporary ref is gone

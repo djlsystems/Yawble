@@ -23,6 +23,13 @@ public sealed record BranchSyncResult(string Outcome, string BaseBranch, string?
 
     /// <summary>The from/to of <see cref="Incoming"/>: the team branch before, and the base it was brought to.</summary>
     public CommitRangeRef? IncomingRange { get; init; }
+
+    /// <summary>
+    /// What Sync now left standing, as plain sentences saying what clears each: a member's conflict its clone still has (or
+    /// that the clone could not be looked at for), and the rest of the stored notice. Empty when nothing is left, and for a
+    /// sync that is not Sync now. The team branch's own conflict is in <c>Note</c> and is not repeated here.
+    /// </summary>
+    public IReadOnlyList<string> Remaining { get; init; } = [];
 }
 
 /// <summary>
@@ -335,8 +342,13 @@ public sealed partial class TeamRepos
         var snapshot = ConflictRows(repo.TeamId);
         var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
         // Sync now: a conflict about work the member's clone no longer has is not left standing.
-        if (lookAtClones && await ReplaceGoneParkedWorkAsync(repo.TeamId, team, path, parkedByRepo, ct))
-            (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
+        var unreadable = new Dictionary<(string Repo, string Branch), string>();
+        if (lookAtClones)
+        {
+            var (replaced, whyNot) = await ReplaceGoneParkedWorkAsync(repo.TeamId, team, path, parkedByRepo, ct);
+            unreadable = whyNot;
+            if (replaced) (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
+        }
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
         // The Manager clone's base that could not be landed stays asked while the two still diverge.
@@ -346,17 +358,18 @@ public sealed partial class TeamRepos
         var held = await HeldParkedLinesAsync(repo.TeamId, path, ct);
         string? PersonNote(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(held).Where(n => n is not null)) is { Length: > 0 } p ? p : null;
 
+        IReadOnlyList<string> remaining = !lookAtClones ? [] : RemainingAfterSync(repo, parkedByRepo, unreadable, baseLine is not null || held.Count > 0);
         if (teamConflict)
         {
             var note = $"{teamBranch} is {behindTeam} commit{(behindTeam == 1 ? "" : "s")} behind {baseName} and could not be synced automatically "
                 + $"(conflicts in: {string.Join(", ", conflicts)}). Merge {baseName} into it first and resolve the conflicts before other work.";
             SetSyncNote(repo.TeamId, PersonNote(note));
             _log?.Invoke($"team {team}: {note}");
-            return new BranchSyncResult("conflict", baseName, target, behindTeam, moved, conflicts, Joined(note));
+            return new BranchSyncResult("conflict", baseName, target, behindTeam, moved, conflicts, Joined(note)) { Remaining = remaining };
         }
         SetSyncNote(repo.TeamId, PersonNote(null));
         if (moved.Count > 0) _log?.Invoke($"team {team}: brought {string.Join(", ", moved)} up to {baseName} at {Short(target)}");
-        var result = new BranchSyncResult(moved.Count > 0 ? "synced" : "in-step", baseName, target, 0, moved, [], Joined(null));
+        var result = new BranchSyncResult(moved.Count > 0 ? "synced" : "in-step", baseName, target, 0, moved, [], Joined(null)) { Remaining = remaining };
         if (teamBefore is null || !moved.Contains(teamBranch)) return result;
         // What came in to the team branch: the base's commits it did not have before.
         var incoming = await Previews.ListAsync(path, target, [teamBefore], GitPreviews.DefaultLimit, ct);
