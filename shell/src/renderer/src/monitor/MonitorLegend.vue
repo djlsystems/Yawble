@@ -49,7 +49,9 @@ const legendSteps: StepKind[] = ['read', 'edit', 'create', 'run', 'search', 'web
 .tone { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .dot { width: 7px; height: 7px; border-radius: 50%; display: inline-block; }
 .sep { width: 1px; background: #1e293b; }
-.legend .wfl { gap: 12px; }
+/* The deliverables wrap inside the legend's width; each mark stays with its word, on one line. */
+.legend .wfl { flex-wrap: wrap; gap: 12px; min-width: 0; }
+.legend .wfl span { white-space: nowrap; }
 .wfi { width: 12px; height: 12px; flex: none; }
 .wfi.running circle { transform-origin: 8px 8px; animation: wf-turn 3s linear infinite; }
 @keyframes wf-turn { to { transform: rotate(360deg); } }
