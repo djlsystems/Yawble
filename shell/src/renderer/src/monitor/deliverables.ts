@@ -1,11 +1,13 @@
-import type { DeliverableSummary, Ident } from '../../../shared/coreTypes';
+import type { DeliverableRowStatus, DeliverableSummary, Ident } from '../../../shared/coreTypes';
 import { deliverableIdLabel } from '../../../shared/deliverableLabel';
+import { StatusLooks, StatusOrder } from '../deliverables/page';
 import { queuedWaitText } from '../waiting';
 
 /**
- * THE DELIVERABLES ON THE WALL: each team's last few pieces of work (bus.deliverables), coloured and marked by how they
- * stand: done (a check), being worked (a play mark), waiting for what comes next (an hourglass: a wake-up, a run slot,
- * a member's run), waiting with nobody on it (a pause), closed (a cross), expired (a clock). The open
+ * THE DELIVERABLES ON THE WALL: each team's last few pieces of work (bus.deliverables), coloured and marked by their
+ * Deliverables page status, in the page's words (StatusLooks): needs you (a question mark), running (two linked steps),
+ * waiting for what comes next (an hourglass: a wake-up, a run slot, a member's run), idle (a pause), stopped (a square),
+ * completed (a check), closed (a cross), expired (a clock). The open
  * ones are nodes on the wall (below); the legend and the screen reader's list name them all. Live only: a replay
  * would have to fake their history, so it shows none.
  */
@@ -15,8 +17,9 @@ export const DeliverablesShown = 5;
 /** A team's tile in the Teams list: up to this many newest deliverables (and every open one, however old), scrolling inside the tile. */
 export const TileDeliverablesShown = 50;
 
-export type DeliverableStatus = 'completed' | 'working' | 'pending' | 'waiting' | 'closed' | 'expired';
-export type DeliverableIcon = 'check' | 'flow' | 'hourglass' | 'pause' | 'cross' | 'clock';
+/** The Deliverables page's statuses; 'unknown' is an open deliverable whose core sent no status (an older core, or none the page has). */
+export type DeliverableStatus = DeliverableRowStatus | 'unknown';
+export type DeliverableIcon = 'check' | 'flow' | 'hourglass' | 'pause' | 'cross' | 'clock' | 'question' | 'square';
 /**
  * Each state's mark as SVG paths on a 16-unit box, drawn inside a ring of radius 6.6 (the Monitor legend) or cropped to
  * viewBox "3 3 10 10" (a tile's deliverable rows). 'flow', two linked steps, is the deliverable mark the Deliverables buttons
@@ -26,33 +29,37 @@ export const DeliverableIconPath: Record<DeliverableIcon, string> = {
   check: 'M4.5 8.5l2.5 2.5 4.5-5', flow: 'M4.5 4.5h2.8v2.8H4.5Z M8.7 8.7h2.8v2.8H8.7Z M5.9 7.3v2.8h2.8', pause: 'M6.5 5v6M9.5 5v6', cross: 'M5.5 5.5l5 5M10.5 5.5l-5 5',
   clock: 'M8 3.5a4.5 4.5 0 1 0 0.01 0M8 5.5V8l2 1.2',
   hourglass: 'M5 3.5h6M5 12.5h6M5.5 3.5C5.5 6.5 10.5 6.5 10.5 8S5.5 9.5 5.5 12.5M10.5 3.5C10.5 6.5 5.5 6.5 5.5 8S10.5 9.5 10.5 12.5',
+  question: 'M6.2 6.2a1.8 1.8 0 1 1 2.6 1.7c-.6.3-.9.7-.9 1.4M8 11.8h.01',
+  square: 'M5.5 5.5h5v5h-5Z',
 };
 /** A Palette key (scene.ts) for each state's colour. */
-export type DeliverableTone = 'done' | 'start' | 'progress' | 'handback' | 'inkDim';
+export type DeliverableTone = 'done' | 'start' | 'progress' | 'handback' | 'inkDim' | 'decision' | 'stopped';
 export interface DeliverableLook { status: DeliverableStatus; tone: DeliverableTone; icon: DeliverableIcon; label: string }
 
-/** The six states in the legend's order (expired: closed by the app after the team's idle days). */
-export const DeliverableLooks: readonly DeliverableLook[] = [
-  { status: 'completed', tone: 'done', icon: 'check', label: 'Completed' },
-  { status: 'working', tone: 'start', icon: 'flow', label: 'Being worked' },
-  { status: 'pending', tone: 'progress', icon: 'hourglass', label: 'Waiting' },
-  { status: 'waiting', tone: 'handback', icon: 'pause', label: 'Waiting, nobody on it' },
-  { status: 'closed', tone: 'inkDim', icon: 'cross', label: 'Closed' },
-  { status: 'expired', tone: 'inkDim', icon: 'clock', label: 'Expired' },
-];
-const byStatus = Object.fromEntries(DeliverableLooks.map((l) => [l.status, l])) as Record<DeliverableStatus, DeliverableLook>;
+/** Each status's mark and colour on the wall; its word is the Deliverables page's (StatusLooks), never a second copy. */
+const Marks: Record<DeliverableRowStatus, { tone: DeliverableTone; icon: DeliverableIcon }> = {
+  'needs-you': { tone: 'decision', icon: 'question' },
+  running: { tone: 'start', icon: 'flow' },
+  waiting: { tone: 'progress', icon: 'hourglass' },
+  idle: { tone: 'handback', icon: 'pause' },
+  stopped: { tone: 'stopped', icon: 'square' },
+  completed: { tone: 'done', icon: 'check' },
+  closed: { tone: 'inkDim', icon: 'cross' },
+  expired: { tone: 'inkDim', icon: 'clock' },
+};
+/** The eight statuses in the legend's order, which is the Deliverables page's (StatusOrder). */
+export const DeliverableLooks: readonly DeliverableLook[] = StatusOrder.map((s) => ({ status: s, ...Marks[s], label: StatusLooks[s].label }));
+/** An open deliverable from a core that sends no status: no guess from its busy list. */
+export const UnknownLook: DeliverableLook = { status: 'unknown', tone: 'inkDim', icon: 'pause', label: 'Unknown' };
+const byStatus = Object.fromEntries([...DeliverableLooks, UnknownLook].map((l) => [l.status, l])) as Record<DeliverableStatus, DeliverableLook>;
 
 /**
- * As the Deliverables page says it when the core sends its status: Being worked only while a run is on it; Waiting
- * (pending) while a wake-up, a run slot or a member's run comes next; else waiting with nobody on it (needs you, idle,
- * stopped). An older core sends no status: its busy list decides, as before.
+ * The status the Deliverables page shows for it: an ended one's state, else the status the core sends. An open one with
+ * no status (an older core, or one the page does not list) is 'unknown'.
  */
-export function deliverableStatus(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>): DeliverableStatus {
-  if (w.state === 'completed') return 'completed';
-  if (w.state === 'closed') return 'closed';
-  if (w.state === 'expired') return 'expired';
-  if (w.status) return w.status === 'running' ? 'working' : w.status === 'waiting' ? 'pending' : 'waiting';
-  return w.busy.length > 0 ? 'working' : 'waiting';
+export function deliverableStatus(w: Pick<DeliverableSummary, 'state' | 'status'>): DeliverableStatus {
+  if (w.state === 'completed' || w.state === 'closed' || w.state === 'expired') return w.state;
+  return w.status && StatusOrder.includes(w.status) ? w.status : 'unknown';
 }
 
 /** What a pending deliverable waits for, in the Deliverables page's words. */
@@ -68,7 +75,7 @@ export function waitingForSays(w: Pick<DeliverableSummary, 'waitingFor' | 'memor
   return WaitingForSays[key] ?? WaitingForSays.pending;
 }
 
-export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>): DeliverableLook {
+export function deliverableLook(w: Pick<DeliverableSummary, 'state' | 'status'>): DeliverableLook {
   return byStatus[deliverableStatus(w)];
 }
 
@@ -178,14 +185,18 @@ export function nodeLabelFont(zoom: number): number {
 /** At most this many deliverable nodes per team (the newest open ones). */
 export const DeliverableNodesEach = 12;
 
-export type DeliverableNodeStatus = 'working' | 'pending' | 'waiting' | 'blocked';
+export type DeliverableNodeStatus = DeliverableRowStatus | 'blocked';
 export interface DeliverableNodeLook { status: DeliverableNodeStatus; tone: DeliverableTone | 'blocked'; icon: DeliverableIcon | 'bang' }
 
+/**
+ * A node's mark: the status's own, a bang while blocked. An open deliverable from an older core (no status) keeps the
+ * mark it had: running while its busy list names someone, else the pause.
+ */
 export function deliverableNodeLook(w: Pick<DeliverableSummary, 'state' | 'busy' | 'status'>, blocked: boolean): DeliverableNodeLook {
   if (blocked) return { status: 'blocked', tone: 'blocked', icon: 'bang' };
   const s = deliverableStatus(w);
-  return s === 'working' ? { status: 'working', tone: 'start', icon: 'flow' }
-    : s === 'pending' ? { status: 'pending', tone: 'progress', icon: 'hourglass' } : { status: 'waiting', tone: 'handback', icon: 'pause' };
+  const status: DeliverableRowStatus = s === 'unknown' ? (w.busy.length > 0 ? 'running' : 'idle') : s;
+  return { status, ...Marks[status] };
 }
 
 /** A team's open deliverables, newest first, at most DeliverableNodesEach. */

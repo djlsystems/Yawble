@@ -32,7 +32,7 @@ const legendSteps: StepKind[] = ['read', 'edit', 'create', 'run', 'search', 'web
         <span>deliverables:</span>
         <span v-for="l in DeliverableLooks" :key="l.status">
           <svg class="wfi" :class="l.status" viewBox="0 0 16 16" aria-hidden="true" :style="{ color: Palette[l.tone] }">
-            <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4" :stroke-dasharray="l.status === 'working' ? '10 4.5' : undefined" />
+            <circle cx="8" cy="8" r="6.6" fill="none" stroke="currentColor" stroke-width="1.4" :stroke-dasharray="l.status === 'running' ? '10 4.5' : undefined" />
             <path :d="DeliverableIconPath[l.icon]" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
           </svg>{{ l.label.toLowerCase() }}
         </span>
@@ -51,9 +51,9 @@ const legendSteps: StepKind[] = ['read', 'edit', 'create', 'run', 'search', 'web
 .sep { width: 1px; background: #1e293b; }
 .legend .wfl { gap: 12px; }
 .wfi { width: 12px; height: 12px; flex: none; }
-.wfi.working circle { transform-origin: 8px 8px; animation: wf-turn 3s linear infinite; }
+.wfi.running circle { transform-origin: 8px 8px; animation: wf-turn 3s linear infinite; }
 @keyframes wf-turn { to { transform: rotate(360deg); } }
-@media (prefers-reduced-motion: reduce) { .wfi.working circle { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .wfi.running circle { animation: none; } }
 /* A phone: the legend scrolls inside the wall, above the compact controls row. */
 @media (max-width: 759.98px) {
   .legend { bottom: 60px; padding: 8px 10px; max-height: 40%; overflow-y: auto; pointer-events: auto; }

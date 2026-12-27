@@ -147,7 +147,7 @@ describe('the pure parts (page.ts)', () => {
   });
 
   it('the filters are remembered, the sort in localStorage; a broken one reads as the default order', () => {
-    const f = { teamId: String(BILL), status: 'pending' as const, q: 'x', sort: { key: 'team' as const, desc: true } };
+    const f = { teamId: String(BILL), status: 'waiting' as const, q: 'x', sort: { key: 'team' as const, desc: true } };
     saveFilters(f);
     expect(loadFilters()).toEqual(f);
     localStorage.setItem(StorageKey, '{nope');

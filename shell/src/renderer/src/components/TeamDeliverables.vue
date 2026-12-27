@@ -41,7 +41,7 @@ async function loadItems() {
   if (got) items.value = got;
 }
 const tip = (w: DeliverableSummary) => {
-  const waits = deliverableStatus(w) === 'pending' ? waitingForSays(w) : null;
+  const waits = deliverableStatus(w) === 'waiting' ? waitingForSays(w) : null;
   return `${deliverableLook(w).label}${waits ? ` (${waits})` : ''} · ${deliverableIdLabel(w.id)} ${w.title}${w.busy.length ? ` · ${w.busy.join(', ')}` : w.ending ? ` · ${w.ending}` : ''}`;
 };
 
@@ -76,14 +76,16 @@ usePoll(load, Math.max(5000, props.pollMs ?? 5000), { on: { api: props.api, even
   border: 0; background: transparent; padding: 2px 4px; border-radius: 4px; text-align: left; font-size: 12px; cursor: pointer; }
 .twf-row:hover { background: color-mix(in srgb, var(--tone) 8%, transparent); }
 .twf-row.completed { --tone: var(--ok); }
-.twf-row.working { --tone: var(--info); }
-.twf-row.waiting { --tone: var(--warn); }
-.twf-row.pending { --tone: var(--accent); }
+.twf-row.running { --tone: var(--info); }
+.twf-row.waiting { --tone: var(--accent); }
+.twf-row.needs-you { --tone: var(--state-decision); }
+.twf-row.idle { --tone: var(--warn); }
+.twf-row.stopped { --tone: var(--state-stopped); }
 .twf-row.closed, .twf-row.expired { --tone: var(--state-idle); }
 .twf-icon { color: var(--tone); width: 11px; height: 11px; justify-self: center; align-self: center; }
-.twf-row.working .twf-icon { animation: twf-pulse 1.6s ease-in-out infinite; }
+.twf-row.running .twf-icon { animation: twf-pulse 1.6s ease-in-out infinite; }
 @keyframes twf-pulse { 50% { opacity: .35; } }
-@media (prefers-reduced-motion: reduce) { .twf-row.working .twf-icon { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .twf-row.running .twf-icon { animation: none; } }
 .twf-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .twf-row.closed .twf-title, .twf-row.expired .twf-title { color: var(--ink-soft); }
 .twf-tag { font-size: 11px; }

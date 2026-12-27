@@ -486,8 +486,8 @@ export interface DeliverableSummary {
   expiryWarning?: string | null;
   /**
    * bus.deliverables only: the Deliverables page's status (an ended one's: its state) and what a waiting one waits for,
-   * so every screen says "Being worked" only while a run is on it. Null for an open one the page lists under another
-   * team; absent from older cores (then the busy list decides).
+   * so every screen says Running only while a run is on it. Null for an open one the page lists under another
+   * team; absent from older cores (then the screens say Unknown).
    */
   status?: DeliverableRowStatus | null;
   waitingFor?: 'slot' | 'lease' | 'wake' | 'waits-for-run' | 'held' | 'pending' | null;

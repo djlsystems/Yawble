@@ -33,21 +33,16 @@ export function statusLook(w: Pick<DeliverableRow, 'status' | 'state'>): StatusL
   return StatusLooks[w.status] ?? (w.state === 'open' ? StatusLooks.idle : StatusLooks.closed);
 }
 /**
- * The Status filter's choices, in this order and in these words on the cloud's Deliverables tab too (yawble-cloud's
- * dashboard.js STATUSES and statusLabel). All are always offered.
+ * The statuses in the words' order, which is the Status column's sort order and the Status filter's order (the cloud's
+ * Deliverables tab lists the same words in the same order).
  */
-export type StatusChoice = 'working' | 'pending' | 'waiting' | 'completed' | 'closed' | 'expired';
-export const StatusChoices: readonly { id: StatusChoice; label: string }[] = [
-  { id: 'working', label: 'Being worked' }, { id: 'pending', label: 'Waiting' }, { id: 'waiting', label: 'Waiting, nobody on it' },
-  { id: 'completed', label: 'Completed' }, { id: 'closed', label: 'Closed' }, { id: 'expired', label: 'Expired' },
-];
-/**
- * The choice a row falls under, as the cloud lists it: the core sends a row that needs the person as waiting on a person,
- * also while a run is on it, and an idle or stopped one as worked by nobody; the site puts all three under "nobody on it".
- */
+export const StatusOrder: readonly DeliverableRowStatus[] = ['needs-you', 'running', 'waiting', 'idle', 'stopped', 'completed', 'closed', 'expired'];
+/** The Status filter's choices: each status, in StatusOrder, in StatusLooks' words. All are always offered. */
+export type StatusChoice = DeliverableRowStatus;
+export const StatusChoices: readonly { id: StatusChoice; label: string }[] = StatusOrder.map((id) => ({ id, label: StatusLooks[id].label }));
+/** The choice a row is found under: the status its row shows (a status this build does not know shows as Idle or Closed). */
 export function statusChoiceOf(w: Pick<DeliverableRow, 'status' | 'state'>): StatusChoice {
-  const s = statusLook(w).status;
-  return s === 'running' ? 'working' : s === 'waiting' ? 'pending' : s === 'needs-you' || s === 'idle' || s === 'stopped' ? 'waiting' : s;
+  return statusLook(w).status;
 }
 const WaitingFor: Record<string, string> = {
   slot: 'Waiting for a run slot', lease: 'Waiting for the heavy-work lease', wake: 'Waiting for a wake-up',
@@ -130,7 +125,7 @@ export type SortKey = 'default' | 'status' | 'id' | 'title' | 'item' | 'team' | 
 export interface Sort { key: SortKey; desc: boolean }
 const SortKeys: SortKey[] = ['default', 'status', 'id', 'title', 'item', 'team', 'elapsed', 'last'];
 /** The status column's order: what wants attention first. */
-const StatusRank: Record<DeliverableRowStatus, number> = { 'needs-you': 0, running: 1, waiting: 2, idle: 3, stopped: 4, completed: 5, closed: 6, expired: 7 };
+const StatusRank = Object.fromEntries(StatusOrder.map((s, i) => [s, i])) as Record<DeliverableRowStatus, number>;
 const t = (iso: string | null | undefined) => (iso ? Date.parse(iso) || 0 : 0);
 export function elapsedMs(w: Pick<DeliverableRow, 'time'>): number { return w.time?.overallMs ?? 0; }
 /** A row's id as a sortable number: "ENG-D12" gives 12 (an older integer id is itself). */

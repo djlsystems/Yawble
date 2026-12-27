@@ -79,7 +79,7 @@ export function wfLabelPlan(s: LabelHost): { font: number; labels: Map<string, P
   for (const n of s.nodes.values()) {
     if (n.kind !== 'wf' || !n.wf) continue;
     const status = deliverableNodeLook(n.wf, !!s.model?.blockedWfs.has(n.key)).status;
-    const order = status === 'blocked' ? 0 : status === 'working' ? 1 : 2;
+    const order = status === 'blocked' ? 0 : status === 'running' ? 1 : 2;
     const at = Date.parse(n.wf.lastAt);
     asks.push({
       key: n.key, x: n.x!, y: n.y!, r: n.r, short: deliverableIdLabel(n.wf.id), owner: n.team.toLowerCase(), rank: order * 1e14 - (Number.isFinite(at) ? at : 0),

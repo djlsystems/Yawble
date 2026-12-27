@@ -14,7 +14,7 @@ export function drawDeliverableLines(f: DrawFrame, links: readonly Link[], dim: 
     const color = Palette[look.tone];
     c.globalAlpha = (l.target.kind === 'team' ? 0.22 : 0.5) * Math.min(dim(l.source.key), dim(l.target.key));
     c.strokeStyle = color;
-    c.lineDashOffset = f.motion && look.status === 'working' ? -f.now / 90 : 0;
+    c.lineDashOffset = f.motion && look.status === 'running' ? -f.now / 90 : 0;
     c.beginPath(); c.moveTo(l.source.x!, l.source.y!); c.lineTo(l.target.x!, l.target.y!); c.stroke();
   }
   c.setLineDash([]);
@@ -33,7 +33,7 @@ export function drawDeliverableNode(f: DrawFrame, n: Node, alpha: number, font: 
   c.strokeStyle = color;
   c.lineWidth = look.status === 'blocked' ? 2.2 : 1.5;
   roundRect(c, x - r, y - r, r * 2, r * 2, 4); c.fill(); c.stroke();
-  if (look.status === 'working' && f.motion) {
+  if (look.status === 'running' && f.motion) {
     const a = f.now / 700;
     c.lineWidth = 1.2;
     c.beginPath(); c.arc(x, y, r + 4, a, a + Math.PI * 0.6); c.stroke();

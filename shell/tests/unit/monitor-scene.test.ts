@@ -104,20 +104,27 @@ describe('the deliverable nodes', () => {
     expect(openDeliverables(list).map((w) => w.id)).toEqual(['ENG-D4', 'ENG-D2']);
     expect(openDeliverables(Array.from({ length: 20 }, (_, i) => wf(i + 1)))).toHaveLength(DeliverableNodesEach);
     expect(busyMembers(wf(2, 'open', ['DeveloperPriya is running', ' TesterWren queued ', '']))).toEqual(['DeveloperPriya', 'TesterWren']);
-    expect(deliverableNodeLook(wf(2, 'open', ['x']), false)).toMatchObject({ status: 'working', icon: 'flow' });
-    expect(deliverableNodeLook(wf(4), false)).toMatchObject({ status: 'waiting', icon: 'pause' });
+    // An older core sends no status: the node keeps the mark it always had.
+    expect(deliverableNodeLook(wf(2, 'open', ['x']), false)).toMatchObject({ status: 'running', icon: 'flow' });
+    expect(deliverableNodeLook(wf(4), false)).toMatchObject({ status: 'idle', icon: 'pause' });
     expect(deliverableNodeLook(wf(4), true)).toMatchObject({ status: 'blocked', tone: 'blocked', icon: 'bang' });
   });
 
-  it("with the core's status, Being worked only while a run is on it, as the Deliverables page says", () => {
+  it("with the core's status, each deliverable has the Deliverables page's word, and Needs you, Idle and Stopped differ", () => {
     const pending = { ...wf(5, 'open', ['Manager has 1 pending delivery in this deliverable']), status: 'waiting' as const, waitingFor: 'wake' as const };
-    expect(deliverableNodeLook(pending, false)).toMatchObject({ status: 'pending', icon: 'hourglass', tone: 'progress' });
-    expect(deliverableLook(pending)).toMatchObject({ status: 'pending', label: 'Waiting' });
-    expect(deliverableLook({ ...wf(6, 'open', ['Ada is running']), status: 'running' })).toMatchObject({ status: 'working', label: 'Being worked' });
-    expect(deliverableLook({ ...wf(7, 'open', ['Ada has 1 pending delivery']), status: 'needs-you' }).status).toBe('waiting');
-    expect(deliverableLook({ ...wf(8), status: 'idle' }).status).toBe('waiting');
+    expect(deliverableNodeLook(pending, false)).toMatchObject({ status: 'waiting', icon: 'hourglass', tone: 'progress' });
+    expect(deliverableLook(pending)).toMatchObject({ status: 'waiting', label: 'Waiting' });
+    expect(deliverableLook({ ...wf(6, 'open', ['Ada is running']), status: 'running' })).toMatchObject({ status: 'running', label: 'Running' });
+    expect(deliverableLook({ ...wf(7, 'open', ['Ada has 1 pending delivery']), status: 'needs-you' })).toMatchObject({ status: 'needs-you', label: 'Needs you' });
+    expect(deliverableLook({ ...wf(8), status: 'idle' })).toMatchObject({ status: 'idle', label: 'Idle' });
+    expect(deliverableLook({ ...wf(9), status: 'stopped' })).toMatchObject({ status: 'stopped', label: 'Stopped' });
     expect(deliverableLook({ ...wf(9, 'completed'), status: 'completed' }).status).toBe('completed');
-    expect(deliverableLook(wf(10, 'open', ['Ada has 1 pending delivery'])).status).toBe('working'); // an older core: busy decides
+    const marks = (['needs-you', 'idle', 'stopped'] as const).map((s) => deliverableNodeLook({ ...wf(8), status: s }, false));
+    expect(new Set(marks.map((m) => m.icon)).size).toBe(3);
+    expect(new Set(marks.map((m) => m.tone)).size).toBe(3);
+    // An open one from an older core (no status), or with none the page has: Unknown, not a guess from its busy list.
+    expect(deliverableLook(wf(10, 'open', ['Ada has 1 pending delivery']))).toMatchObject({ status: 'unknown', label: 'Unknown' });
+    expect(deliverableLook({ ...wf(11), status: null })).toMatchObject({ status: 'unknown', label: 'Unknown' });
   });
 
   it('a deliverable that completes or closes leaves with its own effect; the model tracks the blocked look', () => {
@@ -306,7 +313,7 @@ describe('the scene', () => {
     frame(scene, 16);
     const nodes = scene.deliverableNodes().sort((a, b) => a.id.localeCompare(b.id));
     expect(nodes).toEqual([
-      expect.objectContaining({ key: deliverableKey('payments', 'ENG-D1'), id: 'ENG-D1', to: [memberKey('payments', 'DeveloperPriya'), memberKey('payments', 'TesterWren')], status: 'working' }),
+      expect.objectContaining({ key: deliverableKey('payments', 'ENG-D1'), id: 'ENG-D1', to: [memberKey('payments', 'DeveloperPriya'), memberKey('payments', 'TesterWren')], status: 'running' }),
       expect.objectContaining({ key: deliverableKey('payments', 'ENG-D2'), id: 'ENG-D2', to: [teamKey('payments')], status: 'blocked' }),
     ]);
     // Deliverable 1 completes: its node leaves (drawn by its effect from where it was).

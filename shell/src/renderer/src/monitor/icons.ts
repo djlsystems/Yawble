@@ -117,6 +117,18 @@ export function drawDeliverableIcon(c: CanvasRenderingContext2D, icon: Deliverab
       path(false, [8, 5.5], [8, 8], [10, 9.2]);
       break;
     }
+    case 'question': { // needs you: a question mark
+      c.beginPath();
+      const [qx, qy] = P(8, 6.2);
+      c.arc(qx, qy, 2.4 * u, Math.PI * 1.1, Math.PI * 0.4);
+      const [ex, ey] = P(8, 9.4);
+      c.lineTo(ex, ey);
+      c.stroke();
+      const [a, b] = P(8, 13);
+      c.beginPath(); c.arc(a, b, 1.1 * u, 0, Math.PI * 2); c.fill();
+      break;
+    }
+    case 'square': path(false, [5, 5], [11, 5], [11, 11], [5, 11], [5, 5]); break; // stopped
     case 'bang': {
       // An exclamation mark: a bar and a dot (blocked).
       path(false, [8, 2.5], [8, 9.5]);

@@ -9,7 +9,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 beforeEach(screensLoaded);
 
 const wf = (id: number, state: string, busy: string[], lastAt: string) =>
-  ({ id, title: `Deliverable number ${id}`, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: '', lastAt, messages: 2 });
+  ({ id, title: `Deliverable number ${id}`, owner: 'Manager', state, undeclared: false, busy, ending: null, startedAt: '', lastAt, messages: 2, status: state === 'open' ? (busy.length ? 'running' : 'idle') : state });
 const list = [
   wf(1, 'closed', [], '2026-11-10T08:00:00Z'), wf(2, 'completed', [], '2026-11-11T09:00:00Z'), wf(3, 'open', ['Ines'], '2026-11-11T12:00:00Z'),
   wf(4, 'open', [], '2026-11-11T11:00:00Z'), wf(5, 'completed', [], '2026-11-11T10:00:00Z'), wf(6, 'completed', [], '2026-11-09T10:00:00Z'),
@@ -70,11 +70,39 @@ describe("each team's card lists its recent deliverables", () => {
     const card = w.findAll('[data-test=team-card]')[0];
     const rows = card.findAll('[data-test=team-deliverable]');
     expect(rows.map((r) => r.attributes('data-id'))).toEqual(['3', '4', '5', '2', '1', '6']);
-    expect(rows.map((r) => r.attributes('data-status'))).toEqual(['working', 'waiting', 'completed', 'completed', 'closed', 'completed']);
+    expect(rows.map((r) => r.attributes('data-status'))).toEqual(['running', 'idle', 'completed', 'completed', 'closed', 'completed']);
     expect(rows[0].text()).toContain('#3');
     expect(rows[0].text()).toContain('Deliverable number 3');
     expect(rows[0].get('[data-test=team-deliverable-time]').text()).not.toBe('');
-    expect(rows[0].attributes('title')).toContain('Being worked');
+    expect(rows[0].attributes('title')).toContain('Running');
+    expect(rows[1].attributes('title')).toContain('Idle');
+    w.unmount();
+  });
+
+  it("says the Deliverables page's word for each status, and Unknown when the core sends none", async () => {
+    const all = ['needs-you', 'running', 'waiting', 'idle', 'stopped', 'completed', 'closed', 'expired'];
+    const words = ['Needs you', 'Running', 'Waiting', 'Idle', 'Stopped', 'Completed', 'Closed', 'Expired'];
+    const open = new Set(['needs-you', 'running', 'waiting', 'idle', 'stopped']);
+    const some = all.map((s, i) => ({ ...wf(10 + i, open.has(s) ? 'open' : s, [], `2026-11-11T${String(10 + i).padStart(2, '0')}:00:00Z`), status: s }));
+    const older = { ...wf(30, 'open', ['Ines'], '2026-11-11T20:00:00Z'), status: undefined };
+    const noStatus = { ...wf(31, 'open', [], '2026-11-11T21:00:00Z'), status: null };
+    const mixed = [...some, older, noStatus];
+    const base = api();
+    const mixedApi = { ...base, call: async (m: string, p?: any) => (m === 'bus.deliverables' && p?.teamId === 'tmpay1' ? mixed : (base.call as (method: string, params?: unknown) => Promise<unknown>)(m, p)) } as unknown as YawbleApi;
+    const w = mount(App, { props: { api: mixedApi, pollMs: 60_000 }, attachTo: document.body });
+    await flushPromises();
+    await w.get('[data-test=nav-teams]').trigger('click');
+    for (let i = 0; i < 4; i++) await flushPromises();
+    const rows = w.findAll('[data-test=team-card]')[0].findAll('[data-test=team-deliverable]');
+    const by = (id: number) => rows.find((r) => r.attributes('data-id') === String(id))!;
+    all.forEach((s, i) => {
+      expect(by(10 + i).attributes('data-status')).toBe(s);
+      expect(by(10 + i).attributes('title')).toContain(words[i]);
+    });
+    for (const id of [30, 31]) {
+      expect(by(id).attributes('data-status')).toBe('unknown');
+      expect(by(id).attributes('title')).toContain('Unknown');
+    }
     w.unmount();
   });
 

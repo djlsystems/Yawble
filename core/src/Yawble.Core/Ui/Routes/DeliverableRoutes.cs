@@ -70,7 +70,7 @@ internal sealed class DeliverableRoutes(BusEngine engine) : BusRoutes(engine)
 
     /// <summary>
     /// bus.deliverables {teamId, limit?, retros?}: the team's deliverables, each with the Deliverables page's status and
-    /// waitingFor, so the Teams list and the Monitor say "Being worked" only while a run is on it, as the page does. An
+    /// waitingFor, so the Teams list and the Monitor say the page's own words, Running only while a run is on it. An
     /// ended one's status is its state; an open one the page does not list for this team (another team's): null.
     /// </summary>
     private async Task<JsonNode> TeamDeliverablesAsync(RpcArgs p, CancellationToken ct)

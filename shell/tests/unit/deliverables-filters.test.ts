@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeliverableRow, DeliverableRowStatus, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import DeliverablesView from '../../src/renderer/src/deliverables/DeliverablesView.vue';
-import { DefaultFilters, matchesText, saveFilters, statusChoiceOf, StorageKey } from '../../src/renderer/src/deliverables/page';
+import { DefaultFilters, matchesText, saveFilters, statusChoiceOf, StatusChoices, StatusLooks, StorageKey } from '../../src/renderer/src/deliverables/page';
 
 const row = (id: string, p: Partial<DeliverableRow> = {}) => ({
   id, title: `Deliverable ${id}`, owner: 'Manager', ownerId: 1, state: 'open', status: 'idle', undeclared: false, busy: [], ending: null, startedAt: '2026-11-19T08:00:00Z',
@@ -96,22 +96,27 @@ describe('the text box finds', () => {
 });
 
 describe('the status drop-down', () => {
-  /** Every status of a row, under the choice the cloud lists it: OrgSummarySource's state, then the site's StatusOf. */
-  const UNDER: [status: DeliverableRowStatus, choice: string][] = [
-    ['running', 'working'], ['waiting', 'pending'], ['needs-you', 'waiting'], ['idle', 'waiting'], ['stopped', 'waiting'],
-    ['completed', 'completed'], ['closed', 'closed'], ['expired', 'expired'],
+  const WORDS: [status: DeliverableRowStatus, word: string][] = [
+    ['needs-you', 'Needs you'], ['running', 'Running'], ['waiting', 'Waiting'], ['idle', 'Idle'], ['stopped', 'Stopped'],
+    ['completed', 'Completed'], ['closed', 'Closed'], ['expired', 'Expired'],
   ];
-  it('puts every status under its choice; one that needs the person is under nobody on it, with a run on it too', () => {
-    for (const [s, choice] of UNDER) expect(statusChoiceOf(row('ENG-D1', { status: s })), s).toBe(choice);
-    expect(statusChoiceOf(row('ENG-D1', { status: 'needs-you', working: true }))).toBe('waiting');
-    expect(statusChoiceOf(row('ENG-D1', { status: 'new-one' as DeliverableRowStatus }))).toBe('waiting');
+  it('puts every status under its own choice, the word its row shows; a status it does not know is under the word its row shows', () => {
+    for (const [s, word] of WORDS) {
+      expect(statusChoiceOf(row('ENG-D1', { status: s })), s).toBe(s);
+      expect(StatusChoices.find((c) => c.id === s)?.label, s).toBe(word);
+      expect(StatusLooks[s].label, s).toBe(word);
+    }
+    // A row that needs the person while a run is on it is under Needs you, as its row says.
+    expect(statusChoiceOf(row('ENG-D1', { status: 'needs-you', working: true }))).toBe('needs-you');
+    expect(statusChoiceOf(row('ENG-D1', { status: 'new-one' as DeliverableRowStatus }))).toBe('idle');
+    expect(statusChoiceOf(row('ENG-D1', { status: 'new-one' as DeliverableRowStatus, state: 'closed' }))).toBe('closed');
   });
 
   it('always offers the same choices in the same order, the first being All statuses', async () => {
     const w = await page(); // no row is running or waiting
     expect(w.get('[data-test=deliverables-status-filter]').attributes('aria-label')).toBe('Status');
     expect(w.findAll('[data-test=deliverables-status-filter] option').map((o) => o.text()))
-      .toEqual(['All statuses', 'Being worked', 'Waiting', 'Waiting, nobody on it', 'Completed', 'Closed', 'Expired']);
+      .toEqual(['All statuses', 'Needs you', 'Running', 'Waiting', 'Idle', 'Stopped', 'Completed', 'Closed', 'Expired']);
     expect(status(w)).toBe('');
   });
 
@@ -121,7 +126,7 @@ describe('the status drop-down', () => {
     const rest = () => [tile(w, 'teams'), tile(w, 'agents'), tile(w, 'deliverables'), w.get('[data-test=deliverables-work-chart]').html()];
     const before = rest();
     const asked = [f.lists.length, f.series.length];
-    const want: [string, string[]][] = [['working', []], ['pending', []], ['waiting', ['ENG-D1', 'ENG-D3']], ['completed', ['ENG-D2']], ['closed', ['ENG-D5']], ['expired', ['ENG-D4']], ['', ALL_NEWEST_FIRST]];
+    const want: [string, string[]][] = [['running', []], ['waiting', []], ['needs-you', ['ENG-D3']], ['idle', ['ENG-D1']], ['stopped', []], ['completed', ['ENG-D2']], ['closed', ['ENG-D5']], ['expired', ['ENG-D4']], ['', ALL_NEWEST_FIRST]];
     for (const [s, rows] of want) {
       await pickStatus(w, s);
       expect(ids(w), s).toEqual(rows);
@@ -141,7 +146,7 @@ describe('the status drop-down', () => {
     await w.get('[data-test=deliverables-clear]').trigger('click');
     await flushPromises();
     expect([status(w), ids(w), has(w, 'deliverables-clear')]).toEqual(['', ALL_NEWEST_FIRST, false]);
-    await pickStatus(w, 'working');
+    await pickStatus(w, 'running');
     expect(w.get('[data-test=deliverables-empty]').text()).toBe('No deliverables that match Clear filters');
     await w.get('[data-test=deliverables-empty-clear]').trigger('click');
     await flushPromises();

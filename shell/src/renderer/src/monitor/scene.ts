@@ -661,7 +661,7 @@ export class MonitorScene {
       if (n.kind === 'member') {
         if ((n.state ?? 'idle') !== 'idle' || (n.queued ?? 0) > 0 || n.usageWait) return false;
         if (model && pulsePeriodMs(model.stepRate(n.key, now)) !== null) return false;
-      } else if (n.kind === 'wf' && n.wf && deliverableNodeLook(n.wf, !!model?.blockedWfs.has(n.key)).status === 'working') return false;
+      } else if (n.kind === 'wf' && n.wf && deliverableNodeLook(n.wf, !!model?.blockedWfs.has(n.key)).status === 'running') return false;
     }
     return true;
   }

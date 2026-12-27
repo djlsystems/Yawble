@@ -12,6 +12,7 @@ import type { YawbleApi } from '../../src/shared/ipc';
 import type { DeliverableSummary } from '../../src/shared/coreTypes';
 import { deliverablesRequest } from '../../src/renderer/src/deliverables/page';
 import { entryTime, latestDeliverables, nodeLabelFont, NodeLabelMax, placeDeliverableLabels, deliverableLabel, deliverableLook, DeliverableLooks, deliverableNodeLabel, DeliverablesShown } from '../../src/renderer/src/monitor/deliverables';
+import { StatusLooks, StatusOrder } from '../../src/renderer/src/deliverables/page';
 import { readStep, stepCaption, stepDoing, type StepKind, type StepRow } from '../../src/renderer/src/monitor/steps';
 import { MaxGapMs, mergeByTime, ReplayClock, ReplayRunningMs, ReplayStates, toneOfRow, trimByTime } from '../../src/renderer/src/monitor/timeline';
 
@@ -137,7 +138,8 @@ describe('the Monitor model', () => {
 
 describe('the deliverables on the wall', () => {
   const wf = (id: string, lastAt: string, state: DeliverableSummary['state'] = 'open', busy: string[] = [], title = `Deliverable ${id}`): DeliverableSummary =>
-    ({ id, title, owner: null, state, undeclared: state === 'open' && !busy.length, busy, ending: null, startedAt: lastAt, lastAt, messages: 3 });
+    ({ id, title, owner: null, state, undeclared: state === 'open' && !busy.length, busy, ending: null, startedAt: lastAt, lastAt, messages: 3,
+      status: state === 'open' ? (busy.length ? 'running' : 'idle') : state } as DeliverableSummary);
 
   it('keeps the last five by their last entry, newest first', () => {
     const list = [1, 2, 3, 4, 5, 6, 7].map((i) => wf(`ENG-D${i}`, at(Date.parse('2026-11-11T10:00:00Z') + ((i * 5) % 7) * 60_000)));
@@ -149,11 +151,17 @@ describe('the deliverables on the wall', () => {
   it('gives each state its colour, icon and words', () => {
     const t = at(Date.now());
     expect(deliverableLook(wf('ENG-D1', t, 'completed'))).toMatchObject({ status: 'completed', tone: 'done', icon: 'check' });
-    expect(deliverableLook(wf('ENG-D1', t, 'open', ['DeveloperPriya is running']))).toMatchObject({ status: 'working', tone: 'start', icon: 'flow' });
-    expect(deliverableLook(wf('ENG-D1', t, 'open'))).toMatchObject({ status: 'waiting', tone: 'handback', icon: 'pause' });
+    expect(deliverableLook(wf('ENG-D1', t, 'open', ['DeveloperPriya is running']))).toMatchObject({ status: 'running', tone: 'start', icon: 'flow' });
+    expect(deliverableLook(wf('ENG-D1', t, 'open'))).toMatchObject({ status: 'idle', tone: 'handback', icon: 'pause' });
     expect(deliverableLook(wf('ENG-D1', t, 'closed'))).toMatchObject({ status: 'closed', tone: 'inkDim', icon: 'cross' });
-    expect(DeliverableLooks.map((l) => l.status)).toEqual(['completed', 'working', 'pending', 'waiting', 'closed', 'expired']);
-    for (const l of DeliverableLooks) expect(l.label.length).toBeGreaterThan(0);
+    // The legend lists the eight statuses in the page's order, each in the page's word, with a mark and a colour of its own.
+    expect(DeliverableLooks.map((l) => l.status)).toEqual(StatusOrder);
+    expect(DeliverableLooks.map((l) => l.label)).toEqual(StatusOrder.map((s) => StatusLooks[s].label));
+    expect(DeliverableLooks.map((l) => l.label)).toEqual(['Needs you', 'Running', 'Waiting', 'Idle', 'Stopped', 'Completed', 'Closed', 'Expired']);
+    for (const key of ['icon', 'tone'] as const) {
+      const [needs, idle, stopped] = ['needs-you', 'idle', 'stopped'].map((s) => DeliverableLooks.find((l) => l.status === s)![key]);
+      expect(new Set([needs, idle, stopped]).size, key).toBe(3);
+    }
   });
 
   it('labels a node with its number and a short title, and the last entry compactly', () => {
@@ -320,7 +328,7 @@ describe('the Monitor view', () => {
     const base = Date.now() - 3_600_000;
     const wfs: DeliverableSummary[] = [1, 2, 3, 4, 5, 6, 7].map((i) => ({
       id: `ENG-D${i}`, title: `Job ${i}`, owner: null, state: i === 7 ? 'completed' : 'open', undeclared: i !== 6, busy: i === 6 ? ['DeveloperPriya is running'] : [],
-      ending: null, startedAt: at(base), lastAt: at(base + i * 60_000), messages: i,
+      ending: null, startedAt: at(base), lastAt: at(base + i * 60_000), messages: i, status: i === 7 ? 'completed' : i === 6 ? 'running' : 'idle',
     }));
     const asked: Record<string, unknown>[] = [];
     const api = {
@@ -341,14 +349,15 @@ describe('the Monitor view', () => {
     expect(items.map((x) => x.attributes('data-id'))).toEqual(['ENG-D7', 'ENG-D6', 'ENG-D5', 'ENG-D4', 'ENG-D3']);
     expect(items[0]!.text()).toContain('ENG-D7 Job 7');
     expect(items[0]!.text()).toContain('Completed');
-    expect(items[1]!.text()).toContain('Being worked');
-    expect(items[2]!.text()).toContain('Waiting');
-    // The legend starts collapsed (only its toggle shows); opened, it names the four states.
+    expect(items[1]!.text()).toContain('Running');
+    expect(items[2]!.text()).toContain('Idle');
+    // The legend starts collapsed (only its toggle shows); opened, it names the eight statuses.
     expect(w.find('[data-test=monitor-legend]').exists()).toBe(false);
     await w.get('[data-test=monitor-legend-toggle]').trigger('click');
     expect(w.get('[data-test=monitor-legend-toggle]').attributes('aria-expanded')).toBe('true');
     const legend = w.get('[data-test=monitor-legend-deliverables]').text();
-    for (const words of ['completed', 'being worked', 'waiting', 'closed']) expect(legend.toLowerCase()).toContain(words);
+    for (const words of ['needs you', 'running', 'waiting', 'idle', 'stopped', 'completed', 'closed', 'expired']) expect(legend.toLowerCase()).toContain(words);
+    expect(legend).not.toContain('being worked');
     // Opening one opens the Deliverables page at that deliverable, filtered to its team (no dialog, no emit).
     deliverablesRequest.value = null;
     await items[0]!.trigger('click');

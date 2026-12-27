@@ -153,7 +153,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   and closes only those with nothing left, saying why (on this computer: the remote view's Concierge cannot close
   deliverables).
 - Each team's tile on **Teams** lists its 50 newest deliverables and every open one, last updated first, scrolling inside
-  the tile; a row opens that deliverable.
+  the tile; a row opens that deliverable. A row's mark and word are its Deliverables page status (Needs you, Running,
+  Waiting, Idle, Stopped, Completed, Closed, Expired); each has its own mark and colour. A deliverable whose core sends no
+  status (an older core) says **Unknown**.
 - On the team page each member is one framed pane:
   - A title bar: face, name, a role chip and an agent chip, its state and how many instructions wait behind its run,
     and at the right a **☰** menu with every action: Open interactive CLI, Code (when the member has a clone), Settings, Logs,
@@ -1000,9 +1002,11 @@ public https sites that are not on their allowlist, without a network request fo
     known is a dash, never 0; the tiles show without the chart too. On a phone they are one compact row.
   - **Filters**: a team (or all teams), a status (or all statuses), and free text: every word, in any order and any case,
     in the id, title, item, team or member names (it filters as you type, the matches highlighted). The team and the text
-    apply to the tiles, the chart and the table; the status to the table only. The statuses are those of the cloud's
-    Deliverables tab: **Being worked** (Running), **Waiting**, **Waiting, nobody on it** (Needs you, Idle and Stopped),
-    **Completed**, **Closed** and **Expired**.
+    apply to the tiles, the chart and the table; the status to the table only. The status drop-down lists **All
+    statuses** and then, always all of them and in this order, the words of the Status column, which the cloud's
+    Deliverables tab, the Teams list and the Monitor use too: **Needs you**, **Running**, **Waiting**, **Idle**,
+    **Stopped**, **Completed**, **Closed** and **Expired**. A deliverable that needs you while a run is on it is
+    found under Needs you, as its row says.
     Opened from a goal, the page shows that goal's deliverables and a label with its name; the label's × shows every
     goal's again. **Clear filters** shows while a team, a status, a text or a goal is on, and clears them all. The team, the
     status and the text stay while you move between pages, the team and the text in the page's address too; a fresh start
@@ -1109,7 +1113,10 @@ public https sites that are not on their allowlist, without a network request fo
   thin line). The Manager wears an outer ring with ticks; queued instructions orbit a member as small dots.
 - **Deliverable nodes**: each open deliverable is a small node tied by dashed lines to the members working it (to its team
   while nobody is on it). It flashes green and drifts away when it completes, fades with a cross when it is closed,
-  and shows a "!" while it is blocked. Under it, its number and title ("#3848 Remote UI: xterm's link…"), cut to
+  and shows a "!" while it is blocked. Its mark and colour are its Deliverables page status (a question mark for Needs
+  you, two linked steps for Running, an hourglass for Waiting, a pause for Idle, a square for Stopped); the hover, the
+  legend and the screen reader's list use the page's words, and say **Unknown** for an open deliverable from an older
+  core that sends no status (its node keeps the mark it always had). Under it, its number and title ("#3848 Remote UI: xterm's link…"), cut to
   30 characters, with a backlog deliverable's "Backlog item " left out; hover it for the whole title, click it to open the
   deliverable. The label is never smaller than 8 px on screen and dims with its team. When the window is phone-wide
   (under 760 px) and the wall is zoomed out, it shows only "#3848". A desktop window always shows the title, even
@@ -1117,7 +1124,7 @@ public https sites that are not on their allowlist, without a network request fo
   team's name pill, or any team's code map (its folders, folder names and files). A deliverable square drawn on its
   team's map stays on top and takes the hover and the click.
   Where a label has no room, it moves above its node or off to one side. With no room there either, it shrinks to
-  "#3848", or it is left out and the hover still gives the title. Blocked and working deliverables go first, then the
+  "#3848", or it is left out and the hover still gives the title. Blocked and running deliverables go first, then the
   newest. There is no Deliverables panel on the wall.
 - **Rhythm**: each member shows its recent tool steps rising off it and what it is doing now; a busier member pulses
   faster, a command or test run shows a ring filling while it runs, then a green or red burst by its exit code when
