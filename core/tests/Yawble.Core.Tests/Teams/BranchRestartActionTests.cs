@@ -1281,4 +1281,80 @@ public class BranchRestartActionTests
         Assert.Contains("cannot start yet", refused.Message);
         Assert.Contains("Nothing was changed", refused.Message);
     }
+
+    // ------------------------------------------------------------------ work parked for the old branch
+
+    /// <summary>Work parked at the staging ref that conflicts with Ada's copy (both add ada.txt), kept as Ada's conflict.</summary>
+    internal static async Task<string> ParkConflictAsync(Rig r)
+    {
+        var work = TeamSyncTests.BranchWithWork(r.Picked, "park/tmp", "ada.txt", "another version\n");
+        AgentGit.Host(r.Picked, "update-ref", TeamRepos.FetchStagingPrefix + r.AdaBranch, work);
+        AgentGit.Host(r.Picked, "update-ref", "-d", "refs/heads/park/tmp");
+        var state = await r.F.Repos.SyncStateAsync(r.Ada.TeamId, Ct);
+        Assert.Equal("Ada", Assert.Single(state.Members).Member);
+        return work;
+    }
+
+    internal static string? Staging(Rig r) => Rev(r.Picked, TeamRepos.FetchStagingPrefix + r.AdaBranch);
+
+    [Fact]
+    public async Task ARestart_SetsTheParkedWorkToTheBase_AndTheConflictIsGone_WithTheOldCommitsInNoRef()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        await ParkConflictAsync(r);
+
+        Assert.True((await GoAsync(r)).Result!.Finished);
+
+        Assert.Equal(r.Trunk, Staging(r));
+        var state = await f.Repos.SyncStateAsync(r.Ada.TeamId, Ct);
+        Assert.Empty(state.Members);
+        Assert.Null(state.Note);
+        Assert.Equal("", AgentGit.Host(r.Picked, "for-each-ref", "--contains", r.Old, "refs/"));
+    }
+
+    [Fact]
+    public async Task ARestartOfATeamWithNoCopyOfItsOwn_AlsoClearsTheConflict()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f, originCopy: false);
+        await ParkConflictAsync(r);
+        AgentGit.Host(r.Picked, "branch", "-q", "-D", r.AdaBranch);
+        // The branch is gone: the conflict is read as gone on the next look, and the restart leaves the ref at the base.
+        Assert.True((await GoAsync(r)).Result!.Finished);
+        Assert.Equal(r.Trunk, Staging(r));
+        Assert.Empty((await f.Repos.SyncStateAsync(r.Ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task ARolledBackRestart_KeepsTheParkedWorkAndTheConflict()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var work = await ParkConflictAsync(r);
+        r.Origin.RefuseWith = " ! [remote rejected] abc -> branch (protected branch hook declined)";
+
+        await Assert.ThrowsAsync<TeamGitRefusal>(() => GoAsync(r));
+
+        Assert.Equal(work, Staging(r));
+        Assert.Single((await f.Repos.SyncStateAsync(r.Ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task AStopBetweenPhases_ThenTheRecovery_ClearsTheConflict_AndDoingItAgainIsHarmless()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var work = await ParkConflictAsync(r);
+        await StopAtAsync(r, RestartPhases.Pushed);
+        Assert.Equal(work, Staging(r)); // nothing has moved the team's copy yet
+
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+
+        Assert.Equal(RestartPhases.Done, OnlyJournal(r).Phase);
+        Assert.Equal(r.Trunk, Staging(r));
+        Assert.Empty((await f.Repos.SyncStateAsync(r.Ada.TeamId, Ct)).Members);
+        await f.Repos.RecoverRestartsAsync(null, Ct);
+        Assert.Equal(r.Trunk, Staging(r));
+    }
 }

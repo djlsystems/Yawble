@@ -481,6 +481,12 @@ public sealed partial class TeamRepos
             }
             // Origin's remote-tracking ref too, also when the team has no copy of its own.
             if (m.OriginChanged) await ExpireBranchReflogsAsync(path, branch, true, ct);
+            // Work parked for the old branch is about commits the branch no longer has: a restart sets the parked ref to the
+            // base (the new clone's commit, so the old commits stay reachable only in the backup), a put-back removes it (the
+            // next fetch-back reads the restored clone and parks it again if it really conflicts). Done again on a recovery.
+            var extraRepo = ExtrasOf(m.TeamId).Any(e => string.Equals(e.Name, m.Repo, StringComparison.OrdinalIgnoreCase)) ? m.Repo : null;
+            if (await SettleParkedWorkLockedAsync(m.TeamId, path, extraRepo, branch, restore ? null : m.BaseSha, ct) is { } notSettled)
+                return Open(notSettled);
             ResetCloneRow(m);
             Reach(folder, m, RestartPhases.Moved);
         }

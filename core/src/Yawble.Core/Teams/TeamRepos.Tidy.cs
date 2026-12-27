@@ -292,6 +292,56 @@ public sealed partial class TeamRepos
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { /* a temp folder; the OS cleans it */ }
     }
 
+    // ------------------------------------------------------------------ parked work after a branch was moved by hand
+
+    /// <summary>The extra repository's own spelling of <paramref name="name"/> (null: the team's main repository).</summary>
+    private string? ConflictRepoName(long teamId, string? name) =>
+        name is null ? null : ExtrasOf(teamId).FirstOrDefault(e => e.Name.Equals(name, StringComparison.OrdinalIgnoreCase))?.Name ?? name;
+
+    /// <summary>
+    /// A branch of <paramref name="path"/> was moved by hand (realign, restart, put back): the work parked for it at
+    /// refs/sandbox/fetch/&lt;branch&gt; is about commits the branch no longer stands on. The staging ref, when there is one, is set to
+    /// <paramref name="setTo"/> (removed when null), the member's kept conflict and the conflict text left in its clone row
+    /// go, and the stored note's lines about the branch are looked at again. Idempotent. The caller holds the team lock.
+    /// Returns null, or why the ref could not be set (then nothing else is changed).
+    /// </summary>
+    private async Task<string?> SettleParkedWorkLockedAsync(long teamId, string path, string? repoName, string branch, string? setTo, CancellationToken ct)
+    {
+        var staging = FetchStagingPrefix + branch;
+        // Only a ref that is there is moved: a branch nothing was ever parked for gets none.
+        if (await RevAsync(path, staging, ct) is not null)
+        {
+            var set = setTo is null ? await Git.TryRunAsync(path, ["update-ref", "-d", staging], ct)
+                : await Git.TryRunAsync(path, ["update-ref", "-m", "branch moved by hand", staging, setTo], ct);
+            if (set.ExitCode != 0) return $"the parked work of {branch} could not be set to {(setTo is null ? "nothing" : Short(setTo))}: {PushRefusal.OneLine(set.Stderr, 200)}";
+        }
+        var repo = ConflictRepoName(teamId, repoName);
+        ClearMemberConflict(teamId, repo, branch);
+        ClearConflictError(teamId, repo, branch);
+        try
+        {
+            var main = RepoOf(teamId)?.Path ?? path;
+            await ReconcileSyncNoteLockedAsync(teamId, main, ct);
+        }
+        catch (Exception e) when (e is GitException or IOException or InvalidOperationException)
+        {
+            _log?.Invoke($"team {teamId}: the note was not looked at again after {branch} moved: {e.Message}");
+        }
+        return null;
+    }
+
+    /// <summary>The clone rows of <paramref name="branch"/> that still hold a fetch-back's merge-conflict text lose it.</summary>
+    private void ClearConflictError(long teamId, string? repo, string branch)
+    {
+        const string held = "last_error LIKE '%does not merge cleanly with the synced %'";
+        if (repo is null)
+            Exec($"UPDATE member_clones SET last_error = NULL WHERE branch = $b AND {held} AND member_id IN (SELECT id FROM members WHERE team_id = $t);",
+                ("$b", branch), ("$t", teamId));
+        else
+            Exec($"UPDATE member_extra_clones SET last_error = NULL WHERE branch = $b AND repo_name = $r COLLATE NOCASE AND {held} AND member_id IN (SELECT id FROM members WHERE team_id = $t);",
+                ("$b", branch), ("$r", repo), ("$t", teamId));
+    }
+
     // ------------------------------------------------------------------ realign
 
     /// <summary>
@@ -343,8 +393,12 @@ public sealed partial class TeamRepos
                 : !PushesToOrigin(teamId) ? " Origin's copy is not changed: pushing to origin is off for this team."
                 : $" Origin's copy: {(originOld is null ? "none" : Short(originOld))} -> {Short(cloneSha)} (--force-with-lease).";
             if (old == cloneSha && !push)
+            {
+                // Already there: a conflict about work the clone no longer has is exactly what the person is stuck with.
+                if (!planOnly) await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct);
                 return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false,
                     $"{branch} is already at {user.Member}'s clone ({Short(cloneSha)}).{originNote}");
+            }
             var plan = $"{branch} in {shown}: {(old is null ? "none" : Short(old))} -> {Short(cloneSha)} ({user.Member}'s clone).{originNote}";
             if (planOnly) return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false, plan) { Planned = true };
 
@@ -381,6 +435,7 @@ public sealed partial class TeamRepos
                 }
                 await git.AppendLogAsync(path, record, ct);
                 _log?.Invoke($"team {team}: {record.TrimEnd()}");
+                await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct);
                 await TryUpdateSharedLockedAsync(team, repo, ct);
                 var restore = (old is null ? $"git branch -D {branch}" : $"git update-ref refs/heads/{branch} {old}")
                               + (push ? originOld is null ? $" and git push origin --delete {branch}" : $" and git push --force-with-lease origin {originOld}:refs/heads/{branch}" : "");

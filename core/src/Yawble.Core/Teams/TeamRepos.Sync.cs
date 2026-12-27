@@ -246,21 +246,21 @@ public sealed partial class TeamRepos
 
     /// <summary>The "Sync now" button: the same sync, on demand, whatever the team's setting says.</summary>
     public Task<BranchSyncResult> SyncNowAsync(long teamId, string team, CancellationToken ct = default) =>
-        SyncBranchesAsync(teamId, team, "now", ct, force: true);
+        SyncBranchesAsync(teamId, team, "now", ct, force: true, lookAtClones: true);
 
     /// <summary>
     /// Brings the team branch and the member branches up to the base branch (see the type's remarks).
     /// <paramref name="label"/> names the deliverable in the merge commit: "Sync main into team/x before deliverable #N".
     /// With the team's setting off (and not <paramref name="force"/>) nothing is touched.
     /// </summary>
-    public async Task<BranchSyncResult> SyncBranchesAsync(long teamId, string team, string label, CancellationToken ct = default, bool force = false)
+    public async Task<BranchSyncResult> SyncBranchesAsync(long teamId, string team, string label, CancellationToken ct = default, bool force = false, bool lookAtClones = false)
     {
         var repo = await EnsureTeamRepoAsync(teamId, team, ct);
         if (!force && !SyncsToBase(teamId)) return BranchSyncResult.Off(repo.BaseBranch);
-        return await WithTeamLock(teamId, () => SyncLockedAsync(repo, team, label, ct), ct);
+        return await WithTeamLock(teamId, () => SyncLockedAsync(repo, team, label, lookAtClones, ct), ct);
     }
 
-    private async Task<BranchSyncResult> SyncLockedAsync(TeamRepo repo, string team, string label, CancellationToken ct)
+    private async Task<BranchSyncResult> SyncLockedAsync(TeamRepo repo, string team, string label, bool lookAtClones, CancellationToken ct)
     {
         var path = repo.Path;
         var baseName = repo.BaseBranch;
@@ -334,6 +334,9 @@ public sealed partial class TeamRepos
         // person is asked only when it is escalated (see TeamRepos.SyncConflicts.cs).
         var snapshot = ConflictRows(repo.TeamId);
         var (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
+        // Sync now: a conflict about work the member's clone no longer has is not left standing.
+        if (lookAtClones && await ReplaceGoneParkedWorkAsync(repo.TeamId, team, path, parkedByRepo, ct))
+            (parkedByRepo, _) = await ParkedByRepoAsync(repo.TeamId, path, ct);
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
         // The Manager clone's base that could not be landed stays asked while the two still diverge.

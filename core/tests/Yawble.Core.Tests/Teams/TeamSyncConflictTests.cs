@@ -557,4 +557,224 @@ public class TeamSyncConflictTests
         Assert.Equal(Start + TeamRepos.StaleAfter, f.Repos.NextEscalationAt()); // next: the stale limit
         Assert.Equal(TeamRepos.StaleAfter - TeamRepos.IdleGrace, clock.Armed().Due);
     }
+
+    // ------------------------------------------------------------------ a branch moved by hand, and Sync now looking at the clone
+
+    private static string Staged(string repo, string branch) => AgentGit.Host(repo, "rev-parse", TeamRepos.FetchStagingPrefix + branch);
+
+    private const string AdaBranch = "members/alpha/ada";
+
+    private static string? LastError(TeamsFixture f, MemberRef member)
+    {
+        using var c = Db.Open(f.Db.ConnectionString);
+        return c.Scalar("SELECT last_error FROM member_clones WHERE member_id = $m;", ("$m", member.Id)) as string;
+    }
+
+    [Fact]
+    public async Task ARealign_AfterAParkedConflict_LeavesNoNoticeAndNoMember_AndSyncNowBringsNothingBack()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        var cloneSha = AgentGit.Ok(clone, "rev-parse", "HEAD");
+        Assert.Equal(cloneSha, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Contains("does not merge cleanly", LastError(f, ada));
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct);
+
+        Assert.True(done.Changed);
+        Assert.Equal(cloneSha, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Equal(cloneSha, Staged(repo, AdaBranch));
+        var state = await f.Repos.SyncStateAsync(ada.TeamId, Ct);
+        Assert.Empty(state.Members);
+        Assert.Null(state.Note);
+        Assert.Null(LastError(f, ada));
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+        Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Equal(cloneSha, Staged(repo, AdaBranch));
+    }
+
+    [Fact]
+    public async Task ARealign_WhereTheTeamsCopyIsAlreadyAtTheClone_StillClearsTheConflict()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        // Her clone's tip is amended to another conflicting commit, and the team's copy is already there.
+        File.WriteAllText(Path.Combine(clone.ClonePath, "shared.txt"), "ada's other version\n");
+        AgentGit.Ok(clone, "add", "shared.txt");
+        AgentGit.Ok(clone, "commit", "-q", "--amend", "-m", "amended");
+        var amended = AgentGit.Ok(clone, "rev-parse", "HEAD");
+        AgentGit.Host(repo, "fetch", "-q", Path.Combine(clone.ClonePath, ".git"), "+refs/heads/" + AdaBranch + ":refs/heads/" + AdaBranch);
+        Assert.Equal(amended, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct);
+
+        Assert.False(done.Changed);
+        Assert.Contains("already", done.Message);
+        Assert.Equal(amended, Staged(repo, AdaBranch));
+        Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task APlanOnlyRealign_AndARefusedOne_LeaveTheRefAndTheConflictAsTheyWere()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        var parked = Staged(repo, AdaBranch);
+        var cloneSha = AgentGit.Ok(clone, "rev-parse", "HEAD");
+
+        await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, planOnly: true, ct: Ct);
+        var stale = await Assert.ThrowsAsync<TeamGitRefusal>(() =>
+            f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, expectOld: cloneSha, expectNew: cloneSha, ct: Ct));
+        Assert.Equal("stale", stale.Code);
+        var running = await Assert.ThrowsAsync<TeamGitRefusal>(() =>
+            f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", _ => Task.FromResult<string?>("run 4"), ct: Ct));
+        Assert.Equal("running", running.Code);
+
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Contains("does not merge cleanly", LastError(f, ada));
+    }
+
+    [Fact]
+    public async Task ARealignOfAClone_ThatCannotBeRead_IsRefused_AndKeepsTheConflict()
+    {
+        var (f, ada, _, repo, _) = await AdaInConflictAsync();
+        using var _f = f;
+        var parked = Staged(repo, AdaBranch);
+
+        var refused = await Assert.ThrowsAsync<TeamGitRefusal>(() => f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct));
+
+        Assert.Equal("clone", refused.Code);
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task SyncNow_WithAClone_ThatCannotBeRead_KeepsTheConflict()
+    {
+        var (f, ada, _, repo, _) = await AdaInConflictAsync();
+        using var _f = f;
+        var parked = Staged(repo, AdaBranch);
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task SyncNow_WhereTheCloneStillHasTheParkedCommit_KeepsTheConflict()
+    {
+        var (f, ada, _, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        var parked = Staged(repo, AdaBranch);
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Equal("", AgentGit.Host(repo, "for-each-ref", "refs/sandbox/lookat/")); // the temporary ref is gone
+    }
+
+    [Fact]
+    public async Task SyncNow_AfterTheCloneWasResetByHand_DropsTheNotice_ButTheStateReadAloneNeverLooksAtTheClone()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        var parked = Staged(repo, AdaBranch);
+        AgentGit.Ok(clone, "reset", "-q", "--hard", "HEAD~1");
+        var tip = AgentGit.Ok(clone, "rev-parse", "HEAD");
+
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members); // a plain read leaves the clone alone
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Equal(tip, Staged(repo, AdaBranch));
+        var state = await f.Repos.SyncStateAsync(ada.TeamId, Ct);
+        Assert.Empty(state.Members);
+        Assert.Null(state.Note);
+    }
+
+    [Fact]
+    public async Task SyncNow_AfterTheCloneWasAmendedToAnotherConflictingCommit_KeepsTheConflict_NowAboutTheNewCommit()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        File.WriteAllText(Path.Combine(clone.ClonePath, "shared.txt"), "ada's amended version\n");
+        AgentGit.Ok(clone, "add", "shared.txt");
+        AgentGit.Ok(clone, "commit", "-q", "--amend", "-m", "amended");
+        var amended = AgentGit.Ok(clone, "rev-parse", "HEAD");
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Equal(amended, Staged(repo, AdaBranch));
+        var kept = Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Equal(["shared.txt"], kept.Files);
+    }
+
+    private static string ExtraGit(string cwd, string home, params string[] args)
+    {
+        var r = AgentGit.Run(cwd, home, args);
+        Assert.True(r.ExitCode == 0, $"git {string.Join(' ', args)}: {r.Stderr}");
+        return r.Stdout;
+    }
+
+    /// <summary>Ada's work in the writable extra "cloud" is parked as a conflict: the team's copy there is another commit on the same file.</summary>
+    private static async Task<(TeamsFixture F, MemberRef Ada, ExtraCheckout Extra, string Workspace, string Cloud, string Parked)> AdaInExtraConflictAsync()
+    {
+        SandboxGit.RequireLocalTransport();
+        var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var dir = Path.Combine(f.Db.Dir, "cloud");
+        Directory.CreateDirectory(dir);
+        var (cloud, _) = TeamReposTests.PersonsRepoWithOrigin(dir);
+        await f.Repos.AddExtraAsync(ada.TeamId, "Alpha", "cloud", cloud, null, writable: true, Ct);
+        var checkout = await f.Repos.PrepareAsync(ada, Ct);
+        var extra = Assert.Single(checkout.Extras);
+        File.WriteAllText(Path.Combine(extra.Path, "README.md"), "ada's readme\n");
+        ExtraGit(extra.Path, checkout.Workspace, "add", "README.md");
+        ExtraGit(extra.Path, checkout.Workspace, "-c", "user.name=a", "-c", "user.email=a@x", "commit", "-q", "-m", "ada readme");
+        var parked = ExtraGit(extra.Path, checkout.Workspace, "rev-parse", "HEAD");
+        Assert.Null((await f.Repos.FetchBackAsync(ada, Ct)).Error);
+        // The team's copy in cloud moves to a conflicting commit of its own; Ada's commit is what is parked.
+        TeamSyncTests.BranchWithWork(cloud, AdaBranch, "README.md", "the team's readme\n");
+        AgentGit.Host(cloud, "update-ref", TeamRepos.FetchStagingPrefix + AdaBranch, parked);
+        var state = await f.Repos.SyncStateAsync(ada.TeamId, Ct);
+        Assert.Equal("cloud", Assert.Single(state.Members).Repo);
+        return (f, ada, extra, checkout.Workspace, cloud, parked);
+    }
+
+    [Fact]
+    public async Task InAWritableExtra_ARealignClearsTheConflict()
+    {
+        var (f, ada, extra, _, cloud, parked) = await AdaInExtraConflictAsync();
+        using var _f = f;
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", "cloud", "Ada", null, ct: Ct);
+
+        Assert.True(done.Changed);
+        Assert.Equal(parked, Staged(cloud, AdaBranch));
+        Assert.Equal(parked, AgentGit.Host(cloud, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+    }
+
+    [Fact]
+    public async Task InAWritableExtra_SyncNowDropsTheConflictOfAClonesResetWork_AndKeepsOneItStillHas()
+    {
+        var (f, ada, extra, workspace, cloud, parked) = await AdaInExtraConflictAsync();
+        using var _f = f;
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct); // the clone still has it
+        Assert.Equal(parked, Staged(cloud, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+
+        ExtraGit(extra.Path, workspace, "reset", "-q", "--hard", "HEAD~1");
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.NotEqual(parked, Staged(cloud, AdaBranch));
+    }
 }
