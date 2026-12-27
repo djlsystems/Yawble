@@ -222,6 +222,85 @@ describe('git dialog', () => {
     expect(w.find('[data-test=git-sync-now]').exists()).toBe(false);
   });
 
+  describe('what Sync now left standing', () => {
+    const NOTE = 'main is checked out in C:/r, so the app did not update it';
+    const LEFT = ['Check out another branch in C:/r, then Sync now.', 'members/ops/ada: Ada merges team/ops into it.'];
+    const NOT_CLEARED = 'Sync now did not clear the notice above.';
+    const ada = { member: 'Ada', branch: 'members/ops/ada', repo: null, files: ['a.txt'], since: '2026-01-01T00:00:00Z', escalated: false, reason: null, line: '' };
+    /** Opens the dialog with the note and presses Sync now; `after` is what teams.syncToBase answers from then on. */
+    async function synced(answer: Record<string, unknown>, after: Record<string, unknown> = {}) {
+      const state: Record<string, unknown> = { on: true, note: NOTE, baseBranch: 'main', behind: null, members: [] };
+      const { api } = fakeApi({
+        'git.status': () => base,
+        'teams.syncToBase': () => ({ ...state }),
+        'git.sync': () => { Object.assign(state, after); return { outcome: 'in-step', baseBranch: 'main', baseSha: 'aaaaaaaaaaaa', behind: 0, moved: [], conflicts: [], note: null, ...answer }; },
+      });
+      const w = mount(GitDialog, { props: { api, team } });
+      await flushPromises();
+      await w.get('[data-test=git-sync-now]').trigger('click');
+      await flushPromises();
+      const refresh = async (now: Record<string, unknown>) => { Object.assign(state, now); await w.get('[data-test=git-refresh]').trigger('click'); await flushPromises(); };
+      return { w, refresh, left: () => w.findAll('[data-test=git-sync-remaining-line]').map((l) => l.text()) };
+    }
+
+    it('level: the sentences stand instead of "Already up to main."', async () => {
+      const { w, left } = await synced({ remaining: LEFT });
+      expect(left()).toEqual(LEFT);
+      expect(w.text()).not.toContain('Already up to');
+      expect(w.find('[data-test=git-result]').exists()).toBe(false);
+    });
+
+    it('synced: the sentences stand under "Brought the branches up to main"', async () => {
+      const { w, left } = await synced({ outcome: 'synced', moved: ['team/ops'], remaining: LEFT });
+      expect(w.get('[data-test=git-result]').text()).toBe('Brought the branches up to main (team/ops).');
+      expect(left()).toEqual(LEFT);
+      expect(w.text().indexOf(LEFT[0])).toBeGreaterThan(w.text().indexOf('Brought the branches'));
+    });
+
+    it('conflict: the note and files as before, plus the sentences when there are any', async () => {
+      const some = await synced({ outcome: 'conflict', conflicts: ['a.txt'], note: 'Conflicts.', remaining: LEFT });
+      expect(some.w.get('[data-test=git-result]').text()).toContain('Conflicts.');
+      expect(some.w.get('[data-test=git-result]').text()).toContain('a.txt');
+      expect(some.left()).toEqual(LEFT);
+      const none = await synced({ outcome: 'conflict', conflicts: ['a.txt'], note: 'Conflicts.' });
+      expect(none.w.get('[data-test=git-result]').text()).toContain('Conflicts.');
+      expect(none.left()).toEqual([]);
+    });
+
+    it('nothing left: "Already up to main." and no sentences', async () => {
+      const { w, left } = await synced({ remaining: [] }, { note: null });
+      expect(w.get('[data-test=git-result]').text()).toBe('Already up to main.');
+      expect(left()).toEqual([]);
+    });
+
+    it('an older core: says the notice was not cleared while it stands, else "Already up to main."', async () => {
+      const still = await synced({});
+      expect(still.left()).toEqual([NOT_CLEARED]);
+      expect(still.w.text()).not.toContain('Already up to');
+      await still.refresh({ note: null, members: [ada] }); // the notice is gone, a member still merges
+      expect(still.left()).toEqual([]);
+      const gone = await synced({}, { note: null });
+      expect(gone.left()).toEqual([]);
+      expect(gone.w.get('[data-test=git-result]').text()).toBe('Already up to main.');
+    });
+
+    it('the sentences go with the notice and the merging members, or with a change of team', async () => {
+      const { refresh, left } = await synced({ remaining: LEFT });
+      await refresh({ note: NOTE });
+      expect(left()).toEqual(LEFT);
+      await refresh({ note: null, members: [ada] });
+      expect(left()).toEqual(LEFT);
+      await refresh({ members: [] });
+      expect(left()).toEqual([]);
+
+      const other = await synced({ remaining: LEFT });
+      await other.w.setProps({ team: { ...team, id: 'tm4' } });
+      await flushPromises();
+      expect(other.w.find('[data-test=git-sync-note]').exists()).toBe(true);
+      expect(other.left()).toEqual([]);
+    });
+  });
+
   it('an added repository shows no sync note: Sync now is the main repository\'s', async () => {
     const { api, calls } = fakeApi({
       'teams.repos': () => ({ main: { name: null }, extras: [{ name: 'cloud', writable: true }] }),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
-import type { TeamGitStatus, TeamSummary } from '../../../shared/coreTypes';
+import type { TeamGitStatus, TeamSummary, TeamSyncState } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { useGitBranchDelete, type DialogResult } from '../gitBranchDelete';
@@ -97,14 +97,18 @@ async function loadLinks(s: TeamGitStatus) {
 const which = () => (repo.value ? { teamId: props.team.id, repo: repo.value } : { teamId: props.team.id });
 function pick(name: string) {
   if (repo.value === name) return;
+  reset(name);
+  void load();
+}
+function reset(name: string) {
   repo.value = name;
   status.value = null;
   result.value = null;
+  syncLeft.value = null;
   confirming.value = false;
   deleting.value = null;
   range.value = null;
   preview.value = null;
-  void load();
 }
 
 const short = (sha: string | null | undefined) => (sha ? sha.slice(0, 10) : '—');
@@ -124,7 +128,7 @@ const canMerge = computed(() => status.value?.merge === 'fast-forward' || status
 
 async function load() {
   error.value = null;
-  void loadSyncNote();
+  noteRead = loadSyncNote();
   try {
     status.value = await api.call('git.status', which());
   } catch (e) {
@@ -135,12 +139,22 @@ async function load() {
 // The team's sync note (teams.syncToBase; the main repository only, as Sync now is). Each read lets the core drop the
 // lines whose state is gone; while one still shows, Sync now is offered even when the team branch is level.
 const syncNote = ref<string | null>(null);
+// The latest load's read of the note: Sync now waits for it before it says what is left.
+let noteRead: Promise<void> = Promise.resolve();
+// What Sync now left standing: the core's sentences (remaining), or one line of our own when an older core sends none
+// (aboutNote: it speaks of the note above, so it goes with the note alone). Shown with that Sync now's result only.
+const syncLeft = ref<{ of: DialogResult; lines: string[]; aboutNote: boolean } | null>(null);
+const leftLines = computed(() => (syncLeft.value && syncLeft.value.of === result.value ? syncLeft.value.lines : []));
 async function loadSyncNote() {
   const forRepo = repo.value;
+  const teamId = props.team.id;
   if (forRepo) { syncNote.value = null; return; }
-  let note: string | null;
-  try { note = (await api.call('teams.syncToBase', { teamId: props.team.id }))?.note ?? null; } catch { note = null; }
-  if (repo.value === forRepo) syncNote.value = note;
+  let s: TeamSyncState | null;
+  try { s = await api.call('teams.syncToBase', { teamId }); } catch { s = null; }
+  if (repo.value !== forRepo || props.team.id !== teamId) return;
+  syncNote.value = s?.note ?? null;
+  // The sentences go when the notice does; a failed read says nothing about it.
+  if (s && !s.note && (syncLeft.value?.aboutNote || !s.members?.some((m) => !m.escalated))) syncLeft.value = null;
 }
 const syncNoteLines = computed(() => (syncNote.value ?? '').split('\n').map((l) => l.trim()).filter(Boolean));
 
@@ -251,15 +265,28 @@ async function syncNow() {
   error.value = null;
   const before = status.value?.teamSha ?? null;
   const teamBranch = status.value?.teamBranch ?? 'the team branch';
+  const forRepo = repo.value;
+  const teamId = props.team.id;
+  const elsewhere = () => repo.value !== forRepo || props.team.id !== teamId;
+  result.value = null;
+  syncLeft.value = null;
   try {
     const r = await api.call('git.sync', which());
+    if (elsewhere()) return;
+    await load();
+    await noteRead;
+    if (elsewhere()) return;
     const moved = r.moved.length ? ` (${r.moved.join(', ')})` : '';
+    const level = r.outcome !== 'synced' && r.outcome !== 'conflict';
+    const aboutNote = !r.remaining && level && syncNoteLines.value.length > 0;
+    const lines = aboutNote ? ['Sync now did not clear the notice above.'] : r.remaining ?? [];
+    // Level with something left: the sentences stand instead of "Already up to", so the result has no message.
     result.value = {
       outcome: r.outcome, changed: r.outcome === 'synced', sha: r.baseSha, files: r.conflicts.length ? r.conflicts : null, status: null,
       message: r.outcome === 'conflict' ? (r.note ?? 'Could not sync automatically; nothing changed.')
-        : r.outcome === 'synced' ? `Brought the branches up to ${r.baseBranch}${moved}.` : `Already up to ${r.baseBranch}.`,
+        : r.outcome === 'synced' ? `Brought the branches up to ${r.baseBranch}${moved}.` : lines.length ? '' : `Already up to ${r.baseBranch}.`,
     };
-    await load();
+    if (lines.length) syncLeft.value = { of: result.value, lines, aboutNote };
     const given = r.incoming === undefined ? undefined : { commits: r.incoming ?? [], count: r.incomingCount ?? r.incoming?.length ?? 0 };
     if (r.outcome === 'synced') await commitsIn(teamBranch, given, before, status.value?.teamSha ?? null);
   } catch (e) {
@@ -288,6 +315,8 @@ watch(status, (s) => { links.value = {}; if (s) void loadLinks(s); });
 
 // The repositories first: an unused app-made main makes the dialog open on the added repository.
 onMounted(async () => { await loadChoices(); void load(); });
+// Another team: nothing of the one before stays.
+watch(() => props.team.id, async () => { syncNote.value = null; reset(''); await loadChoices(); void load(); });
 </script>
 
 <template>
@@ -397,8 +426,11 @@ onMounted(async () => { await loadChoices(); void load(); });
         <button data-test="git-refresh" :disabled="!!busy" @click="refresh"><BusyLabel :busy="busy === 'refresh'" text="Refreshing…">Refresh</BusyLabel></button>
       </div>
 
-      <p v-if="result" class="result" :class="{ ok: result.changed }" data-test="git-result">{{ result.message }}
+      <p v-if="result && (result.message || result.files?.length)" class="result" :class="{ ok: result.changed }" data-test="git-result">{{ result.message }}
         <template v-if="result.files?.length"> Files: <code>{{ result.files.join(', ') }}</code></template></p>
+      <div v-if="leftLines.length" class="result left" data-test="git-sync-remaining" role="status">
+        <div v-for="(l, i) in leftLines" :key="i" data-test="git-sync-remaining-line">{{ l }}</div>
+      </div>
       <section v-if="result?.commitsList?.length" class="came-in" data-test="git-result-commits">
         <div class="small"><strong>{{ result.commitsHeading }}</strong></div>
         <CommitList :team="team.name" :commits="result.commitsList" :total="result.commitsTotal" :has-origin="!!status?.origin" />
@@ -489,7 +521,8 @@ onMounted(async () => { await loadChoices(); void load(); });
 .sync-note button { margin-top: 4px; }
 .web { margin-left: 8px; font-size: 12px; }
 .sha { font-family: ui-monospace, Consolas, monospace; }
-.result { padding: 6px 8px; border-left: 3px solid var(--warn-rule); }
+.result { padding: 6px 8px; border-left: 3px solid var(--warn-rule); overflow-wrap: anywhere; }
+.result.left { display: flex; flex-direction: column; gap: 2px; margin: 8px 0; color: var(--ink); }
 .result.ok { border-left-color: var(--ok-rule); }
 .list { width: 100%; border-collapse: collapse; margin: 8px 0; }
 .list th, .list td { text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line); }

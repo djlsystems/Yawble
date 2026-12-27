@@ -29,19 +29,32 @@ const cameIn = ref<{ heading: string; commits: CommitRow[]; total: number; hasOr
 // sends none and the count stays text). The same link again closes the list.
 const range = ref<{ data: CommitRange | null; error: string | null } | null>(null);
 
+// What Sync now left standing: the core's sentences (remaining), or one line of our own when an older core sends none
+// (aboutNote: it speaks of the note above, so it goes with the note alone).
+const left = ref<{ lines: string[]; aboutNote: boolean } | null>(null);
+
 async function load() {
-  try { state.value = await api.call('teams.syncToBase', { teamId: props.team.id }); } catch { state.value = null; }
+  const teamId = props.team.id;
+  let s: TeamSyncState | null;
+  try { s = await api.call('teams.syncToBase', { teamId }); } catch { s = null; }
+  if (props.team.id !== teamId) return;
+  state.value = s;
+  // The sentences go when the notice does; a failed read says nothing about it.
+  if (s && !s.note && (left.value?.aboutNote || !merging.value.length)) left.value = null;
 }
 
 async function syncNow() {
   if (busy.value) return;
+  const teamId = props.team.id;
   busy.value = true;
   error.value = null;
   done.value = null;
+  left.value = null;
   cameIn.value = null;
   range.value = null;
   try {
-    const r = await api.call('git.sync', { teamId: props.team.id });
+    const r = await api.call('git.sync', { teamId });
+    if (props.team.id !== teamId) return;
     const team = state.value?.behind?.teamBranch;
     const total = r.incomingCount ?? r.incoming?.length ?? 0;
     if (r.incoming?.length && team) {
@@ -51,10 +64,14 @@ async function syncNow() {
       try { hasOrigin = !!(await api.call('git.status', { teamId: props.team.id }))?.origin; } catch { /* no mark */ }
       cameIn.value = { heading: commitsInHeading(total, team), commits: r.incoming, total, hasOrigin };
     }
-    done.value = r.outcome === 'synced' ? `Brought the branches up to ${r.baseBranch}${r.moved.length ? ` (${r.moved.join(', ')})` : ''}.`
-      : r.outcome === 'conflict' ? null : `Already up to ${r.baseBranch}.`;
     await load();
-  } catch (e) { error.value = errorText(e); } finally { busy.value = false; }
+    if (props.team.id !== teamId) return;
+    const level = r.outcome !== 'synced' && r.outcome !== 'conflict';
+    if (r.remaining?.length) left.value = { lines: r.remaining, aboutNote: false };
+    else if (!r.remaining && level && state.value?.note) left.value = { lines: ['Sync now did not clear the notice above.'], aboutNote: true };
+    done.value = r.outcome === 'synced' ? `Brought the branches up to ${r.baseBranch}${r.moved.length ? ` (${r.moved.join(', ')})` : ''}.`
+      : level && !left.value ? `Already up to ${r.baseBranch}.` : null;
+  } catch (e) { if (props.team.id === teamId) error.value = errorText(e); } finally { busy.value = false; }
 }
 
 async function toggleRange() {
@@ -87,12 +104,12 @@ const gitError = computed(() => state.value?.error?.trim() || null);
 const sinceText = (at: string) => { const a = agoWords(at); return a ? `since ${a}` : ''; };
 
 usePoll(load, props.pollMs ?? 60000);
-watch(() => props.team.id, () => { mergingOpen.value = false; done.value = null; error.value = null; cameIn.value = null; range.value = null; void load(); });
+watch(() => props.team.id, () => { mergingOpen.value = false; done.value = null; left.value = null; error.value = null; cameIn.value = null; range.value = null; void load(); });
 defineExpose({ load });
 </script>
 
 <template>
-  <div v-if="state && (state.note || merging.length || gitError || state.behind || done || error)" class="sync" data-test="team-sync">
+  <div v-if="state && (state.note || merging.length || gitError || state.behind || done || left || error)" class="sync" data-test="team-sync">
     <div v-if="state.note" class="note" data-test="team-sync-note" role="alert">
       <div class="head">
         <strong>Needs you: the branches could not be brought up automatically.</strong>
@@ -141,7 +158,10 @@ defineExpose({ load });
       <CommitList v-else :team="team.name" :commits="range.data.commits" :total="range.data.count" :has-origin="range.data.hasOrigin"
         empty="No commits: the team branch is level with the base now." />
     </div>
-    <p v-if="done" class="muted small" data-test="team-sync-done">{{ done }}</p>
+    <p v-if="done" class="done muted small" data-test="team-sync-done">{{ done }}</p>
+    <div v-if="left" class="left small" data-test="team-sync-remaining" role="status">
+      <div v-for="(l, i) in left.lines" :key="i" data-test="team-sync-remaining-line">{{ l }}</div>
+    </div>
     <div v-if="cameIn" class="list" data-test="team-sync-came-in">
       <p class="small">{{ cameIn.heading }}</p>
       <CommitList :team="team.name" :commits="cameIn.commits" :total="cameIn.total" :has-origin="cameIn.hasOrigin" />
@@ -168,6 +188,9 @@ defineExpose({ load });
 .merging .who > li { margin-top: 2px; }
 /* Git unreadable: what is shown may be stale. A warning edge, theme colours only. */
 .git-error { margin: 4px 0; padding-left: 8px; border-left: 3px solid var(--warn); color: var(--ink); overflow-wrap: anywhere; }
+/* What Sync now did and what it left: long branch names break anywhere. */
+.done, .left { overflow-wrap: anywhere; }
+.left { display: flex; flex-direction: column; gap: 2px; margin: 4px 0; color: var(--ink); }
 .behind { display: flex; gap: 8px; align-items: center; margin: 4px 0; }
 /* The count is a link, as in the Git dialog. */
 .count { all: unset; cursor: pointer; color: var(--accent); text-decoration: underline; text-underline-offset: 2px; border-radius: 3px; }
