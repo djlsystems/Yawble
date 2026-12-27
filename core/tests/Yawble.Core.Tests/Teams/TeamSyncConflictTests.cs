@@ -616,6 +616,63 @@ public class TeamSyncConflictTests
         Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
     }
 
+    /// <summary>A stale .lock beside the parked ref: git cannot update that ref.</summary>
+    private static string LockParked(string repo)
+    {
+        var lockPath = AgentGit.Host(repo, "rev-parse", "--git-path", TeamRepos.FetchStagingPrefix + AdaBranch + ".lock").Trim();
+        if (!Path.IsPathRooted(lockPath)) lockPath = Path.GetFullPath(Path.Combine(repo, lockPath));
+        Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
+        File.WriteAllText(lockPath, "");
+        return lockPath;
+    }
+
+    [Fact]
+    public async Task ARealign_WhenTheParkedRefCannotBeSet_StillRealigns_KeepsTheConflict_AndSaysWhy()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        var cloneSha = AgentGit.Ok(clone, "rev-parse", "HEAD");
+        var parked = Staged(repo, AdaBranch);
+        LockParked(repo);
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct);
+
+        Assert.True(done.Changed);
+        Assert.Equal(cloneSha, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Contains("does not merge cleanly", LastError(f, ada));
+        Assert.Contains("could not be set", done.Message);
+        Assert.Contains("conflict notice", done.Message);
+        Assert.Contains("Sync now tries again", done.Message);
+        lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
+    }
+
+    [Fact]
+    public async Task ARealign_WhereTheTeamsCopyIsAlreadyAtTheClone_AndTheParkedRefCannotBeSet_KeepsTheConflict_AndSaysWhy()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        File.WriteAllText(Path.Combine(clone.ClonePath, "shared.txt"), "ada's other version\n");
+        AgentGit.Ok(clone, "add", "shared.txt");
+        AgentGit.Ok(clone, "commit", "-q", "--amend", "-m", "amended");
+        var amended = AgentGit.Ok(clone, "rev-parse", "HEAD");
+        AgentGit.Host(repo, "fetch", "-q", Path.Combine(clone.ClonePath, ".git"), "+refs/heads/" + AdaBranch + ":refs/heads/" + AdaBranch);
+        var parked = Staged(repo, AdaBranch);
+        LockParked(repo);
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct);
+
+        Assert.False(done.Changed);
+        Assert.Equal(amended, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Equal(parked, Staged(repo, AdaBranch));
+        Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Contains("already at", done.Message);
+        Assert.Contains("could not be set", done.Message);
+        Assert.Contains("Sync now tries again", done.Message);
+        lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
+    }
+
     [Fact]
     public async Task APlanOnlyRealign_AndARefusedOne_LeaveTheRefAndTheConflictAsTheyWere()
     {

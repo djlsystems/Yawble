@@ -330,6 +330,10 @@ public sealed partial class TeamRepos
         return null;
     }
 
+    /// <summary>The sentence added to a realign's answer when the parked work could not be settled.</summary>
+    private static string LeftConflictText(string why) =>
+        $" The conflict notice for this branch stays, because {why}. Sync now tries again.";
+
     /// <summary>The clone rows of <paramref name="branch"/> that still hold a fetch-back's merge-conflict text lose it.</summary>
     private void ClearConflictError(long teamId, string? repo, string branch)
     {
@@ -395,9 +399,14 @@ public sealed partial class TeamRepos
             if (old == cloneSha && !push)
             {
                 // Already there: a conflict about work the clone no longer has is exactly what the person is stuck with.
-                if (!planOnly) await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct);
+                string? left = null;
+                if (!planOnly && await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct) is { } why1)
+                {
+                    _log?.Invoke($"team {team}: {why1}");
+                    left = LeftConflictText(why1);
+                }
                 return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false,
-                    $"{branch} is already at {user.Member}'s clone ({Short(cloneSha)}).{originNote}");
+                    $"{branch} is already at {user.Member}'s clone ({Short(cloneSha)}).{originNote}{left}");
             }
             var plan = $"{branch} in {shown}: {(old is null ? "none" : Short(old))} -> {Short(cloneSha)} ({user.Member}'s clone).{originNote}";
             if (planOnly) return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false, plan) { Planned = true };
@@ -435,14 +444,19 @@ public sealed partial class TeamRepos
                 }
                 await git.AppendLogAsync(path, record, ct);
                 _log?.Invoke($"team {team}: {record.TrimEnd()}");
-                await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct);
+                string? leftOver = null;
+                if (await SettleParkedWorkLockedAsync(teamId, path, name, branch, cloneSha, ct) is { } why2)
+                {
+                    _log?.Invoke($"team {team}: {why2}");
+                    leftOver = LeftConflictText(why2);
+                }
                 await TryUpdateSharedLockedAsync(team, repo, ct);
                 var restore = (old is null ? $"git branch -D {branch}" : $"git update-ref refs/heads/{branch} {old}")
                               + (push ? originOld is null ? $" and git push origin --delete {branch}" : $" and git push --force-with-lease origin {originOld}:refs/heads/{branch}" : "");
                 return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, push, true,
                     $"realigned {branch} in {shown} to {user.Member}'s clone: {old ?? "none"} -> {cloneSha}."
                     + (push ? $" Origin's copy: {originOld ?? "none"} -> {cloneSha}." : originNote)
-                    + $" The old commit is recorded in .git/{RealignLog}; restore with: {restore}");
+                    + $" The old commit is recorded in .git/{RealignLog}; restore with: {restore}{leftOver}");
             }
             finally
             {
