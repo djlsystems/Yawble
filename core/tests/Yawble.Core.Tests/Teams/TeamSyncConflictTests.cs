@@ -640,10 +640,37 @@ public class TeamSyncConflictTests
         Assert.True(done.Changed);
         Assert.Equal(cloneSha, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
         Assert.Equal(parked, Staged(repo, AdaBranch));
+        // The parked commit is the clone's tip, so the realigned branch holds it and the next look drops the conflict.
+        Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
+        Assert.Contains("could not be set", done.Message);
+        Assert.Contains("conflict notice", done.Message);
+        Assert.Contains("may stay", done.Message);
+        Assert.Contains("Sync now tries again", done.Message);
+        lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
+    }
+
+    [Fact]
+    public async Task ARealign_WhenTheParkedRefCannotBeSet_AndTheClonesNoLongerHasTheParkedCommit_KeepsTheConflict_AndSaysWhy()
+    {
+        var (f, ada, clone, repo, _) = await AdaInConflictByFetchBackAsync();
+        using var _f = f;
+        File.WriteAllText(Path.Combine(clone.ClonePath, "shared.txt"), "ada's other version\n");
+        AgentGit.Ok(clone, "add", "shared.txt");
+        AgentGit.Ok(clone, "commit", "-q", "--amend", "-m", "amended");
+        var amended = AgentGit.Ok(clone, "rev-parse", "HEAD");
+        var parked = Staged(repo, AdaBranch);
+        Assert.NotEqual(amended, parked);
+        LockParked(repo);
+
+        var done = await f.Repos.GitBranchRealignAsync(ada.TeamId, "Alpha", null, "Ada", null, ct: Ct);
+
+        Assert.True(done.Changed);
+        Assert.Equal(amended, AgentGit.Host(repo, "rev-parse", "refs/heads/" + AdaBranch));
+        Assert.Equal(parked, Staged(repo, AdaBranch));
         Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
         Assert.Contains("does not merge cleanly", LastError(f, ada));
         Assert.Contains("could not be set", done.Message);
-        Assert.Contains("conflict notice", done.Message);
+        Assert.Contains("may stay", done.Message);
         Assert.Contains("Sync now tries again", done.Message);
         lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
     }
@@ -669,6 +696,7 @@ public class TeamSyncConflictTests
         Assert.Single((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
         Assert.Contains("already at", done.Message);
         Assert.Contains("could not be set", done.Message);
+        Assert.Contains("may stay", done.Message);
         Assert.Contains("Sync now tries again", done.Message);
         lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
     }

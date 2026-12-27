@@ -330,9 +330,12 @@ public sealed partial class TeamRepos
         return null;
     }
 
-    /// <summary>The sentence added to a realign's answer when the parked work could not be settled.</summary>
+    /// <summary>
+    /// The sentence added to a realign's answer when the parked work could not be settled: the notice may stay (it goes at
+    /// the next look when the branch already holds the parked commit), and if it does, Sync now tries again.
+    /// </summary>
     private static string LeftConflictText(string why) =>
-        $" The conflict notice for this branch stays, because {why}. Sync now tries again.";
+        $" The conflict notice for this branch may stay, because {why}; if it does, Sync now tries again.";
 
     /// <summary>The clone rows of <paramref name="branch"/> that still hold a fetch-back's merge-conflict text lose it.</summary>
     private void ClearConflictError(long teamId, string? repo, string branch)
