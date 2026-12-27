@@ -77,6 +77,25 @@ public class BranchRestoreTests
     }
 
     [Fact]
+    public async Task APutBack_RemovesTheParkedWorkAndTheConflict_SoTheNextFetchBackReadsTheRestoredClone()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var restart = (await GoAsync(r)).Result!;
+        var restore = (await RestoreAsync(r, restart.BackupId)).Result!;
+        Assert.Equal(r.Old, TeamRef(r));
+        await ParkConflictAsync(r); // conflicts with the copy that is back
+        Assert.NotNull(Staging(r));
+
+        Assert.True((await RestoreAsync(r, restore.BackupId)).Result!.Finished);
+
+        Assert.Null(Staging(r));
+        var state = await f.Repos.SyncStateAsync(r.Ada.TeamId, Ct);
+        Assert.Empty(state.Members);
+        Assert.Null(state.Note);
+    }
+
+    [Fact]
     public async Task ARestore_LeavesOriginAlone_WhenTheRestartDidNotChangeIt_AndSaysWhy()
     {
         using var f = new TeamsFixture();

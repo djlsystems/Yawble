@@ -138,6 +138,108 @@ public sealed partial class TeamRepos
         return (byRepo, errors.Count == 0 ? null : string.Join('\n', errors));
     }
 
+    /// <summary>The temporary ref a clone's tip is fetched to while a parked conflict is looked at (always removed).</summary>
+    private const string LookAtPrefix = "refs/sandbox/lookat/";
+
+    /// <summary>
+    /// Sync now's look at the clones: for each branch git shows as in conflict (the main repository and the writable extras),
+    /// the member's clone branch is read as a realign reads it (never running git inside the clone). The parked commit still
+    /// in the clone's branch: the conflict stays. Not any more (reset or amended): the staging ref is set to the clone's tip
+    /// with a compare-and-swap and git judges again. A clone that cannot be read, has no such branch, whose restart is not
+    /// finished, or any git error: the conflict stays, never dropped on doubt. The caller holds the team lock. Replaced: a
+    /// staging ref was replaced. WhyNot: for each conflict whose clone could not be looked at, why (by repository name, "" the
+    /// main one, and branch).
+    /// </summary>
+    private async Task<(bool Replaced, Dictionary<(string Repo, string Branch), string> WhyNot)> ReplaceGoneParkedWorkAsync(long teamId, string team, string mainPath,
+        IReadOnlyDictionary<string, IReadOnlyList<ParkedConflict>> parked, CancellationToken ct)
+    {
+        var replaced = false;
+        var whyNot = new Dictionary<(string Repo, string Branch), string>();
+        foreach (var (repoName, list) in parked)
+        {
+            var path = repoName.Length == 0 ? mainPath : ExtrasOf(teamId).FirstOrDefault(e => e.Name == repoName)?.Path;
+            if (path is null) continue;
+            foreach (var conflict in list)
+            {
+                try
+                {
+                    var (done, why) = await ReplaceGoneParkedCommitAsync(teamId, team, path, repoName, conflict, ct);
+                    replaced |= done;
+                    if (why is not null) whyNot[(repoName, conflict.Branch)] = why;
+                }
+                catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception)
+                {
+                    _log?.Invoke($"team {team}: {conflict.Member}'s clone was not looked at for {conflict.Branch}: {e.Message}; the conflict stays");
+                    whyNot[(repoName, conflict.Branch)] = PushRefusal.OneLine(e.Message, 200);
+                }
+            }
+        }
+        return (replaced, whyNot);
+    }
+
+    /// <summary>Replaced true when the staging ref was set to the clone's tip; Why when the clone could not be looked at (the conflict stays).</summary>
+    private async Task<(bool Replaced, string? Why)> ReplaceGoneParkedCommitAsync(long teamId, string team, string path, string repoName, ParkedConflict conflict, CancellationToken ct)
+    {
+        var branch = conflict.Branch;
+        if (UnfinishedRestartOfBranch(teamId, branch) is { } unfinished) return (false, unfinished);
+        var user = RepoUsers(path).FirstOrDefault(u => u.TeamId == teamId && u.Branch == branch);
+        if (user is null) return (false, $"it has no clone of {branch} recorded");
+        if (CloneGitDirProblem(user.ClonePath) is { } problem) return (false, problem);
+        var gitDir = Path.Combine(user.ClonePath, ".git");
+        var listed = await Git.FetchLocalAsync(path, ["ls-remote", StrictUploadPack, "--", gitDir, "refs/heads/" + branch], ct);
+        if (listed.ExitCode != 0) return (false, PushRefusal.OneLine(listed.Stderr, 200));
+        if (listed.Stdout.Split('\t', 2)[0].Trim().Length == 0) return (false, $"it has no branch {branch}");
+        var staging = FetchStagingPrefix + branch;
+        var oldCommit = await RevAsync(path, staging, ct);
+        if (oldCommit is null) return (false, null);
+        var temp = LookAtPrefix + branch;
+        try
+        {
+            var fetched = await Git.FetchLocalAsync(path,
+                ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, $"+refs/heads/{branch}:{temp}"], ct);
+            if (fetched.ExitCode != 0) return (false, PushRefusal.OneLine(fetched.Stderr, 200));
+            var tip = await RevAsync(path, temp, ct);
+            if (tip is null) return (false, "its branch could not be read");
+            var contains = await Git.TryRunAsync(path, ["merge-base", "--is-ancestor", oldCommit, tip], ct);
+            if (contains.ExitCode == 0) return (false, null); // the clone still has the parked commit
+            if (contains.ExitCode != 1) return (false, PushRefusal.OneLine(contains.Stderr, 200)); // anything but a plain "no" is doubt
+            var swapped = await Git.TryRunAsync(path, ["update-ref", "-m", "the clone's branch no longer has the parked commit", staging, tip, oldCommit], ct);
+            if (swapped.ExitCode != 0) return (false, null); // the staging ref moved meanwhile: the next look sees it
+            _log?.Invoke($"team {team}: {conflict.Member}'s clone no longer has the parked commit {Short(oldCommit)} of {branch}{(repoName.Length == 0 ? "" : " in " + repoName)}; the parked work is now {Short(tip)}");
+            return (true, null);
+        }
+        finally
+        {
+            await Git.TryRunAsync(path, ["update-ref", "-d", temp], CancellationToken.None);
+        }
+    }
+
+    /// <summary>
+    /// What Sync now left standing, in plain sentences (<see cref="BranchSyncResult.Remaining"/>): one for each member conflict
+    /// that is still there, naming what clears it, and one when other lines of the stored notice stay.
+    /// </summary>
+    private List<string> RemainingAfterSync(TeamRepo repo, IReadOnlyDictionary<string, IReadOnlyList<ParkedConflict>> parked,
+        IReadOnlyDictionary<(string Repo, string Branch), string> unreadable, bool otherLinesStay)
+    {
+        var lines = new List<string>();
+        var extras = ExtrasOf(repo.TeamId);
+        foreach (var (repoName, list) in parked)
+        {
+            var baseBranch = repoName.Length == 0 ? repo.BaseBranch : extras.FirstOrDefault(e => e.Name == repoName)?.BaseBranch ?? repo.BaseBranch;
+            foreach (var c in list)
+            {
+                var where = repoName.Length == 0 ? "" : " in " + repoName;
+                var state = unreadable.TryGetValue((repoName, c.Branch), out var why)
+                    ? $"{c.Member}'s clone could not be looked at ({why.TrimEnd('.')})"
+                    : $"{c.Member}'s clone still has that work";
+                lines.Add($"Sync now cannot clear {c.Member}'s conflict on {c.Branch}{where}: {state}. {c.Member} can merge {c.Branch} from the team bundle and resolve the conflicts, "
+                    + $"or in Git, Tidy branches, you can realign the branch to the clone or start it again from {baseBranch}.");
+            }
+        }
+        if (otherLinesStay) lines.Add("Sync now cannot clear the rest of the notice: do what its lines say, then press Sync now again.");
+        return lines;
+    }
+
     /// <summary>
     /// Brings the kept conflicts in line with <paramref name="parked"/>: an entry of <paramref name="snapshot"/> (read
     /// BEFORE git was) whose branch no longer conflicts, or whose repository is gone, is dropped; with <paramref name="add"/>
