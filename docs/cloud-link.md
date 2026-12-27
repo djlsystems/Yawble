@@ -808,7 +808,7 @@ still an agent's terminal window.
     {
       "id": "WEB-D10", "team": "web", "title": "Build the login page",
       "item": { "id": "B048", "title": "Live org summary" },
-      "state": "running", "cards": { "done": 2, "total": 5 },
+      "state": "running", "status": "running", "cards": { "done": 2, "total": 5 },
       "startedAt": "2026-11-16T10:00:00Z", "lastActivityAt": "2026-11-16T11:59:00Z", "owner": "Manager",
       "endedAt": null, "expiredAt": null, "expiresAt": "2026-11-23T11:59:00Z", "time": { ... }, "waitingFor": null
     }
@@ -867,6 +867,13 @@ still an agent's terminal window.
   | `completed` | Declared done. |
   | `closed` | Closed by a person. |
   | `expired` | Closed by the app after the team's days of quiet (`expiredAt` says when; `endedAt` is its last real activity). |
+
+  `status` is the Deliverables page's own status of the deliverable, the word its row shows: `running`, `needs-you`,
+  `waiting`, `idle`, `stopped`, `completed`, `closed` or `expired`, or null when the page has none for it. It tells
+  apart what `state` joins: `idle` and `stopped` both leave as `blocked`, `failed` or `nobodyWorking`. `waitingOnPerson`
+  can go with a `status` other than `needs-you`, because the open question behind `state` is read apart from the page; the
+  `status` is always what the row shows. A change of `status` alone is a change of the `deliverables` section. Older cores
+  leave `status` out: read absent as null.
 
   `completed`, `closed` and `expired` are the ended states. Every other state, `failed` included, is open, so the
   deliverable is listed however long ago its last activity was. `id` is the deliverable's identifier as the screens show it

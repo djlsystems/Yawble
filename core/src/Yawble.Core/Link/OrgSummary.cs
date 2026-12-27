@@ -33,7 +33,8 @@ public sealed record OrgTeam(string Name, bool Paused, bool Archived, IReadOnlyL
 /// </summary>
 public sealed record OrgDeliverable(long Id, string Team, string Title, string? Item, string? ItemTitle, string State, int CardsDone, int CardsTotal,
     DateTimeOffset StartedAt, DateTimeOffset LastActivity, string? Owner, DateTimeOffset? EndedAt = null, DateTimeOffset? ExpiredAt = null,
-    DateTimeOffset? ExpiresAt = null, Board.TimeSummary? Time = null, string? WaitingFor = null, string? TeamKey = null);
+    DateTimeOffset? ExpiresAt = null, Board.TimeSummary? Time = null, string? WaitingFor = null, string? TeamKey = null,
+    string? Status = null);
 
 /// <summary>Something waiting for the person: <paramref name="Kind"/> is decision | toolCall | network | tool.</summary>
 public sealed record OrgAsk(string Kind, string? Team, string Title);
@@ -176,6 +177,9 @@ public static class OrgSummary
             ["title"] = Title(w.Title),
             ["item"] = w.Item is null ? null : new JsonObject { ["id"] = w.Item, ["title"] = w.ItemTitle is null ? null : Title(w.ItemTitle) },
             ["state"] = w.State,
+            // The Deliverables page's own status (DeliverableStatuses: running, needs-you, waiting, idle, stopped, completed,
+            // closed, expired); null when the page has none for it.
+            ["status"] = w.Status,
             ["cards"] = new JsonObject { ["done"] = w.CardsDone, ["total"] = w.CardsTotal },
             ["startedAt"] = Time(w.StartedAt),
             ["lastActivityAt"] = Time(w.LastActivity),

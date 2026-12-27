@@ -385,6 +385,42 @@ public class OrgSummaryTests
         Assert.Equal("blocked", AppOrgSummarySource.StateOf(W("open"), false, true, false, DeliverableStatuses.Idle));
     }
 
+    [Fact]
+    public void ADeliverablesStatus_IsTheDeliverablesPagesOwn_NullWhenThePageHasNone()
+    {
+        DeliverableSummary W(string state) => new(1, "t", "Manager", state, false, [], null, Now, Now, 1);
+        foreach (var status in DeliverableStatuses.All.Where(s => s is not (DeliverableStatuses.Completed or DeliverableStatuses.Closed or DeliverableStatuses.Expired)))
+            Assert.Equal(status, AppOrgSummarySource.StatusOf(W("open"), status));
+        Assert.Null(AppOrgSummarySource.StatusOf(W("open"), null));
+        Assert.Equal("completed", AppOrgSummarySource.StatusOf(W("completed"), null));
+        Assert.Equal("closed", AppOrgSummarySource.StatusOf(W("closed"), null));
+        Assert.Equal("expired", AppOrgSummarySource.StatusOf(W("expired"), null));
+
+        // The state's waitingOnPerson can go with a page status other than needs-you: an open decision is read apart from the page.
+        Assert.Equal("waitingOnPerson", AppOrgSummarySource.StateOf(W("open"), true, false, false, DeliverableStatuses.Running));
+        Assert.Equal("running", AppOrgSummarySource.StatusOf(W("open"), DeliverableStatuses.Running));
+    }
+
+    [Fact]
+    public void TheStatusOfEachDeliverable_IsSent_AndAChangeOfStatusAloneIsAChangeOfTheDeliverablesSection()
+    {
+        OrgDeliverable D(string state, string? status) =>
+            new(10, "web", "Build", null, null, state, 0, 0, Now.AddHours(-2), Now.AddMinutes(-1), "Manager", Status: status);
+        OrgSummaryFacts F(params OrgDeliverable[] rows) =>
+            new(new OrgComputer("PC", null, "1", "w", Now.AddHours(-1), 0, 1, 0), [], rows, [], []);
+        var rows = new[] { D(OrgSummary.Running, "running"), D(OrgSummary.WaitingOnPerson, "needs-you"), D(OrgSummary.NobodyWorking, "idle"), D(OrgSummary.NobodyWorking, null) };
+        foreach (var row in rows)
+        {
+            var sent = OrgSummary.Build(F(row), Now)["deliverables"]!.AsArray().Single()!.AsObject();
+            Assert.True(sent.ContainsKey("status"));
+            Assert.Equal(row.Status, sent["status"]?.GetValue<string>());
+        }
+
+        var idle = OrgSummary.Build(F(D(OrgSummary.NobodyWorking, "idle")), Now);
+        var stopped = OrgSummary.Build(F(D(OrgSummary.NobodyWorking, "stopped")), Now);
+        Assert.Equal(["deliverables"], OrgSummary.Changed(idle, stopped));
+    }
+
     [Theory]
     [InlineData("Runs", "run failed", "error")]
     [InlineData("Runs", "run start_failed", "error")]

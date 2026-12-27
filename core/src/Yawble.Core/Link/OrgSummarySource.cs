@@ -68,7 +68,7 @@ public sealed class AppOrgSummarySource(
                     ?? (onBoard.Select(c => Board.BoardStore.ItemId(c.Item)).FirstOrDefault(i => i is not null) is { } id ? board?.Item(id) : null);
                 deliverables.Add(new OrgDeliverable(w.Id, t.Name, w.Title, item?.Label, item?.Title, state,
                     onBoard.Count(c => c.Lane == "done"), onBoard.Count, w.StartedAt, w.LastAt, w.Owner, w.EndedAt, w.ExpiredAt, w.ExpiresAt, w.Time,
-                    state == OrgSummary.WaitingOnWork ? page.WaitingFor ?? "pending" : null, key));
+                    state == OrgSummary.WaitingOnWork ? page.WaitingFor ?? "pending" : null, key, StatusOf(w, page.Status)));
             }
             if (integrations is not null)
                 asks.AddRange(integrations.Asks(t.Id, pendingOnly: true).Select(a => new OrgAsk("toolCall", t.Name, $"{a.Member}: {a.Integration} {string.Join(' ', a.Args)}".Trim())));
@@ -97,6 +97,18 @@ public sealed class AppOrgSummarySource(
     /// <summary>What a running agent is doing: its open card on the board, else the status line it last gave.</summary>
     private string? Doing(string team, AgentCard c) =>
         board?.OpenCardOf(team, c.Member.Name) is { } card ? $"card {card.Id}: {card.Title}" : c.StatusLine;
+
+    /// <summary>
+    /// The Deliverables page's status of a deliverable, as its row shows it: an ended one says completed, closed or expired;
+    /// an open one the page's status, or null when the page has none for it.
+    /// </summary>
+    internal static string? StatusOf(DeliverableSummary w, string? pageStatus) => w.State switch
+    {
+        "completed" => DeliverableStatuses.Completed,
+        "closed" => DeliverableStatuses.Closed,
+        "expired" => DeliverableStatuses.Expired,
+        _ => pageStatus,
+    };
 
     /// <summary>The summary's state of a deliverable (OrgSummary.DeliverableStates).</summary>
     /// <remarks>
