@@ -1599,6 +1599,8 @@ export interface TeamSyncMember {
 export interface BranchSyncResult {
   outcome: 'off' | 'no-base' | 'in-step' | 'synced' | 'conflict'; baseBranch: string; baseSha: string | null; behind: number;
   moved: string[]; conflicts: string[]; note: string | null;
+  /** Plain sentences saying what clears what Sync now left standing; empty when nothing is left, absent from an older core. */
+  remaining?: string[];
   /** The commits the team branch received from the base, newest first (empty when nothing came in; absent from an
    * older core: the dialog reads them with git.commitRange from the team commit before to the one after). */
   incoming?: CommitRow[]; incomingCount?: number; incomingTruncated?: boolean; incomingRange?: CommitRangeRef | null;
