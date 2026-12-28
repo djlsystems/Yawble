@@ -230,6 +230,25 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task ChoosingAProgramsFile_IsTheComputersWindowsOnly_AtEveryAccess_AndNeverReachesTheCoreOverTheLink()
+    {
+        const string method = "integrations.choosePath";
+        var p = new JsonObject { ["name"] = "gh", ["path"] = "/opt/homebrew/bin/gh" };
+        await using var fx = new Fixture();
+        Assert.False(RemoteAccess.OnAllowList(method));
+        Assert.Equal(RemoteAccess.ChoosePathRefusal, RemoteAccess.Refusal(method, p, RemoteAccess.Full));
+        Assert.Equal(Visitor, RemoteAccess.Refusal(method, p, RemoteAccess.Read));
+        foreach (var (access, text) in new[] { ("full", RemoteAccess.ChoosePathRefusal), ("read", Visitor) })
+        {
+            var sent = await fx.CallAsync("v3", 1, method, p.DeepClone().AsObject(), access);
+            Assert.Equal(text, sent["error"]!["message"]!.GetValue<string>());
+        }
+        Assert.Empty(fx.Calls);
+        // its neighbours are not refused with it
+        Assert.Null(RemoteAccess.Refusal("integrations.detect", p, RemoteAccess.Full));
+    }
+
+    [Fact]
     public async Task TheNamesATeamMoveChanged_AreReadByEveryoneWhoReadsTheIntegrations()
     {
         await using var fx = new Fixture();

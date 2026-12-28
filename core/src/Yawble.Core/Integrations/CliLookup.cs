@@ -13,8 +13,12 @@ public sealed record CliLookupHost(
     Func<string, IReadOnlyList<string>> ReadLines,
     Func<string, IReadOnlyList<string>> FilesIn,
     Func<string, bool> FileExists,
-    Func<string, bool> FolderExists)
+    Func<string, bool> FolderExists,
+    Func<string, bool>? CanRun = null)
 {
+    /// <summary>Whether a file can be run (macOS and Linux: an execute permission). A host that gives none runs any file it has.</summary>
+    public bool IsExecutable(string file) => CanRun?.Invoke(file) ?? true;
+
     public static CliLookupHost ForThisComputer { get; } = new(
         OperatingSystem.IsWindows() ? CliLookupOs.Windows : OperatingSystem.IsMacOS() ? CliLookupOs.Mac : CliLookupOs.Linux,
         () => Environment.GetEnvironmentVariable("PATH"),
@@ -22,7 +26,8 @@ public sealed record CliLookupHost(
         CliLookup.ReadLinesOrEmpty,
         CliLookup.FilesInOrEmpty,
         File.Exists,
-        Directory.Exists);
+        Directory.Exists,
+        CliLookup.CanRunOnThisComputer);
 }
 
 /// <summary>
@@ -42,11 +47,11 @@ public static class CliLookup
     /// <summary>The executable for a name, or null. A name that is a full path is returned when the file is there.</summary>
     public static string? Find(string name, CliLookupHost host)
     {
-        if (Path.IsPathFullyQualified(name)) return host.FileExists(name) ? name : null;
+        if (IsFullPath(name, host.Os)) return host.FileExists(name) ? name : null;
         if (host.Os == CliLookupOs.Windows)
         {
             var exts = (host.PathExt() ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries);
-            foreach (var dir in (host.PathVariable() ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+            foreach (var dir in (host.PathVariable() ?? "").Split(';', StringSplitOptions.RemoveEmptyEntries))
             {
                 foreach (var ext in exts)
                 {
@@ -64,7 +69,7 @@ public static class CliLookup
         {
             try
             {
-                var candidate = Path.Combine(dir, name);
+                var candidate = dir.TrimEnd('/') + "/" + name;
                 if (host.FileExists(candidate)) return candidate;
             }
             catch (ArgumentException) { }
@@ -87,11 +92,56 @@ public static class CliLookup
             var key = f.Length > 1 ? f.TrimEnd('/', '\\') : f;
             if (seen.Add(key)) list.Add(f);
         }
-        foreach (var d in (host.PathVariable() ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)) Add(d);
+        foreach (var d in (host.PathVariable() ?? "").Split(host.Os == CliLookupOs.Windows ? ';' : ':', StringSplitOptions.RemoveEmptyEntries)) Add(d);
         if (host.Os == CliLookupOs.Windows) return list;
         foreach (var d in EtcPathsFolders(host.ReadLines, host.FilesIn)) if (d.TrimStart().StartsWith('/')) Add(d);
-        foreach (var d in host.Os == CliLookupOs.Mac ? MacKnownFolders : LinuxKnownFolders) Add(d);
+        foreach (var d in KnownFolders(host.Os)) Add(d);
         return list;
+    }
+
+    /// <summary>The known folders searched last on macOS and Linux (none on Windows).</summary>
+    public static IReadOnlyList<string> KnownFolders(CliLookupOs os) =>
+        os == CliLookupOs.Mac ? MacKnownFolders : os == CliLookupOs.Linux ? LinuxKnownFolders : [];
+
+    /// <summary>
+    /// What a person reads when a CLI is not found, built from the same folder lists <see cref="Folders"/> searches: on macOS and
+    /// Linux the PATH the app started with (its folders are not printed), /etc/paths, /etc/paths.d and the known folders by
+    /// name; on Windows the folders on PATH. It says the file can be chosen in the Yawble window on this computer.
+    /// </summary>
+    public static string NotFoundSentence(string name, CliLookupHost host)
+    {
+        string where;
+        if (host.Os == CliLookupOs.Windows)
+        {
+            var folders = Folders(host);
+            where = folders.Count == 0 ? "PATH, which lists no folders" : "the folders on PATH (" + string.Join("; ", folders) + ")";
+        }
+        else where = "the PATH Yawble started with, in /etc/paths and /etc/paths.d, and in " + string.Join(" and ", KnownFolders(host.Os));
+        return $"Yawble did not find {name}. It looked in {where}. You can choose its file in the Yawble window on this computer.";
+    }
+
+    public static string NotFoundSentence(string name) => NotFoundSentence(name, CliLookupHost.ForThisComputer);
+
+    /// <summary>
+    /// Why a file the person chose cannot be the CLI <paramref name="name"/>, or null when it can: not a full path, a folder,
+    /// no file there, a file of another name (any letter case; on Windows the name with a PATHEXT ending), or on macOS and
+    /// Linux a file that is not executable. Reads only through <paramref name="host"/>.
+    /// </summary>
+    public static string? ChosenProblem(string name, string path, CliLookupHost host)
+    {
+        var windows = host.Os == CliLookupOs.Windows;
+        if (!IsFullPath(path, host.Os))
+            return $"{path} is not a full path: give the whole path of the file, from the top of the drive or from /";
+        if (host.FolderExists(path)) return $"{path} is a folder: choose the program file inside it";
+        if (!host.FileExists(path)) return $"There is no file at {path}";
+        var file = path[(path.LastIndexOfAny(windows ? ['/', '\\'] : ['/']) + 1)..];
+        var named = windows
+            ? (host.PathExt() ?? ".COM;.EXE;.BAT;.CMD").Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Any(ext => string.Equals(file, name + ext.Trim(), StringComparison.OrdinalIgnoreCase))
+            : string.Equals(file, name, StringComparison.OrdinalIgnoreCase);
+        if (!named) return $"The file is named {file}, which is not {name}: choose the file that is {name}" + (windows ? " (its name with an ending such as .exe or .cmd)" : "");
+        if (!windows && !host.IsExecutable(path)) return $"{path} is not an executable file";
+        return null;
     }
 
     /// <summary>The lines of /etc/paths, then of each file of /etc/paths.d (sorted by name), as they are written.</summary>
@@ -117,7 +167,7 @@ public static class CliLookup
             if (string.IsNullOrEmpty(folder) || !folder.StartsWith('/')) return;
             if (have.Add(Normal(folder)) && host.FolderExists(folder)) add.Add(folder);
         }
-        if (Path.IsPathFullyQualified(program)) Add(Path.GetDirectoryName(program));
+        if (IsFullPath(program, host.Os) && program.LastIndexOf('/') is > 0 and var slash) Add(program[..slash]);
         foreach (var f in Folders(host)) Add(f);
         return add.Count == 0 ? current : (current.Length == 0 ? "" : current.TrimEnd(':') + ":") + string.Join(':', add);
     }
@@ -138,7 +188,17 @@ public static class CliLookup
     public static string StartName(string name, CliLookupHost host) =>
         host.Os == CliLookupOs.Windows ? name : Find(name, host) ?? name;
 
+    /// <summary>Whether a path is a full one on that OS (macOS and Linux: from /), whatever OS runs the code.</summary>
+    private static bool IsFullPath(string path, CliLookupOs os) => os == CliLookupOs.Windows ? Path.IsPathFullyQualified(path) : path.StartsWith('/');
+
     private static string Normal(string folder) => folder.Length > 1 ? folder.TrimEnd('/') : folder;
+
+    internal static bool CanRunOnThisComputer(string file)
+    {
+        if (OperatingSystem.IsWindows()) return true;
+        try { return (File.GetUnixFileMode(file) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0; }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     internal static IReadOnlyList<string> ReadLinesOrEmpty(string file)
     {
