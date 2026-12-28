@@ -68,6 +68,37 @@ public partial class TeamMoveCreatesTests
         Assert.DoesNotContain(Lines(m), l => l.Contains("tested", StringComparison.Ordinal));
         Assert.DoesNotContain(m.Target.Log, l => l.Contains("test of the Connection", StringComparison.Ordinal));
         Assert.All(m.Target.Created.Preview(MoveId, m.Target.Count("SELECT id FROM teams")), i => Assert.Null(i.Keep));
+
+        // The Ready list says that the mailbox is not tested, and reading it tests nothing either.
+        Assert.Equal("Gmail", Assert.Single(await NotTestedHere(m)).Name);
+        Assert.Empty(m.Target.Http.Requests);
+        Assert.Empty(m.Target.Mail.Opened);
+        Assert.Empty(m.Target.Tested);
+        Assert.Equal("untested", ConnectionHere(m, "Gmail").Status);
+    }
+
+    private static async Task<List<Core.Teams.ReadyItem>> NotTestedHere(Move m) =>
+        [.. (await m.Target.Engine.ReadyChecklistAsync(m.Target.Count("SELECT id FROM teams"), Ct)).Where(i => i.Kind == Core.Teams.TeamReadyChecklist.NotTested)];
+
+    [Theory]
+    [InlineData("works", null)]
+    [InlineData("untested", "the mailbox Gmail has not been tested on this computer: scripts that use it may fail")]
+    [InlineData("needs_reconnect", "the last test of the mailbox Gmail failed: refused")]
+    public async Task AReusedMailbox_HasAnItemOnlyWhenItDoesNotWorkHere(string status, string? fails)
+    {
+        var m = await NewMove(here =>
+        {
+            var mail = here.Connection("Gmail", "email", MailFields(), ("password", TokenHere));
+            here.Sql($"INSERT INTO email_integrations (name, connection_id, created_at, updated_at) VALUES ('Gmail', {mail}, {MoveRig.At})");
+            here.Connections.MarkStatus(mail, status, status == "needs_reconnect" ? "refused" : null);
+        });
+        await Send(m, secrets: true);
+        Assert.True((await Receive(m))!.Ok);
+
+        Assert.Equal(1, Here(m).Mailboxes);
+        Assert.Equal(fails is null ? [] : [fails], (await NotTestedHere(m)).Select(i => i.Fails));
+        Assert.Empty(m.Target.Mail.Opened);
+        Assert.Equal(status, ConnectionHere(m, "Gmail").Status);
     }
 
     [Fact]

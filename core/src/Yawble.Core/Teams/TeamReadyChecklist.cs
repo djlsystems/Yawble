@@ -41,10 +41,10 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
 {
     private string Cs => connectionString;
 
-    public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing", NotLinked = "notLinked";
+    public const string Secret = "secret", SignIn = "signIn", PathToMap = "path", ProgramWaitingKind = "programWaiting", CliMissing = "cliMissing", NotLinked = "notLinked", NotTested = "notTested";
 
     /// <summary>Every kind an item can have.</summary>
-    public static IReadOnlyList<string> Kinds { get; } = [Secret, SignIn, PathToMap, ProgramWaitingKind, CliMissing, NotLinked];
+    public static IReadOnlyList<string> Kinds { get; } = [Secret, SignIn, PathToMap, ProgramWaitingKind, CliMissing, NotLinked, NotTested];
 
     /// <summary>
     /// The subject of a notLinked item about an entry of the team file (a Connection or integration the person left for later, or whose link
@@ -80,13 +80,20 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     private static string StoredSubject(ReadyItem i) =>
         i.NamedFields.Count == 0 ? i.Subject : i.Subject + FieldsMark + string.Join(',', i.NamedFields);
 
+    /// <summary>
+    /// The kind in the item's row. The table takes a fixed list of kinds, and a row outside it would undo the whole write, so a mailbox that is not
+    /// tested is stored as a notLinked row told apart by its subject, and read back as <see cref="NotTested"/>. A core that does not know that subject shows nothing for it.
+    /// </summary>
+    private static string StoredKind(ReadyItem i) => i.Kind == NotTested ? NotLinked : i.Kind;
+
     /// <summary>The stored subject of a notLinked item about the integration of this sort with this id.</summary>
     internal static string NotLinkedSubject(string sort, long id) => sort + FieldsMark + id.ToString(CultureInfo.InvariantCulture);
 
     private static ReadyItem WithStoredSubject(ReadyItem i, string stored)
     {
         var at = stored.IndexOf(FieldsMark);
-        return at < 0 ? i with { Subject = stored } : i with { Subject = stored[..at], Fields = [.. stored[(at + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries)] };
+        var item = at < 0 ? i with { Subject = stored } : i with { Subject = stored[..at], Fields = [.. stored[(at + 1)..].Split(',', StringSplitOptions.RemoveEmptyEntries)] };
+        return item.Subject == MadeMailbox ? item with { Kind = NotTested } : item;
     }
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
@@ -112,7 +119,7 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
                 c.Exec(tx, """
                     INSERT INTO team_ready_items (team_id, kind, name, subject, fails, fix, created_at, link_entry) VALUES ($t, $k, $n, $s, $f, $x, $at, $e)
                     ON CONFLICT (team_id, kind, name, subject) DO UPDATE SET fails = excluded.fails, fix = excluded.fix, link_entry = excluded.link_entry;
-                    """, ("$t", teamId), ("$k", i.Kind), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now), ("$e", i.LinkEntry));
+                    """, ("$t", teamId), ("$k", StoredKind(i)), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now), ("$e", i.LinkEntry));
         });
     }
 
@@ -168,6 +175,8 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
             && open.Any(o => o.Kind == Secret && IsConfirmSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
         open.RemoveAll(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection
             && open.Any(o => o.Kind == Secret && IsConnectionSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
+        // A mailbox that still lacks a value cannot be tested yet: its Connection's own item asks for the value first.
+        open.RemoveAll(i => i.Subject == MadeMailbox && open.Any(o => LacksValueOf(o, i)));
         return open;
     }
 

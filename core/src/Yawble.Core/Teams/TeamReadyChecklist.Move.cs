@@ -18,8 +18,9 @@ public sealed partial class TeamReadyChecklist
     /// Subjects of the items a move that creates writes, in the kinds there are: <c>secret</c> (a Connection made with fields that have no value, or an MCP
     /// server's own variables), <c>signIn</c> (a sign-in to do again) and <c>programWaiting</c> (a program that asks before each run). An MCP server or CLI
     /// that is off for the team is a <c>notLinked</c> item of its sort (<see cref="McpSort"/>, <see cref="CliSort"/>) marked with <see cref="MoveMark"/>.
+    /// A mailbox that no Test has proved on this computer is a <c>notTested</c> item, tied to its email Connection.
     /// </summary>
-    public const string MadeConnection = "madeConnection", MadeSignIn = "madeSignIn", MadeMcpEnv = "madeMcpEnv", AsksEachRun = "asksEachRun";
+    public const string MadeConnection = "madeConnection", MadeSignIn = "madeSignIn", MadeMcpEnv = "madeMcpEnv", AsksEachRun = "asksEachRun", MadeMailbox = "madeMailbox";
 
     /// <summary>The link entry of a notLinked item that a move that creates wrote: only it gets the command read from the row.</summary>
     internal const string MoveMark = "{\"move\":true}";
@@ -41,7 +42,15 @@ public sealed partial class TeamReadyChecklist
         return open.Contains;
     }
 
-    private static bool IsMoveSubject(string subject) => subject is MadeConnection or MadeSignIn or MadeMcpEnv or AsksEachRun;
+    private static bool IsMoveSubject(string subject) => subject is MadeConnection or MadeSignIn or MadeMcpEnv or AsksEachRun or MadeMailbox;
+
+    /// <summary>
+    /// Whether <paramref name="item"/> is the open item of a value that the Connection of <paramref name="mailbox"/> lacks. One that offers to keep the
+    /// value that is here lacks none.
+    /// </summary>
+    private static bool LacksValueOf(ReadyItem item, ReadyItem mailbox) => item.Kind == Secret && (item.Subject == MadeConnection
+        ? item.NamedFields.SequenceEqual(mailbox.NamedFields)
+        : IsConnectionSubject(item.Subject) && item.Detail?.ContainsKey("keepable") != true && string.Equals(item.Name, mailbox.Name, StringComparison.OrdinalIgnoreCase));
 
     private static ReadyItem Mine(string kind, string name, string subject, long id, string linkEntry = "") =>
         new(kind, name, "", "", subject, [id.ToString(CultureInfo.InvariantCulture)], linkEntry);
@@ -63,18 +72,19 @@ public sealed partial class TeamReadyChecklist
         {
             foreach (var i in old)
                 c.Exec(tx, "DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND name = $n AND subject = $s;",
-                    ("$t", teamId), ("$k", i.Kind), ("$n", i.Name), ("$s", StoredSubject(i)));
+                    ("$t", teamId), ("$k", StoredKind(i)), ("$n", i.Name), ("$s", StoredSubject(i)));
             foreach (var i in items)
                 c.Exec(tx, """
                     INSERT INTO team_ready_items (team_id, kind, name, subject, fails, fix, created_at, link_entry) VALUES ($t, $k, $n, $s, $f, $x, $at, $e)
                     ON CONFLICT (team_id, kind, name, subject) DO UPDATE SET fails = excluded.fails, fix = excluded.fix, link_entry = excluded.link_entry;
-                    """, ("$t", teamId), ("$k", i.Kind), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now), ("$e", i.LinkEntry));
+                    """, ("$t", teamId), ("$k", StoredKind(i)), ("$n", i.Name), ("$s", StoredSubject(i)), ("$f", i.Fails), ("$x", i.Fix), ("$at", now), ("$e", i.LinkEntry));
         });
     }
 
     /// <summary>
     /// What a move that made or reused these entries leaves to do, written to the team's checklist: a Connection with fields that have no value, an MCP
-    /// server's variables, a sign-in to do again, an MCP server or CLI that is not on for the team, and a program that asks before each run. An item that
+    /// server's variables, a sign-in to do again, an MCP server or CLI that is not on for the team, a mailbox that is not tested here (its Connection's
+    /// status is only read: nothing is opened or called), and a program that asks before each run. An item that
     /// is not open now is not written. A part that fails is logged by the entry's name and left out; the move goes on. Answers the items written.
     /// </summary>
     internal IReadOnlyList<ReadyItem> WriteMoveItems(long teamId, SetupData setup, LinkCreateResult made, Action<string> log)
@@ -103,6 +113,15 @@ public sealed partial class TeamReadyChecklist
             });
         foreach (var m in made.Created.Concat(made.Reused).Where(m => m.Type is TeamLinks.Mcp or TeamLinks.Cli))
             Part(m.Name, () => items.Add(Mine(NotLinked, m.Name, m.Type == TeamLinks.Mcp ? McpSort : CliSort, m.Id, MoveMark)));
+        var mailboxConnections = new HashSet<long>();
+        foreach (var m in made.Created.Concat(made.Reused).Where(m => m.Type == TeamLinks.Email))
+            Part(m.Name, () =>
+            {
+                using var c = Db.Open(Cs);
+                foreach (var (id, name) in c.Query("SELECT k.id, k.name FROM email_integrations e JOIN connections k ON k.id = e.connection_id WHERE e.id = $i;",
+                             r => (r.GetInt64(0), r.GetString(1)), ("$i", m.Id)))
+                    if (mailboxConnections.Add(id)) items.Add(Mine(NotTested, name, MadeMailbox, id));
+            });
         Part("programs", () =>
         {
             using var c = Db.Open(Cs);
@@ -134,6 +153,7 @@ public sealed partial class TeamReadyChecklist
                 MadeConnection => MadeConnectionNow(c, teamId, item, id),
                 MadeSignIn => MadeSignInNow(c, teamId, item, id),
                 MadeMcpEnv => MadeMcpEnvNow(c, teamId, item, id),
+                MadeMailbox => MadeMailboxNow(c, item, id),
                 _ => AsksEachRunNow(c, teamId, item, id),
             };
         }
@@ -173,6 +193,27 @@ public sealed partial class TeamReadyChecklist
         if (row.Name is null || Probe.ConnectionStateOf(teamId, row.Name, []) == ConnectionState.Ready) return null;
         var text = ConnectionText(item with { Name = row.Name }, ConnectionState.SignedOut);
         return text with { Detail = new JsonObject { ["what"] = "signIn", ["id"] = id, ["connectionKind"] = row.Kind, ["usedBy"] = UsedBy(c, id) } };
+    }
+
+    /// <summary>
+    /// A mailbox by its Connection's status now: done when the last Test worked or the Connection is gone. The name is the Connection's, which is what the
+    /// Connections tab shows and where Test is; the mailbox itself may have another.
+    /// </summary>
+    private static ReadyItem? MadeMailboxNow(SqliteConnection c, ReadyItem item, long id)
+    {
+        var row = c.Query("SELECT name, status, status_reason FROM connections WHERE id = $i;",
+            r => (Name: r.GetString(0), Status: r.GetString(1), Reason: r.IsDBNull(2) ? "" : r.GetString(2).Trim()), ("$i", id)).FirstOrDefault();
+        if (row.Name is null || row.Status == "works") return null;
+        const string where = "in Settings > Integrations > Connections";
+        var failed = row.Status == "needs_reconnect";
+        return item with
+        {
+            Name = row.Name,
+            Fails = !failed ? $"the mailbox {row.Name} has not been tested on this computer: scripts that use it may fail"
+                : $"the last test of the mailbox {row.Name} failed" + (row.Reason.Length > 0 ? $": {row.Reason}" : ""),
+            Fix = failed ? $"correct {row.Name} {where}, then press Test on it again" : $"press Test on {row.Name} {where}",
+            Detail = new JsonObject { ["what"] = "mailbox", ["id"] = id },
+        };
     }
 
     private ReadyItem? MadeMcpEnvNow(SqliteConnection c, long teamId, ReadyItem item, long id)
