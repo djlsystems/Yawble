@@ -75,7 +75,7 @@ public static class PullRequestProviders
         _ => cli + " login",
     };
 
-    /// <summary>Whether a CLI is on this computer's PATH (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
+    /// <summary>Whether the lookup finds a CLI on this computer (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
     public static Func<string, bool> IsInstalled { get; } = OnPath;
 
     private static bool OnPath(string cli) => CliLookup.Find(cli) is not null;
@@ -109,7 +109,7 @@ public static class PullRequestProviders
                 return new GitResult(-1, "", $"{cli} {string.Join(' ', args.Take(2))} did not finish within {timeout.TotalSeconds:0} s and was stopped; the service may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", $"{cli} is not installed on this computer"); }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli)); }
     }
 }
 

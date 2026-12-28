@@ -69,7 +69,7 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             if (options.Runner is { } r) run = r;
             else
             {
-                var path = StoredPath(id) ?? CliRunner.Find(name) ?? throw new ArgumentException($"{name} is not installed on this computer (not on PATH)");
+                var path = StoredPath(id) ?? CliRunner.Find(name) ?? throw new ArgumentException(CliLookup.NotFoundSentence(name));
                 tempDir = Directory.CreateTempSubdirectory("yawble-discover-").FullName; // a CLI must not act on a repository
                 run = CliWalker.ForExecutable(path, entry, tempDir, options.Walk.CallTimeout);
                 version ??= await VersionAsync(path, entry, tempDir, ct);

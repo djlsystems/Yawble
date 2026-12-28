@@ -171,7 +171,7 @@ public static partial class CliRunner
         return (text.Length, JsonEnd.Done);
     }
 
-    /// <summary>The executable for a name on PATH (with the PATHEXT extensions on Windows), or null.</summary>
+    /// <summary>The executable for a name as <see cref="CliLookup.Find(string)"/> looks for it (the PATH, and on macOS and Linux also /etc/paths, /etc/paths.d and the known folders; with the PATHEXT extensions on Windows), or null.</summary>
     public static string? Find(string name) => CliLookup.Find(name);
 
     /// <summary>
