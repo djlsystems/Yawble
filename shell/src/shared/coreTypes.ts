@@ -1064,8 +1064,8 @@ export type DependencyKind = 'program' | 'repo' | 'folder' | 'toolchain' | 'cli'
 export interface MissingDependency { kind: DependencyKind; name: string; fix: string; linkKey?: string }
 /** The dependency check of an import or move preview: ready when nothing is missing. */
 export interface Dependencies { ready: boolean; missing: MissingDependency[] }
-/** What one open item of the "Ready on this computer" checklist is about. */
-export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked';
+/** What one open item of the "Ready on this computer" checklist is about. notTested: a mailbox a move made or reused, not proved here by a Test. */
+export type ReadyItemKind = 'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked' | 'notTested';
 /**
  * One open item of the team's "Ready on this computer" checklist: what fails until it is done, and its fix. link: the
  * Connection or integration it is about, matched again now (absent for another item, and from an older core).
@@ -1092,7 +1092,8 @@ export interface ReadyItem {
   /** program: what the program runs and where. */
   program?: string; workdir?: string;
 }
-export type ReadyWhat = 'connection' | 'mcpEnv' | 'signIn' | 'integration' | 'program';
+/** mailbox: `id` is the id of its email Connection. */
+export type ReadyWhat = 'connection' | 'mcpEnv' | 'signIn' | 'integration' | 'program' | 'mailbox';
 export interface ReadyField { key: string; label: string; secret: boolean }
 export interface ReadyUsedBy { type: string; id: number; name: string; where: string }
 /**

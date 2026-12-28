@@ -51,7 +51,7 @@ describe('the types', () => {
   it('teams.readyChecklist is a core method answering the checklist', () => {
     expect(Object.keys(CORE_METHODS)).toContain('teams.readyChecklist');
     expectTypeOf<CoreResult<'teams.readyChecklist'>>().toEqualTypeOf<ReadyChecklistAnswer>();
-    expectTypeOf<ReadyItem['kind']>().toEqualTypeOf<'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked'>();
+    expectTypeOf<ReadyItem['kind']>().toEqualTypeOf<'secret' | 'signIn' | 'path' | 'programWaiting' | 'cliMissing' | 'notLinked' | 'notTested'>();
     expectTypeOf<Dependencies['missing'][number]['kind']>()
       .toEqualTypeOf<'program' | 'repo' | 'folder' | 'toolchain' | 'cli' | 'signIn' | 'model' | 'connection' | 'binding'>();
     expectTypeOf<HostTaskInfo['waiting']>().toEqualTypeOf<string | null | undefined>();
@@ -66,6 +66,7 @@ describe('the types', () => {
     expect(readyKindWords('programWaiting')).toBe('Program waiting');
     expect(readyKindWords('cliMissing')).toBe('Agent CLI missing');
     expect(readyKindWords('notLinked')).toBe('Not linked');
+    expect(readyKindWords('notTested')).toBe('Not tested');
     expect(readyKindWords('other')).toBe('other');
   });
 });
@@ -490,6 +491,46 @@ describe('Keep this value in the Ready box', () => {
     it('without one, both intros keep their words', () => {
       expect(intro(other)).toBe(`${start}what is listed here fails until you fix it.`);
       expect(intro(skipped(true), other)).toBe(`${start}what is listed here needs your attention, and what is not marked "To check" fails until you fix it.`);
+    });
+  });
+
+  describe('a mailbox that is not tested on this computer', () => {
+    const mailbox = (over: Partial<ReadyItem> = {}): ReadyItem => ({
+      kind: 'notTested', name: 'Gmail', what: 'mailbox', id: 4, fails: 'the mailbox Gmail has not been tested on this computer: scripts that use it may fail',
+      fix: 'press Test on Gmail in Settings > Integrations > Connections', ...over,
+    });
+    const other: ReadyItem = { kind: 'secret', name: 'AZURE_TOKEN', fails: 'no value for it', fix: 'set it' };
+
+    it('is headed "Not tested" and marked "To check", with its fix and no field or button', () => {
+      const { w, calls } = box([mailbox(), other]);
+      const row = w.findAll('[data-test=ready-item]')[0];
+      expect(row.text()).toMatch(/^Not tested: Gmail/);
+      expect(row.get('[data-test=ready-fails]').text()).toBe('To check: the mailbox Gmail has not been tested on this computer: scripts that use it may fail');
+      expect(row.get('[data-test=ready-fix]').text()).toBe('Fix: press Test on Gmail in Settings > Integrations > Connections');
+      expect(row.findAll('input, button')).toHaveLength(0);
+      expect(w.get('[data-test=ready-intro]').text())
+        .toBe('This team was imported or moved here. It can work now; what is listed here needs your attention, and what is not marked "To check" fails until you fix it.');
+      expect(calls).toEqual([]);
+    });
+
+    it('a failed test shows its reason whole, as text and never as markup', () => {
+      const reason = `<img src=x onerror=alert(1)> <b>no</b> ${'x'.repeat(4000)}`;
+      const row = box([mailbox({ fails: `the last test of the mailbox Gmail failed: ${reason}` })]).w.get('[data-test=ready-fails]');
+      expect(row.text()).toBe(`To check: the last test of the mailbox Gmail failed: ${reason}`);
+      expect(row.findAll('img, b')).toHaveLength(0);
+    });
+
+    it('one that could not be checked shows its sentence alone', () => {
+      const w = box([mailbox({ what: undefined, id: undefined, fails: 'This could not be checked now', fix: 'open this page again later', unchecked: true })]).w;
+      expect(w.get('[data-test=ready-fails]').text()).toBe('This could not be checked now');
+      expect(w.get('[data-test=ready-intro]').text()).not.toContain('"To check"');
+    });
+
+    it('a kind that this window does not know is still a row with its words and its fix', () => {
+      const row = box([{ kind: 'somethingNew', name: 'Thing', what: 'newer', id: 9, fails: 'it may fail', fix: 'look at it' } as unknown as ReadyItem]).w.get('[data-test=ready-item]');
+      expect(row.text()).toMatch(/^somethingNew: Thing/);
+      expect(row.get('[data-test=ready-fails]').text()).toBe('Fails until done: it may fail');
+      expect(row.get('[data-test=ready-fix]').text()).toBe('Fix: look at it');
     });
   });
 

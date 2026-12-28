@@ -194,7 +194,9 @@ After a move the team's page on the new computer has two boxes.
 
 - a secret or an open field to type for a created Connection or MCP server,
 - a sign-in to do again,
-- an MCP server, CLI or program that is off, with **Allow** for this team.
+- an MCP server, CLI or program that is off, with **Allow** for this team,
+- a mailbox that is **Not tested** on this computer, or whose last test failed. Press **Test** on it in
+  **Settings > Integrations > Connections**. A reused mailbox that already works here is not listed.
 
 An item goes by itself when it is done. A field that is not a secret and was empty on the old computer is not asked for.
 
@@ -249,7 +251,8 @@ and never saves it.
 - The secret of a Connection that the move **reused** is never written. The Connection keeps what it has.
 - A sign-in through a provider is never carried: sign in again on the new computer.
 - The move does not test what it made: it calls no address that came in the package, and starts no program. The
-  Connections stay "untested" until you press **Test** on them.
+  Connections stay "untested" until you press **Test** on them. For a mailbox, **Ready on this computer** says so with a
+  **Not tested** item. Reading that list opens no mailbox either.
 - Every move with secrets, whatever its kind, seals the secrets with a hash of the settings (`setup.json`; a package
   without one seals the word `none` in its place), and the new computer compares it before it writes the first row, not
   even a variable. A package whose settings were changed after the secrets were sealed fails with "The settings changed
