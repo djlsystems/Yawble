@@ -127,7 +127,7 @@ public sealed class NewTeamReposTests
         Assert.True(File.Exists(Path.Combine(extra.Path, "README.md")));
 
         // The addresses teams use are suggested again.
-        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", $"{cli} is not installed on this computer"));
+        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false)));
         var recent = (await rig.Call("teams.githubRepos"))!["recent"]!.AsArray().Select(a => a!.GetValue<string>().TrimEnd('/')).ToList();
         Assert.Contains(web.TrimEnd('/'), recent);
         Assert.Contains(api.TrimEnd('/'), recent);
@@ -235,7 +235,7 @@ public sealed class NewTeamReposTests
     public async Task GitHubRepos_IsEmpty_WhenGhIsMissingOrSignedOut()
     {
         await using var rig = await Rig.StartAsync();
-        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", $"{cli} is not installed on this computer"));
+        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false)));
         var missing = (await rig.Call("teams.githubRepos"))!;
         Assert.Empty(missing["github"]!.AsArray());
         Assert.Empty(missing["recent"]!.AsArray());

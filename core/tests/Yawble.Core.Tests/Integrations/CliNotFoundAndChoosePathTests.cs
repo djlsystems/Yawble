@@ -48,11 +48,41 @@ public sealed class CliNotFoundAndChoosePathTests
     }
 
     [Fact]
-    public void WindowsNamesTheFoldersOnPath()
+    public void WindowsSaysItLookedInTheFoldersOnPath_AndPrintsNoFolder()
     {
-        var said = CliLookup.NotFoundSentence("gh", new Fake { Os = CliLookupOs.Windows, Path = @"C:\tools;;C:\Program Files\x\bin" }.Host);
-        Assert.Equal(@"Yawble did not find gh. It looked in the folders on PATH (C:\tools; C:\Program Files\x\bin). You can choose its file in the Yawble window on this computer.", said);
+        var said = CliLookup.NotFoundSentence("gh", new Fake { Os = CliLookupOs.Windows, Path = @"C:\Users\someone\tools;;C:\Program Files\x\bin" }.Host);
+        Assert.Equal("Yawble did not find gh. It looked in the folders on PATH. You can choose its file in the Yawble window on this computer.", said);
+        Assert.DoesNotContain("someone", said);
+        Assert.DoesNotContain(@"C:\", said);
         Assert.Contains("PATH, which lists no folders", CliLookup.NotFoundSentence("gh", new Fake { Os = CliLookupOs.Windows, Path = null }.Host));
+    }
+
+    [Fact]
+    public void WithoutTheOffer_TheSentenceKeepsTheRest_OnWindowsAndMac()
+    {
+        Assert.Equal("Yawble did not find gh. It looked in the folders on PATH.", CliLookup.NotFoundSentence("gh", new Fake { Os = CliLookupOs.Windows, Path = @"C:\a" }.Host, offerChoosing: false));
+        Assert.Equal("Yawble did not find gh. It looked in the PATH Yawble started with, in /etc/paths and /etc/paths.d, and in /opt/homebrew/bin and /usr/local/bin.",
+            CliLookup.NotFoundSentence("gh", new Fake().Host, offerChoosing: false));
+    }
+
+    [Fact]
+    public void BothFormsAreRecognisedAsNotFound_AndOtherTextIsNot()
+    {
+        var host = new Fake().Host;
+        Assert.True(CliLookup.IsNotFoundSentence(CliLookup.NotFoundSentence("gh", host)));
+        Assert.True(CliLookup.IsNotFoundSentence(CliLookup.NotFoundSentence("gh", host, offerChoosing: false)));
+        Assert.False(CliLookup.IsNotFoundSentence("gh is not installed on this computer"));
+        Assert.False(CliLookup.IsNotFoundSentence(null));
+    }
+
+    [Fact]
+    public async Task TheRealHostRunnerAnswersAMissingCliWithTheSentenceTheProviderRecognises_AndNoOfferToChoose()
+    {
+        var r = await Yawble.Core.Teams.PullRequestProviders.RunOnHostAsync("yawble-nosuch-cli", Path.GetTempPath(), ["--version"], Ct);
+        Assert.Equal(-1, r.ExitCode);
+        Assert.True(CliLookup.IsNotFoundSentence(r.Stderr));
+        Assert.Contains("yawble-nosuch-cli", r.Stderr);
+        Assert.DoesNotContain("choose its file", r.Stderr);
     }
 
     [Fact]

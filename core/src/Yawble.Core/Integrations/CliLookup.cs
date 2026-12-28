@@ -108,19 +108,22 @@ public static class CliLookup
     /// Linux the PATH the app started with (its folders are not printed), /etc/paths, /etc/paths.d and the known folders by
     /// name; on Windows the folders on PATH. It says the file can be chosen in the Yawble window on this computer.
     /// </summary>
-    public static string NotFoundSentence(string name, CliLookupHost host)
+    public static string NotFoundSentence(string name, CliLookupHost host, bool offerChoosing = true)
     {
         string where;
         if (host.Os == CliLookupOs.Windows)
-        {
-            var folders = Folders(host);
-            where = folders.Count == 0 ? "PATH, which lists no folders" : "the folders on PATH (" + string.Join("; ", folders) + ")";
-        }
+            where = Folders(host).Count == 0 ? "PATH, which lists no folders" : "the folders on PATH";
         else where = "the PATH Yawble started with, in /etc/paths and /etc/paths.d, and in " + string.Join(" and ", KnownFolders(host.Os));
-        return $"Yawble did not find {name}. It looked in {where}. You can choose its file in the Yawble window on this computer.";
+        return $"{NotFoundStart}{name}. It looked in {where}." + (offerChoosing ? " You can choose its file in the Yawble window on this computer." : "");
     }
 
-    public static string NotFoundSentence(string name) => NotFoundSentence(name, CliLookupHost.ForThisComputer);
+    public static string NotFoundSentence(string name, bool offerChoosing = true) => NotFoundSentence(name, CliLookupHost.ForThisComputer, offerChoosing);
+
+    /// <summary>How <see cref="NotFoundSentence(string, CliLookupHost, bool)"/> begins; <see cref="IsNotFoundSentence"/> recognises it.</summary>
+    public const string NotFoundStart = "Yawble did not find ";
+
+    /// <summary>Whether a text is the sentence for a CLI that was not found (with or without the offer to choose the file).</summary>
+    public static bool IsNotFoundSentence(string? text) => text is not null && text.StartsWith(NotFoundStart, StringComparison.Ordinal);
 
     /// <summary>
     /// Why a file the person chose cannot be the CLI <paramref name="name"/>, or null when it can: not a full path, a folder,
