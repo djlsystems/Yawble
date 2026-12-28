@@ -622,10 +622,11 @@ public static class TeamLinkSetup
         strict = false;
         var seen = new HashSet<SetupRule>();
         var fit = new List<SetupRule>();
+        var names = new TeamLinkSchema();
         foreach (var r in rows)
         {
             if (!seen.Add(r)) continue;
-            if (RuleFits(r)) { fit.Add(r); continue; }
+            if (RuleFits(r, names)) { fit.Add(r); continue; }
             left++;
             if (r.Decision != Decisions.Allow) strict = true;
         }
@@ -642,12 +643,14 @@ public static class TeamLinkSetup
 
     /// <summary>
     /// A pattern that cleaning would change, that holds a secret, hidden characters or a line break, that is longer than a rule can be, or whose
-    /// decision is not allow, ask or deny is left out whole: a cut or reworded pattern can allow more than the original did.
+    /// decision is not allow, ask or deny is left out whole: a cut or reworded pattern can allow more than the original did. A pattern of one word is
+    /// the name of an action or a tool, read as those are (<see cref="TeamLinkSchema.NameHoldsSecret"/>): a long name made of words is no secret.
     /// </summary>
-    private static bool RuleFits(SetupRule r)
+    private static bool RuleFits(SetupRule r, TeamLinkSchema names)
     {
         if (!Decisions.All.Contains(r.Decision)) return false;
         if (CliRules.Problem(r.Pattern, r.Decision) is not null || HasHiddenCharacters(r.Pattern)) return false;
+        if (r.Pattern.Length > 0 && !r.Pattern.Any(char.IsWhiteSpace)) return !names.NameHoldsSecret(r.Pattern.TrimEnd('*'));
         var one = new HashSet<string>(StringComparer.Ordinal);
         return TeamLinkClean.Text(r.Pattern, one, "label") == r.Pattern && one.Count == 0;
     }
