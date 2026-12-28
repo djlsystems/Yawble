@@ -41,11 +41,53 @@ public class TlsFailureTests
     }
 
     [Fact]
-    public void NoCertificateSeenMeansTheServerDoesNotSpeakTls()
+    public void NoCertificateSeenSaysOnlyThatNoTlsConnectionStarted()
     {
         var text = MailKitClientFactory.TlsWords("SMTP", Host + ":25", new TlsWatch("SMTP", false, null));
-        Assert.Contains("does not speak TLS on this port", text);
+        Assert.Contains("no TLS connection could be started with the SMTP server at " + Host + ":25", text);
+        Assert.Contains("it may not speak TLS on this port, or only a version this computer refuses", text);
+        Assert.True(text.Length < 240, text);
         Assert.Equal(text, MailKitClientFactory.TlsWords("SMTP", Host + ":25", null));
+    }
+
+    /// <summary>A server that answers plain text where TLS is expected, so the handshake fails with no certificate seen.</summary>
+    private static MailConnector PlainTextServer(List<Task> servers) => (host, port, ct) =>
+    {
+        var (client, server) = DuplexPipeStream.CreatePair();
+        servers.Add(Task.Run(async () =>
+        {
+            try
+            {
+                await server.WriteAsync("220 hello\r\n"u8.ToArray(), CancellationToken.None);
+                await server.FlushAsync(CancellationToken.None);
+                await server.ReadExactlyAsync(new byte[1], CancellationToken.None);
+            }
+            catch (Exception) { /* the client walked away: that is the test */ }
+        }));
+        return Task.FromResult<Stream>(client);
+    };
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APlainTextServerOnATlsPortGivesTheNoTlsSentence(bool smtp)
+    {
+        var servers = new List<Task>();
+        var log = new List<string>();
+        var factory = new MailKitClientFactory(TimeSpan.FromSeconds(10), PlainTextServer(servers), log.Add, false);
+        var account = new EmailAccount(new EmailSettings(FakeMailServer.User, Host, 993, Host, 465, FakeMailServer.User), FakeMailServer.Password);
+
+        var e = await Assert.ThrowsAsync<MailException>(async () =>
+        {
+            if (smtp) await using (await factory.OpenSmtpAsync(account, Ct)) { }
+            else await using (await factory.OpenImapAsync(account, Ct)) { }
+        });
+
+        Assert.Equal(MailFailure.Connect, e.Failure);
+        Assert.Equal(MailKitClientFactory.TlsWords(smtp ? "SMTP" : "IMAP", Host + (smtp ? ":465" : ":993"), null), e.Message);
+        Assert.Contains("no TLS connection could be started", e.Message);
+        Assert.True(e.Message.Length < 240, e.Message);
+        Assert.Single(log);
     }
 
     [Fact]

@@ -648,7 +648,8 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
   unknown status are refused on every system.
 - When a certificate is refused, the message names the server and the real reason: the revocation status could not be
   checked, the certificate was revoked, is for another name, has expired or is not valid yet, is not trusted, or the
-  server does not speak TLS on that port. Each failure is also written to the log with the server, the protocol, the
+  no TLS connection could be started (the server may not speak TLS on that port, or only a version this computer
+  refuses). Each failure is also written to the log with the server, the protocol, the
   policy errors, the chain flags and the underlying error, never the password, user name or address.
 - **Test** signs in to IMAP and lists the folders, then signs in to SMTP and disconnects. It sends nothing. When both
   sign-ins succeed, the status is **works** and says how many folders there are. When either fails (the password is
