@@ -1024,7 +1024,7 @@ public sealed class ConciergeReadTools(
             : host is null && !supported ? "  Pull requests: none (origin is a folder on this computer)."
             : !supported ? $"  Pull requests: not read for {host} (not supported for {(provider == Yawble.Core.Teams.RepoProviderKind.None ? host : Yawble.Core.Teams.RepoProviders.Label(provider))} from here; only GitHub through gh, GitLab through glab and Azure DevOps through az repos)."
             : openPrs is null ? $"  Open pull requests: check not run ({cli} is not available here)."
-            : prs is null ? $"  Open pull requests: check not run ({cli} is not installed, not signed in or did not answer)." : $"  Open pull requests: {prs.Count}.");
+            : prs is null ? $"  Open pull requests: check not run ({cli} was not found, is not signed in or did not answer)." : $"  Open pull requests: {prs.Count}.");
         if (openPrs is not null && supported && prs is null) failed++;
 
         var refs = await Out(t.Path, "for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:short)%09%(subject)", "refs/heads", "refs/remotes/origin");
