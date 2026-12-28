@@ -1,6 +1,6 @@
 // Plain words for what a team needs on this computer: the dependency check of an import or move preview, the team's
 // "Ready on this computer" checklist, and a program's approval carried from another computer.
-import type { DependencyKind, NotOfferedAgent, ReadyItemKind, TaskAskCarried } from '../../shared/coreTypes';
+import type { DependencyKind, NotOfferedAgent, ReadyItem, ReadyItemKind, TaskAskCarried } from '../../shared/coreTypes';
 
 const DEPENDENCY_WORDS: Record<DependencyKind, string> = {
   program: 'Program', repo: 'Repository', folder: 'Folder', toolchain: 'Toolchain', cli: 'Agent CLI',
@@ -8,6 +8,7 @@ const DEPENDENCY_WORDS: Record<DependencyKind, string> = {
 };
 const READY_WORDS: Record<ReadyItemKind, string> = {
   secret: 'Secret', signIn: 'Sign-in', path: 'Path', programWaiting: 'Program waiting', cliMissing: 'Agent CLI missing', notLinked: 'Not linked',
+  notTested: 'Not tested',
 };
 
 /** "Repository" for kind repo; a kind a newer core sends and this window does not know is shown as it is. */
@@ -18,6 +19,11 @@ export function dependencyKindWords(kind: string): string {
 /** "Program waiting" for kind programWaiting; an unknown kind is shown as it is. */
 export function readyKindWords(kind: string): string {
   return (READY_WORDS as Record<string, string>)[kind] ?? kind;
+}
+
+/** Whether an item is marked "To check" instead of "Fails until done": a value that is here, or a mailbox not proved here, may well work. */
+export function toCheck(item: Pick<ReadyItem, 'kind' | 'keepable' | 'unchecked'>): boolean {
+  return !!item.keepable || (item.kind === 'notTested' && !item.unchecked);
 }
 
 /** The agent of an item that Yawble does not offer: its name, the core's notice, and whether it is a custom agent based on one. */

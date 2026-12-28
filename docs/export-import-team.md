@@ -364,6 +364,11 @@ is not listed. The team can work while items are open.
     **Allow** turns it on for this team only. Just before it does, the window reads the list again: when the address or
     command is no longer the one you saw, it allows nothing and shows the new one. A program takes the two steps of
     **Always allow**, which shows what the approval covers.
+  - **Not tested.** A mailbox that the move made or reused is listed until a **Test** of it works on this computer. The
+    move itself opens no mailbox. The item has the name that the **Connections** tab shows and is marked **To check**,
+    because the mailbox may well work. Press **Test** on it in **Settings > Integrations > Connections**. When the last
+    test failed, the item gives the reason: correct the mailbox there and press **Test** again. While its password or
+    another value is still missing, only the item that asks for that value is shown.
   - A viewer through the Cloud Link gets a field or **Allow** only where it may make the same change on the Integrations
     or Programs page. Otherwise the item is text with what to do.
   - What is **not** made by a move or **not carried** is in the move notes, not in this box. See
