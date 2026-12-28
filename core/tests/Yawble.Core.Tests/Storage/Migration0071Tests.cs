@@ -97,6 +97,9 @@ public sealed class Migration0071Tests : IDisposable
                 (11, 1, 'Logger', 'member', 'now', 'script', '{"threshold":0.6}'),
                 (21, 2, 'Logger', 'member', 'now', 'script', '{"threshold":0.9}'),
                 (22, 2, 'Sorter', 'member', 'now', 'script', NULL);
+            -- The question the script's failures raised, still open (0131 clears a decision that is no message of the script's team).
+            INSERT INTO messages (seq, type, payload, source, correlation_id, depth, occurred_at) VALUES
+                (44, 'decision.needed', '{}', 'Alpha Team/Logger', 44, 0, '2026-11-01T00:00:00.0000000+00:00');
             INSERT INTO scripts (id, team_id, key, name, description, member_id, saved_commit, timeout_min, max_tells, failure_decision_seq, created_at, updated_at, code_agent, code_model) VALUES
                 (3, 1, 'logger', 'Logger', 'Logs sessions.', 11, 'aaa111', 5, 3, 44, 'c3', 'u3', 'claude', 'big-model'),
                 (5, 2, 'logger', 'Logger', 'Beta''s own logger.', 21, NULL, NULL, 20, NULL, 'c5', 'u5', NULL, NULL),
