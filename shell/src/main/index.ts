@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { realpathSync, rmSync, statSync } from 'node:fs';
 import { documentPath, inside, runsWhenOpened, teamIdOf } from './open-document';
+import { pickFileOptions } from './pick-file';
 import { copyUpdateScript, linuxUpdatePlan, privateUpdateFolder } from './linux-update';
 import { checkMacFiles, macUpdatePlan } from './mac-update';
 import { captureMainOutput, diagnosticLog, processGoneLine, shellStartLine, surviveClosedOutput } from './diagnostic-log';
@@ -478,11 +479,8 @@ app.whenReady().then(async () => {
   ipcMain.handle(Channels.pickFile, async (e, extensions: unknown) => {
     const owner = BrowserWindow.fromWebContents(e.sender) ?? undefined;
     // Only file types the caller names (Import team: yawble-team); every other file when it names none.
-    const types = Array.isArray(extensions) ? extensions.filter((x): x is string => typeof x === 'string' && /^[a-z0-9-]{1,20}$/i.test(x)) : [];
-    const filters = types.length ? [{ name: types.join(', '), extensions: types }] : [];
-    const result = owner
-      ? await dialog.showOpenDialog(owner, { properties: ['openFile'], filters })
-      : await dialog.showOpenDialog({ properties: ['openFile'], filters });
+    const options = pickFileOptions(extensions);
+    const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
     return result.canceled ? null : (result.filePaths[0] ?? null);
   });
   // Export team: where to save the file. The name suggested is KEY-name-date.yawble-team.
