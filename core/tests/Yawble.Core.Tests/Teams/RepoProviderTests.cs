@@ -339,7 +339,7 @@ public sealed class RepoProviderTests
         var e = await Assert.ThrowsAsync<ArgumentException>(() => az.MergeAsync("C:/repo", 3, Ct));
         Assert.Contains("az refused: az: not logged in", e.Message);
         Assert.Contains("az login", e.Message);
-        fake.Answer = (cli, _) => new GitResult(-1, "", $"{cli} is not installed on this computer");
+        fake.Answer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false));
         var glab = PullRequestProviders.For(RepoProviderKind.GitLab, fake.Run)!;
         Assert.Contains("glab is not available on this computer", (await Assert.ThrowsAsync<ArgumentException>(() => glab.OpenAsync("C:/repo", "h", "main", "T", "", Ct))).Message);
         Assert.Null(await glab.OpenListAsync("C:/repo", Ct));

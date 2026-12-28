@@ -109,7 +109,7 @@ public static class PullRequestProviders
                 return new GitResult(-1, "", $"{cli} {string.Join(' ', args.Take(2))} did not finish within {timeout.TotalSeconds:0} s and was stopped; the service may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli)); }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli, offerChoosing: false)); }
     }
 }
 
@@ -147,7 +147,7 @@ public abstract class CliPullRequests(HostCliRunner run) : IPullRequestProvider
     protected async Task<string> RunAsync(string repoPath, IReadOnlyList<string> args, CancellationToken ct)
     {
         var r = await run(Cli, repoPath, args, ct);
-        if (r.ExitCode == -1 && r.Stderr.Contains("not installed", StringComparison.OrdinalIgnoreCase))
+        if (r.ExitCode == -1 && CliLookup.IsNotFoundSentence(r.Stderr))
             throw new ArgumentException($"{Cli} is not available on this computer, so {RepoProviders.Label(Kind)} pull requests cannot be opened or merged from here; " +
                                         $"install {Cli} and sign it in ({PullRequestProviders.SignInOf(Cli)}), or push the branch (git_push_branch) and the person opens it on {RepoProviders.Label(Kind)}");
         if (r.ExitCode != 0)
