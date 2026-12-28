@@ -971,8 +971,16 @@ public https sites that are not on their allowlist, without a network request fo
     a phone, Type is one of the sort choices). The select in an item's Type cell, and the one next to its label in the
     opened item, changes its type at once; a refused change shows the error and the select goes back to the saved
     type. It is disabled for an archived item (restore it to change its type) and for a Workgroup Visitor.
+  - Every item is **meant for** one team or for none. The **Meant for** column shows it, with "sent to" and the team's
+    name under it when the item was dispatched to another team. Exporting or moving a team takes the items meant for it
+    along, archived ones too, and its Manager sees the live ones in its own backlog list; an item meant for no team
+    stays on this computer. Set the team in the New backlog item dialog, in the opened item (saved at once, also on
+    an archived item), or for all ticked items with **Meant for…** in the selection bar. Dispatching an item that is
+    meant for no team, or for a team that is gone, makes it meant for the team it goes to; an item meant for another
+    team keeps that team. The team filter shows the items meant for or dispatched to a team; its **No team** choice
+    shows the items meant for none.
   - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
-    with what each type means listed under the select), the spec in Markdown and its attachments (attach, drop or
+    with what each type means listed under the select), the team it is meant for (No team unless you pick one), the spec in Markdown and its attachments (attach, drop or
     paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same
     dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
     button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept

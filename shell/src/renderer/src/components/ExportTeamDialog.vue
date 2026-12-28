@@ -4,7 +4,7 @@ import type { DataDiagnosticsAnswer, DataExportPart, DataExportProfile, ExportPa
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { isRunning, useBackgroundOps } from '../backgroundOps';
-import { diagnosticsLine, estimateText, exportFilePath, parseDays, PART_LABELS, safePart, startedSummary, type ExportRow } from '../exportTeams';
+import { backlogLine, diagnosticsLine, estimateText, exportFilePath, noTeamLine, parseDays, PART_LABELS, safePart, startedSummary, type ExportRow } from '../exportTeams';
 import BackgroundOpStatus from './BackgroundOpStatus.vue';
 import ExportLinks from './ExportLinks.vue';
 import Modal from './Modal.vue';
@@ -41,6 +41,9 @@ for (const t of props.teams) {
     await refreshEstimate(t.id);
   })();
 }
+
+// The live backlog items no team's export takes along: the same number from every team's answer.
+const noTeam = computed(() => noTeamLine(Math.max(0, ...Object.values(diagnostics.value).map((d) => d.backlog?.noTeam ?? 0))));
 
 // The one profile that exists is Essentials: the core's own entry (with what it includes), or this one when the core says nothing.
 const ESSENTIALS: DataExportProfile = { key: 'essentials', label: 'Essentials', includes: [], estimateBytes: -1 };
@@ -241,8 +244,10 @@ const label: Record<ExportRow['state'], string> = { waiting: 'Waiting', pausing:
             <label v-if="several" class="team-name"><input type="checkbox" :data-test="`export-team-${t.id}`" :checked="ticked.has(t.id)" @change="toggle(t.id)" /> {{ t.name }}</label>
             <strong v-else class="team-name">{{ t.name }}</strong>
             <span v-if="diagnostics[t.id]" class="team-counts small muted" :data-test="`export-diagnostics-${t.id}`">{{ diagnosticsLine(diagnostics[t.id]) }}</span>
+            <span v-if="diagnostics[t.id] && backlogLine(diagnostics[t.id])" class="team-counts small muted" :data-test="`export-backlog-${t.id}`">{{ backlogLine(diagnostics[t.id]) }}</span>
           </li>
         </ul>
+        <p v-if="noTeam" class="small muted" data-test="export-no-team">{{ noTeam }}</p>
         <fieldset class="profiles" data-test="export-profiles">
           <legend class="small muted">What to export</legend>
           <label v-for="p in profiles" :key="p.key" class="profile">

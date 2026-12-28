@@ -98,7 +98,9 @@ can leave the page, or even close the window's page, while the work goes on.
 
 - The team, its members and their settings, its **hire list** (each row's role, agent, model, position, count and
   ratio), the Board, the deliverables, the messages and the run history.
-- The team's **backlog**: the items whose team is this team. A link of an item to a deliverable or a team that is not in
+- The team's **backlog**: the items **meant for** this team (see the Backlog page), archived ones too. An item meant for
+  no team, or only dispatched to this one, is not in the file; the Export dialog says how many items go with each team
+  and how many are meant for no team. A link of an item to a deliverable or a team that is not in
   the file is cleared; the item stays. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds

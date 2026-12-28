@@ -41,11 +41,18 @@ public sealed record DataExportProfile(string Key, string Label, IReadOnlyList<s
 public sealed record DataExportPart(string Key, string Label, bool HasDays, long EstimateBytes);
 
 /// <summary>
+/// The backlog items an export of the team carries (Items, of which Archived are archived), and NoTeam: the live items
+/// meant for no team on this computer, which no export carries.
+/// </summary>
+public sealed record DataBacklogCounts(long Items, long Archived, long NoTeam);
+
+/// <summary>
 /// What team Settings &gt; Data and the export dialog show: the database by group, the files by kind, the members, the
-/// profiles, the optional parts and the large member home files an export can carry.
+/// profiles, the optional parts, the large member home files an export can carry and the backlog items it carries.
 /// </summary>
 public sealed record TeamDataReport(long TeamId, DateTimeOffset MeasuredAt, IReadOnlyList<DataGroupSize> Groups, IReadOnlyList<DataFileKind> Files,
-    IReadOnlyList<DataMemberSize> Members, IReadOnlyList<DataExportProfile> Profiles, IReadOnlyList<DataExportPart> Parts, IReadOnlyList<HomeFileCandidate> HomeFiles);
+    IReadOnlyList<DataMemberSize> Members, IReadOnlyList<DataExportProfile> Profiles, IReadOnlyList<DataExportPart> Parts, IReadOnlyList<HomeFileCandidate> HomeFiles,
+    DataBacklogCounts? Backlog = null);
 
 /// <summary>
 /// Measures a team's data, read only: its database rows by data group, and its folder by kind of file. Links are not
@@ -106,6 +113,12 @@ public static class TeamDataDiagnostics
         }
         return [.. Groups.Select(g => new DataGroupSize(g.Key, g.Label, sums[g.Key].Rows, sums[g.Key].Bytes))];
     }
+
+    /// <summary>The team's backlog items (the rows an export carries, by team id) and the live ones that belong to no team here.</summary>
+    public static DataBacklogCounts CountBacklog(SqliteConnection c, long teamId) => new(
+        c.ScalarLong("SELECT COUNT(*) FROM backlog_items WHERE team_id = $t;", ("$t", teamId)),
+        c.ScalarLong("SELECT COUNT(*) FROM backlog_items WHERE team_id = $t AND archived_at IS NOT NULL;", ("$t", teamId)),
+        c.ScalarLong("SELECT COUNT(*) FROM backlog_items WHERE team_id IS NULL AND archived_at IS NULL;"));
 
     /// <summary>
     /// About how many bytes each optional export part adds, with no day limit: the team's rows of its history tables (as

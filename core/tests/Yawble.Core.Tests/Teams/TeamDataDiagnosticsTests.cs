@@ -278,6 +278,32 @@ public class TeamDataDiagnosticsTests : IDisposable
     }
 
     [Fact]
+    public async Task TheBacklogCounts_AreTheItemsAnExportCarries_AndTheLiveOnesOfNoTeam()
+    {
+        var rig = await NewComputer();
+        var alpha = await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        await rig.Engine.CreateTeamAsync("Beta", ct: Ct);
+        var store = new Yawble.Core.Board.BoardStore(rig.Db.ConnectionString);
+        store.AddItem("one", "", "Alpha", "Fix");
+        store.AddItem("two", "", "alpha", "Fix");
+        store.AddItem("theirs", "", "Beta", "Fix");
+        store.AddItem("nobody", "", null, "Fix");
+        store.AddItem("gone", "", "Retired", "Fix");
+        var archived = store.AddItem("old", "", "Alpha", "Fix");
+        var archivedNobody = store.AddItem("old nobody", "", null, "Fix");
+        using (var c = Db.Open(rig.Db.ConnectionString))
+        using (var cmd = c.Command("UPDATE backlog_items SET archived_at = '2026-12-01T00:00:00Z' WHERE id IN ($a, $b);", ("$a", archived.Id), ("$b", archivedNobody.Id)))
+            cmd.ExecuteNonQuery();
+
+        var report = await rig.Engine.DataDiagnosticsAsync(alpha, Ct);
+
+        Assert.Equal(new DataBacklogCounts(Items: 3, Archived: 1, NoTeam: 2), report.Backlog);
+        var json = TeamRoutes.DataReportJson(report)["backlog"]!.AsObject();
+        Assert.Equal(["items", "archived", "noTeam"], json.Select(p => p.Key));
+        Assert.Equal((3L, 1L, 2L), (json["items"]!.GetValue<long>(), json["archived"]!.GetValue<long>(), json["noTeam"]!.GetValue<long>()));
+    }
+
+    [Fact]
     public void EveryTeamTable_HasAGroup_AndTheNamedOnesGoWhereTheDesignSays()
     {
         Assert.Equal("board", TeamDataDiagnostics.GroupOf("board_trail"));
