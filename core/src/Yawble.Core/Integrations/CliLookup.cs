@@ -57,7 +57,7 @@ public static class CliLookup
                 {
                     try
                     {
-                        var candidate = Path.Combine(dir.Trim('"'), name + ext.ToLowerInvariant());
+                        var candidate = CombineWindows(dir.Trim('"'), name + ext.ToLowerInvariant());
                         if (host.FileExists(candidate)) return candidate;
                     }
                     catch (ArgumentException) { }
@@ -192,8 +192,32 @@ public static class CliLookup
         host.Os == CliLookupOs.Windows ? name : Find(name, host) ?? name;
 
     /// <summary>Whether a path is a full one on that OS (macOS and Linux: from /), whatever OS runs the code.</summary>
-    private static bool IsFullPath(string path, CliLookupOs os) => os == CliLookupOs.Windows ? Path.IsPathFullyQualified(path) : path.StartsWith('/');
+    private static bool IsFullPath(string path, CliLookupOs os) => os == CliLookupOs.Windows ? IsFullWindowsPath(path) : path.StartsWith('/');
 
+    private static bool IsWindowsSeparator(char c) => c is '\\' or '/';
+
+    /// <summary>
+    /// Whether a path is a full one by the Windows rules, whatever OS runs the code: a drive letter, a colon and a separator, or
+    /// two separators, or \?. Not C:gh.exe, \t\gh.exe, /t/gh.exe or t\gh.exe.
+    /// </summary>
+    public static bool IsFullWindowsPath(string path)
+    {
+        if (path.Length < 2) return false;
+        if (IsWindowsSeparator(path[0])) return path[1] == '?' || IsWindowsSeparator(path[1]);
+        return path.Length >= 3 && path[1] == ':' && IsWindowsSeparator(path[2]) && char.IsAsciiLetter(path[0]);
+    }
+
+    /// <summary>
+    /// Joins a folder and a name by the Windows rules, whatever OS runs the code: a rooted name (starts with a separator, or has
+    /// a colon second) is returned alone, an empty folder gives the name, a folder ending in \ or / gets no second separator.
+    /// </summary>
+    public static string CombineWindows(string folder, string name)
+    {
+        if (folder.Length == 0) return name;
+        if (name.Length == 0) return folder;
+        if (IsWindowsSeparator(name[0]) || (name.Length >= 2 && name[1] == ':')) return name;
+        return IsWindowsSeparator(folder[^1]) ? folder + name : folder + "\\" + name;
+    }
     private static string Normal(string folder) => folder.Length > 1 ? folder.TrimEnd('/') : folder;
 
     internal static bool CanRunOnThisComputer(string file)

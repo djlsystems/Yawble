@@ -106,16 +106,21 @@ when an Org Admin ticks Include secrets."
    - **Checking the copy**: the team must be there and paused.
    - **Moved: the copy is the team now**, **Switching the new team on**, **Archiving the old team**,
      **Cleaning up**, **Done**.
-5. You may close the dialog with **Hide**. The move goes on without it. Until it ends, the team's row shows **moving**, or
-   **move waits for you** when the new computer is missing something or a key code is to be compared. Choose the row's
-   **Move** button to open the move again, also after you reload the page.
+5. You may close the dialog with **Hide**. The move goes on without it. A tap outside the dialog and the Esc key do not
+   close it; only its own buttons do. While the move is starting, nothing closes it. Above the teams a line says where the move
+   is, for example "The move of web from Maple to Birch: Unpacking.", or says that it **waits for you**. Choose **Open the move**
+   on that line to open the move again, also after you reload the page. Until it ends, the team's row shows **moving**, or
+   **move waits for you** when the new computer is missing something or a key code is to be compared; the row's **Move**
+   button opens the move too.
 
 When the move is done:
 
 - The dialog links to the team on the new computer and lists **Left to do on <computer>**: what to type again, what to
   sign in to, what arrived switched off, what was reused, what was renamed and what was not created. It also tells you
   to compare the package code (see [Secrets](#secrets)) and, last, to delete the archived copy on the old computer when
-  you are content.
+  you are content. The line above the teams stays, saying that the move is done (or failed, or was cancelled, and that the
+  team stays where it was), with **See the result**, until you choose **Close** in the dialog. Hide and the link to the team
+  leave it. When you open the dialog again after Hide or after reloading the page, the list comes back without the addresses, the commands and the reasons that some entries were not created. It is kept only in the same browser tab: in another tab or browser, or after you sign out, the list is shorter, so note anything you need before you close the tab.
 - On the new computer the team is there, **paused**, with [the import checklist of Import team](export-import-team.md#ready-on-this-computer)
   and the move notes. Resume it when you are ready.
 - Without **Include secrets**, no secret value has moved. The team's environment variables arrive by name only, so you
