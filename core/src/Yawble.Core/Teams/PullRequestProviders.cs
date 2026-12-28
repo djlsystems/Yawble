@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yawble.Core.Integrations;
 
 namespace Yawble.Core.Teams;
 
@@ -77,19 +78,7 @@ public static class PullRequestProviders
     /// <summary>Whether a CLI is on this computer's PATH (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
     public static Func<string, bool> IsInstalled { get; } = OnPath;
 
-    private static bool OnPath(string cli)
-    {
-        var exts = OperatingSystem.IsWindows() ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';', StringSplitOptions.RemoveEmptyEntries) : [""];
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
-        {
-            foreach (var ext in exts)
-            {
-                try { if (File.Exists(Path.Combine(dir.Trim('"'), cli + ext.ToLowerInvariant())) || File.Exists(Path.Combine(dir.Trim('"'), cli + ext))) return true; }
-                catch (ArgumentException) { }
-            }
-        }
-        return false;
-    }
+    private static bool OnPath(string cli) => CliLookup.Find(cli) is not null;
 
     /// <summary>The person's CLIs on the host, with the variables that keep each from prompting, for at most <see cref="HostProcess.DefaultTimeout"/>.</summary>
     public static Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, CancellationToken ct) =>
@@ -101,7 +90,8 @@ public static class PullRequestProviders
     /// </summary>
     public static async Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        var psi = new ProcessStartInfo(CliLookup.StartName(cli)) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
         switch (cli)
         {
             case "gh": psi.Environment["GH_PROMPT_DISABLED"] = "1"; break;
