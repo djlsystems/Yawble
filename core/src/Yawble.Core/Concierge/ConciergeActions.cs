@@ -195,7 +195,8 @@ public static class HostGh
 {
     public static async Task<GitResult> RunAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        var psi = new ProcessStartInfo(Integrations.CliLookup.StartName("gh")) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        Integrations.CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
         foreach (var a in args) psi.ArgumentList.Add(a);
         try

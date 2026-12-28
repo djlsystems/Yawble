@@ -81,6 +81,7 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
             };
             foreach (var a in args) psi.ArgumentList.Add(a);
             if (env is not null) foreach (var (k, v) in env) psi.Environment[k] = v;
+            if (env is null || !env.Keys.Any(k => string.Equals(k, "PATH", StringComparison.Ordinal))) CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
             IntegrationChild process;
             // A child the core owns: it ends with the core, even when the core crashes.
             try { process = IntegrationProcesses.Shared.Start(psi); }

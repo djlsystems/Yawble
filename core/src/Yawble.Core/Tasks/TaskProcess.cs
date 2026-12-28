@@ -168,6 +168,7 @@ public static class TaskProcess
         psi.WorkingDirectory = o.WorkingDirectory;
         psi.Environment.Clear();
         foreach (var (k, v) in o.Environment) psi.Environment[k] = v;
+        CliLookup.ExtendChildPath(psi.Environment, o.Program);
 
         Directory.CreateDirectory(Path.GetDirectoryName(o.LogPath)!);
         var watch = Stopwatch.StartNew();
