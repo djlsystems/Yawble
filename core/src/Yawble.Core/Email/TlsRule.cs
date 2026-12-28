@@ -82,6 +82,12 @@ internal sealed class TlsWatch(string where, bool isMac, Action<string>? log)
             foreach (var s in chain.ChainStatus) all |= s.Status;
             flags = all;
         }
+        return Record(errors, flags);
+    }
+
+    /// <summary>Keeps what the callback saw for this attempt, logs an unknown revocation let through, and answers.</summary>
+    internal bool Record(SslPolicyErrors errors, X509ChainStatusFlags? flags)
+    {
         Errors = errors;
         Chain = flags;
         var decision = TlsRule.Decide(errors, flags, isMac);

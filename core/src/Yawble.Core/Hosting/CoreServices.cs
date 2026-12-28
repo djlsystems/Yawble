@@ -535,7 +535,7 @@ public sealed class CoreServices : IAsyncDisposable
         BindConnectionsToBackups();
         Integrations = OwnAsync(new Yawble.Core.Integrations.IntegrationService(_database, Bus,
             connections: Connections, browser: new Yawble.Core.Integrations.ShellBrowser(), redirect: () => new Yawble.Core.Integrations.LoopbackRedirectReceiver(),
-            websites: WebsiteHost));
+            websites: WebsiteHost, log: line => _log(line)));
         BindIntegrationsToBus();
         // A team's secrets in a file export or a move: read from and written to this computer's own variable vault and Connections.
         Bus.UseSecretStores(TeamEnv, Connections, Integrations.TestOAuthTokenAsync);
