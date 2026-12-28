@@ -265,9 +265,9 @@ public class TeamNotLinkedChecklistTests : IDisposable
     }
 
     [Fact]
-    public void TheKindsEndWithNotLinked_AndItsJsonShapeIsUnchanged()
+    public void TheKindsEndWithNotLinkedThenNotTested_AndNotLinkedsJsonShapeIsUnchanged()
     {
-        Assert.Equal("notLinked", TeamReadyChecklist.Kinds[^1]);
+        Assert.Equal(["notLinked", "notTested"], TeamReadyChecklist.Kinds.TakeLast(2));
         var json = new ReadyItem("notLinked", "gh", "f", "x", "cli", ["3"]).ToJson();
         Assert.Equal(["kind", "name", "fails", "fix"], json.Select(p => p.Key));
     }
