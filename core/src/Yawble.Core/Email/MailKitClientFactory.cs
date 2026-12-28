@@ -15,8 +15,12 @@ namespace Yawble.Core.Email;
 /// </summary>
 /// <param name="connect">How the byte stream to a server is opened; null (the app): a TCP connection by MailKit itself. Tests pass an
 /// in-memory one to reach the fake server without binding a port.</param>
-public sealed class MailKitClientFactory(TimeSpan? timeout = null, MailConnector? connect = null) : IMailClientFactory
+/// <param name="log">Where a TLS failure, and an unknown revocation status let through on macOS, are written (never a password or an address); null: nowhere.</param>
+/// <param name="macOs">Whether to apply the macOS rule; null: whatever this computer is. Tests set it to run both rules on any OS.</param>
+public sealed class MailKitClientFactory(TimeSpan? timeout = null, MailConnector? connect = null, Action<string>? log = null, bool? macOs = null) : IMailClientFactory
 {
+    private bool IsMac => macOs ?? OperatingSystem.IsMacOS();
+
     /// <summary>How long one network step may take before the session fails as <see cref="MailFailure.Connect"/>.</summary>
     public TimeSpan Timeout { get; } = timeout ?? TimeSpan.FromSeconds(30);
 
@@ -32,7 +36,8 @@ public sealed class MailKitClientFactory(TimeSpan? timeout = null, MailConnector
     public async Task<IImapSession> OpenImapAsync(EmailAccount account, CancellationToken ct)
     {
         var s = account.Settings;
-        var client = new ImapClient { Timeout = (int)Timeout.TotalMilliseconds };
+        var tls = new TlsWatch($"IMAP {s.ImapHost}:{s.ImapPort}", IsMac, log);
+        var client = new ImapClient { Timeout = (int)Timeout.TotalMilliseconds, ServerCertificateValidationCallback = tls.Validate };
         try
         {
             await Guard("IMAP", s.ImapHost, s.ImapPort, async () =>
@@ -53,7 +58,8 @@ public sealed class MailKitClientFactory(TimeSpan? timeout = null, MailConnector
     public async Task<ISmtpSession> OpenSmtpAsync(EmailAccount account, CancellationToken ct)
     {
         var s = account.Settings;
-        var client = new SmtpClient { Timeout = (int)Timeout.TotalMilliseconds };
+        var tls = new TlsWatch($"SMTP {s.SmtpHost}:{s.SmtpPort}", IsMac, log);
+        var client = new SmtpClient { Timeout = (int)Timeout.TotalMilliseconds, ServerCertificateValidationCallback = tls.Validate };
         try
         {
             await Guard("SMTP", s.SmtpHost, s.SmtpPort, async () =>
