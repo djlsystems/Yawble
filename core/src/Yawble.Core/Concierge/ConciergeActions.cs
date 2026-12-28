@@ -195,7 +195,8 @@ public static class HostGh
 {
     public static async Task<GitResult> RunAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        var psi = new ProcessStartInfo(Integrations.CliLookup.StartName("gh")) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        Integrations.CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
         psi.Environment["GH_PROMPT_DISABLED"] = "1";
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
@@ -208,7 +209,7 @@ public static class HostGh
                 return new GitResult(-1, "", $"gh {string.Join(' ', args.Take(2))} did not finish within {HostProcess.DefaultTimeout.TotalSeconds:0} s and was stopped; GitHub may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", "gh is not installed on this computer"); }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", Integrations.CliLookup.NotFoundSentence("gh")); }
     }
 }
 

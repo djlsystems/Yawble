@@ -637,7 +637,20 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
   which needs 2-Step Verification on the Google account. The form says so beside the password.
 - Ports 993 (IMAP) and 465 (SMTP) use TLS from the start. Any other port must offer STARTTLS. Only a server on this
   computer (`localhost`, `127.0.0.1`, `::1`) may be used without TLS. Server certificates are checked as the
-  operating system checks them.
+  operating system checks them, revocation included, and no certificate is ever accepted that the system refuses,
+  with one exception on a Mac (next point).
+- **An unknown revocation status.** Some certificates name only a certificate revocation list (CRL) for checking.
+  Windows and Linux read CRLs, so there an unknown or unreachable status still refuses the connection. A Mac reads
+  no CRL, so every such certificate comes out unknown there: on a Mac, when that is the only problem, the connection
+  is made and a line in the log says so. The revocation check stays on, so a certificate the Mac knows to be
+  revoked is still refused. The catch: on a Mac, a revoked certificate that only a CRL lists may not be noticed.
+  A wrong name, an expired or not yet valid certificate, one that is not trusted, and any of these together with an
+  unknown status are refused on every system.
+- When a certificate is refused, the message names the server and the real reason: the revocation status could not be
+  checked, the certificate was revoked, is for another name, has expired or is not valid yet, is not trusted, or the
+  no TLS connection could be started (the server may not speak TLS on that port, or only a version this computer
+  refuses). Each failure is also written to the log with the server, the protocol, the
+  policy errors, the chain flags and the underlying error, never the password, user name or address.
 - **Test** signs in to IMAP and lists the folders, then signs in to SMTP and disconnects. It sends nothing. When both
   sign-ins succeed, the status is **works** and says how many folders there are. When either fails (the password is
   refused, a server cannot be reached, or no secure connection can be made), the status is **needs reconnect** and

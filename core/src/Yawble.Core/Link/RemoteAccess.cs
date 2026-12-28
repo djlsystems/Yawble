@@ -307,7 +307,7 @@ public static class RemoteAccess
 
     /// <summary>Whether a method's name is on the allow list (before the per-call checks of <see cref="Refusal"/>).</summary>
     internal static bool OnAllowList(string method) =>
-        !MoveWindowOnly.Contains(method) && Allowed.Any(p => p.EndsWith('.') ? method.StartsWith(p, StringComparison.Ordinal) : method == p);
+        !MoveWindowOnly.Contains(method) && method != ChoosePath && Allowed.Any(p => p.EndsWith('.') ? method.StartsWith(p, StringComparison.Ordinal) : method == p);
 
     /// <summary>Whether a call only reads, by the table: a method missing from it changes something.</summary>
     public static bool Reads(string method, JsonObject? parameters) =>
@@ -380,6 +380,8 @@ public static class RemoteAccess
             return MoveWindowOnlyRefusal;
         if (method == AllowSignInRead)
             return AllowSignInReadRefusal;
+        if (method == ChoosePath)
+            return ChoosePathRefusal;
         if (!OnAllowList(method))
             return $"'{method}' is not available through the Cloud Link";
         return null;
@@ -409,6 +411,15 @@ public static class RemoteAccess
 
     /// <summary>What a cloud viewer reads for one of those calls.</summary>
     public const string MoveWindowOnlyRefusal = "This part of a team move is done on the computer itself: use the Yawble window there";
+
+    /// <summary>Choosing the file of a CLI (a program Yawble then runs): refused over the Cloud Link at any access, and not on its allow list.</summary>
+    public const string ChoosePath = "integrations.choosePath";
+
+    /// <summary>What a cloud viewer reads for it.</summary>
+    public const string ChoosePathRefusal = "Choosing a program's file is done on the computer itself: use the Yawble window there";
+
+    /// <summary>What any other caller that is not the window reads for it (the Concierge, a trigger, a companion client, a script).</summary>
+    public const string ChoosePathNotTheWindowRefusal = "Only the person at the Yawble window on this computer can choose a program's file";
 
     /// <summary>The permission to read GitHub Copilot's sign-in: refused over the Cloud Link at any access.</summary>
     public const string AllowSignInRead = "agents.allowSignInRead";

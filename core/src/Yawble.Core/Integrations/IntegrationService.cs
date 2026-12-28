@@ -41,7 +41,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     Connections.ConnectionService? connections = null, Func<HttpMessageHandler>? httpHandler = null,
     Func<HttpMessageHandler>? apiCallHandler = null, Func<HttpMessageHandler>? mcpHandler = null,
     IBrowser? browser = null, Func<IRedirectReceiver>? redirect = null,
-    Func<IReadOnlyList<McpConfigSource>>? mcpSources = null, IWebsiteHost? websites = null, Email.IMailClientFactory? mail = null)
+    Func<IReadOnlyList<McpConfigSource>>? mcpSources = null, IWebsiteHost? websites = null, Email.IMailClientFactory? mail = null,
+    Action<string>? log = null)
 {
     /// <summary>The shared sign-ins (null in a host that has no credential store: the connection methods then say so).</summary>
     private Connections.ConnectionService Conns => connections ?? throw new RpcException("unavailable", "connections are not available here");
@@ -162,6 +163,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             {
                 "integrations.list" => await ListAsync(ct),
                 "integrations.detect" => await DetectAsync(Str(p, "name"), ct),
+                ChoosePathMethod => await ChoosePathAsync(p, ct),
                 "integrations.enable" => await EnableAsync(Str(p, "name"), p?["all"]?.GetValue<bool>(), OptLong(p, "teamId"), p?["on"]?.GetValue<bool>() ?? true, ct),
                 "integrations.remove" => Remove(Str(p, "name")),
                 "integrations.saveRule" => SaveRule(Str(p, "name"), OptLong(p, "teamId"), Str(p, "pattern"), Str(p, "decision")),
@@ -302,10 +304,44 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     {
         var entry = AddableEntry(name);
         var stored = Rows().FirstOrDefault(r => string.Equals(r.Name, entry.Name, StringComparison.OrdinalIgnoreCase))?.Path;
-        // the stored program first (the one the calls run), then PATH
+        // the stored program first (the one the calls run), then the lookup
         var path = (stored is { Length: > 0 } && File.Exists(stored) ? stored : null) ?? CliRunner.Find(entry.Name)
-            ?? throw new ArgumentException($"{entry.Name} is not installed on this computer (not on PATH)");
-        var version = FirstLine(await CliRunner.RunAsync(path, ["--version"], null, entry.Env, TimeSpan.FromSeconds(20), ct));
+            ?? throw new RpcException(CliNotFoundCode, CliLookup.NotFoundSentence(entry.Name));
+        return await DetectAtAsync(entry, path, ct);
+    }
+
+    /// <summary>The refusal of Detect and Enable for a CLI the lookup does not find.</summary>
+    public const string CliNotFoundCode = "cli_not_found";
+
+    public const string ChoosePathMethod = "integrations.choosePath";
+
+    /// <summary>What the checks of choosePath read from the computer; a test sets a fake so the macOS and Linux cases run anywhere.</summary>
+    public CliLookupHost ChooseHost { get; set; } = CliLookupHost.ForThisComputer;
+
+    /// <summary>
+    /// integrations.choosePath { name, path }: the person chose the CLI's file in the window. Looked at as Detect does (it answers
+    /// the same), and stored the same, but nothing is stored unless the file is the CLI's, can be run and starts. The window on
+    /// this computer only; offers the CLI to no team.
+    /// </summary>
+    private async Task<JsonNode> ChoosePathAsync(JsonObject? p, CancellationToken ct)
+    {
+        if (Provenance.Actor.Current?.Via != Provenance.Actor.App)
+            throw new RpcException("forbidden", Provenance.Actor.Current is { Via: Provenance.Actor.Cloud } ? Link.RemoteAccess.ChoosePathRefusal : Link.RemoteAccess.ChoosePathNotTheWindowRefusal);
+        var entry = AddableEntry(Str(p, "name"));
+        var path = Str(p, "path").Trim();
+        if (CliLookup.ChosenProblem(entry.Name, path, ChooseHost) is { } problem) throw new ArgumentException(problem);
+        return await DetectAtAsync(entry, path, ct);
+    }
+
+    private async Task<JsonNode> DetectAtAsync(CliEntry entry, string path, CancellationToken ct)
+    {
+        CliOutput versionRun;
+        try { versionRun = await CliRunner.RunAsync(path, ["--version"], null, entry.Env, TimeSpan.FromSeconds(20), ct); }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            throw new ArgumentException($"{path} could not be started ({e.Message})");
+        }
+        var version = FirstLine(versionRun);
         var statusText = StatusText(await CliRunner.RunAsync(path, entry.StatusArgs, null, entry.Env, TimeSpan.FromSeconds(30), ct));
         var help = await CliRunner.RunAsync(path, [entry.HelpFlag], null, entry.Env, TimeSpan.FromSeconds(20), ct);
         var manifest = Clip((help.Stdout.Length > 0 ? help.Stdout : help.Stderr).Trim(), 6000);
@@ -987,7 +1023,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     private async Task<CliOutput> RunAsync(IntegrationRow row, IReadOnlyList<string> args, long teamId, CancellationToken ct, string? repo = null)
     {
-        var path = row.Path ?? CliRunner.Find(row.Name) ?? throw new ArgumentException($"{row.Name} is not installed on this computer");
+        var path = row.Path ?? CliRunner.Find(row.Name) ?? throw new ArgumentException(CliLookup.NotFoundSentence(row.Name));
         var entry = CliCatalog.Of(row.Name);
         // In the person's checkout of the team's repository (the one named, else the main one), so a CLI that reads the
         // git remote (gh) knows which repository it is, and one that uploads the folder (az acr build .) sends merged work.
