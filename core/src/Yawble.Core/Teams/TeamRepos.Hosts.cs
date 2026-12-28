@@ -92,7 +92,7 @@ public sealed partial class TeamRepos
         var provider = setting?.Provider ?? detected;
         var why = RepoHost.PullRequestsUnavailable(repo, origin, provider);
         if (why is null && PullRequestProviders.CliOf(provider) is { } cli && !(installed ?? PullRequestProviders.IsInstalled)(cli))
-            why = $"pull requests for {RepoProviders.Label(provider)} are made from here with {cli}, which is not installed on this computer; " +
+            why = $"pull requests for {RepoProviders.Label(provider)} are made from here with {cli}, which Yawble did not find on this computer; " +
                   $"install it and sign it in ({PullRequestProviders.SignInOf(cli)}), or open the pull request on {RepoProviders.Label(provider)}";
         return new RepoHostView(repo, origin, provider, detected, setting?.Provider, setting?.LinkPattern, why is null, why);
     }

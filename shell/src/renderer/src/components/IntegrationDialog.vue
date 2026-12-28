@@ -4,7 +4,8 @@ import { confirmDialog } from '../confirm';
 import { useEscapeClose } from '../escapeClose';
 import type { ApiRow, IntegrationInfo, McpServerInfo, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi } from '../api';
+import { errorCode, errorText, resolveApi } from '../api';
+import ChooseCliFile from './ChooseCliFile.vue';
 import DiscoverChecklist from './DiscoverChecklist.vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
@@ -24,7 +25,9 @@ import { readOnly } from '../remoteAccess';
  */
 const props = defineProps<{ api?: YawbleApi; kind: 'cli' | 'mcp' | 'api'; name: string; teams: TeamSummary[]; initialScope?: string | null; website?: boolean }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>();
-useEscapeClose(() => emit('close'));
+/** A CLI's file is being chosen and checked: the dialog stays open until that is over, so the page behind it hears of it. */
+const choosing = ref(false);
+useEscapeClose(() => { if (!choosing.value) emit('close'); });
 const api = resolveApi(props.api);
 
 const cliInfo = ref<IntegrationInfo | null>(null);
@@ -34,7 +37,7 @@ const apiInfo = ref<ApiRow | null>(null);
 const apiName = ref(props.name);
 const error = ref<string | null>(null);
 const busy = ref(false);
-/** What is running while busy (save, discover, oauth, signin, signin-save, replace:<var>, offer, login): that button shows the spinner. */
+/** What is running while busy (save, discover, oauth, signin, signin-save, replace:<var>, offer, login, choose): that button shows the spinner. */
 const doing = ref<string | null>(null);
 watch(busy, (b) => { if (!b) doing.value = null; });
 /** The first load (the row, its sign-in state) has answered. */
@@ -60,7 +63,9 @@ const header = computed(() => (isApi.value
   ? apiInfo.value?.baseUrl || (isWebsite.value ? 'a website' : 'a web service')
   : isMcp.value
     ? (mcpInfo.value?.transport === 'http' ? (mcpInfo.value.url ?? '') : [mcpInfo.value?.command, ...(mcpInfo.value?.args ?? [])].filter(Boolean).join(' '))
-    : cliInfo.value?.path ?? 'not installed on this computer'));
+    : cliInfo.value?.path ?? 'not found on this computer'));
+/** A CLI whose row has no file: its file can be chosen here. */
+const missing = computed(() => props.kind === 'cli' && !!cliInfo.value && !cliInfo.value.path);
 const ready = computed(() => (isApi.value ? apiInfo.value !== null : isMcp.value ? mcpInfo.value !== null : !!cliInfo.value?.path));
 const title = computed(() => (isApi.value ? (apiName.value || (isWebsite.value ? 'Add website' : 'Add API')) : props.name));
 
@@ -87,8 +92,24 @@ async function offer(params: Record<string, unknown>) {
     await api.call(isApi.value ? 'integrations.apiEnable' : isMcp.value ? 'integrations.mcpEnable' : 'integrations.enable', { name: isApi.value ? apiName.value : props.name, ...params });
     await load();
     emit('saved');
-  } catch (e) { error.value = errorText(e); }
+  } catch (e) {
+    error.value = errorText(e);
+    if (errorCode(e) === 'cli_not_found') await load(); // it was there when the dialog opened: the row now says it is not
+  }
   finally { busy.value = false; }
+}
+
+function holdChoosing(on: boolean) {
+  choosing.value = on;
+  busy.value = on;
+  if (on) doing.value = 'choose';
+}
+/** The CLI's file is stored: the dialog and the page read it, and its commands are looked up as when the dialog opens on a found CLI. */
+async function fileChosen() {
+  error.value = null;
+  await load();
+  emit('saved');
+  if (!checklist.value?.dirtyCount) void checklist.value?.start(); // a walk reloads the list: never over unsaved choices
 }
 const setAll = (on: boolean) => offer({ all: on });
 const setTeam = (teamId: string, on: boolean) => offer({ teamId, on });
@@ -134,8 +155,9 @@ onMounted(load);
         <div class="grow">
           <h3>{{ title }}</h3>
           <div class="mono muted small" data-test="dialog-header">{{ header }}</div>
+          <ChooseCliFile v-if="missing" :api="api" :name="name" :disabled="busy" hint :hold="holdChoosing" :chosen="fileChosen" />
         </div>
-        <button data-test="dialog-close" @click="close">{{ isApi ? 'Cancel' : 'Close' }}</button>
+        <button data-test="dialog-close" :disabled="choosing" @click="close">{{ isApi ? 'Cancel' : 'Close' }}</button>
         <button v-if="isApi" class="primary" :disabled="busy || remote || !apiName" data-test="api-save" :aria-busy="doing === 'save'" @click="saveApi"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
       </header>
       <p v-if="error" class="error" data-test="dialog-error">{{ error }}</p>

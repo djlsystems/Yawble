@@ -444,6 +444,8 @@ export const CORE_METHODS = {
   'integrations.deleteRule': m<{ id: number }, IntegrationOk>(),
   'integrations.deleteWatch': m<{ id: number }, IntegrationOk>(),
   'integrations.detect': m<{ name: string }, CliDetectResult>(),
+  /** The window only: the person chose the CLI's file. Answers as detect does; refused to every viewer and to every caller but the window. */
+  'integrations.choosePath': m<{ name: string; path: string }, CliDetectResult>(),
   'integrations.discover': m<Omit<DiscoverTarget, 'teamId'>, DiscoverJobData>(),
   'integrations.discoverCancel': m<Omit<DiscoverTarget, 'teamId'>, { ok: boolean }>(),
   'integrations.discoverStatus': m<Omit<DiscoverTarget, 'teamId'>, DiscoverJobData>(),

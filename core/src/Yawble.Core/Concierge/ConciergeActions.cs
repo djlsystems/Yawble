@@ -193,10 +193,16 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
 /// </summary>
 public static class HostGh
 {
+    internal static void PrepareEnvironment(IDictionary<string, string?> environment, string program, Integrations.CliLookupHost host)
+    {
+        Integrations.CliLookup.ExtendChildPath(environment, program, host);
+        environment["GH_PROMPT_DISABLED"] = "1";
+    }
+
     public static async Task<GitResult> RunAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo("gh") { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        var psi = new ProcessStartInfo(Integrations.CliLookup.StartName("gh")) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        PrepareEnvironment(psi.Environment, psi.FileName, Integrations.CliLookupHost.ForThisComputer);
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {
@@ -208,7 +214,7 @@ public static class HostGh
                 return new GitResult(-1, "", $"gh {string.Join(' ', args.Take(2))} did not finish within {HostProcess.DefaultTimeout.TotalSeconds:0} s and was stopped; GitHub may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", "gh is not installed on this computer"); }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", Integrations.CliLookup.NotFoundSentence("gh", offerChoosing: false)); }
     }
 }
 

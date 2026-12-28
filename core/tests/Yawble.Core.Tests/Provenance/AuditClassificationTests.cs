@@ -108,6 +108,8 @@ public class AuditClassificationTests
         "hostTerminal.start",
         // A moved team's scripts stop reading a renamed integration under its old name.
         "integrations.aliasRemove",
+        // The person chooses the file of a CLI that Yawble then runs.
+        "integrations.choosePath",
         "integrations.apiDeleteRule",
         "integrations.apiEnable",
         "integrations.apiRemove",

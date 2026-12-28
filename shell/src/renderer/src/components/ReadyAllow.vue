@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import BusyLabel from './BusyLabel.vue';
+import ChooseCliFile from './ChooseCliFile.vue';
 import { coverIntro, useAlwaysAllow } from '../alwaysAllow';
-import { errorText, resolveApi } from '../api';
+import { errorCode, errorText, resolveApi } from '../api';
 import { allowLine, allowNow, readAgain, readyBusy } from '../readyAllow';
 import { readOnly } from '../remoteAccess';
 import type { ReadyItem, TeamUid } from '../../../shared/coreTypes';
@@ -14,6 +15,7 @@ import type { YawbleApi } from '../../../shared/ipc';
  * An MCP server or CLI is allowed for this team only (never for all teams). A program takes the two steps of Always allow, as the
  * Programs page does: what it covers first, then on. Just before an Allow the checklist is read again; if the item is gone or
  * its command or address changed, nothing is allowed and the new one is shown. A viewer who may only read sees the text.
+ * A CLI that was not found can have its file chosen here; the list is then read again, and the person still presses Allow.
  */
 const props = defineProps<{ item: ReadyItem; teamId?: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ allowed: [] }>();
@@ -23,6 +25,10 @@ const always = useAlwaysAllow(resolveApi(props.api), () => props.teamId ?? null)
 const refused = ref<string | null>(null);
 const working = ref<'allow' | 'cover' | 'on' | null>(null);
 
+/** An Allow was refused because the CLI is not found: it was there when the list was read, and is gone since. */
+const lost = ref(false);
+
+const isCli = computed(() => props.item.what === 'integration' && props.item.sort === 'cli');
 const isProgram = computed(() => props.item.what === 'program');
 const name = computed(() => (isProgram.value ? props.item.program : props.item.sort === 'mcp' && props.item.transport === 'http' ? props.item.url : props.item.command) ?? props.item.name);
 const line = computed(() => allowLine(props.item));
@@ -47,7 +53,16 @@ async function run(kind: 'allow' | 'cover' | 'on', work: () => Promise<void>, ag
     await work();
   } catch (e) {
     refused.value = errorText(e);
+    if (errorCode(e) === 'cli_not_found') lost.value = true;
   } finally { readyBusy.value = false; working.value = null; }
+}
+
+const hold = (on: boolean) => { readyBusy.value = on; };
+/** The CLI's file is stored: the list is read again, and the item then says where it was found. */
+function fileChosen() {
+  refused.value = null;
+  lost.value = false;
+  emit('allowed');
 }
 
 const allow = () => run('allow', async () => {
@@ -68,6 +83,7 @@ const turnOn = () => run('on', async () => {
     <p v-if="isProgram && item.workdir" class="small" data-test="ready-allow-workdir">Folder: <bdi>{{ item.workdir }}</bdi></p>
     <p v-if="!isProgram && item.sort === 'cli' && item.path" class="small" data-test="ready-allow-path">Found at <bdi>{{ item.path }}</bdi></p>
     <p v-if="!isProgram && item.found === false" class="small warn" data-test="ready-allow-notfound">not found on this computer</p>
+    <ChooseCliFile v-if="isCli && (item.found === false || lost)" :api="api()" :name="item.name" :disabled="readyBusy" :hint="item.found === false" :hold="hold" :chosen="fileChosen" />
     <template v-if="!readOnly">
       <div v-if="!isProgram" class="row">
         <button type="button" class="primary" data-test="ready-allow" :disabled="readyBusy" :aria-busy="working === 'allow'" @click="allow"><BusyLabel :busy="working === 'allow'" text="Allowing…">Allow</BusyLabel></button>

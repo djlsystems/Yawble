@@ -99,6 +99,12 @@ nothing: `teams.moveKeyPending` and `teams.moveKeyAnswer` (the key code), `teams
 `integrations.aliases` (names only) and may dismiss a move's notes, but the package code is never sent to a viewer, and a
 dismissal from a viewer leaves the code.
 
+`integrations.choosePath` (choosing the file of a CLI such as `gh` or `az` that Yawble did not find) is the window's alone
+too: Yawble then runs that file, so it is refused over the Cloud Link at every access and is not on its allow list. A
+full viewer reads "Choosing a program's file is done on the computer itself: use the Yawble window there"; a Visitor reads
+the usual read-only refusal. Any other caller that is not the window (the Concierge, a trigger, a companion client) reads
+"Only the person at the Yawble window on this computer can choose a program's file".
+
 When a request ends without attaching, the app pushes `link.state` (now `off`, with `ended` set) and then `link.ended`
 once, carrying the same `{outcome, reason, rule, at}`; the window shows it as the notice.
 

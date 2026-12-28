@@ -2135,6 +2135,7 @@ public sealed class HostTaskService
             {
                 Program = eval.ProgramResolved, Args = fill.Args, WorkingDirectory = eval.WorkdirPath, Environment = env,
                 Timeout = SecondLength * task.Def.TimeoutSeconds, LogPath = logPath, SecretValues = secrets, LogCapBytes = LogCapBytes,
+                KeepPath = task.Def.EnvNames.Contains("PATH", StringComparer.Ordinal),
                 OnLine = line => collector.Feed(line, _clock.GetUtcNow()),
             };
             var cts = new CancellationTokenSource();

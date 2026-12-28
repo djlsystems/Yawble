@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yawble.Core.Integrations;
 
 namespace Yawble.Core.Teams;
 
@@ -74,21 +75,21 @@ public static class PullRequestProviders
         _ => cli + " login",
     };
 
-    /// <summary>Whether a CLI is on this computer's PATH (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
+    /// <summary>Whether the lookup finds a CLI on this computer (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
     public static Func<string, bool> IsInstalled { get; } = OnPath;
 
-    private static bool OnPath(string cli)
+    private static bool OnPath(string cli) => CliLookup.Find(cli) is not null;
+
+    /// <summary>The environment of a CLI started on the host: the lookup's folders appended to PATH, and the variables that keep it from prompting.</summary>
+    internal static void PrepareHostEnvironment(IDictionary<string, string?> environment, string cli, string program, CliLookupHost host)
     {
-        var exts = OperatingSystem.IsWindows() ? (Environment.GetEnvironmentVariable("PATHEXT") ?? ".EXE;.CMD;.BAT").Split(';', StringSplitOptions.RemoveEmptyEntries) : [""];
-        foreach (var dir in (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
+        CliLookup.ExtendChildPath(environment, program, host);
+        switch (cli)
         {
-            foreach (var ext in exts)
-            {
-                try { if (File.Exists(Path.Combine(dir.Trim('"'), cli + ext.ToLowerInvariant())) || File.Exists(Path.Combine(dir.Trim('"'), cli + ext))) return true; }
-                catch (ArgumentException) { }
-            }
+            case "gh": environment["GH_PROMPT_DISABLED"] = "1"; break;
+            case "glab": environment["NO_PROMPT"] = "1"; environment["GLAB_NO_UPDATE_CHECK"] = "1"; break;
+            case "az": environment["AZURE_CORE_NO_COLOR"] = "1"; environment["AZURE_CORE_ONLY_SHOW_ERRORS"] = "1"; break;
         }
-        return false;
     }
 
     /// <summary>The person's CLIs on the host, with the variables that keep each from prompting, for at most <see cref="HostProcess.DefaultTimeout"/>.</summary>
@@ -101,13 +102,8 @@ public static class PullRequestProviders
     /// </summary>
     public static async Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
     {
-        var psi = new ProcessStartInfo(cli) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        switch (cli)
-        {
-            case "gh": psi.Environment["GH_PROMPT_DISABLED"] = "1"; break;
-            case "glab": psi.Environment["NO_PROMPT"] = "1"; psi.Environment["GLAB_NO_UPDATE_CHECK"] = "1"; break;
-            case "az": psi.Environment["AZURE_CORE_NO_COLOR"] = "1"; psi.Environment["AZURE_CORE_ONLY_SHOW_ERRORS"] = "1"; break;
-        }
+        var psi = new ProcessStartInfo(CliLookup.StartName(cli)) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
+        PrepareHostEnvironment(psi.Environment, cli, psi.FileName, CliLookupHost.ForThisComputer);
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {
@@ -119,7 +115,7 @@ public static class PullRequestProviders
                 return new GitResult(-1, "", $"{cli} {string.Join(' ', args.Take(2))} did not finish within {timeout.TotalSeconds:0} s and was stopped; the service may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", $"{cli} is not installed on this computer"); }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli, offerChoosing: false)); }
     }
 }
 
@@ -157,7 +153,7 @@ public abstract class CliPullRequests(HostCliRunner run) : IPullRequestProvider
     protected async Task<string> RunAsync(string repoPath, IReadOnlyList<string> args, CancellationToken ct)
     {
         var r = await run(Cli, repoPath, args, ct);
-        if (r.ExitCode == -1 && r.Stderr.Contains("not installed", StringComparison.OrdinalIgnoreCase))
+        if (r.ExitCode == -1 && CliLookup.IsNotFoundSentence(r.Stderr))
             throw new ArgumentException($"{Cli} is not available on this computer, so {RepoProviders.Label(Kind)} pull requests cannot be opened or merged from here; " +
                                         $"install {Cli} and sign it in ({PullRequestProviders.SignInOf(Cli)}), or push the branch (git_push_branch) and the person opens it on {RepoProviders.Label(Kind)}");
         if (r.ExitCode != 0)

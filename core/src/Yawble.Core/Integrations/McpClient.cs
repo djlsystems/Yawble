@@ -67,6 +67,13 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
         }
     }
 
+    /// <summary>The server's environment: the configured variables; PATH is extended only when none of them is PATH.</summary>
+    internal static void PrepareEnvironment(IDictionary<string, string?> environment, string program, IReadOnlyDictionary<string, string>? env, CliLookupHost host)
+    {
+        if (env is not null) foreach (var (k, v) in env) environment[k] = v;
+        if (env is null || !env.Keys.Any(k => string.Equals(k, "PATH", StringComparison.Ordinal))) CliLookup.ExtendChildPath(environment, program, host);
+    }
+
     private async Task EnsureStartedAsync(CancellationToken ct)
     {
         if (_process is { HasExited: false }) return;
@@ -80,7 +87,7 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
                 StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = Encoding.UTF8,
             };
             foreach (var a in args) psi.ArgumentList.Add(a);
-            if (env is not null) foreach (var (k, v) in env) psi.Environment[k] = v;
+            PrepareEnvironment(psi.Environment, psi.FileName, env, CliLookupHost.ForThisComputer);
             IntegrationChild process;
             // A child the core owns: it ends with the core, even when the core crashes.
             try { process = IntegrationProcesses.Shared.Start(psi); }

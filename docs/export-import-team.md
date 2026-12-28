@@ -364,6 +364,10 @@ is not listed. The team can work while items are open.
     **Allow** turns it on for this team only. Just before it does, the window reads the list again: when the address or
     command is no longer the one you saw, it allows nothing and shows the new one. A program takes the two steps of
     **Always allow**, which shows what the approval covers.
+  - **A CLI that was not found.** Its item reads "not found on this computer" and has a **Choose file…** button: pick the
+    program's file, and the item then shows **Found at** with its path. That allows nothing yet: press **Allow** after it.
+    The button is only in the Yawble window on the computer itself, and only for a CLI, not for an MCP server or a
+    program. See [CLIs](connections-and-integrations.md#clis) for where Yawble looks.
   - **Not tested.** A mailbox that the move made or reused is listed until a **Test** of it works on this computer. The
     move itself opens no mailbox. The item has the name that the **Connections** tab shows and is marked **To check**,
     because the mailbox may well work. Press **Test** on it in **Settings > Integrations > Connections**. When the last

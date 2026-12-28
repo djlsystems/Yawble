@@ -1391,7 +1391,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   them for GitHub through your `gh`, GitLab through your `glab` and Azure DevOps through your `az repos`, each installed
   and signed in on this computer. Bitbucket, Gitea and plain git have none from here. The Git dialog's **Pull
   requests** line says whether they work for the repository, and if not, why: the repository has no origin, its
-  provider has no pull requests from here, or the provider's CLI is not installed on this computer. The pull request is
+  provider has no pull requests from here, or the provider's CLI is not found on this computer. The pull request is
   then left to the host's own site. Whether the CLI is signed in is not checked there: a CLI that is not signed in shows
   only when a pull request call is refused (the tool or action says so).
 - git 2.38 or later is required. When it is missing, too old or not working, a banner at the top of the window says

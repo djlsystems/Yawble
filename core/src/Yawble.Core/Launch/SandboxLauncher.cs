@@ -523,19 +523,8 @@ public static class HostTools
     private static IEnumerable<string> MacCandidateFolders(string? pathVariable)
     {
         foreach (var d in (pathVariable ?? Environment.GetEnvironmentVariable("PATH") ?? "").Split(':', StringSplitOptions.RemoveEmptyEntries)) yield return d;
-        foreach (var d in ReadLines("/etc/paths")) yield return d;
-        string[] files;
-        try { files = Directory.Exists("/etc/paths.d") ? Directory.GetFiles("/etc/paths.d").Order(StringComparer.Ordinal).ToArray() : []; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { files = []; }
-        foreach (var f in files)
-            foreach (var d in ReadLines(f)) yield return d;
+        foreach (var d in Integrations.CliLookup.EtcPathsFolders(Integrations.CliLookup.ReadLinesOrEmpty, Integrations.CliLookup.FilesInOrEmpty)) yield return d;
         foreach (var d in MacKnownFolders) yield return d;
-    }
-
-    private static IEnumerable<string> ReadLines(string file)
-    {
-        try { return File.Exists(file) ? File.ReadAllLines(file) : []; }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return []; }
     }
 
     /// <summary>

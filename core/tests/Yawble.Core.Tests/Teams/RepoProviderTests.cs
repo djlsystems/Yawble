@@ -339,7 +339,7 @@ public sealed class RepoProviderTests
         var e = await Assert.ThrowsAsync<ArgumentException>(() => az.MergeAsync("C:/repo", 3, Ct));
         Assert.Contains("az refused: az: not logged in", e.Message);
         Assert.Contains("az login", e.Message);
-        fake.Answer = (cli, _) => new GitResult(-1, "", $"{cli} is not installed on this computer");
+        fake.Answer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false));
         var glab = PullRequestProviders.For(RepoProviderKind.GitLab, fake.Run)!;
         Assert.Contains("glab is not available on this computer", (await Assert.ThrowsAsync<ArgumentException>(() => glab.OpenAsync("C:/repo", "h", "main", "T", "", Ct))).Message);
         Assert.Null(await glab.OpenListAsync("C:/repo", Ct));
@@ -364,7 +364,7 @@ public sealed class RepoProviderTests
         Assert.Equal((RepoProviderKind.GitHub, RepoProviderKind.GitHub, true, (string?)null), (gh.Provider, gh.Detected, gh.PrSupported, gh.PrUnavailable));
         var noGlab = TeamRepos.HostView("main", "https://gitlab.com/acme/app.git", null, _ => false);
         Assert.False(noGlab.PrSupported);
-        Assert.Contains("glab, which is not installed", noGlab.PrUnavailable);
+        Assert.Contains("glab, which Yawble did not find", noGlab.PrUnavailable);
         var overridden = TeamRepos.HostView("main", "https://git.example.com/acme/app.git", new RepoHostSetting(RepoProviderKind.GitLab, "{base}/{path}/c/{commit}"), _ => true);
         Assert.Equal((RepoProviderKind.GitLab, RepoProviderKind.None, (RepoProviderKind?)RepoProviderKind.GitLab, "{base}/{path}/c/{commit}", true),
             (overridden.Provider, overridden.Detected, overridden.Override, overridden.LinkPattern, overridden.PrSupported));
@@ -393,7 +393,7 @@ public sealed class RepoProviderTests
         {
             var v = TeamRepos.HostView("main", o, null, Missing);
             Assert.False(v.PrSupported, o);
-            Assert.Contains($"made from here with {cli}, which is not installed on this computer", v.PrUnavailable);
+            Assert.Contains($"made from here with {cli}, which Yawble did not find on this computer", v.PrUnavailable);
         }
     }
 

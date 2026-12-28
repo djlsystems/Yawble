@@ -48,7 +48,7 @@ public class FoundInUseTests
             var repos = withRepos ? r.Repos = new TeamRepos(r.Db.Dir, r.Db.ConnectionString) : null;
             var runner = new ScriptedRunner { Default = r.Handle };
             r.Engine = new BusEngine(r.Db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Repos = repos });
-            r.Integrations = new IntegrationService(r.Db.ConnectionString, r.Engine);
+            r.Integrations = new IntegrationService(r.Db.ConnectionString, r.Engine, connections: new Yawble.Core.Connections.ConnectionService(new Yawble.Core.Tests.Connections.MemoryCredentialStore(), r.Db.ConnectionString));
             r.Engine.Integrations = r.Integrations;
             r.Alpha = await r.Engine.CreateTeamAsync("Alpha", ct: Ct);
             await r.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
@@ -123,6 +123,17 @@ public class FoundInUseTests
 
         public Task<string> Fk(string team, params string[] args) =>
             CallAs(team, team == "Alpha" ? "Ada" : "Bo", "fk", new { args, reason = "needed" });
+
+        /// <summary>Forgets a CLI's stored path, as a row whose file the person never chose.</summary>
+        public void ClearStoredPath(string name)
+        {
+            using var c = new Microsoft.Data.Sqlite.SqliteConnection(Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE integrations SET path = NULL WHERE name = $n;";
+            cmd.Parameters.AddWithValue("$n", name);
+            cmd.ExecuteNonQuery();
+        }
 
         /// <summary>A row as a walk of the help would have found it (origin discovered).</summary>
         public void AddDiscoveredRow(string cli, string path) =>
@@ -445,6 +456,17 @@ public class FoundInUseTests
         // Back on auto, pr_open is decided as before (here: asked).
         rig.Repos.SetPullRequestMode(rig.Alpha, "main", RepoPullRequests.Auto);
         Assert.StartsWith("asked:", await rig.CallAs("Alpha", "Ada", "pr_open", new { title = "Greeting", body = "Says hi.", reason = "done" }));
+    }
+
+    [Fact]
+    public async Task AnIntegrationCallForACliWithNoStoredPathThatTheLookupDoesNotFind_SaysTheNotFoundSentence_WithTheOffer()
+    {
+        await using var rig = await Rig.Make();
+        await rig.AddFakeCli("yawble-nosuch-cli");
+        rig.ClearStoredPath("yawble-nosuch-cli");
+        var said = await rig.CallAs("Alpha", "Ada", "cli_help", new { cli = "yawble-nosuch-cli", args = Array.Empty<string>() });
+        Assert.Contains(CliLookup.NotFoundSentence("yawble-nosuch-cli"), said);
+        Assert.Contains("You can choose its file in the Yawble window on this computer.", said);
     }
 
     [Fact]

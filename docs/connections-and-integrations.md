@@ -48,6 +48,24 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
 - System and destructive programs can never be added: `shutdown`, `format`, `diskpart`, `reg`, `del`, `rm`,
   `taskkill`, `cmd`, `powershell`, `pwsh`, `msiexec`, `schtasks`, `icacls` and similar.
 - The app finds the program, its version, and whether it is signed in (using the CLI's own status command).
+- **Where the app looks.** On Windows: the folders on PATH. On macOS and Linux, in this order, because an app started
+  from the Dock or a menu often gets a shorter PATH than your terminal:
+  1. the PATH Yawble started with;
+  2. the folders listed in `/etc/paths` and in the files of `/etc/paths.d`;
+  3. on macOS `/opt/homebrew/bin` and `/usr/local/bin`, on Linux `/home/linuxbrew/.linuxbrew/bin` and `/usr/local/bin`.
+- **Choosing the file yourself.** A CLI that is in none of those folders reads "not found on this computer". Press
+  **Choose file…** and pick the program's file. The button is on the CLI's row, in its **Edit** dialog, under
+  **+ Add CLI** when the name you typed was not found, and on the CLI's item in the
+  [Ready on this computer](export-import-team.md#ready-on-this-computer) box.
+  - The file must have the CLI's name (on Windows with an ending such as `.exe` or `.cmd`) and must start. On macOS and
+    Linux it must be executable. Otherwise the app says why and keeps nothing.
+  - Choosing a file offers the CLI to no team: you still choose the teams, or press **Allow**.
+  - The chosen file is used for the CLI integration: Discover, Allow and the calls of your teams' agents (their
+    `pr_open` and `pr_status` too). The pull requests that Yawble itself opens and lists, in the window or through the
+    Concierge, do not use it: they look up `gh`, `glab` and `az` themselves, in the folders above.
+  - The button is only in the Yawble window on the computer itself. A view through the Cloud Link, on a phone too, says
+    to do it there.
+  - On macOS the file window hides folders such as `/opt`: press Cmd+Shift+G in it and type the folder.
 - **Login via terminal** opens a terminal window on this computer where you run the CLI's own sign-in. When the app
   cannot open a terminal, it says which command to run in your own. In a remote view the button is not offered: the
   view names the command to run on the computer instead. Agents never run a sign-in.
