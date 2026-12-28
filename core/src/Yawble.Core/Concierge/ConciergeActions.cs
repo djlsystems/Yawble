@@ -193,11 +193,16 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
 /// </summary>
 public static class HostGh
 {
+    internal static void PrepareEnvironment(IDictionary<string, string?> environment, string program, Integrations.CliLookupHost host)
+    {
+        Integrations.CliLookup.ExtendChildPath(environment, program, host);
+        environment["GH_PROMPT_DISABLED"] = "1";
+    }
+
     public static async Task<GitResult> RunAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(Integrations.CliLookup.StartName("gh")) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        Integrations.CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
-        psi.Environment["GH_PROMPT_DISABLED"] = "1";
+        PrepareEnvironment(psi.Environment, psi.FileName, Integrations.CliLookupHost.ForThisComputer);
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {

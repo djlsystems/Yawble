@@ -665,7 +665,7 @@ An **Email account** Connection signs in to one mailbox over IMAP and SMTP. Add 
   A wrong name, an expired or not yet valid certificate, one that is not trusted, and any of these together with an
   unknown status are refused on every system.
 - When a certificate is refused, the message names the server and the real reason: the revocation status could not be
-  checked, the certificate was revoked, is for another name, has expired or is not valid yet, is not trusted, or the
+  checked, the certificate was revoked, is for another name, has expired or is not valid yet, is not trusted, or
   no TLS connection could be started (the server may not speak TLS on that port, or only a version this computer
   refuses). Each failure is also written to the log with the server, the protocol, the
   policy errors, the chain flags and the underlying error, never the password, user name or address.
