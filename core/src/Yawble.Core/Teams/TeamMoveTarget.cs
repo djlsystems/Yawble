@@ -533,7 +533,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
             // The ones the cloud keeps and has a sentence for.
             var reason = code is SettingsChanged or SecretsNotTied or TeamMoveName.Taken or TeamMoveName.KeyTaken ? code : null;
-            log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? e.GetType().Name : code)}");
+            log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? $"{e.GetType().Name}: {e.Message}" : code)}");
             SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
                 + (code == "failed" ? code : told != code || reason is not null ? $"{e.Message} ({code})" : e.Message));

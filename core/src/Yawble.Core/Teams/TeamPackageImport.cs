@@ -677,7 +677,7 @@ public static class TeamPackageImport
             // A copy never shares a branch part with the original: the part a rename kept in the file is not the copy's.
             var sourcePart = SourceBranchPart(manifest);
             var freshPart = renamed || (asCopy && !string.Equals(sourcePart, TeamRepos.SlugOf(finalName), StringComparison.Ordinal));
-            var branchPart = PrepareStaging(stagingCs, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid, freshPart);
+            var branchPart = PrepareStaging(stagingCs, connectionString, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid, freshPart);
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
@@ -1077,7 +1077,7 @@ public static class TeamPackageImport
     /// or one of its members follows, as a rename does, and the team's branches take the new name's part), given a free
     /// key and folder, paused, with no variable values. Returns the team's branch part after the rename.
     /// </summary>
-    private static string? PrepareStaging(string stagingCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null, bool freshPart = false)
+    private static string? PrepareStaging(string stagingCs, string mainCs, long teamId, string finalName, bool renamed, string key, string folder, TimeProvider clock, string transcriptsRoot, Guid? newUid = null, bool freshPart = false)
     {
         if (renamed)
         {
@@ -1095,8 +1095,10 @@ public static class TeamPackageImport
         if (newUid is { } uid)
         {
             c.Exec("UPDATE teams SET uid = $u WHERE id = $id;", ("$u", TeamKeys.UidBytes(uid)), ("$id", teamId));
-            RekeyForCopy(c);
+            Rekey(c, null);
         }
+        // A team deleted here leaves its run records behind: brought back, it would bring the same keys again.
+        else Rekey(c, mainCs);
         // A backlog item stays when what it points at is not in the file; the link is cleared.
         c.Exec("UPDATE backlog_items SET dispatched_deliverable = NULL WHERE dispatched_deliverable IS NOT NULL AND dispatched_deliverable NOT IN (SELECT id FROM deliverable_heads);");
         c.Exec("UPDATE backlog_items SET dispatched_team = NULL, dispatched_team_id = NULL WHERE dispatched_team_id IS NULL OR dispatched_team_id <> $id;", ("$id", teamId));
@@ -1119,15 +1121,20 @@ public static class TeamPackageImport
 
     /// <summary>
     /// Gives every row of the staging database that holds a text key of its own (<see cref="TeamPackageSchema.CopyRekeys"/>) a new
-    /// value, and every column that refers to it by the same name follows, so the copy can sit beside the original.
+    /// value, and every column that refers to it by the same name follows, so the copy can sit beside the original. With
+    /// <paramref name="takenIn"/> (a team that is no copy) only the values that database already holds are changed.
     /// </summary>
-    private static void RekeyForCopy(SqliteConnection c)
+    private static void Rekey(SqliteConnection c, string? takenIn)
     {
+        using var here = takenIn is null ? null : Db.OpenReadOnly(takenIn);
         foreach (var rekey in TeamPackageSchema.CopyRekeys)
         {
             c.Exec("CREATE TEMP TABLE IF NOT EXISTS rekey (old TEXT PRIMARY KEY, new TEXT NOT NULL) WITHOUT ROWID;");
             c.Exec("DELETE FROM temp.rekey;");
             var olds = c.Query($"SELECT DISTINCT \"{rekey.Column}\" FROM \"{rekey.Table}\" WHERE \"{rekey.Column}\" IS NOT NULL;", r => r.GetString(0));
+            if (here is not null)
+                olds = [.. olds.Where(o => here.ScalarLong($"SELECT EXISTS (SELECT 1 FROM \"{rekey.Table}\" WHERE \"{rekey.Column}\" = $v);", ("$v", o)) != 0)];
+            if (olds.Count == 0) continue;
             foreach (var old in olds) c.Exec("INSERT INTO temp.rekey (old, new) VALUES ($o, $n);", ("$o", old), ("$n", rekey.Make()));
             void Follow(string table, string column) =>
                 c.Exec($"UPDATE \"{table}\" SET \"{column}\" = (SELECT n.new FROM temp.rekey n WHERE n.old = \"{table}\".\"{column}\") WHERE \"{column}\" IN (SELECT old FROM temp.rekey);");
@@ -1341,9 +1348,12 @@ public static class TeamPackageImport
             foreach (var space in tables.SelectMany(t => t.Spaces.Values).Distinct(StringComparer.Ordinal))
             {
                 var (table, column) = TeamPackageSchema.Owner(space);
-                offsets[space] = main.ScalarLong(tx, $"SELECT coalesce(max(\"{column}\"), 0) FROM main.\"{table}\";");
+                // Past every id the table has given, a deleted row's too: a deleted team's history stays under its id, and a team that
+                // got the same one again would take it over (or fail on its numbers).
+                offsets[space] = Math.Max(main.ScalarLong(tx, $"SELECT coalesce(max(\"{column}\"), 0) FROM main.\"{table}\";"),
+                    main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.sqlite_sequence WHERE name = $t;", ("$t", table)));
             }
-            var previousMax = offsets.GetValueOrDefault(TeamPackageSchema.Messages);
+            var previousMax = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
             main.Exec(tx, "PRAGMA defer_foreign_keys=ON;");
             foreach (var t in tables)
             {

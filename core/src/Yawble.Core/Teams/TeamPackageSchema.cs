@@ -78,7 +78,8 @@ internal static class TeamPackageSchema
 
     /// <summary>
     /// The primary keys and unique values that are text, not ids moved by an offset at the merge: they would collide with the
-    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging.
+    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging. A team that is no
+    /// copy re-keys only those already here: a team deleted here leaves rows behind that keep theirs.
     /// </summary>
     public static readonly IReadOnlyList<CopyRekey> CopyRekeys =
     [

@@ -305,19 +305,26 @@ public class TeamPackageTests : IDisposable
     /// </summary>
     private async Task<(Computer Target, long TeamId)> AlphaWithAnEndedDeliverable_Imported()
     {
+        var (target, id, _) = await AlphaImported_WithItsFile();
+        return (target, id);
+    }
+
+    private async Task<(Computer Target, long TeamId, string File)> AlphaImported_WithItsFile()
+    {
         var (source, id) = await SourceWithAlpha();
         var messages = new BusStore(source.Db.ConnectionString);
         var root = messages.Append(new NewMessage("agent.instruction.Alpha/Ada", "{\"text\":\"do it\"}", "person"));
         var said = messages.Append(new NewMessage("agent.progress", "{}", "Alpha/Ada", root.Seq));
         messages.Append(new NewMessage(MessageTypes.DeliverableCompleted, "{}", "Alpha/Manager", said.Seq));
         messages.Append(new NewMessage("agent.instruction.Alpha/Ada", "{\"text\":\"and this\"}", "person"));
+        source.Exec("INSERT INTO run_records (run_key, team, team_id, member, cli, kind, backend, started_at) VALUES ('r-one', 'Alpha', $t, 'Ada', 'claude', 'headless', 'fake', 't');", ("$t", id));
         var file = Export(source, id);
         var target = await NewComputer("target");
         await target.Engine.CreateTeamAsync("Local", ct: Ct);
         await target.Engine.AddMemberAsync("Local", "Bob", ct: Ct);
         for (var i = 0; i < 20; i++) await target.Engine.PersonTellAsync("Local", "Bob", "work here " + i, ct: Ct);
         target.Exec("INSERT OR REPLACE INTO board_cursor (id, seq) VALUES (1, (SELECT max(seq) FROM messages));");
-        return (target, (await target.Engine.ImportTeamAsync(file, null, Ct)).TeamId);
+        return (target, (await target.Engine.ImportTeamAsync(file, null, Ct)).TeamId, file);
     }
 
     [Fact]
@@ -331,6 +338,39 @@ public class TeamPackageTests : IDisposable
         var ended = Assert.Single(heads, h => h.Ended);
         Assert.Equal(id, target.Scalar("SELECT team_id FROM deliverable_heads WHERE id = $d;", ("$d", ended.Id)));
         Assert.Equal((MessageTypes.DeliverableCompleted, "Alpha/Ada"), (ended.EndType, ended.FirstMemberSource));
+    }
+
+    /// <summary>Deletes the imported team, its waiting work gone first (a team with work waiting is not deleted).</summary>
+    private static async Task DeleteAlpha(Computer pc, long id)
+    {
+        pc.Exec("DELETE FROM run_queue WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$t", id));
+        pc.Exec("DELETE FROM pending_deliveries WHERE subscriber LIKE 'Alpha/%';");
+        var folder = Path.Combine(pc.Teams, pc.Text("SELECT folder FROM teams WHERE id = $t;", ("$t", id))!);
+        await pc.Engine.DeleteTeamAsync("Alpha", Ct);
+        TestFiles.DeleteTree(folder); // the app's repositories service does it; there is none here
+    }
+
+    /// <summary>
+    /// A team moved here, deleted, and moved here again: the deleted team's messages stay in the history under its id, so the new one
+    /// must not get that id (their numbers would collide, and it would take over the old rows).
+    /// </summary>
+    [Fact]
+    public async Task ATeamImportedAgain_AfterItWasDeleted_GetsAnIdNoTeamHadBefore()
+    {
+        var (target, first, file) = await AlphaImported_WithItsFile();
+        await DeleteAlpha(target, first);
+        Assert.NotEqual(0, target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first)));
+        var old = target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first));
+
+        var again = await target.Engine.ImportTeamAsync(file, null, Ct);
+
+        // The run's record is here twice, each under its own team and key: the first keeps the one it had.
+        Assert.Equal("r-one", target.Text("SELECT run_key FROM run_records WHERE team_id = $t;", ("$t", first)));
+        Assert.StartsWith("r-", target.Text("SELECT run_key FROM run_records WHERE team_id = $t AND run_key <> 'r-one';", ("$t", again.TeamId)));
+        Assert.True(again.TeamId > first, $"{again.TeamId} was used before (the first was {first})");
+        Assert.Equal(old, target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first)));
+        Assert.Equal(1, new BusStore(target.Db.ConnectionString).DeliverableHeads()
+            .Count(h => h.Ended && target.Scalar("SELECT team_id FROM deliverable_heads WHERE id = $d;", ("$d", h.Id)) == again.TeamId));
     }
 
     [Fact]
