@@ -104,7 +104,7 @@ public sealed class MailKitClientFactory(TimeSpan? timeout = null, MailConnector
     /// <summary>The person's sentence for a failed TLS handshake: the real reason when the certificate callback saw one. Reads well after "&lt;mailbox&gt; list: ".</summary>
     internal static string TlsWords(string protocol, string at, TlsWatch? tls)
     {
-        if (tls?.Decision is not { } d) return $"the {protocol} server at {at} does not speak TLS on this port; use its TLS port";
+        if (tls?.Decision is not { } d) return $"no TLS connection could be started with the {protocol} server at {at}; it may not speak TLS on this port, or only a version this computer refuses";
         return d.Reason switch
         {
             TlsReason.RevocationUnknown => $"the certificate of the {protocol} server at {at} could not be checked for revocation (this computer could not read its revocation status)",
