@@ -20,6 +20,8 @@ public sealed class TaskProcessOptions
     public required string LogPath { get; init; }
     /// <summary>Values (of 8+ characters) redacted exactly from the log and the tail, besides the token shapes.</summary>
     public IReadOnlyList<string> SecretValues { get; init; } = [];
+    /// <summary>The program names PATH among its variables: the child's PATH is kept as set, no folders are appended.</summary>
+    public bool KeepPath { get; init; }
     public long LogCapBytes { get; init; } = 50L * 1024 * 1024;
     public int TailLines { get; init; } = 200;
     public int TailBytes { get; init; } = 32 * 1024;
@@ -162,13 +164,19 @@ public static class TaskProcess
         return (values, problems);
     }
 
+    /// <summary>The child's PATH: the lookup's folders are appended, unless the program names PATH itself (<see cref="TaskProcessOptions.KeepPath"/>).</summary>
+    internal static void PrepareChildPath(IDictionary<string, string?> environment, TaskProcessOptions o, CliLookupHost host)
+    {
+        if (!o.KeepPath) CliLookup.ExtendChildPath(environment, o.Program, host);
+    }
+
     public static async Task<TaskProcessResult> RunAsync(TaskProcessOptions o, CancellationToken cancel)
     {
         var psi = CliRunner.Prepare(o.Program, o.Args);
         psi.WorkingDirectory = o.WorkingDirectory;
         psi.Environment.Clear();
         foreach (var (k, v) in o.Environment) psi.Environment[k] = v;
-        CliLookup.ExtendChildPath(psi.Environment, o.Program);
+        PrepareChildPath(psi.Environment, o, CliLookupHost.ForThisComputer);
 
         Directory.CreateDirectory(Path.GetDirectoryName(o.LogPath)!);
         var watch = Stopwatch.StartNew();

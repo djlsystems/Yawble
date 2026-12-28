@@ -220,16 +220,22 @@ public static partial class CliRunner
         return psi;
     }
 
+    /// <summary>The child's environment for <see cref="RunAsync"/>: the fixed variables, then the caller's; PATH is extended only when the caller did not set one.</summary>
+    internal static void PrepareEnvironment(IDictionary<string, string?> environment, string path, IReadOnlyDictionary<string, string>? env, CliLookupHost host)
+    {
+        environment["NO_COLOR"] = "1";
+        environment["CI"] = "1";
+        environment["TERM"] = "dumb";
+        foreach (var (k, v) in env ?? new Dictionary<string, string>()) environment[k] = v;
+        if (env is null || !env.Keys.Any(k => string.Equals(k, "PATH", StringComparison.Ordinal))) CliLookup.ExtendChildPath(environment, path, host);
+    }
+
     public static async Task<CliOutput> RunAsync(string path, IReadOnlyList<string> args, string? cwd, IReadOnlyDictionary<string, string>? env,
         TimeSpan? timeout, CancellationToken ct, bool redactValues = false)
     {
         var psi = Prepare(path, args);
         if (cwd is not null && Directory.Exists(cwd)) psi.WorkingDirectory = cwd;
-        psi.Environment["NO_COLOR"] = "1";
-        psi.Environment["CI"] = "1";
-        psi.Environment["TERM"] = "dumb";
-        foreach (var (k, v) in env ?? new Dictionary<string, string>()) psi.Environment[k] = v;
-        if (env is null || !env.Keys.Any(k => string.Equals(k, "PATH", StringComparison.Ordinal))) CliLookup.ExtendChildPath(psi.Environment, path);
+        PrepareEnvironment(psi.Environment, path, env, CliLookupHost.ForThisComputer);
 
         var watch = Stopwatch.StartNew();
         // A child the core owns: it ends with the core, even when the core crashes.

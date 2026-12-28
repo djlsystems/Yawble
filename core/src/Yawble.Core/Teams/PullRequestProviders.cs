@@ -80,6 +80,18 @@ public static class PullRequestProviders
 
     private static bool OnPath(string cli) => CliLookup.Find(cli) is not null;
 
+    /// <summary>The environment of a CLI started on the host: the lookup's folders appended to PATH, and the variables that keep it from prompting.</summary>
+    internal static void PrepareHostEnvironment(IDictionary<string, string?> environment, string cli, string program, CliLookupHost host)
+    {
+        CliLookup.ExtendChildPath(environment, program, host);
+        switch (cli)
+        {
+            case "gh": environment["GH_PROMPT_DISABLED"] = "1"; break;
+            case "glab": environment["NO_PROMPT"] = "1"; environment["GLAB_NO_UPDATE_CHECK"] = "1"; break;
+            case "az": environment["AZURE_CORE_NO_COLOR"] = "1"; environment["AZURE_CORE_ONLY_SHOW_ERRORS"] = "1"; break;
+        }
+    }
+
     /// <summary>The person's CLIs on the host, with the variables that keep each from prompting, for at most <see cref="HostProcess.DefaultTimeout"/>.</summary>
     public static Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, CancellationToken ct) =>
         RunOnHostAsync(cli, workingDirectory, args, HostProcess.DefaultTimeout, ct);
@@ -91,13 +103,7 @@ public static class PullRequestProviders
     public static async Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
     {
         var psi = new ProcessStartInfo(CliLookup.StartName(cli)) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        CliLookup.ExtendChildPath(psi.Environment, psi.FileName);
-        switch (cli)
-        {
-            case "gh": psi.Environment["GH_PROMPT_DISABLED"] = "1"; break;
-            case "glab": psi.Environment["NO_PROMPT"] = "1"; psi.Environment["GLAB_NO_UPDATE_CHECK"] = "1"; break;
-            case "az": psi.Environment["AZURE_CORE_NO_COLOR"] = "1"; psi.Environment["AZURE_CORE_ONLY_SHOW_ERRORS"] = "1"; break;
-        }
+        PrepareHostEnvironment(psi.Environment, cli, psi.FileName, CliLookupHost.ForThisComputer);
         foreach (var a in args) psi.ArgumentList.Add(a);
         try
         {
