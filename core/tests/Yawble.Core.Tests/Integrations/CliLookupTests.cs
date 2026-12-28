@@ -143,4 +143,46 @@ public sealed class CliLookupTests
         Assert.Equal("nosuch", CliLookup.StartName("nosuch", f.Host));
         Assert.Equal("gh", CliLookup.StartName("gh", f.Host with { Os = CliLookupOs.Windows }));
     }
+
+    [Theory]
+    [InlineData(@"C:\t\gh.exe", true)]
+    [InlineData("c:/t/gh.exe", true)]
+    [InlineData(@"C:\", true)]
+    [InlineData(@"\\server\share\gh.exe", true)]
+    [InlineData("//server/share/gh.exe", true)]
+    [InlineData(@"\\?\C:\t\gh.exe", true)]
+    [InlineData("C:gh.exe", false)]
+    [InlineData(@"\t\gh.exe", false)]
+    [InlineData("/t/gh.exe", false)]
+    [InlineData(@"t\gh.exe", false)]
+    [InlineData("gh.exe", false)]
+    [InlineData("C:", false)]
+    [InlineData(@"1:\gh.exe", false)]
+    [InlineData("", false)]
+    [InlineData(@"\", false)]
+    public void WindowsFullPathRulesGiveTheSameAnswerOnEveryOs(string path, bool expected) =>
+        Assert.Equal(expected, CliLookup.IsFullWindowsPath(path));
+
+    [Theory]
+    [InlineData(@"C:\b", "az.cmd", @"C:\b\az.cmd")]
+    [InlineData(@"C:\b\", "az.cmd", @"C:\b\az.cmd")]
+    [InlineData("C:/b/", "az.cmd", "C:/b/az.cmd")]
+    [InlineData(@"C:\b", @"\az.cmd", @"\az.cmd")]
+    [InlineData(@"C:\b", "D:az.cmd", "D:az.cmd")]
+    [InlineData("", "az.cmd", "az.cmd")]
+    [InlineData("rel", "az.cmd", @"rel\az.cmd")]
+    public void WindowsJoinRulesGiveTheSameAnswerOnEveryOs(string folder, string name, string expected) =>
+        Assert.Equal(expected, CliLookup.CombineWindows(folder, name));
+
+    [Fact]
+    public void WindowsRulesMatchThePathFunctionsOnWindows()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        string[] paths = [@"C:\t\gh.exe", "c:/t/gh.exe", @"C:\", @"\\s\x\gh.exe", "//s/x/gh.exe", @"\\?\C:\t", "C:gh.exe", @"\t\gh.exe", "/t/gh.exe", @"t\gh.exe", "gh.exe", "C:", @"1:\x", "", @"\", "/", "ab", "C:/"];
+        foreach (var p in paths) Assert.Equal(Path.IsPathFullyQualified(p), CliLookup.IsFullWindowsPath(p));
+        string[] folders = [@"C:\b", @"C:\b\", "C:/b/", "", "rel", "C:", @"\\s\x"];
+        string[] names = ["az.cmd", @"\az.cmd", "/az.cmd", "D:az.cmd", @"sub\az.cmd"];
+        foreach (var d in folders)
+            foreach (var n in names) Assert.Equal(Path.Combine(d, n), CliLookup.CombineWindows(d, n));
+    }
 }
