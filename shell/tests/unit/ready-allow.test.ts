@@ -169,6 +169,93 @@ describe('Allow in the Ready box', () => {
     expect(w.find('[data-test=ready-allow-cover]').exists()).toBe(false);
   });
 
+  describe('a CLI that was not found', () => {
+    const FILE = 'D:\\tools\\gh.exe';
+    const lost = () => cli({ found: false, path: undefined });
+    const BUTTON = '[data-test=choose-cli-file]';
+    /** The fake core with a file window that answers `picked`; choosePath stores the file unless `extra` says otherwise. */
+    function world(picked: string | null, extra: Record<string, (p: any) => unknown> = {}) {
+      let now = lost();
+      const f = fake(() => [now], { 'integrations.choosePath': (p) => { now = cli({ path: p.path }); return { name: 'gh', path: p.path, version: '2', status: null }; }, ...extra });
+      let picks = 0;
+      f.api.pickFile = async () => { picks++; return picked; };
+      return { ...f, now: () => now, picks: () => picks };
+    }
+
+    it('a chosen file is stored and the list read again; it shows where it was found, and only Allow allows it', async () => {
+      const f = world(FILE);
+      const w = show([lost()], f.api);
+      expect(w.get('[data-test=ready-allow-notfound]').text()).toBe('not found on this computer');
+      await w.get(BUTTON).trigger('click');
+      await flushPromises();
+      expect(f.calls).toEqual([{ method: 'integrations.choosePath', params: { name: 'gh', path: FILE } }]);
+      expect(w.emitted('linked')).toHaveLength(1);
+      await w.setProps({ items: [f.now()] });
+      expect(w.get('[data-test=ready-allow-path]').text()).toBe(`Found at ${FILE}`);
+      expect(w.find(BUTTON).exists()).toBe(false);
+      await w.get('[data-test=ready-allow]').trigger('click');
+      await flushPromises();
+      expect(f.of('integrations.enable')).toHaveLength(1);
+    });
+
+    it('a cancel changes nothing; a refusal stands in place and frees the buttons', async () => {
+      const c = world(null);
+      const v = show([lost()], c.api);
+      const before = v.html();
+      await v.get(BUTTON).trigger('click');
+      await flushPromises();
+      expect(c.picks()).toBe(1);
+      expect(c.calls).toHaveLength(0);
+      expect(v.html()).toBe(before);
+      const w = show([lost()], world(FILE, { 'integrations.choosePath': () => { throw new Error('CoreRpcError[bad_params]: that file will not do'); } }).api);
+      await w.get(BUTTON).trigger('click');
+      await flushPromises();
+      expect(w.get('[data-test=choose-cli-refused]').text()).toBe('that file will not do');
+      expect(w.emitted('linked')).toBeUndefined();
+      expect((w.get('[data-test=ready-allow]').element as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('one call at a time: every Allow is off while the file is checked', async () => {
+      let release!: () => void;
+      const f = world(FILE, { 'integrations.choosePath': () => new Promise((r) => { release = () => r({}); }) });
+      const w = show([lost(), mcp()], f.api);
+      await w.get(BUTTON).trigger('click');
+      await flushPromises();
+      for (const b of w.findAll('[data-test=ready-allow]')) expect((b.element as HTMLButtonElement).disabled).toBe(true);
+      release();
+      await flushPromises();
+      for (const b of w.findAll('[data-test=ready-allow]')) expect((b.element as HTMLButtonElement).disabled).toBe(false);
+    });
+
+    it('an Allow refused because the CLI is gone shows the sentence of the core and the button', async () => {
+      const f = fake(() => [cli()], { 'integrations.enable': () => { throw new Error('CoreRpcError[cli_not_found]: gone, says the core'); } });
+      f.api.pickFile = async () => null;
+      const w = show([cli()], f.api);
+      expect(w.find(BUTTON).exists()).toBe(false);
+      await w.get('[data-test=ready-allow]').trigger('click');
+      await flushPromises();
+      expect(w.get('[data-test=ready-allow-refused]').text()).toBe('gone, says the core');
+      expect(w.find(BUTTON).exists()).toBe(true);
+    });
+
+    it('no button in a remote view, for a read-only viewer or without a file window: the item says where to do it', () => {
+      const remote = { ...world(FILE).api, remote: true } as YawbleApi;
+      for (const api of [remote, fake(() => []).api]) {
+        const w = show([lost()], api);
+        expect(w.find(BUTTON).exists()).toBe(false);
+        expect(w.find('[data-test=choose-cli-elsewhere]').exists()).toBe(true);
+      }
+      applyRemoteAccess('read');
+      expect(show([lost()], world(FILE).api).find(BUTTON).exists()).toBe(false);
+    });
+
+    it('an MCP server or a program that is not found has neither the button nor the line', () => {
+      const w = show([mcp(), prog({ found: false })], world(FILE).api);
+      expect(w.findAll('[data-test=ready-allow]')).toHaveLength(2);
+      expect(w.find('[data-test=choose-cli]').exists()).toBe(false);
+    });
+  });
+
   it('a read-only viewer sees the text and no button', () => {
     applyRemoteAccess('read');
     const w = show([mcp(), prog()], fake(() => []).api);

@@ -3,9 +3,10 @@ import { computed, onMounted, ref } from 'vue';
 import { confirmDialog } from '../confirm';
 import type { IntegrationInfo, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { callByName, errorText, resolveApi } from '../api';
+import { callByName, errorCode, errorText, resolveApi } from '../api';
 import { IntegrationDialog } from '../lazy';
 import ApisPanel from './ApisPanel.vue';
+import ChooseCliFile from './ChooseCliFile.vue';
 import ConnectionsPanel from './ConnectionsPanel.vue';
 import RemovedAliases from './RemovedAliases.vue';
 import McpServersPanel from './McpServersPanel.vue';
@@ -62,9 +63,29 @@ async function call(name: string, method: 'integrations.remove' | 'integrations.
   busy.value = name;
   busyMethod.value = method;
   error.value = null;
+  notFound.value = null;
   try { await callByName(api, method, { name, ...params }); await load(); return true; }
-  catch (e) { error.value = errorText(e); return false; }
+  catch (e) {
+    if (errorCode(e) === 'cli_not_found') notFound.value = { name, text: errorText(e) };
+    else error.value = errorText(e);
+    return false;
+  }
   finally { busy.value = null; busyMethod.value = null; }
+}
+
+/** The CLI that + Add CLI did not find, with the core's sentence: shown under the add box while its name stands there. */
+const notFound = ref<{ name: string; text: string } | null>(null);
+/** One call at a time: a file being chosen for a CLI holds the page's other calls. */
+function holdFor(on: boolean, name: string) {
+  busy.value = on ? name : null;
+  busyMethod.value = on ? 'integrations.choosePath' : null;
+}
+/** The file of the CLI being added is stored: on to its dialog, as after an add that found it. */
+async function addChosen(name: string) {
+  await load();
+  notFound.value = null;
+  newCli.value = '';
+  editing.value = name;
 }
 
 async function login(i: IntegrationInfo) {
@@ -129,9 +150,10 @@ onMounted(() => { void load(); void aliases.load(); });
             <b>{{ i.label }}</b> <span class="muted mono">{{ i.name }}</span>
             <div class="small">
               <template v-if="i.path"><span class="mono muted">{{ i.path }}</span></template>
-              <span v-else class="warn">not installed on this computer</span>
+              <span v-else class="warn">not found on this computer</span>
               <template v-if="i.status"> &middot; <span :class="i.status.startsWith('signed in') ? 'ok' : 'warn'">{{ i.status }}</span></template>
             </div>
+            <ChooseCliFile v-if="!i.path" :api="api" :name="i.name" :disabled="busy !== null" hint :hold="holdFor" :chosen="load" />
             <div v-if="countsText(i)" class="small muted" data-test="counts">{{ countsText(i) }}</div>
             <div class="small" data-test="offered">
               <template v-if="offered(i)">Offered to {{ offered(i) }}</template>
@@ -148,6 +170,10 @@ onMounted(() => { void load(); void aliases.load(); });
         <button :disabled="!newCli.trim() || busy !== null || !mayAddCli" data-test="integration-add" :aria-busy="busyMethod === 'integrations.detect'" @click="addCli"><BusyLabel :busy="busyMethod === 'integrations.detect'" text="Adding…">+ Add CLI</BusyLabel></button>
         <span class="muted small">It is looked for on this computer, then you choose what it may run.</span>
         <InfoTip :text="integrationsTips.cli" label="CLIs" test="tip-integrations-cli" />
+      </div>
+      <div v-if="notFound && notFound.name === newCli.trim()" data-test="integration-add-notfound">
+        <p class="error small" role="alert" data-test="integration-add-notfound-text">{{ notFound.text }}</p>
+        <ChooseCliFile :key="notFound.name" :api="api" :name="notFound.name" :disabled="busy !== null" :hold="holdFor" :chosen="addChosen" />
       </div>
     </div>
 

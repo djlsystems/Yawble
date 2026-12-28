@@ -123,7 +123,7 @@ describe('integrations page and dialog', () => {
     expect(w.find('[data-test=integration-gh]').text()).toContain('not offered to any team');
   });
 
-  it('remove makes the card disappear, and an added CLI that is not installed shows as not installed', async () => {
+  it('remove makes the card disappear, and an added CLI that is not there shows as not found', async () => {
     let items = [cli(), cli({ name: 'vercel', label: 'vercel', path: null, status: null, login: null, counts: null, teams: [], enabled: false })];
     const { api, calls } = fakeApi(base({
       'integrations.list': () => ({ integrations: items, pendingAsks: 0 }),
@@ -133,7 +133,7 @@ describe('integrations page and dialog', () => {
     const w = mount(IntegrationsPanel, { props: { api, teams }, global: { stubs } });
     await flushPromises();
     expect(w.find('[data-test=tab-cli]').text()).toBe('CLIs (2)');
-    expect(w.find('[data-test=integration-vercel]').text()).toContain('not installed on this computer');
+    expect(w.find('[data-test=integration-vercel]').text()).toContain('not found on this computer');
     await w.find('[data-test=integration-remove-gh]').trigger('click');
     await flushPromises();
     expect(calls.some((c) => c.method === 'integrations.remove' && c.params.name === 'gh')).toBe(true);
@@ -148,5 +148,220 @@ describe('integrations page and dialog', () => {
     await w.find('[data-test=integration-login-gh]').trigger('click');
     await flushPromises();
     expect(w.find('[data-test=integrations-note]').text()).toContain('A terminal opened');
+  });
+});
+
+const FILE = 'D:\\tools\\vercel.exe';
+/** A core refusal as the desktop's bridge passes it on: the code is only in the text. */
+const refusal = (code: string, text: string) => new Error(`Error invoking remote method 'core:call': CoreRpcError[${code}]: ${text}`);
+
+describe('choosing the file of a CLI that was not found', () => {
+  /** vercel has no file until choosePath stores one; `picked` is what the file window answers. */
+  function world(o: { picked?: string | null; remote?: boolean; noPicker?: boolean; choose?: (p: any) => unknown; listed?: boolean; extra?: Record<string, (p: any) => unknown> } = {}) {
+    let path: string | null = null;
+    let listed = o.listed ?? true;
+    const f = fakeApi(base({
+      'integrations.list': () => ({ integrations: [cli(), ...(listed ? [cli({ name: 'vercel', label: 'Vercel', path, status: null, login: null, counts: null, teams: [], enabled: false })] : [])], pendingAsks: 0 }),
+      'integrations.detect': () => { throw refusal('cli_not_found', 'the sentence of the core'); },
+      'integrations.choosePath': (p) => {
+        if (o.choose) return o.choose(p);
+        path = p.path; listed = true;
+        return { name: p.name, path: p.path, version: '1', status: null };
+      },
+      'integrations.discover': () => ({ state: 'done' }),
+      ...o.extra,
+    }), o.remote);
+    let picks = 0;
+    if (!o.noPicker) f.api.pickFile = async () => { picks++; return o.picked === undefined ? FILE : o.picked; };
+    return { ...f, picks: () => picks, of: (m: string) => f.calls.filter((c) => c.method === m) };
+  }
+  type World = ReturnType<typeof world>;
+  const panel = async (f: World) => {
+    const w = mount(IntegrationsPanel, { props: { api: f.api, teams }, global: { stubs: { ...stubs, IntegrationDialog: true } } });
+    await flushPromises();
+    return w;
+  };
+  const dialog = async (f: World, name = 'vercel') => {
+    const w = mount(IntegrationDialog, { props: { api: f.api, kind: 'cli', name, teams } });
+    await flushPromises();
+    return w;
+  };
+  const add = async (f: World) => {
+    const w = await panel(f);
+    await w.get('[data-test=integration-new]').setValue('vercel');
+    await w.get('[data-test=integration-add]').trigger('click');
+    await flushPromises();
+    return w;
+  };
+  const BUTTON = '[data-test=choose-cli-file]';
+  const ADD = '[data-test=integration-add-notfound]';
+
+  it('the row of a CLI with no file has the button, one with a file has not; a choice reloads the list', async () => {
+    const f = world();
+    const w = await panel(f);
+    expect(w.find(`[data-test=integration-gh] ${BUTTON}`).exists()).toBe(false);
+    await w.get(`[data-test=integration-vercel] ${BUTTON}`).trigger('click');
+    await flushPromises();
+    expect(f.of('integrations.choosePath').map((c) => c.params)).toEqual([{ name: 'vercel', path: FILE }]);
+    expect(f.of('integrations.list')).toHaveLength(2);
+    expect(w.get('[data-test=integration-vercel]').text()).toContain(FILE);
+    expect(w.find(BUTTON).exists()).toBe(false);
+    expect((w.get('[data-test=integration-remove-vercel]').element as HTMLButtonElement).disabled).toBe(false);
+    expect(f.of('integrations.enable')).toHaveLength(0);
+  });
+
+  it('cancelling the file window calls nothing and changes nothing', async () => {
+    const f = world({ picked: null });
+    const w = await panel(f);
+    const before = w.html();
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    expect(f.picks()).toBe(1);
+    expect(f.of('integrations.choosePath')).toHaveLength(0);
+    expect(f.of('integrations.list')).toHaveLength(1);
+    expect(w.html()).toBe(before);
+  });
+
+  it('a refused file shows the reason on that row, and the button stays', async () => {
+    const f = world({ choose: () => { throw refusal('bad_params', 'that file will not do'); } });
+    const w = await panel(f);
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=integration-vercel] [data-test=choose-cli-refused]').text()).toBe('that file will not do');
+    expect(w.find('[data-test=integrations-error]').exists()).toBe(false);
+    expect((w.get(BUTTON).element as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('one call at a time: while a file is checked, the button and Add CLI are off', async () => {
+    let release!: () => void;
+    const f = world({ choose: (p) => new Promise((r) => { release = () => r({ ...p, version: '1', status: null }); }) });
+    const w = await panel(f);
+    await w.get('[data-test=integration-new]').setValue('other');
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    await w.get(BUTTON).trigger('click');
+    expect((w.get(BUTTON).element as HTMLButtonElement).disabled).toBe(true);
+    expect((w.get('[data-test=integration-add]').element as HTMLButtonElement).disabled).toBe(true);
+    expect(f.picks()).toBe(1);
+    release();
+    await flushPromises();
+    expect(f.of('integrations.choosePath')).toHaveLength(1);
+    expect((w.get('[data-test=integration-add]').element as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it.each([['a remote view', { remote: true }], ['a window with no file picker', { noPicker: true }]])('%s has no button in the row, the dialog or Add CLI, and says where to do it', async (_n, o) => {
+    const row = await panel(world(o));
+    expect(row.find(BUTTON).exists()).toBe(false);
+    expect(row.get('[data-test=integration-vercel]').text()).toContain('not found on this computer');
+    expect(row.find('[data-test=integration-vercel] [data-test=choose-cli-elsewhere]').exists()).toBe(true);
+    const d = await dialog(world(o));
+    expect(d.find(BUTTON).exists()).toBe(false);
+    expect(d.find('[data-test=choose-cli-elsewhere]').exists()).toBe(true);
+    const a = await add(world({ ...o, listed: false }));
+    expect(a.find(BUTTON).exists()).toBe(false);
+    expect(a.get(ADD).text()).toBe('the sentence of the core');
+  });
+
+  it('a read-only view has no button', async () => {
+    applyRemoteAccess('read');
+    expect((await panel(world())).find(BUTTON).exists()).toBe(false);
+    expect((await dialog(world())).find(BUTTON).exists()).toBe(false);
+  });
+
+  it('Add CLI not found shows the sentence of the core with the button, and a choice goes on to the dialog', async () => {
+    const f = world({ listed: false });
+    const w = await add(f);
+    expect(w.get('[data-test=integration-add-notfound-text]').text()).toBe('the sentence of the core');
+    expect(w.find('[data-test=integrations-error]').exists()).toBe(false);
+    await w.get(`${ADD} ${BUTTON}`).trigger('click');
+    await flushPromises();
+    expect(f.of('integrations.choosePath')[0].params).toEqual({ name: 'vercel', path: FILE });
+    expect(w.find(ADD).exists()).toBe(false);
+    expect((w.get('[data-test=integration-new]').element as HTMLInputElement).value).toBe('');
+    expect(w.find('[data-test=integration-vercel]').exists()).toBe(true);
+    expect(w.findComponent({ name: 'IntegrationDialog' }).props('name')).toBe('vercel');
+    expect((w.get('[data-test=integration-remove-gh]').element as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('Add CLI: a cancel and a refusal keep the name typed; another name takes the sentence away', async () => {
+    const c = await add(world({ listed: false, picked: null }));
+    await c.get(`${ADD} ${BUTTON}`).trigger('click');
+    await flushPromises();
+    expect(c.find(ADD).exists()).toBe(true);
+    expect(c.find('integration-dialog-stub').exists()).toBe(false);
+    const w = await add(world({ listed: false, choose: () => { throw refusal('bad_params', 'that file will not do'); } }));
+    await w.get(`${ADD} ${BUTTON}`).trigger('click');
+    await flushPromises();
+    expect(w.get(`${ADD} [data-test=choose-cli-refused]`).text()).toBe('that file will not do');
+    expect((w.get('[data-test=integration-new]').element as HTMLInputElement).value).toBe('vercel');
+    await w.get('[data-test=integration-new]').setValue('verc');
+    expect(w.find(ADD).exists()).toBe(false);
+  });
+
+  it('another refusal of Add CLI has no button and stays the page error', async () => {
+    const w = await add(world({ listed: false, extra: { 'integrations.detect': () => { throw refusal('bad_params', 'never that one'); } } }));
+    expect(w.get('[data-test=integrations-error]').text()).toBe('never that one');
+    expect(w.find(BUTTON).exists()).toBe(false);
+  });
+
+  it('the dialog: a choice shows the file, tells the page, turns the team boxes on and runs Discover', async () => {
+    const f = world();
+    const w = await dialog(f);
+    expect(w.get('[data-test=dialog-header]').text()).toBe('not found on this computer');
+    expect((w.get('[data-test=dialog-all]').element as HTMLInputElement).disabled).toBe(true);
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=dialog-header]').text()).toBe(FILE);
+    expect(w.find(BUTTON).exists()).toBe(false);
+    expect((w.get('[data-test=dialog-all]').element as HTMLInputElement).disabled).toBe(false);
+    expect(w.emitted('saved')).toBeTruthy();
+    expect(f.of('integrations.discover')).toHaveLength(1);
+    expect(f.of('integrations.enable')).toHaveLength(0);
+    w.unmount();
+  });
+
+  it('the dialog of a CLI with a file has no button; a cancel changes nothing; a refusal stands in place', async () => {
+    expect((await dialog(world(), 'gh')).find(BUTTON).exists()).toBe(false);
+    const f = world({ picked: null });
+    const c = await dialog(f);
+    await c.get(BUTTON).trigger('click');
+    await flushPromises();
+    expect(f.of('integrations.choosePath')).toHaveLength(0);
+    expect(c.emitted('saved')).toBeUndefined();
+    const w = await dialog(world({ choose: () => { throw refusal('bad_params', 'that file will not do'); } }));
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=choose-cli-refused]').text()).toBe('that file will not do');
+    expect(w.find('[data-test=dialog-error]').exists()).toBe(false);
+  });
+
+  it('the dialog stays open while the file is checked: Escape and Close do nothing until then', async () => {
+    let refuse!: () => void;
+    const w = await dialog(world({ choose: () => new Promise((_r, no) => { refuse = () => no(refusal('bad_params', 'late no')); }) }));
+    await w.get(BUTTON).trigger('click');
+    await flushPromises();
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect((w.get('[data-test=dialog-close]').element as HTMLButtonElement).disabled).toBe(true);
+    expect(w.emitted('close')).toBeUndefined();
+    refuse();
+    await flushPromises();
+    expect(w.get('[data-test=choose-cli-refused]').text()).toBe('late no');
+    await w.get('[data-test=dialog-close]').trigger('click');
+    await flushPromises();
+    expect(w.emitted('close')).toHaveLength(1);
+  });
+
+  it('a CLI that went away while the dialog was open: the offer is refused in the core words and the button appears', async () => {
+    let path: string | null = 'C:\\bin\\vercel.exe';
+    const w = await dialog(world({ extra: {
+      'integrations.list': () => ({ integrations: [cli({ name: 'vercel', path, teams: [] })], pendingAsks: 0 }),
+      'integrations.enable': () => { path = null; throw refusal('cli_not_found', 'gone, says the core'); },
+    } }));
+    expect(w.find(BUTTON).exists()).toBe(false);
+    await w.get('[data-test=dialog-all]').trigger('change');
+    await flushPromises();
+    expect(w.get('[data-test=dialog-error]').text()).toBe('gone, says the core');
+    expect(w.find(BUTTON).exists()).toBe(true);
   });
 });
