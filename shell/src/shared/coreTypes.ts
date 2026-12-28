@@ -305,6 +305,8 @@ export interface UpdateStatus {
   current: string; state: 'idle' | 'checking' | 'upToDate' | 'available' | 'downloading' | 'ready' | 'error' | 'managed';
   latest: string | null; available: boolean; notesUrl: string; canInstall: boolean; auto: boolean;
   checkedAt: string | null; error: string | null; downloaded: number; size: number;
+  /** The newest release has no files for this computer yet: they are expected, and looked for every few minutes (state "error"). An older core never says so. */
+  waitingForFiles?: boolean;
   /** The organization manages updates (a Windows policy): the app checks nothing. */
   managed?: boolean;
   /** The download's publisher signature is checked (Windows); false on Linux, where only its SHA-256 and contents are. */

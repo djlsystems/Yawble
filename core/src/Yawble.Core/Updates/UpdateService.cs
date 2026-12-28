@@ -67,7 +67,8 @@ public static class ReleaseVersion
 
 /// <summary>
 /// Updates to the app itself: GitHub Releases is checked about a minute after start and then every few hours (when
-/// automatic checks are on, as they are by default) or when the person asks. A newer release's installer for this computer is downloaded to
+/// automatic checks are on, as they are by default) or when the person asks; while the newest release has no files for
+/// this computer yet, every few minutes. A newer release's installer for this computer is downloaded to
 /// &lt;data&gt;/updates/, then verified: its SHA-256 must match the release's SHA256SUMS, and it must carry a valid
 /// signature by the publisher. Only then is it ready, and only the window installs it (the shell quits and runs it).
 /// On Linux (os "linux") the file is the release's tarball, listed in SHA256SUMS-linux, and it has no signature: its
@@ -108,6 +109,12 @@ public sealed class UpdateService(
     public const string ReleasesUrl = "https://github.com/djlsystems/Yawble/releases";
     public static readonly TimeSpan Every = TimeSpan.FromHours(6);
 
+    /// <summary>How often the automatic check looks again while a release has no files for this computer yet (each system's files are uploaded in their own time).</summary>
+    public static readonly TimeSpan RetryEvery = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long a release's missing files are expected to come; after that it is an error like any other.</summary>
+    public static readonly TimeSpan WaitForFiles = TimeSpan.FromHours(6);
+
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Lock _lock = new();
     private readonly SemaphoreSlim _work = new(1, 1);
@@ -119,6 +126,9 @@ public sealed class UpdateService(
     private long _downloaded;
     private long _size;
     private string? _installer;
+    private string? _missingVersion;       // the newest release, while it lacks files for this computer
+    private DateTimeOffset _missingSince;  // when that was first seen
+    private bool _missingShown;            // the state shown is that one
 
     public string Folder => Path.Combine(dataDir, "updates");
 
@@ -157,6 +167,7 @@ public sealed class UpdateService(
                 ["managed"] = Managed,
                 ["checkedAt"] = _checkedAt,
                 ["error"] = _error,
+                ["waitingForFiles"] = _missingShown && FilesExpected(),
                 ["downloaded"] = _downloaded,
                 ["size"] = _size,
             };
@@ -165,8 +176,25 @@ public sealed class UpdateService(
 
     private void Set(string state, string? error = null)
     {
-        lock (_lock) { _state = state; _error = error; }
+        lock (_lock) { _state = state; _error = error; _missingShown = false; }
     }
+
+    /// <summary>The release has no (or not all) files for this computer: an error that is waited out for <see cref="WaitForFiles"/>.</summary>
+    private void SetMissing(string version, string why)
+    {
+        lock (_lock)
+        {
+            if (_missingVersion != version) { _missingVersion = version; _missingSince = _clock.GetUtcNow(); }
+            _state = "error";
+            _error = why;
+            _missingShown = true;
+        }
+    }
+
+    private void NothingMissing() { lock (_lock) _missingVersion = null; }
+
+    /// <summary>Whether the newest release lacked files for this computer when it was last read, not longer ago than they are waited for.</summary>
+    private bool FilesExpected() { lock (_lock) return _missingVersion is not null && _clock.GetUtcNow() - _missingSince < WaitForFiles; }
 
     // ------------------------------------------------------------------ the setting
 
@@ -191,7 +219,8 @@ public sealed class UpdateService(
         if (!await _work.WaitAsync(0, ct).ConfigureAwait(false)) return Status(); // a check or download is under way
         try
         {
-            Set("checking");
+            // Looking again for missing files keeps what is shown, so the line about it does not blink every few minutes.
+            if (!FilesExpected()) Set("checking");
             ReleaseInfo? latest;
             try { latest = await feed.LatestAsync(ct).ConfigureAwait(false); }
             catch (Exception e) when (e is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
@@ -204,11 +233,11 @@ public sealed class UpdateService(
                 _latest = latest;
                 _checkedAt = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
             }
-            if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) { Set("upToDate"); return Status(); }
+            if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) { NothingMissing(); Set("upToDate"); return Status(); }
             // Where this copy cannot install (a development run, say) an installer left from before is not "ready" either.
-            if (canInstall && Ready(latest.Version)) { Set("ready"); return Status(); }
+            if (canInstall && Ready(latest.Version)) { NothingMissing(); Set("ready"); return Status(); }
             // macOS: a release without this Mac's zip, SHA256SUMS-mac or its signature is not offered for install.
-            if (Mac && canInstall && MissingFiles(latest) is { } missing) { Set("error", missing); return Status(); }
+            if (Mac && canInstall && MissingFiles(latest) is { } missing) { SetMissing(latest.Version, missing); return Status(); }
             Set("available");
             if (download && canInstall) await DownloadLockedAsync(latest, ct).ConfigureAwait(false);
             return Status();
@@ -226,7 +255,9 @@ public sealed class UpdateService(
         if (!canInstall) throw new InvalidOperationException(ReleasePageOnly);
         ReleaseInfo? latest;
         lock (_lock) latest = _latest;
-        if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion)) return await CheckAsync(download: true, ct).ConfigureAwait(false);
+        // A release read before this computer's files were uploaded is read again: they may be there now.
+        if (latest is null || !ReleaseVersion.IsNewer(latest.Version, currentVersion) || MissingFiles(latest) is not null)
+            return await CheckAsync(download: true, ct).ConfigureAwait(false);
         if (!await _work.WaitAsync(0, ct).ConfigureAwait(false)) return Status();
         try
         {
@@ -243,7 +274,8 @@ public sealed class UpdateService(
     private async Task DownloadLockedAsync(ReleaseInfo release, CancellationToken ct)
     {
         var name = InstallerName(release.Version);
-        if (MissingFiles(release) is { } missing) { Set("error", missing); return; }
+        if (MissingFiles(release) is { } missing) { SetMissing(release.Version, missing); return; }
+        NothingMissing();
         var asset = release.Assets.First(a => a.Name == name);
         var sums = release.Assets.First(a => a.Name == SumsName);
         var signature = release.Assets.FirstOrDefault(a => a.Name == SumsName + ReleaseSignature.Suffix);
@@ -255,7 +287,7 @@ public sealed class UpdateService(
         Directory.CreateDirectory(Folder);
         var file = Path.Combine(Folder, name);
         var part = file + ".part";
-        lock (_lock) { _downloaded = 0; _size = asset.Size; _state = "downloading"; _error = null; }
+        lock (_lock) { _downloaded = 0; _size = asset.Size; _state = "downloading"; _error = null; _missingShown = false; }
         try
         {
             var sumsText = await feed.ReadTextAsync(sums.Url, ct).ConfigureAwait(false);
@@ -346,20 +378,27 @@ public sealed class UpdateService(
         return result;
     }
 
-    /// <summary>When automatic checks are on: a minute after start, then every <see cref="Every"/>, check and download.</summary>
+    /// <summary>
+    /// When automatic checks are on: a minute after start, then every <see cref="Every"/>, check and download; every
+    /// <see cref="RetryEvery"/> while the newest release has no files for this computer yet.
+    /// </summary>
     public async Task RunAsync(CancellationToken ct)
     {
         try { await Task.Delay(TimeSpan.FromMinutes(1), _clock, ct).ConfigureAwait(false); }
         catch (OperationCanceledException) { return; }
+        DateTimeOffset? last = null;
         while (!ct.IsCancellationRequested)
         {
-            if (Auto() && !Managed)
+            var now = _clock.GetUtcNow();
+            var due = last is null || now - last >= Every || FilesExpected();
+            if (due) last = now;
+            if (due && Auto() && !Managed)
             {
                 try { await CheckAsync(download: true, ct).ConfigureAwait(false); }
                 catch (OperationCanceledException) { return; }
                 catch (Exception e) when (e is SqliteException or IOException) { log?.Invoke($"Update: the check failed: {e.Message}"); }
             }
-            try { await Task.Delay(Every, _clock, ct).ConfigureAwait(false); }
+            try { await Task.Delay(RetryEvery, _clock, ct).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }
     }
@@ -427,6 +466,7 @@ public sealed class GitHubReleaseFeed(HttpClient http) : IReleaseFeed
         if (tag is null || ReleaseVersion.Parse(tag) is null) return null;
         var assets = (json!["assets"] as JsonArray ?? [])
             .OfType<JsonObject>()
+            .Where(a => a["state"]?.GetValue<string>() is null or "uploaded") // a file still being uploaded is listed too
             .Select(a => new ReleaseAsset(a["name"]?.GetValue<string>() ?? "", a["browser_download_url"]?.GetValue<string>() ?? "", a["size"]?.GetValue<long>() ?? 0))
             .Where(a => a.Name.Length > 0 && a.Url.Length > 0)
             .ToList();

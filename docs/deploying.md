@@ -160,7 +160,7 @@ connections use HTTPS (port 443).
 
 | Host | When | Can it be turned off? |
 |---|---|---|
-| `api.github.com`, `github.com` and the download host it redirects to | Update check: a minute after the app starts, then every 6 hours, and when someone checks by hand | Yes: **Settings > General > Updates > Check for updates automatically**, or the `UpdateChecks` policy above, which also stops checks by hand |
+| `api.github.com`, `github.com` and the download host it redirects to | Update check: a minute after the app starts, then every 6 hours (every 10 minutes, for up to 6 hours, while the newest release has no files for this computer yet), and when someone checks by hand | Yes: **Settings > General > Updates > Check for updates automatically**, or the `UpdateChecks` policy above, which also stops checks by hand |
 | `cloud.yawble.ai` (`/api/catalog/models`) | The list of agent models: at start when the saved copy is over 24 hours old, then about once a day. It sends no sign-in and needs no Yawble Cloud account | No setting. Blocking the host is safe for this: the app keeps its saved list, or the one it was built with |
 | `cloud.yawble.ai` (`/api/agent/releases/latest`, `/agent/download/`) | Yawble Agent's versions: when **Settings > Agents** opens or someone checks for updates; the download only on install or update | No setting. When blocked, Yawble Agent cannot be installed or updated from the app |
 | `cloud.yawble.ai`, or the site the person links to | Cloud Link: a connection kept open while the computer is linked | Yes: it is off until the person links the computer, and ends when they detach it |

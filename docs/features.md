@@ -1981,6 +1981,9 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
 
 - Yawble checks GitHub Releases a minute after it starts and every 6 hours (**Settings > General > Updates**:
   **Check for updates automatically**, on by default), or when asked (**Check now**, or **Help > Check for updates**).
+- Each system's files are added to a release in their own time. While the newest release has none for this computer,
+  the line at the top of the window says they are not ready yet, with **Look again**, and with automatic checks on Yawble
+  looks again every 10 minutes for up to 6 hours. After that it is shown as an error, and the usual checks go on.
 - A newer release's installer for this computer is downloaded to `<data>/updates/` and checked before it can run: its
   SHA-256 must match the release's `SHA256SUMS`, and it must carry a valid signature by DJL Systems, Inc. A file that
   fails either check is deleted.

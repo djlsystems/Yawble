@@ -67,3 +67,7 @@ export function fastUpdateReads(read: () => Promise<UpdateStatus | null | undefi
   };
   return { follow, stop };
 }
+
+/** What a release without files for this computer yet says: not an error, they are uploaded a while after the release. */
+export const waitingForFilesText = (s: UpdateStatus): string =>
+  `Yawble ${s.latest} is out, but its files for this computer are not ready yet. ${s.auto ? 'Yawble looks again every 10 minutes.' : 'Look again in a while.'}`;
