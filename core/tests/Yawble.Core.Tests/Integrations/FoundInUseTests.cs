@@ -48,7 +48,7 @@ public class FoundInUseTests
             var repos = withRepos ? r.Repos = new TeamRepos(r.Db.Dir, r.Db.ConnectionString) : null;
             var runner = new ScriptedRunner { Default = r.Handle };
             r.Engine = new BusEngine(r.Db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Repos = repos });
-            r.Integrations = new IntegrationService(r.Db.ConnectionString, r.Engine);
+            r.Integrations = new IntegrationService(r.Db.ConnectionString, r.Engine, connections: new Yawble.Core.Connections.ConnectionService(new Yawble.Core.Tests.Connections.MemoryCredentialStore(), r.Db.ConnectionString));
             r.Engine.Integrations = r.Integrations;
             r.Alpha = await r.Engine.CreateTeamAsync("Alpha", ct: Ct);
             await r.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
