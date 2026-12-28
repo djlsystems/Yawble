@@ -13,7 +13,7 @@ public sealed partial class IntegrationService
     private IMailClientFactory? _defaultMail;
 
     /// <summary>The mail-client seam: the one given to the constructor (tests: a factory pointed at the fake server), else MailKit's.</summary>
-    internal IMailClientFactory MailClients => mail ?? (_defaultMail ??= new MailKitClientFactory());
+    internal IMailClientFactory MailClients => mail ?? (_defaultMail ??= new MailKitClientFactory(log: log));
 
     /// <summary>
     /// integrations.connectionSave for an email account: { kind: "email", id?, name?, preset?, address, imapHost, imapPort, smtpHost, smtpPort,
