@@ -120,7 +120,7 @@ When the move is done:
   to compare the package code (see [Secrets](#secrets)) and, last, to delete the archived copy on the old computer when
   you are content. The line above the teams stays, saying that the move is done (or failed, or was cancelled, and that the
   team stays where it was), with **See the result**, until you choose **Close** in the dialog. Hide and the link to the team
-  leave it. After you reload the page the list is still whole, but without the addresses and commands of the entries.
+  leave it. When you open the dialog again after Hide or after reloading the page, the list comes back without the addresses, the commands and the reasons that some entries were not created. It is kept only in the same browser tab: in another tab or browser, or after you sign out, the list is shorter, so note anything you need before you close the tab.
 - On the new computer the team is there, **paused**, with [the import checklist of Import team](export-import-team.md#ready-on-this-computer)
   and the move notes. Resume it when you are ready.
 - Without **Include secrets**, no secret value has moved. The team's environment variables arrive by name only, so you
