@@ -186,7 +186,9 @@ public partial class TeamMoveCreatesTests
         Assert.NotEqual("allow", m.Target.Integrations.ActionToAllow("Alpha", "Twilio", "UpdateMessage").Decision);
         await Assert.ThrowsAsync<ScriptApiRefusedException>(() => m.Target.Integrations.CallForScriptAsync(new ScriptCaller("Alpha", "Texter", 1, DryRun: false), "Twilio", "DeleteMessage", new JsonObject { ["Sid"] = "SM9" }, Ct));
         var checklist = await m.Target.Engine.ReadyChecklistAsync(team, Ct);
-        Assert.DoesNotContain(checklist, i => i.Name is "Gmail" or "Twilio" or "Twilio account");
+        Assert.DoesNotContain(checklist, i => i.Name is "Twilio" or "Twilio account");
+        // The mailbox has its password, so only its Test is left to the person.
+        Assert.Equal("notTested", Assert.Single(checklist, i => i.Name == "Gmail").Kind);
         Assert.Empty(m.Target.Http.Requests);
 
         // After Resume: the trigger is due as on the old computer and starts the script, which reads its remembered values and reaches the server with the key.
