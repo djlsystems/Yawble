@@ -339,9 +339,11 @@ public sealed class RepoProviderTests
         var e = await Assert.ThrowsAsync<ArgumentException>(() => az.MergeAsync("C:/repo", 3, Ct));
         Assert.Contains("az refused: az: not logged in", e.Message);
         Assert.Contains("az login", e.Message);
-        fake.Answer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false));
+        fake.Answer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli));
         var glab = PullRequestProviders.For(RepoProviderKind.GitLab, fake.Run)!;
-        Assert.Contains("glab is not available on this computer", (await Assert.ThrowsAsync<ArgumentException>(() => glab.OpenAsync("C:/repo", "h", "main", "T", "", Ct))).Message);
+        Assert.Equal("glab is not available on this computer, so GitLab pull requests cannot be opened or merged from here. You can choose its file in the Yawble window on this computer, " +
+                     "install glab and sign it in (glab auth login), or push the branch (git_push_branch) and the person opens it on GitLab",
+            (await Assert.ThrowsAsync<ArgumentException>(() => glab.OpenAsync("C:/repo", "h", "main", "T", "", Ct))).Message);
         Assert.Null(await glab.OpenListAsync("C:/repo", Ct));
     }
 
@@ -393,7 +395,7 @@ public sealed class RepoProviderTests
         {
             var v = TeamRepos.HostView("main", o, null, Missing);
             Assert.False(v.PrSupported, o);
-            Assert.Contains($"made from here with {cli}, which Yawble did not find on this computer", v.PrUnavailable);
+            Assert.Contains($"made from here with {cli}, which Yawble did not find on this computer. You can choose its file in the Yawble window on this computer, install it and sign it in (", v.PrUnavailable);
         }
     }
 

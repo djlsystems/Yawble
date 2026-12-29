@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -193,29 +192,9 @@ public sealed class ConfirmationBook(TimeProvider? clock = null)
 /// </summary>
 public static class HostGh
 {
-    internal static void PrepareEnvironment(IDictionary<string, string?> environment, string program, Integrations.CliLookupHost host)
-    {
-        Integrations.CliLookup.ExtendChildPath(environment, program, host);
-        environment["GH_PROMPT_DISABLED"] = "1";
-    }
-
-    public static async Task<GitResult> RunAsync(string workingDirectory, IReadOnlyList<string> args, CancellationToken ct)
-    {
-        var psi = new ProcessStartInfo(Integrations.CliLookup.StartName("gh")) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        PrepareEnvironment(psi.Environment, psi.FileName, Integrations.CliLookupHost.ForThisComputer);
-        foreach (var a in args) psi.ArgumentList.Add(a);
-        try
-        {
-            using var p = Process.Start(psi) ?? throw new GitException("gh could not be started");
-            p.StandardInput.Close();
-            var o = p.StandardOutput.ReadToEndAsync(ct);
-            var e = p.StandardError.ReadToEndAsync(ct);
-            if (!await HostProcess.WaitOrStopAsync(p, HostProcess.DefaultTimeout, ct))
-                return new GitResult(-1, "", $"gh {string.Join(' ', args.Take(2))} did not finish within {HostProcess.DefaultTimeout.TotalSeconds:0} s and was stopped; GitHub may be unreachable");
-            return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
-        }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", Integrations.CliLookup.NotFoundSentence("gh", offerChoosing: false)); }
-    }
+    /// <summary>gh from its file in <paramref name="files"/>, run as the other providers' CLIs are (<see cref="PullRequestProviders.RunOnHostAsync"/>).</summary>
+    public static Task<GitResult> RunAsync(Integrations.CliFiles files, string workingDirectory, IReadOnlyList<string> args, CancellationToken ct) =>
+        PullRequestProviders.RunOnHostAsync(files, "gh", workingDirectory, args, HostProcess.DefaultTimeout, ct, service: "GitHub");
 }
 
 /// <summary>
@@ -1066,7 +1045,7 @@ public sealed class ConciergeActions(
                 list.Add(new ActionRepo(e.Name, e.Path, e.BaseBranch, With(e.Path, members.Select(m => teamRepos.ExtraClonePath(team.Name, m, e.Name))),
                     b => teamRepos.UnfinishedRestartOfBranch(team.Id, b)));
             return list;
-        }, Shared, HostGh.RunAsync, audit, ConciergeTurn.None, PullRequestProviders.RunOnHostAsync);
+        }, Shared, (path, args, ct) => HostGh.RunAsync(teamRepos.CliFiles, path, args, ct), audit, ConciergeTurn.None, PullRequestProviders.HostRunner(teamRepos.CliFiles));
 
     /// <summary>One book for the whole app: the person's yes arrives in a later turn than the list.</summary>
     public static ConfirmationBook Shared { get; } = new();
