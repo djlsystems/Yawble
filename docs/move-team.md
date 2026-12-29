@@ -399,6 +399,7 @@ A move that fails before **Moved** is put back the same way as a cancel. It ends
 - The target computer already has this team.
 - The source computer no longer has this team.
 - The target computer could not verify the team, so it stays on the source computer.
+- The target computer could not import the team. Nothing is lost: the team runs on the source computer again. The reason is in Logs on the target computer.
 - The plan no longer allows team moves.
 - The move took too long and was stopped.
 - The transfer was interrupted, so the move was stopped and the team stays on the source computer.

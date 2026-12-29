@@ -543,30 +543,218 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task WhenTheConciergesAgentDoesNotRunHere_NoTurnIsTriedAtEveryTick_AndTheStepIsOfferedAfterThePersonsNextMessage()
+    public async Task WhenTheConciergesAgentDoesNotRunHere_TheStepIsTriedAtEveryTick_AndGoesOnWhenAnotherAgentIsChosen()
     {
-        var looked = 0;
-        _service.AvailableAgents = _ =>
-        {
-            looked++; // once for every turn that is tried
-            return Task.FromResult<IReadOnlyList<AgentChoice>>([new AgentChoice("claude", true, "")]);
-        };
-        var (id, plan) = await Recorded(Pause());
+        _service.AvailableAgents = _ => Task.FromResult<IReadOnlyList<AgentChoice>>([new AgentChoice("claude", true, "")]);
+        var (_, plan) = await Recorded(Pause());
         await _bus.SetConciergeSelectionAsync(setAgent: true, "antigravity", setModel: false, null, Ct);
         AgentDoesTheStep();
         Finish(_deliverable);
-        looked = 0;
         for (var i = 0; i < 3; i++) Assert.Empty(await Ticks());
-        Assert.Equal(1, looked);
         Assert.Equal((true, 0, 0), (_plans.Get(plan)!.Due, _plans.Get(plan)!.Offer, _plans.Get(plan)!.Turns));
 
-        // Another agent alone starts nothing: the person's message does, and the step follows it.
+        // Another agent alone starts it: no message from the person is needed.
         await _bus.SetConciergeSelectionAsync(setAgent: true, "claude", setModel: false, null, Ct);
-        Assert.Empty(await Ticks());
-        await PersonSays(id);
-        Assert.Empty(Calls());
         Assert.True(IsPlans(Assert.Single(await Ticks())));
         Assert.Equal("done", State(plan));
+    }
+
+    // ------------------------------------------------------------------ no agent can answer a due step
+
+    private static readonly TimeSpan Wait5 = TimeSpan.FromMinutes(5);
+
+    private static readonly IReadOnlyList<AgentChoice> NobodyReady = [new AgentChoice("claude", false, "not signed in")];
+    private static readonly IReadOnlyList<AgentChoice> ClaudeReady = [new AgentChoice("claude", true, "")];
+
+    /// <summary>Which agent can answer: "unavailable" (nothing is ready) or "not_offered" (the saved agent does not run).</summary>
+    private async Task NoAgent(string code)
+    {
+        _service.AvailableAgents = _ => Task.FromResult(code == "unavailable" ? NobodyReady : ClaudeReady);
+        await _bus.SetConciergeSelectionAsync(setAgent: true, code == "unavailable" ? "claude" : "antigravity", setModel: false, null, Ct);
+    }
+
+    private async Task AnAgent()
+    {
+        _service.AvailableAgents = _ => Task.FromResult(ClaudeReady);
+        await _bus.SetConciergeSelectionAsync(setAgent: true, "claude", setModel: false, null, Ct);
+    }
+
+    private List<ConciergeMessageRow> Waits(string id) => [.. Updates(id).Where(m => m.Text.Contains("goes on by itself", StringComparison.Ordinal))];
+
+    /// <summary>A tick, then the clock moves on.</summary>
+    private async Task TickAfter(TimeSpan span)
+    {
+        await _service.TickAsync(Ct);
+        _clock.Now += span;
+    }
+
+    private async Task<(string Id, long Plan)> ADueStepNobodyAnswers(string code)
+    {
+        var (id, plan) = await Recorded(TellStep());
+        AgentDoesTheStep();
+        await NoAgent(code);
+        Finish(_deliverable);
+        return (id, plan);
+    }
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("not_offered")]
+    public async Task ADueStepNobodyCanAnswer_SaysSoOnceAfterFiveMinutes_AndGoesOnByItselfWhenAnAgentIsReady(string code)
+    {
+        var (id, plan) = await ADueStepNobodyAnswers(code);
+        Assert.Empty(await Ticks());
+        Assert.Empty(Waits(id));
+        _clock.Now += Wait5 - TimeSpan.FromSeconds(1);
+        Assert.Empty(await Ticks());
+        Assert.Empty(Waits(id));
+
+        _clock.Now += TimeSpan.FromSeconds(1);
+        var unreadBefore = _store.Get(id)!.Unread;
+        Assert.Empty(await Ticks());
+        var said = Assert.Single(Waits(id));
+        Assert.Equal("blocked", said.Kind);
+        Assert.Equal("beta", said.Team);
+        var due = _plans.Get(plan)!;
+        Assert.Contains("Step 1", said.Text);
+        Assert.Contains("Write the help page", said.Text);
+        Assert.Contains(code == "unavailable" ? "not signed in" : Yawble.Core.Policy.AgentClis.RunRefusal("antigravity")!.TrimEnd('.', ' '), said.Text);
+        Assert.Contains(code == "unavailable" ? "sign in to an agent in Settings > Agents" : "Choose another agent for the Concierge in Settings > Concierge", said.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains($"keeps it until {ConciergeTime.Text(due.ExpiresAt)}", said.Text);
+        Assert.Equal(unreadBefore + 1, _store.Get(id)!.Unread);
+
+        for (var i = 0; i < 30; i++) await TickAfter(TimeSpan.FromSeconds(30));
+        Assert.Single(Waits(id));
+        Assert.Equal(0, _plans.Get(plan)!.Turns); // the refused tries are not turns
+
+        await AnAgent();
+        Assert.True(IsPlans(Assert.Single(await Ticks())));
+        Assert.Equal(1, _plans.Get(plan)!.Turns);
+        Assert.Equal("waiting", _plans.Get(plan)!.Steps[0].State);
+        Assert.Single(Waits(id));
+    }
+
+    [Theory]
+    [InlineData("unavailable")]
+    [InlineData("not_offered")]
+    public async Task AnAgentThatIsReadyBeforeFiveMinutes_RunsTheStep_AndNothingIsSaid(string code)
+    {
+        var (id, plan) = await ADueStepNobodyAnswers(code);
+        Assert.Empty(await Ticks());
+        _clock.Now += Wait5 - TimeSpan.FromSeconds(1);
+        Assert.Empty(await Ticks());
+        await AnAgent();
+        Assert.True(IsPlans(Assert.Single(await Ticks())));
+        _clock.Now += Wait5 * 2;
+        Assert.Empty(await Ticks());
+        Assert.Empty(Waits(id));
+        Assert.Equal(1, _plans.Get(plan)!.Turns);
+    }
+
+    [Fact]
+    public async Task ASecondWait_GetsItsOwnFiveMinutesAndItsOwnUpdate_ButARestartDoesNotRepeatTheFirst()
+    {
+        var (id, plan) = await Recorded(TellStep(), Pause());
+        AgentDoesTheStep();
+        await NoAgent("unavailable");
+        Finish(_deliverable);
+        await _service.TickAsync(Ct);
+        _clock.Now += Wait5;
+        await _service.TickAsync(Ct);
+        Assert.Single(Waits(id));
+
+        // A new service on the same database: still the same wait, said already.
+        Restart();
+        _service.AvailableAgents = _ => Task.FromResult(NobodyReady);
+        await _service.TickAsync(Ct);
+        _clock.Now += Wait5 * 2;
+        await _service.TickAsync(Ct);
+        await _service.TickAsync(Ct);
+        Assert.Single(Waits(id));
+
+        await AnAgent();
+        Assert.True(IsPlans(Assert.Single(await Ticks())));
+        Finish(_plans.Active(id)!.Steps[0].Deliverable!.Value, "The help page is written");
+        await NoAgent("not_offered");
+        Assert.Empty(await Ticks());
+        _clock.Now += Wait5 - TimeSpan.FromSeconds(1);
+        Assert.Empty(await Ticks());
+        Assert.Single(Waits(id));
+        _clock.Now += TimeSpan.FromSeconds(1);
+        Assert.Empty(await Ticks());
+        Assert.Equal(2, Waits(id).Count);
+        Assert.Contains("Step 2", Waits(id)[1].Text);
+        Assert.Equal(1, _plans.Get(plan)!.Turns);
+    }
+
+    [Fact]
+    public async Task ABusyChat_IsNoWaitForAnAgent()
+    {
+        var (id, _) = await Recorded(TellStep());
+        var release = new TaskCompletionSource();
+        _agent = async (_, _) => await release.Task;
+        await PersonSaysWithoutWaiting(id);
+        Finish(_deliverable);
+        await NoAgent("unavailable");
+        for (var i = 0; i < 4; i++) await TickAfter(Wait5);
+        Assert.Empty(Waits(id));
+        release.SetResult();
+        await Idle();
+    }
+
+    private async Task PersonSaysWithoutWaiting(string id)
+    {
+        using (Actor.Use(Actor.Window))
+            await _service.DispatchAsync("concierge.send", new JsonObject { ["text"] = "hello", ["id"] = id }, Ct);
+        await Wait.UntilAsync(() => Launched().Length > 0 && _service.AnyTurnGoing, "the turn is running");
+    }
+
+    [Fact]
+    public async Task APlanThatIsHeld_Stopped_OrOver_SaysNothingOfWaitingForAnAgent()
+    {
+        var (held, heldPlan) = await Recorded(TellStep());
+        await PersonSays(held, Actor.CloudViewer("pat"));
+        var (stopped, stoppedPlan) = await Recorded(TellStep());
+        var (_, tools) = await PersonSays(stopped);
+        Assert.False((await tools.CallToolAsync(ConciergePlans.StopTool, [], Ct)).IsError);
+        var (expired, expiredPlan) = await Recorded(TellStep());
+        Exec($"UPDATE concierge_plans SET expires_at = '{_clock.Now.AddMinutes(1).ToUniversalTime().ToString("O", System.Globalization.CultureInfo.InvariantCulture)}' WHERE id = {expiredPlan};");
+        await NoAgent("unavailable");
+        Finish(_deliverable);
+        await _service.TickAsync(Ct);
+        Assert.Equal("cloud", _plans.Get(heldPlan)!.Held);
+        for (var i = 0; i < 3; i++) await TickAfter(Wait5);
+        Assert.Equal("expired", State(expiredPlan));
+        Assert.Equal("stopped", State(stoppedPlan));
+        foreach (var chat in new[] { held, stopped, expired }) Assert.Empty(Waits(chat));
+    }
+
+    [Fact]
+    public async Task TwoChatsWaiting_GetOneUpdateEach_AndAChatWithOnlyAWatchFollowUp_GetsNone()
+    {
+        var (a, _) = await Recorded(TellStep());
+        var (b, _) = await Recorded(TellStep("Write the other page"));
+        var watching = (await PersonSays()).Id;
+        _store.AddWatch(watching, "beta", null, "anything", followUp: true, await _bus.MaxSeqAsync(Ct), _clock.Now.AddHours(10));
+        await NoAgent("unavailable");
+        Finish(_deliverable);
+        await _service.TickAsync(Ct);
+        _clock.Now += Wait5;
+        for (var i = 0; i < 3; i++) await TickAfter(TimeSpan.FromSeconds(10));
+        Assert.Single(Waits(a));
+        Assert.Single(Waits(b));
+        Assert.Empty(Waits(watching));
+    }
+
+    [Fact]
+    public async Task AChatDeletedWhileItWaits_GetsNoUpdate()
+    {
+        var (id, _) = await ADueStepNobodyAnswers("unavailable");
+        await _service.TickAsync(Ct);
+        using (Actor.Use(Actor.Window)) await _service.DispatchAsync("concierge.delete", new JsonObject { ["id"] = id }, Ct);
+        _clock.Now += Wait5 * 2;
+        await _service.TickAsync(Ct);
+        Assert.Empty(_store.Messages(id));
     }
 
     // ------------------------------------------------------------------ what each turn is told of the plan

@@ -118,6 +118,75 @@ describe('Allow in the Ready box', () => {
     expect(w.get('[data-test=ready-allow-refused]').text()).toContain('no longer on the list');
   });
 
+  describe('an item that turned unchecked, gone or changed since it was shown', () => {
+    const CHECKED = 'This item could not be checked now, so nothing was allowed. Try again later.';
+    const sorts = [
+      ['an MCP server', mcp, 'integrations.mcpEnable'],
+      ['a CLI', cli, 'integrations.enable'],
+      ['a program', prog, 'tasks.alwaysAllow'],
+    ] as const;
+    /** What the core lists for an item it could not check: its kind, row id and sort, without `what`. */
+    const unchecked = (it: ReadyItem): ReadyItem => ({
+      kind: it.kind, name: it.name, fails: 'This could not be checked now', fix: 'open this page again later: it is checked each time the list is read', unchecked: true, id: it.id, ...(it.sort ? { sort: it.sort } : {}),
+    });
+    const cover = { 'tasks.alwaysAllow': () => ({ on: false, key: 'k1', covers: { lines: ['x'], command: 'dotnet', commit: null, scripts: [], files: [], secrets: [] } }) };
+    /** The press that reads the list again: Allow, or for a program Turn on after what it covers is shown. */
+    async function press(w: ReturnType<typeof show>, program: boolean) {
+      await w.get('[data-test=ready-allow]').trigger('click');
+      await flushPromises();
+      if (program) {
+        await w.get('[data-test=ready-allow-on]').trigger('click');
+        await flushPromises();
+      }
+    }
+
+    it.each(sorts)('%s: unchecked says so, allows nothing and the sentence stays', async (_n, make, method) => {
+      const f = fake(() => [unchecked(make())], cover);
+      const w = show([make()], f.api);
+      await press(w, method === 'tasks.alwaysAllow');
+      expect(f.of(method).filter((c) => c.params.on)).toHaveLength(0);
+      expect(w.get('[data-test=ready-allow-refused]').text()).toBe(CHECKED);
+      expect(w.text()).not.toContain('no longer on the list');
+      expect(w.emitted('linked')).toBeUndefined();
+      expect(w.find('[data-test=ready-allow-cover]').exists()).toBe(false);
+    });
+
+    it.each(sorts)('%s: really gone says it is no longer on the list', async (_n, make, method) => {
+      const f = fake(() => [], cover);
+      const w = show([make()], f.api);
+      await press(w, method === 'tasks.alwaysAllow');
+      expect(f.of(method).filter((c) => c.params.on)).toHaveLength(0);
+      expect(w.get('[data-test=ready-allow-refused]').text()).toContain('no longer on the list');
+      expect(w.get('[data-test=ready-allow-refused]').text()).not.toBe(CHECKED);
+    });
+
+    it.each(sorts)('%s: changed shows the new one', async (_n, make, method) => {
+      const now = make(method === 'tasks.alwaysAllow' ? { command: 'dotnet run', args: ['run'] } : { command: 'other-tool', args: ['x'], commandLine: undefined });
+      const f = fake(() => [now], cover);
+      const w = show([make()], f.api);
+      await press(w, method === 'tasks.alwaysAllow');
+      expect(f.of(method).filter((c) => c.params.on)).toHaveLength(0);
+      expect(w.get('[data-test=ready-allow-refused]').text()).toContain('changed since you looked');
+    });
+
+    it('an item of another row with the same id is not taken for it', async () => {
+      const other = { ...unchecked(cli()), id: 99 };
+      const f = fake(() => [other, { ...unchecked(mcp()), id: 2 }]);
+      const w = show([cli()], f.api);
+      await w.get('[data-test=ready-allow]').trigger('click');
+      await flushPromises();
+      expect(w.get('[data-test=ready-allow-refused]').text()).toContain('no longer on the list');
+    });
+
+    it('the box shows no Allow and no form for an unchecked item, only its words', () => {
+      const w = show([unchecked(mcp()), unchecked(prog())], fake(() => []).api);
+      expect(w.find('[data-test=ready-allow]').exists()).toBe(false);
+      expect(w.find('[data-test=ready-allow-box]').exists()).toBe(false);
+      expect(w.findAll('[data-test=ready-fails]').map((e) => e.text())).toEqual(['This could not be checked now', 'This could not be checked now']);
+      expect(w.findAll('[data-test=ready-fix]')).toHaveLength(2);
+    });
+  });
+
   it('one change at a time: every Allow is off while one runs; a refusal stands beside its item', async () => {
     let release!: () => void;
     const f = fake(() => [mcp(), cli()], { 'integrations.mcpEnable': () => new Promise((r) => { release = () => r({ ok: true }); }) });

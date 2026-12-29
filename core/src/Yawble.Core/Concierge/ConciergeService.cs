@@ -215,8 +215,11 @@ public sealed class ConciergeService
 
         /// <summary>The agent a turn runs on, or the refusal.</summary>
         public Agents.Profiles.ResolvedAgent Required() =>
-            Agent ?? throw new RpcException(Refused ? AgentDoesNotRun : "unavailable", Reason ?? "no eligible agent is available");
+            Agent ?? throw new RpcException(Refused ? AgentDoesNotRun : AgentUnavailable, Reason ?? "no eligible agent is available");
     }
+
+    /// <summary>The refusal code of a turn when no agent is ready (signed out, nothing installed).</summary>
+    private const string AgentUnavailable = "unavailable";
 
     /// <summary>The refusal code of a turn whose agent does not run.</summary>
     private const string AgentDoesNotRun = "not_offered";
@@ -509,6 +512,7 @@ public sealed class ConciergeService
         var agent = selection.Required();
         var turn = new Turn(id, agent, selection.Model, new ConciergeOutput(agent.Cli));
         if (!_turns.TryAdd(id, turn)) throw new RpcException("busy", "the Concierge is still answering in this chat");
+        _agentWaits.TryRemove(id, out _); // a turn starts: the wait for an agent is over
         PlanRow? plan = null;
         try
         {
@@ -635,8 +639,12 @@ public sealed class ConciergeService
             if (hit.FollowUp) _followUps[hit.ConversationId] = _clock.GetUtcNow() + _followUpAfter; // settle: later updates push it back
         }
         foreach (var news in await _plans.PollAsync(_watcher, upTo, ct)) TurnFollows(news);
-        foreach (var id in _plans.ToOffer())
-            if (!_turns.ContainsKey(id) && !_planParked.ContainsKey(id)) _followUps.TryAdd(id, _clock.GetUtcNow() + _followUpAfter);
+        // A due step is tried at every tick, also in a chat parked after a refusal: an agent that becomes ready starts it by itself.
+        var dueSteps = _plans.ToOffer().ToHashSet();
+        foreach (var id in dueSteps)
+            if (!_turns.ContainsKey(id)) _followUps.TryAdd(id, _clock.GetUtcNow() + _followUpAfter);
+        foreach (var id in _agentWaits.Keys)
+            if (!dueSteps.Contains(id)) _agentWaits.TryRemove(id, out _);
         var now = _clock.GetUtcNow();
         foreach (var (id, due) in _followUps)
         {
@@ -650,6 +658,11 @@ public sealed class ConciergeService
             {
                 await BeginTurnAsync(conversation, null, ct);
             }
+            catch (RpcException e) when (e.Code is AgentDoesNotRun or AgentUnavailable && dueSteps.Contains(id))
+            {
+                // A plan's due step waits for an agent: tried again at every tick (its entry stays), said once after a while.
+                SayAgentWait(id, e);
+            }
             catch (RpcException e) when (e.Code == AgentDoesNotRun)
             {
                 // Not tried again at every tick: the updates stay in the chat for the next turn on another agent.
@@ -661,6 +674,35 @@ public sealed class ConciergeService
                 // a turn started in between: it sees the updates; nothing to review separately
             }
         }
+    }
+
+    /// <summary>How long a plan's due step may wait for an agent before the chat is told.</summary>
+    public static readonly TimeSpan AgentWaitSaysAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>A due step that was refused for want of an agent since <see cref="Since"/>; <see cref="Said"/> once the chat was told.</summary>
+    private sealed class AgentWait(DateTimeOffset since)
+    {
+        public DateTimeOffset Since { get; } = since;
+        public bool Said { get; set; }
+    }
+
+    private readonly ConcurrentDictionary<string, AgentWait> _agentWaits = new();
+
+    /// <summary>
+    /// The due step of the chat's plan was refused for want of an agent. After <see cref="AgentWaitSaysAfter"/> the chat is told,
+    /// once for this wait (also over a restart: the Update is its own record, and a turn ends the wait).
+    /// </summary>
+    private void SayAgentWait(string id, RpcException refusal)
+    {
+        var now = _clock.GetUtcNow();
+        var wait = _agentWaits.GetOrAdd(id, _ => new AgentWait(now));
+        if (wait.Said || now - wait.Since < AgentWaitSaysAfter) return;
+        wait.Said = true;
+        if (_plans.AgentWaitSaid(id)) return;
+        if (_plans.SayAgentWait(id, refusal.Message, notRunning: refusal.Code == AgentDoesNotRun) is not { } messageId) return;
+        PublishUpdate(id, messageId);
+        Logs.Diag.Warning("concierge", $"concierge: a plan's due step waits for an agent: {refusal.Message}",
+            ("check", "plan step waits for an agent"), ("code", refusal.Code));
     }
 
     /// <summary>Something happened to what the chat's plan waits for: one turn follows, once its updates have settled.</summary>
