@@ -196,6 +196,27 @@ describe('TidyPanel', () => {
     expect(w.find('[data-test=tidy-group-moved]').exists()).toBe(false);
   });
 
+  const note = 'The conflict notice for this branch may stay, because the parked ref could not be set; if it does, Sync now tries again.';
+  it.each([
+    ['moved, with the conflict note', true, note],
+    ['moved, without it (an older core)', true, undefined],
+    ['already at the clone, with the conflict note', false, note],
+    ['already at the clone, without it', false, undefined],
+  ])('Realign %s: the note is its own line under "Realigned", and no more than that', async (_name, changed, conflictNote) => {
+    const answer = { oldSha: '5bbb6ba450df8fe2', newSha: 'e0f2a18aaaaabbbb', changed, message: `a long message with ${'0123456789abcdef'.repeat(4)} and restore commands`,
+      ...(conflictNote ? { conflictNote } : {}) };
+    const { api } = fakeApi({ 'git.tidyPlan': () => plan(), 'git.branchRealign': () => answer });
+    const w = mount(TidyPanel, { props: { api, team, mainName: 'payments' } });
+    await flushPromises();
+    await w.find('[data-test=tidy-realign]').trigger('click');
+    await w.find('[data-test=tidy-realign-yes]').trigger('click');
+    await flushPromises();
+    const done = w.findAll('[data-test=tidy-done]').map((d) => d.text());
+    const line = 'Realigned members/payments/marlo: 5bbb6ba450 → e0f2a18aaa (the old commit is recorded for recovery).';
+    expect(done).toEqual(conflictNote ? [line, conflictNote] : [line]);
+    expect(w.find('[data-test=tidy-report]').text()).not.toContain('restore commands');
+  });
+
   it('Realign refused while the member runs: the reason is shown and nothing reloads', async () => {
     const { api, calls } = fakeApi({
       'git.tidyPlan': () => plan(),

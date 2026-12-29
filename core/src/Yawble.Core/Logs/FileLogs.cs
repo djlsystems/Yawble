@@ -174,7 +174,7 @@ public sealed class DiagnosticLog(string dataDir, string origin, TimeProvider? c
         }
     }
 
-    /// <summary>A writer that passes everything to <paramref name="inner"/> and records each finished line here.</summary>
+    /// <summary>A writer that records each finished line here, then passes everything to <paramref name="inner"/>.</summary>
     public TextWriter Tee(TextWriter inner) => new TeeWriter(inner, this);
 
     private sealed class TeeWriter(TextWriter inner, DiagnosticLog log) : TextWriter
@@ -186,18 +186,17 @@ public sealed class DiagnosticLog(string dataDir, string origin, TimeProvider? c
 
         public override void Write(char value)
         {
-            inner.Write(value);
             lock (_lock)
             {
                 if (value == '\n') Flush(true);
                 else if (value != '\r') _line.Append(value);
             }
+            inner.Write(value);
         }
 
         public override void Write(string? value)
         {
             if (value is null) return;
-            inner.Write(value);
             lock (_lock)
             {
                 foreach (var c in value)
@@ -206,16 +205,17 @@ public sealed class DiagnosticLog(string dataDir, string origin, TimeProvider? c
                     else if (c != '\r') _line.Append(c);
                 }
             }
+            inner.Write(value);
         }
 
         public override void WriteLine(string? value)
         {
-            inner.WriteLine(value);
             lock (_lock)
             {
                 _line.Append(value);
                 Flush(true);
             }
+            inner.WriteLine(value);
         }
 
         public override void Flush() => inner.Flush();

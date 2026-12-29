@@ -103,6 +103,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     job, is refused with the reason; the refusal for a role names the roles on the list.
   - The Manager's `hiring` tool lists the rows (role, description, agent, model) and whether each agent can run on this
     computer now.
+  - A row of an imported or moved team can name a role that is not on this computer. `hiring` says so on that row, and
+    a hire from it takes the job the Manager gives, with the row's agent and model; with no job it is refused, and the
+    reason says to give one or to have you add the role under Settings > Teams > Roles. Once the role is added, the row
+    is like any other. See [The computer's roles](export-import-team.md#what-the-file-does-not-hold).
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
   - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
     - **Count** (1 to 40): hire this many of the role.
@@ -134,7 +138,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     code on both computers; afterwards you compare a package code, and for 14 days you can remove what the move made
     ([Move team](move-team.md)).
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
-    picked is never touched.
+    picked is never touched. Here and with **Delete** on a team's tile, the question names the scripts only this team
+    uses. They stay on the Scripts page as **Unassigned**, unless you tick the box to delete them too (it starts
+    unticked). A script another team also uses is not offered and stays. A script that could not be deleted is named
+    afterwards, with the reason. **Delete** on several teams selected in Details has no such box: every script stays.
   - **Reset** clears, per member, waiting instructions, the home folder (the CLI's own history), the clone, and the
     team's documents, as you choose.
   - **Repositories** shows each repository's detected provider, with a provider override and an optional link pattern
@@ -359,8 +366,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the agent's default. A read-only viewer sees the sentence without the button.
   - Until you switch, it goes on running where it ran before. Where it cannot run, the run does not start and says the same
     sentence.
-- Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
-  every launch and runs it by absolute path.
+- Yawble does not ship or update them. It detects your own install at every launch and runs it by absolute path. On
+  Windows it looks on PATH, then in the vendor's install locations. On macOS and Linux it looks first where your own
+  terminal does (your login shell's PATH), so an agent installed with nvm is found, with nvm's Node.js, when the app is
+  started from the Dock. A copy that only your terminal finds is passed over when it does not run and another one is
+  installed. The app asks your shell at most once a minute and waits up to 3 seconds; when it cannot read the PATH, it
+  uses the last one it read, or else looks only on its own PATH and in the vendor's install locations.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
   off in the sandbox.
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
@@ -663,7 +674,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     machines on the network unless the macOS firewall blocks it. Keep the macOS firewall on while the setting is on.
   - Outbound traffic still goes only through the run's gateway: the setting opens local ports and the Mac's loopback,
     never a direct connection to another host.
-  - Windows and Linux runs do not read it: their sandboxes give each run a loopback of its own.
+  - Windows and Linux runs do not read it: their sandboxes give each run a loopback of its own. So when the team runs
+    on Windows or Linux, the Network tab does not show the setting while it is off. While it is on, the tab shows the
+    checkbox to turn it off and one line, "This matters only when the team runs on a Mac.", without the warning. What
+    counts is the computer the team runs on, not the one you look from.
   - Turning it on or off is in the audit log. It is a full-access change: a Cloud Link Workgroup Visitor sees it read-only and
     cannot set it, and the core refuses a Workgroup Visitor's change.
   - Classic VSTest `dotnet test` needs a local port, so on macOS it works only with the setting on.
@@ -676,7 +690,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the setting is, and for an xUnit v3 / Microsoft.Testing.Platform project also that its tests run as the
     executable.
   - A decision can offer it as an answer (see Decisions below): the option "Allow localhost" turns it on for you
-    when you pick it, exactly as the Network tab does (the same rights and the same audit entry), and only on a Mac.
+    when you pick it, exactly as the Network tab does (the same rights and the same audit entry). An agent can offer
+    it only when the team runs on a Mac.
 - **Decisions** (`needs_decision`): an agent asks you with a **summary** (the decision in one plain sentence),
   2 to 4 **options** (each a button with a label of at most 40 characters and the reply it sends), and **details**
   (its findings, in Markdown, under the summary). A question may also be one Markdown text (`question`); it is
@@ -684,7 +699,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - At most one option may carry an **action**, from a fixed list the app knows: `team.allowLocalhostMac`
     (turn on the team's Allow localhost (macOS)) and `deliverable.closeOverFail` (below). The agent only names it; nothing changes when it asks. When you
     pick that option the app applies the action first, then sends the option's reply as your answer. Anything else
-    named as an action is refused and the question is not asked.
+    named as an action is refused and the question is not asked. So is `team.allowLocalhostMac` when the team does not
+    run on a Mac: the agent is told to ask again without that option.
   - **Closing over a tester's FAIL**: `deliverable_complete` is refused (`tester_fail`) while a card's latest
     tester hand-back in the deliverable starts with FAIL (a later PASS clears it). The refusal names the card, quotes the
     FAIL line and gives the ways forward: fix it and have the tester verify again; or ask you with `needs_decision`
@@ -695,7 +711,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - An option whose action you cannot apply is shown disabled with the reason: a Cloud Link Workgroup Visitor ("Only a
     Workgroup Member, a Workgroup Owner or an Org Admin can change this; you are a Workgroup Visitor"),
     anything but the app or a cloud viewer ("Only the person can pick
-    this, in the app"), a computer that is not a Mac ("Only on macOS").
+    this, in the app"), a computer that is not a Mac ("Only on macOS", on a question that was already open).
   - While a member's question is open, its card and the team status say **Waiting on you** with a link to the
     question, whatever it reported after asking (a hand-back, or the deliverable declared complete). Once you answer it,
     the card shows its last report again.
@@ -791,8 +807,8 @@ public https sites that are not on their allowlist, without a network request fo
   when it is not linked they do not point there.
 - Its deliverable list for a team shows when each ended one was completed, closed or expired (an expired one: when it
   expired and its last activity), in this computer's local time. Asked for a range (today, yesterday, or from and to as
-  local dates), it lists every deliverable that ended in it, however many, and every open one, marked open. Without a
-  range it lists the newest 20 deliverables and every older open one, and says how many ended ones it leaves out.
+  local dates), it lists every deliverable that ended in it, up to 1000 (past that it says how many it left out), and
+  every open one, marked open. Without a range it lists the newest 20 deliverables and every older open one, and says how many ended ones it leaves out.
 - Its status shows the version this computer runs, the newest release the app has seen and when it checked, for this
   app only. It starts no check of its own, and says that a "do this before the release" note may be out of date when
   it cannot tell.
@@ -852,6 +868,11 @@ public https sites that are not on their allowlist, without a network request fo
   - **When a step is due**, the Concierge gets one turn for it. It reads the outcome first; when that is not what the
     plan needs, it leaves the step and says why, and the step waits for your word. A yes in your next message does it.
     A failed run, a blocked member or a question in the deliverable gives a review, and the plan keeps waiting.
+  - **When no agent can answer a due step** (you are signed out, or the Concierge's saved agent does not run here), the
+    app tries again every few seconds. After 5 minutes it posts one Update in the chat: the step, the reason, and what
+    helps (sign in in **Settings > Agents**, or choose another agent in **Settings > Concierge**), and that the plan
+    goes on by itself, without a message from you, as soon as an agent is ready, and until when it is kept. It says
+    it once for each wait, also after the app restarts; the tries that were refused do not count towards the 16 turns.
   - **When it ends**: every step is done; you press **Stop plan** or ask the Concierge to stop it; you agree to a new
     plan; a step fails or can no longer be done as agreed; you answer **Don't allow** or **Don't approve**; the
     deliverable is closed, expires, or its last run does not end well; the time limit passes (48 hours by default, up to
@@ -989,6 +1010,9 @@ public https sites that are not on their allowlist, without a network request fo
     meant for no team, or for a team that is gone, makes it meant for the team it goes to; an item meant for another
     team keeps that team. The team filter shows the items meant for or dispatched to a team; its **No team** choice
     shows the items meant for none.
+  - A team's Manager adds an item on its own only for a real bug or issue that was seen going wrong. Other things it
+    notices (a suspected fault, an idea, an improvement) are listed in its report as suggestions, and become an item only
+    when you ask for it.
   - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
     with what each type means listed under the select), the team it is meant for (No team unless you pick one), the spec in Markdown and its attachments (attach, drop or
     paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same
@@ -1428,7 +1452,10 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   also sets that ref (to the clone's commit, to the base commit, or removes it) and clears the member's conflict and
   the conflict text left in the member's clone row, in the same step under the team's lock; a realign that is refused or
   fails, and one that only plans, change neither. A realign of a branch already at its clone clears them too, and a
-  rolled-back restart keeps them. **Sync now** looks at each member's clone first (never running git inside it): when
+  rolled-back restart keeps them. When a realign works but git cannot set that ref, the Tidy panel shows one more line
+  under "Realigned ...": the conflict notice may stay, with the reason, and Sync now tries again (`conflictNote` of the
+  answer; an older core sends none). A refused push of a realign, of the Concierge's push or of landing on the base
+  gives origin's own reason (a rule, push protection) and says to fetch and try again only when origin moved. **Sync now** looks at each member's clone first (never running git inside it): when
   the clone's branch no longer has the parked commit (it was reset or amended), the ref is set to the clone's tip and
   git judges again, so a reset clone's conflict goes and an amended commit that still conflicts stays, now about the
   new commit. A conflict is never dropped while the clone's branch still has the parked commit, or when the clone
@@ -1658,11 +1685,14 @@ when none is found, or with the version it found when that is older. Where the a
   - **Disabling** asks once. It removes the team's member for the script with its triggers, its setting values, its
     saved values and its runs on that team. The member's data folder stays on disk. The script itself and the other
     teams that use it are not changed. While the script is running on the team it cannot be disabled there: stop the run first.
-  - A team that is deleted takes its use of each script with it; the scripts stay.
+  - A team that is deleted takes its use of each script with it. The scripts stay, unless you tick the box in the
+    team's Delete question to delete the ones only that team uses.
 - **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
   run went.
+  - Scripts with the same name (ignoring case) also show their key, such as `sorter-2`, so you can tell them apart. An
+    imported copy of a team brings such scripts.
   - **New script** and **Import…** each open a dialog. Cancel, Escape or the close button closes it without making
     anything; if making the script fails, the dialog stays open with the error.
   - **New script** asks for a name, what it does, the team and what to start from: **Describe it**, a blank script, or a starter
@@ -1784,7 +1814,7 @@ when none is found, or with the version it found when that is older. Where the a
     working files, not saved, and the page says what is missing. To use the same script on another team, enable it
     there instead.
   - **Delete** removes the script with its files, its versions and its chat, and every team's use of it. The
-    question names the teams that use it.
+    question names the teams that use it, and the script's key when another script has the same name.
   - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
     text are left out, and the page names them.
   - **Concierge**, the pane on the right, is the code concierge: a chat about the open script with an agent you pick. Ask it to build the script, fix
@@ -2034,6 +2064,11 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   task it offers **Wait, then quit**, **Quit now** and **Keep running**: **Wait, then quit** quits by itself once no
   host task runs, and a notification says it is waiting. Quit from the tray again to quit now or keep it running.
   An older core that does not list host tasks gets the question as before.
+- **A start without a display** (a remote login whose only monitor exists while a client is connected): the core starts
+  at once and does not wait for the display; the window, the tray and any dialog come when there is one. The window's own
+  log (`<data>/logs/shell-<day>.log`) says how far a start got: the single-instance lock, the core's process, waiting
+  for Electron to be ready, ready and after how long, and the window, or that Yawble started in the background. Opening
+  Yawble again meanwhile is remembered, and the window opens as soon as it can.
 - With automatic checks off, a newer release is offered with **Download** instead.
 - A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own

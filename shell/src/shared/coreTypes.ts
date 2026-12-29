@@ -548,8 +548,10 @@ export const DELIVERABLE_EXTEND = 'bus.deliverableExtend';
 /** A team's "expire idle deliverables after N days" setting ({ teamId, days? } -> { days }); default 3. */
 export const TEAM_DELIVERABLE_EXPIRY = 'teams.deliverableExpiry';
 export const DeliverableExpiryDefaultDays = 3;
-/** A team's "Allow localhost (macOS)" ({ teamId, on? } -> { on }); off by default. Setting it is a full-access change. */
+/** A team's "Allow localhost (macOS)" ({ teamId, on? } -> TeamLocalhost); off by default. Setting it is a full-access change. */
 export const TEAM_LOCALHOST = 'teams.localhost';
+/** system: the computer the team runs on, never the viewer's. Absent from an older core. */
+export interface TeamLocalhost { on: boolean; system?: 'macos' | 'windows' | 'linux' }
 /**
  * A team's "Read the web" (teams.readWeb: { teamId, on?, confirm? } -> ReadWebState); off by default. Turning it on for a
  * team whose runs hold a repository, a variable or a Connection needs confirm: true (else the core answers
@@ -1519,6 +1521,8 @@ export interface TidyPlan { repos: TidyRepo[] }
 export interface BranchRealignResult {
   oldSha: string | null; newSha: string; branch: string; repo: string; member: string;
   originOldSha: string | null; originUpdated: boolean; changed: boolean; message: string;
+  /** Only the sentence saying the conflict notice may stay (and that Sync now tries again); absent when there is nothing to say. */
+  conflictNote?: string;
 }
 /**
  * git.commitShow {team | teamId, sha, repo?}: one commit of the team's repository, from plain git. sha: 4 to 64 hex
@@ -2690,8 +2694,11 @@ export type TeamSetDefaultsParams = {
 /** teams.hireList / teams.setHireList name the team by teamId, or by team (its id, or its name, case-insensitive). With both, teamId wins. */
 export type TeamHireListTeam = { teamId: TeamUid; team?: number | string } | { team: number | string };
 
-/** teams.delete: the deleted team's name, and what could not be removed from this computer. */
-export interface TeamDeleteResult { deleted: string; left: string[] }
+/**
+ * teams.delete: the deleted team's name, what could not be removed from this computer (of the team, or of a script deleted
+ * with it), and of the scripts asked for in deleteScripts: the names of those deleted, and those that stayed, each with why.
+ */
+export interface TeamDeleteResult { deleted: string; left: string[]; scriptsDeleted: string[]; scriptsKept: { name: string; why: string }[] }
 
 /** teams.reset: the members to reset (by name) and what to clear for each; every flag absent = false. */
 export type TeamResetParams = {

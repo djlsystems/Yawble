@@ -40,7 +40,7 @@ public sealed class UiRpc
     {
         _bus = bus;
         _overview = new OverviewRoutes(bus);
-        _teams = new TeamRoutes(bus, policies, layouts);
+        _teams = new TeamRoutes(bus, policies, layouts) { Scripts = () => Scripts };
         _docs = new DocRoutes(bus);
         _conversation = new ConversationRoutes(bus, (method, p, ct) => DispatchAsync(method, p, ct));
 
@@ -99,9 +99,6 @@ public sealed class UiRpc
 
     /// <inheritdoc cref="ConversationRoutes.Dispatch"/>
     public Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>? Dispatch { get => _conversation.Dispatch; set => _conversation.Dispatch = value; }
-
-    /// <inheritdoc cref="ConversationRoutes.IsMacOS"/>
-    public Func<bool> IsMacOS { get => _conversation.IsMacOS; set => _conversation.IsMacOS = value; }
 
     /// <inheritdoc cref="DocRoutes.DeleteDocument"/>
     internal Action<string, string>? DeleteDocument { get => _docs.DeleteDocument; set => _docs.DeleteDocument = value; }

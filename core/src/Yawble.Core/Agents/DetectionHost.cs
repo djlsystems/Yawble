@@ -24,20 +24,30 @@ public sealed record ResolvedProgram(
     bool Exists,
     ProgramKind Kind,
     string? NodeExecutable,
-    IReadOnlyList<string> Problems);
+    IReadOnlyList<string> Problems)
+{
+    /// <summary>Every Node.js a <see cref="ProgramKind.NodeScript"/> can run on, in the order to try; empty when there is none.</summary>
+    public IReadOnlyList<NodeCandidate> Nodes { get; init; } = [];
+}
+
+/// <summary>
+/// One Node.js for a script. <paramref name="Fallback"/>: the one found without the login shell (or the one the script itself
+/// names), used as it is; any other is used only when the script runs on it.
+/// </summary>
+public sealed record NodeCandidate(string Path, bool Fallback);
 
 /// <summary>
 /// Path logic and launcher resolution for one host (real or fake), in the target OS's path rules: a Windows host is
 /// resolved with '\', drive roots and case-insensitive names, even when the tests run on Linux.
 /// </summary>
-public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem fs, ICliProcessRunner runner, ICliProcessRunner? loginShell = null)
+public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem fs, ICliProcessRunner runner, LoginShellPath? loginShell = null)
 {
     public HostEnvironment Env { get; } = env;
     public IHostFileSystem Fs { get; } = fs;
     public ICliProcessRunner Runner { get; } = runner;
 
-    /// <summary>Runs the person's login shell (macOS/Linux) to read its PATH; null: it is never read.</summary>
-    public ICliProcessRunner? LoginShell { get; } = loginShell;
+    /// <summary>Reads the PATH of the person's login shell (macOS/Linux); null: it is never read.</summary>
+    public LoginShellPath? LoginShell { get; } = loginShell;
 
     public PolicyPaths Paths { get; } = new(env.Os, env.Home);
     public TargetOs Os => Env.Os;
@@ -55,7 +65,10 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
     private char Sep => Os == TargetOs.Windows ? '\\' : '/';
 
     public static DetectionHost ForThisHost() =>
-        new(HostEnvironment.Current(), new RealHostFileSystem(), new RealCliProcessRunner(), new RealCliProcessRunner(scratchHome: false));
+        new(HostEnvironment.Current(), new RealHostFileSystem(), new RealCliProcessRunner(), ThisLoginShell);
+
+    /// <summary>One for the whole app run, so every detection shares its answer.</summary>
+    private static readonly LoginShellPath ThisLoginShell = new(new RealCliProcessRunner(scratchHome: false));
 
     // ------------------------------------------------------------------ login-shell PATH
 
@@ -64,46 +77,16 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
     /// <summary>Printed on both sides of the PATH, so a profile that prints a banner or motd does not end up in it.</summary>
     public const string LoginShellMarker = "__YAWBLE_PATH__";
 
-    private readonly object _loginGate = new();
-    private Task<IReadOnlyList<string>?>? _loginPath;
-
     /// <summary>
-    /// The PATH of the person's login shell (<c>$SHELL -ilc 'printf %s "$PATH"'</c>), on macOS and Linux: a desktop
-    /// launch (Finder, Dock, a .desktop file) gives the core a short PATH without ~/.local/bin and the like, while the
-    /// person's terminal has them. Read once per detection (this host) and shared by every detector. Null on Windows,
-    /// and when it cannot be read: no $SHELL, the shell does not start, times out (<see cref="LoginShellTimeout"/>),
-    /// exits non-zero or prints no PATH.
+    /// The PATH of the person's login shell, on macOS and Linux: a desktop launch (Finder, Dock, a .desktop file) gives
+    /// the core a short PATH without ~/.local/bin, nvm's folder and the like, while the person's terminal has them. Null on
+    /// Windows, where no shell is ever started, and when it cannot be read: no $SHELL, the shell does not start, times out
+    /// (<see cref="LoginShellTimeout"/>), exits non-zero or prints no PATH (see <see cref="LoginShellPath"/>).
     /// </summary>
-    public Task<IReadOnlyList<string>?> LoginShellPathAsync(CancellationToken ct)
-    {
-        lock (_loginGate) return _loginPath ??= ReadLoginShellPathAsync(ct);
-    }
-
-    private async Task<IReadOnlyList<string>?> ReadLoginShellPathAsync(CancellationToken ct)
-    {
-        if (Os == TargetOs.Windows || LoginShell is null) return null;
-        if (Env.Var("SHELL") is not { } shell || RootOf(shell) is null) return null;
-        // fish keeps PATH as a list ("$PATH" joins it with spaces): join it with ':' itself.
-        var value = FileName(shell) == "fish" ? "(string join : $PATH)" : "\"$PATH\"";
-        var script = $"printf '{LoginShellMarker}%s{LoginShellMarker}' {value}";
-        CliProbeResult r;
-        try
-        {
-            r = await LoginShell.RunAsync(new CliProbeCommand(shell, ["-ilc", script], new Dictionary<string, string>(), LoginShellTimeout), ct);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            return null;
-        }
-        if (r.StartError is not null || r.TimedOut || r.ExitCode != 0) return null;
-        var start = r.Stdout.IndexOf(LoginShellMarker, StringComparison.Ordinal);
-        if (start < 0) return null;
-        start += LoginShellMarker.Length;
-        var end = r.Stdout.IndexOf(LoginShellMarker, start, StringComparison.Ordinal);
-        if (end < 0) return null;
-        var dirs = r.Stdout[start..end].Split(':', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        return dirs.Length == 0 ? null : dirs;
-    }
+    public Task<IReadOnlyList<string>?> LoginShellPathAsync(CancellationToken ct) =>
+        Os == TargetOs.Windows || LoginShell is null || Env.Var("SHELL") is not { } shell || RootOf(shell) is null
+            ? Task.FromResult<IReadOnlyList<string>?>(null)
+            : LoginShell.GetAsync(shell, ct);
 
     /// <summary>
     /// Whether the person's own terminal finds programs in <paramref name="folder"/>: on Windows the core's PATH says
@@ -216,17 +199,43 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
     /// <summary>The first match on PATH, as the person's own shell would find it (PATHEXT order on Windows).</summary>
     public string? FindOnPath(string command)
     {
-        foreach (var raw in Env.PathDirectories)
+        return FindAll(Env.PathDirectories, command).FirstOrDefault();
+    }
+
+    /// <summary>Every match in <paramref name="directories"/>, in their order.</summary>
+    public IEnumerable<string> FindAll(IEnumerable<string> directories, string command)
+    {
+        foreach (var raw in directories)
         {
             if (Normalize(raw) is not { } dir) continue; // a relative PATH entry is not something we would run
             foreach (var name in CommandNames(command))
             {
                 var candidate = Combine(dir, name);
-                if (Fs.FileExists(candidate)) return candidate;
+                if (Fs.FileExists(candidate)) yield return candidate;
             }
         }
-        return null;
     }
+
+    /// <summary>
+    /// The Node.js programs a script that names none can run on: those on the login shell's PATH in its order, then the
+    /// first on the core's PATH. Links are followed; the same program is listed once.
+    /// </summary>
+    private List<NodeCandidate> FindNodes(IReadOnlyList<string>? terminalPath)
+    {
+        var fallback = FindOnPath("node") is { } found ? Canonical(found) : null;
+        var nodes = new List<NodeCandidate>();
+        foreach (var path in FindAll(terminalPath ?? [], "node").Select(Canonical))
+            if (!IsVersionManager(path) && !nodes.Any(n => Paths.Same(n.Path, path)))
+                nodes.Add(new NodeCandidate(path, fallback is not null && Paths.Same(path, fallback)));
+        if (fallback is not null && !nodes.Any(n => n.Fallback)) nodes.Add(new NodeCandidate(fallback, true));
+        return nodes;
+    }
+
+    /// <summary>
+    /// A program that starts other programs by the name it was called with and answers --version with its own version: a
+    /// link to it, followed, would look like a working agent or Node.js.
+    /// </summary>
+    public bool IsVersionManager(string executable) => FileName(executable) is "mise" or "rtx" or "asdf" or "snap";
 
     public IEnumerable<string> CommandNames(string command)
     {
@@ -249,12 +258,13 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
     /// <item>an exec wrapper script (<c>exec "/abs/path" "$@"</c>, Claude's old ~/.claude/local/claude);</item>
     /// <item>a <c>#!/usr/bin/env node</c> or <c>#!/abs/node</c> script: needs Node.js.</item>
     /// </list>
+    /// Node.js is looked for in <paramref name="terminalPath"/> (the login shell's PATH, when it was read) before the core's PATH.
     /// </summary>
-    public ResolvedProgram Resolve(string launcher)
+    public ResolvedProgram Resolve(string launcher, IReadOnlyList<string>? terminalPath = null)
     {
         var problems = new List<string>();
         var current = Canonical(launcher);
-        string? node = null;
+        List<NodeCandidate> nodes = [];
         var kind = ProgramKind.Unknown;
         for (var depth = 0; depth < 4; depth++)
         {
@@ -279,7 +289,7 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
                 {
                     // cmd-shim: IF EXIST "%dp0%\node.exe" (SET "_prog=%dp0%\node.exe") ELSE (SET "_prog=node")
                     var beside = Combine(dir, "node.exe");
-                    node = Fs.FileExists(beside) ? beside : FindOnPath("node");
+                    nodes = Fs.FileExists(beside) ? [new NodeCandidate(beside, true)] : FindNodes(terminalPath);
                     kind = ProgramKind.NodeScript;
                     break;
                 }
@@ -304,8 +314,8 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
                 if (shebang.Contains("node", StringComparison.Ordinal))
                 {
                     var interpreter = shebang[2..].Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    node = interpreter.Length > 0 && interpreter[0].EndsWith("/node", StringComparison.Ordinal) ? interpreter[0]
-                        : FindOnPath("node");
+                    nodes = interpreter.Length > 0 && interpreter[0].EndsWith("/node", StringComparison.Ordinal)
+                        ? [new NodeCandidate(interpreter[0], true)] : FindNodes(terminalPath);
                     kind = ProgramKind.NodeScript;
                     break;
                 }
@@ -320,7 +330,7 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
             }
             if (current.EndsWith(".js", StringComparison.Ordinal) || current.EndsWith(".cjs", StringComparison.Ordinal) || current.EndsWith(".mjs", StringComparison.Ordinal))
             {
-                node = FindOnPath("node");
+                nodes = FindNodes(terminalPath);
                 kind = ProgramKind.NodeScript;
                 break;
             }
@@ -330,18 +340,15 @@ public sealed partial class DetectionHost(HostEnvironment env, IHostFileSystem f
 
         if (kind == ProgramKind.NodeScript)
         {
-            if (node is null) problems.Add("it is a Node.js program, but Node.js (node) was not found on PATH");
-            else
+            if (nodes.Count == 0) problems.Add("it is a Node.js program, but Node.js (node) was not found on PATH");
+            nodes = [.. nodes.Select(n => n with { Path = Canonical(n.Path) })];
+            if (nodes.Find(n => !Fs.FileExists(n.Path)) is { } missing)
             {
-                node = Canonical(node);
-                if (!Fs.FileExists(node))
-                {
-                    problems.Add($"it is a Node.js program, but {node} is missing");
-                    node = null;
-                }
+                problems.Add($"it is a Node.js program, but {missing.Path} is missing");
+                nodes.Remove(missing);
             }
         }
-        return new ResolvedProgram(launcher, current, true, kind, node, problems);
+        return new ResolvedProgram(launcher, current, true, kind, nodes.FirstOrDefault()?.Path, problems) { Nodes = nodes };
     }
 
     private string? Text(string path, int max) => Fs.ReadHead(path, max) is { } bytes ? Encoding.UTF8.GetString(bytes) : null;

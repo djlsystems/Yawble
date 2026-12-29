@@ -22,7 +22,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import LoadingNote from '../components/LoadingNote.vue';
 import Modal from '../components/Modal.vue';
 import ScriptProposals from './ScriptProposals.vue';
-import { UNASSIGNED, runStatusText, type ScriptSummary } from './scripts';
+import { UNASSIGNED, runStatusText, sharesName, type ScriptSummary } from './scripts';
 import { when } from './scriptRunState';
 
 const props = defineProps<{
@@ -182,6 +182,7 @@ async function importFile(e: Event) {
     <li v-for="s in scripts" :key="s.id">
       <button class="row" :data-test="`script-${s.key}`" @click="openScript(s.id)">
         <b>{{ s.name }}</b>
+        <span v-if="sharesName(s, scripts)" class="muted small key" :data-test="`script-key-${s.key}`" title="The script's key: another script has the same name">{{ s.key }}</span>
         <span class="muted small desc">{{ s.description }}</span>
         <span class="teams" :data-test="`script-teams-${s.key}`" :title="s.teams.length ? 'The teams that use this script' : 'No team uses this script yet'">
           <span v-for="t in s.teams" :key="t.teamId" class="chip team" :class="{ on: t.running }">{{ t.team }}</span>
@@ -216,6 +217,7 @@ async function importFile(e: Event) {
 .list li + li { border-top: 1px solid var(--line-soft); }
 .row { width: 100%; display: flex; gap: 10px; align-items: baseline; text-align: left; border: 0; background: transparent; padding: 8px 10px; }
 .row:hover { background: var(--hover); }
+.key { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
 .desc { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip { font-size: 11.5px; background: var(--chip); color: var(--ink-soft); border-radius: 10px; padding: 1px 8px; white-space: nowrap; }
 .chip.on { color: var(--ok); }

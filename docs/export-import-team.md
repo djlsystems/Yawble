@@ -203,8 +203,10 @@ has no field of its own: its description uses the note of its Connection.
   - **Concierge plans and their steps**: the person agreed to them at this computer, so they never run on another one;
   - **The computer's roles**: roles are shared by the whole computer and stay on it. The team's hire list is not in this
     group: it is in the file (see *What the file holds*) and arrives with each row's role, agent, model, position, count
-    and ratio. A row whose role is not on the computer it lands on still arrives; the role has no job text there until
-    it is added under Settings > Teams > Roles.
+    and ratio. A row whose role is not on the computer it lands on still arrives, and the list of things to know about
+    the import (after a move, the move notes) names each such role and says to add it under Settings > Teams > Roles. No
+    role is added or changed for you. Until you add it, a hire from that row gets the job the Manager writes for it,
+    with the row's agent and model. A hire with no job is refused, and the reason says that the role is missing.
 
   A file made before the counts were written shows the same groups with no count. A file made before scripts, backlog
   and goals were carried shows a note, *This file was made before scripts, backlog and goals were carried. Export the
@@ -458,7 +460,9 @@ Connections are the same before and after, and deleting the copy leaves it whole
   refers to one follows, so the copy's rows never point at the original's.
 - Its own scripts: a script is never shared between teams, so each script of the copy gets a key that is free here
   (`sorter` becomes `sorter-2` when `sorter` is taken) and a folder of its own. Editing or deleting it never touches
-  the original's.
+  the original's. Deleting either team later leaves its scripts on the Scripts page as **Unassigned**. To remove them,
+  tick the box to delete them too when you delete the team, or open each one on the Scripts page and choose **Delete**
+  in its **⋯** menu. Scripts with the same name show their key there, so you can tell the copy's from the original's.
 - Its own backlog items. A goal the copy's deliverables belong to is linked to the goal of the same name that is
   already here, in any letter case, and is not changed; a goal that is missing is made.
 

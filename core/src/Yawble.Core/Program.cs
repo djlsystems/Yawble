@@ -55,7 +55,9 @@ using var dataLock = heldLock;
 Console.WriteLine("YAWBLE-STARTING");
 // Everything the core reports on standard error is also kept in <data>/logs/core-<day>.log (the Diagnostics log).
 var diagnostics = new Yawble.Core.Logs.DiagnosticLog(options.DataDir!, "core");
-var rawStderr = Console.Error;
+// Nobody may be reading standard error (Electron without a display): lines wait in a queue and never block the core.
+// Disposed after everything declared below it, so each return waits, about a second at most, for the last lines to go out.
+using var rawStderr = new Yawble.Core.Logs.NonBlockingWriter(Console.Error);
 // Structured lines (Logs.Diag) go to the log once, with their level and fields, and echo to the stderr under the tee.
 Yawble.Core.Logs.Diag.Attach(diagnostics, rawStderr);
 Console.SetError(diagnostics.Tee(rawStderr));
@@ -64,6 +66,8 @@ Yawble.Core.Storage.DataFolderAccess.Secure(options.DataDir!, Yawble.Core.Bus.Bu
 // The person's programs the core runs for integrations (CLI calls, MCP servers) end with the core; on Linux the ones a
 // killed core left running are ended here, matched by process group and start time (Integrations/IntegrationProcesses).
 Yawble.Core.Integrations.IntegrationProcesses.Configure(options.DataDir!, line => Console.Error.WriteLine(line));
+// After Configure, whose own handler ends those programs first: a crash is kept in the log and cannot hang on a full pipe.
+AppDomain.CurrentDomain.UnhandledException += (_, e) => rawStderr.Crashing(diagnostics, e.ExceptionObject);
 // The IPC folders crashed launches left behind (no socket in them answers); never ours, never one that is still in use.
 if (launchFolder is not null && Path.GetDirectoryName(launchFolder) is { } runtimeBase)
     new Yawble.Core.Lifetime.RuntimeFolders(Yawble.Core.Lifetime.RuntimeFolders.UnixSocketAnswers, log: line => Console.Error.WriteLine(line))
@@ -137,7 +141,11 @@ await using var core = await CoreServices.ComposeAsync(new CoreHost
 // Not disposed: ProcessExit can still fire after Main returns. The first way out writes "core stopping: <reason>" to the core log.
 var stop = new Yawble.Core.Logs.CoreStop(line => Console.Error.WriteLine(line));
 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Request("Ctrl+C"); };
-AppDomain.CurrentDomain.ProcessExit += (_, _) => stop.Request("the process was asked to end (SIGTERM or the system shutting down)");
+AppDomain.CurrentDomain.ProcessExit += (_, _) =>
+{
+    stop.Request("the process was asked to end (SIGTERM or the system shutting down)");
+    rawStderr.Drain(); // the process ends when this returns, whatever Main is still doing
+};
 // After a restore the database file is replaced: answer the call, then leave so the shell starts the core again.
 backupService.RestartRequested = () => _ = Task.Run(async () => { await Task.Delay(750); stop.Request("restarting after a backup was restored"); });
 _ = backupService.RunDailyAsync(stop.Token);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Yawble.Core.Policy;
 
 namespace Yawble.Core.Bus;
 
@@ -169,6 +170,17 @@ public sealed record DecisionAsk(string Question, string? Summary = null, IReadO
         else if (list?.Any(o => o.Action == DecisionActions.CloseOverFail) == true)
             throw new BusRefusal("bad_decision", $"action {DecisionActions.CloseOverFail} needs card and kind: name the card the tester failed");
         return new DecisionAsk(question ?? summary!, summary, list, details, close);
+    }
+
+    /// <summary>What an agent reads when it offers Allow localhost on a computer that is not a Mac.</summary>
+    public const string MacOnlyActionRefusal =
+        $"action {DecisionActions.AllowLocalhostMac} applies only to runs on a Mac, and this team does not run on one: ask again without that option";
+
+    /// <summary>Refuses (nothing stored) an ask with an option whose action does not apply to runs on <paramref name="os"/>.</summary>
+    public void RefuseActionsNotFor(TargetOs os)
+    {
+        if (os != TargetOs.MacOS && Options?.Any(o => o.Action == DecisionActions.AllowLocalhostMac) == true)
+            throw new BusRefusal("bad_decision", MacOnlyActionRefusal);
     }
 
     private static IReadOnlyList<DecisionOption> DefaultCloseOptions(CloseOverFail c) => c.Kind == CloseOverFail.WontDo

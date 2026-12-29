@@ -140,6 +140,12 @@ export const UNASSIGNED = 'Unassigned';
 /** The teams that use a script, in words ("Photos, Ops"), or "Unassigned". */
 export const teamsText = (s: Pick<ScriptSummary, 'teams'>): string => (s.teams?.length ? s.teams.map((t) => t.team).join(', ') : UNASSIGNED);
 
+/** Whether another script of the list has this one's name, ignoring case and outer spaces: only their keys tell them apart. */
+export function sharesName(s: Pick<ScriptSummary, 'id' | 'name'>, all: Pick<ScriptSummary, 'id' | 'name'>[] | null): boolean {
+  const name = s.name.trim().toLowerCase();
+  return !!all?.some((o) => o.id !== s.id && o.name.trim().toLowerCase() === name);
+}
+
 /** A team a Save would leave without an integration the script names (scripts.save's `breaks`). */
 export interface ScriptBreak { teamId: TeamUid; team: string; integrations: string[] }
 

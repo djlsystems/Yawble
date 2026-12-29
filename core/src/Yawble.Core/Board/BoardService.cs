@@ -912,7 +912,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     }
 
     /// <summary>
-    /// The Manager's <c>backlog</c> tool: show an item dispatched to its team, list its team's items, or add a follow-up
+    /// The Manager's <c>backlog</c> tool: show an item dispatched to its team, list its team's items, or add an item
     /// item for the person to review (it starts pending: the person marks it ready and dispatches it).
     /// </summary>
     public string BacklogTool(RunContext run, JsonObject args)

@@ -77,6 +77,24 @@ public class BranchRestoreTests
     }
 
     [Fact]
+    public async Task APutBack_OfAClone_WhoseGitErrorChangesBetweenThePlanAndTheYes_StillGoesThrough()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var restart = (await GoAsync(r)).Result!;
+        BreakCloneConfig(r, 1);
+        var shown = await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", restart.BackupId, Idle, null, Ct);
+        Assert.Contains("cannot be read by git", shown.Plan.CloneNote);
+        Assert.DoesNotContain("fatal", shown.Plan.Text, StringComparison.OrdinalIgnoreCase);
+        BreakCloneConfig(r, 9);
+
+        var answer = await f.Repos.GitBranchRestoreAsync(r.Ada.TeamId, "Alpha", restart.BackupId, Idle, shown.Token, Ct);
+
+        Assert.False(answer.Stale);
+        Assert.True(answer.Result!.Finished);
+        Assert.Equal(r.Old, TeamRef(r));
+    }
+    [Fact]
     public async Task APutBack_RemovesTheParkedWorkAndTheConflict_SoTheNextFetchBackReadsTheRestoredClone()
     {
         using var f = new TeamsFixture();

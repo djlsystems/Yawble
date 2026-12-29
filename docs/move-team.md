@@ -128,6 +128,8 @@ When the move is done:
   must set again.
 - On the old computer the team is **archived**, and its Teams page marks it **Moved to <computer>** with the time of
   the move and, when both computers can show one, the package code. Its files stay there until you delete the team.
+  Deleting it leaves its scripts on that computer's Scripts page as **Unassigned**. To remove them, tick the box to delete
+  them too when you delete the team, or open each one on the Scripts page and choose **Delete** in its **⋯** menu.
   The Connections and integrations stay there too: a move deletes nothing on the old computer.
 - Each team writes the move in its own audit: **moved out to <computer>** on the old computer, **moved in from
   <computer>** on the new one. When the move creates, the new computer's line also says, by name, which entries were
@@ -169,8 +171,9 @@ For each entry the move does one of these:
 - **Not created.** An entry that fails its check is listed with the reason, and the move goes on. Examples: its address
   is not an http or https address, its text holds hidden characters, or part of its address was a secret and was taken
   out. Add such an entry by hand. When another API, website or mailbox on the new computer already has its name, the
-  team's scripts are refused that name, so that they never use the other entry by mistake. The move notes say so. **Stop
-  doing this** on the Integrations page ends it.
+  team's scripts are refused that name, so that they never use the other entry by mistake. When the name led to the entry
+  only with its kind, as `email:Twilio` does, only that way of writing it is refused. The move notes say so. **Stop doing
+  this** on the Integrations page ends it.
 
 Also:
 

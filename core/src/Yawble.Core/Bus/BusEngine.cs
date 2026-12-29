@@ -493,6 +493,12 @@ public sealed partial class BusEngine : IAsyncDisposable
             return Publish(new NewMessage(MessageTypes.Instruction(target), BatchText.InstructionPayload(text, extra), run.Member.Qualified, run.Causation));
         }, ct);
 
+    /// <summary>
+    /// The system of this computer, so of the teams' runs: "Allow localhost (macOS)" applies only on a Mac. The one place
+    /// its setting (teams.localhost), its decision option and the check when an agent asks read it. Tests set it.
+    /// </summary>
+    public Policy.TargetOs RunsOn { get; set; } = Policy.TargetOsExtensions.Host;
+
     /// <summary>The board's service (Board/BoardService.cs), for the Manager's board and backlog tools; set at start.</summary>
     public Board.BoardService? Board { get; set; }
 

@@ -359,8 +359,8 @@ describe('Teams list tiles: the button row', () => {
     const px = (re: RegExp) => Number(css.match(re)?.[1]);
     const gap = px(/\.card-actions \{[^}]*gap: (\d+)px/);
     const pad = px(/\.team-card \{ position: relative;[^}]*padding: \d+px (\d+)px/);
-    const icon = px(/\.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/);
-    const phoneIcon = px(/\.phone \.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/);
+    const icon = px(/\.icons-only \.card-actions \.tile-btn \{ width: (\d+)px/);
+    const phoneIcon = px(/\.phone \.icons-only \.card-actions \.tile-btn \{ width: (\d+)px/);
     expect([gap, pad, icon, phoneIcon].every((n) => n > 0)).toBe(true);
     const w = mountList([mk(1, 'a')]);
     const n = w.get('[data-test=card-actions]').findAll('button').length;
@@ -376,21 +376,21 @@ describe('Teams list tiles: the button row', () => {
   });
 
   // With Export the seven 44 px icons need 332 px on one row but the phone card has 301 px (card about 325 px wide, less its
-  // own padding): the icons-only normal row wraps, 6 icons (284 px) on the first row and Delete on the second.
+  // own padding): the icons-only row wraps, 6 icons (284 px) on the first row and Delete on the second.
   it('icons-only on a phone, the seven buttons wrap into rows that each fit the 375 px phone card', () => {
     const css = readFileSync(join(__dirname, '../../src/renderer/src/components/TeamsList.vue'), 'utf8');
     const { phoneNeed, pad } = iconRowWidths();
     const inner = 325 - 2 * pad;
     expect(phoneNeed).toBeGreaterThan(inner); // one row would clip
     const gap = Number(css.match(/\.card-actions \{[^}]*gap: (\d+)px/)?.[1]);
-    const icon = Number(css.match(/\.phone \.icons-only \.card-actions\.normal \.tile-btn \{ width: (\d+)px/)?.[1]);
+    const icon = Number(css.match(/\.phone \.icons-only \.card-actions \.tile-btn \{ width: (\d+)px/)?.[1]);
     const perRow = Math.floor((inner + gap) / (icon + gap));
     expect(perRow).toBeGreaterThanOrEqual(4);
     expect(perRow * icon + (perRow - 1) * gap).toBeLessThanOrEqual(inner);
     expect(Math.ceil(7 / perRow)).toBe(2);
-    // The stylesheet lets the icons-only normal row wrap on a phone (class rule and media query), and nothing else.
-    expect(css).toMatch(/\.phone \.icons-only \.card-actions\.normal \{ flex-wrap: wrap; row-gap: 4px; \}/);
-    expect(css).toMatch(/@media \(max-width: 759\.98px\) \{[\s\S]*?\.icons-only \.card-actions\.normal \{ flex-wrap: wrap; row-gap: 4px; \}/);
+    // The stylesheet lets the icons-only row wrap on a phone (class rule and media query), and nothing else.
+    expect(css).toMatch(/\.phone \.icons-only \.card-actions \{ flex-wrap: wrap; row-gap: 4px; \}/);
+    expect(css).toMatch(/@media \(max-width: 759\.98px\) \{[\s\S]*?\.icons-only \.card-actions \{ flex-wrap: wrap; row-gap: 4px; \}/);
     expect(css).toMatch(/\.card-actions \{ flex: none; display: flex; flex-wrap: nowrap;/);
     expect(css).toMatch(/@media \(max-width: 759\.98px\) \{[\s\S]*?\.card-actions \{ flex-wrap: nowrap; \}/);
   });
@@ -428,7 +428,7 @@ describe('Teams list tiles: the button row', () => {
     sw.mockRestore(); cw.mockRestore();
   });
 
-  it('measures the labelled row as one nowrap row on a phone, so an overflowing row switches to wrapping 44 px icons; the Delete confirm keeps its words', async () => {
+  it('measures the labelled row as one nowrap row on a phone, so an overflowing row switches to wrapping 44 px icons; the Delete dialog keeps its words', async () => {
     // A 375 px phone: the labelled row needs more than the card's ~325 px, so it overflows and goes icons-only.
     const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 360 : 0; });
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 325 : 0; });
@@ -439,11 +439,12 @@ describe('Teams list tiles: the button row', () => {
       expect(w.get(`[data-test=${t}]`).attributes('aria-label')).toBe(label);
       expect(w.get(`[data-test=${t}]`).attributes('title')).toMatch(new RegExp(`^${label}`));
     }
+    // Delete asks in a dialog, whose buttons keep their words; the row stays as it is.
     await w.get('[data-test=card-delete]').trigger('click');
-    const row = w.get('[data-test=card-actions]');
-    expect(row.classes()).not.toContain('normal');
-    expect(row.get('.confirm-q').text()).toBe('Delete a?');
-    expect(row.get('[data-test=card-delete-no]').text()).toBe('Cancel');
+    expect(w.get('[data-test=card-actions]').find('[data-test=card-delete]').exists()).toBe(true);
+    expect(w.get('[role=dialog]').attributes('aria-label')).toBe('Delete a?');
+    expect(w.get('[data-test=card-delete-yes]').text()).toBe('Delete');
+    expect(w.get('[data-test=card-delete-no]').text()).toBe('Cancel');
     w.unmount();
     sw.mockRestore(); cw.mockRestore();
   });

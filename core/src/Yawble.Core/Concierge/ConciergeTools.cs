@@ -956,7 +956,7 @@ public sealed class ConciergeTools(
             ("team", "string", "The team's name.", true), ("path", "string", "A folder inside it (optional).", false)),
         Tool("documents_read", "Read one of a team's documents (Markdown and text files).",
             ("team", "string", "The team's name.", true), ("path", "string", "The file's path, from documents_list.", true)),
-        Tool("backlog_add", "Put work in the person's backlog for later (it starts pending; the person marks it ready and dispatches it).",
+        Tool("backlog_add", "Put work in the person's backlog for later: what the person asked for or agreed to, or a real bug that was seen going wrong; never an idea of your own without their yes. It starts pending; the person marks it ready and dispatches it.",
             ("title", "string", "A short title.", true),
             BacklogTypeParameter("What kind of work it is (needed).", true),
             ("body", "string", "What and why: the spec a Manager will cut into cards.", false),

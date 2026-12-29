@@ -35,6 +35,7 @@ import UpdateBanner from './components/UpdateBanner.vue';
 import PolicyBanner from './components/PolicyBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import TeamDeletedNotice from './components/TeamDeletedNotice.vue';
 import { closeHostRun, openRunId, setHostRuns } from './hostRuns';
 import { hostTasksOf } from '../../shared/hostTasks';
 import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
@@ -388,6 +389,20 @@ onMounted(() => {
   window.addEventListener('focus', loadAgentsOnFocus);
 });
 function loadAgentsOnFocus() { void loadAgents(); }
+// The own bar wraps to a second row in a narrow window, so sheets and dialogs start below its real height (styles.css reads
+// --own-bar-h, falling back to --bar-h). Nothing is measured without the own bar, or where there is no ResizeObserver.
+const barEl = ref<HTMLElement | null>(null);
+const ownBarH = ref(0);
+let barObserver: ResizeObserver | null = null;
+onMounted(() => {
+  const el = barEl.value;
+  if (!ownBar || !el || typeof ResizeObserver === 'undefined') return;
+  const measure = () => { ownBarH.value = Math.round(el.getBoundingClientRect().height); };
+  measure();
+  barObserver = new ResizeObserver(measure);
+  barObserver.observe(el);
+});
+onBeforeUnmount(() => { barObserver?.disconnect(); barObserver = null; });
 let offTapTitles: (() => void) | null = null;
 onMounted(() => { offTapTitles = installTapTitles(() => phone.value); });
 onBeforeUnmount(() => { offTapTitles?.(); releaseDrawerEscape?.(); });
@@ -451,7 +466,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 </script>
 
 <template>
-  <div class="app" :class="{ collapsed: collapsed && !phone && !embed, 'own-bar': ownBar, mac, phone, embed, 'drawer-open': phone && drawerOpen && !embed }" :data-embed="embed ? '1' : undefined">
+  <div class="app" :class="{ collapsed: collapsed && !phone && !embed, 'own-bar': ownBar, mac, phone, embed, 'drawer-open': phone && drawerOpen && !embed }" :data-embed="embed ? '1' : undefined"
+    :style="ownBarH ? { '--own-bar-h': `${ownBarH}px` } : undefined">
     <div v-if="phone && drawerOpen && !embed" class="scrim" data-test="drawer-scrim" @click="drawerOpen = false" />
     <!-- Embedded in the cloud page: no sidebar at all, wide or phone; the cloud draws it from yawble.nav. -->
     <Sidebar v-if="!embed" id="app-drawer" :rail="collapsed && !phone" :drawer="phone" :open="drawerOpen" :menu="drawerMenu" @command="command" :view="view" :conversations="conversations" :teams="teams" :conversation-id="conversationId"
@@ -461,7 +477,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
       @logs="drawerOpen = false; go('logs')" :open-team-name="openTeamName" :open-deliverables="openDeliverables" :team-alerts="teamAlerts" :team-info="teamInfo" @team-documents="openTeamDocuments" @team-deliverables="openTeamDeliverables" />
 
     <main class="main">
-      <header class="bar">
+      <header ref="barEl" class="bar">
         <button v-if="phone && !embed" class="ghost icon-btn menu-btn" data-test="drawer-toggle" :aria-label="drawerOpen ? 'Close the menu' : 'Open the menu'" title="Menu"
           :aria-expanded="drawerOpen" aria-controls="app-drawer" @click="drawerOpen = !drawerOpen">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>
@@ -564,6 +580,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     <!-- A host run's live view, opened by a click on the run anywhere (team page, Monitor, Board, a member waiting on it). -->
     <HostRunDialog v-if="openRunId !== null" :key="openRunId" :api="api" :run-id="openRunId" @close="closeHostRun" />
     <CommitChooser />
+    <!-- What a team delete left to tell, after the team's card or Settings is gone. -->
+    <TeamDeletedNotice />
     <ConfirmDialog />
     <EmbedRenameDialog v-if="embedRename" :title="embedRename.title" @done="embedRename.resolve($event)" />
   </div>
