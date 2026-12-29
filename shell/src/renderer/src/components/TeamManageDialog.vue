@@ -613,6 +613,7 @@ label.check input { width: auto; padding: 0; }
 .primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .danger { background: var(--bad); color: var(--on-accent); border-color: var(--bad); }
 .danger:disabled { opacity: .5; }
+.buttons > [data-test='team-delete'] { min-width: 0; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
 .link { border: 0; background: transparent; color: var(--accent); }
 .icon { border: 0; background: transparent; }
 .muted { color: var(--muted); }
