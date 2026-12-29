@@ -63,24 +63,27 @@ internal sealed class TaskFixture : IDisposable
         TestFiles.DeleteTree(dir);
         Directory.CreateDirectory(dir);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { TestFiles.DeleteTree(dir); } catch (Exception) { } };
+        // The repository is a subfolder: HostGit writes its config file into the folder it is given, which must not be inside the repository.
+        var repo = Path.Combine(dir, "repo");
+        Directory.CreateDirectory(repo);
         var git = new HostGit(Path.Combine(dir, "empty.gitconfig"));
-        void G(params string[] args) => git.RunAsync(dir, args).GetAwaiter().GetResult();
+        void G(params string[] args) => git.RunAsync(repo, args).GetAwaiter().GetResult();
         G("init");
         G("config", "core.autocrlf", "false");
         G("config", "core.longpaths", "true");
-        Directory.CreateDirectory(Path.Combine(dir, "scripts"));
-        File.WriteAllText(Path.Combine(dir, "scripts", "run.task"), "print hello");
-        File.WriteAllText(Path.Combine(dir, "other.txt"), "unpinned");
+        Directory.CreateDirectory(Path.Combine(repo, "scripts"));
+        File.WriteAllText(Path.Combine(repo, "scripts", "run.task"), "print hello");
+        File.WriteAllText(Path.Combine(repo, "other.txt"), "unpinned");
         G("add", "-A");
         G("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first");
-        return dir;
+        return repo;
     });
 
     private static void CopyTree(string from, string to)
     {
         Directory.CreateDirectory(to);
         foreach (var file in Directory.GetFiles(from))
-            if (Path.GetFileName(file) != "empty.gitconfig") File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
         foreach (var dir in Directory.GetDirectories(from)) CopyTree(dir, Path.Combine(to, Path.GetFileName(dir)));
     }
 

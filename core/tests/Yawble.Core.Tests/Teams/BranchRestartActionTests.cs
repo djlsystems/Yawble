@@ -209,12 +209,17 @@ public class BranchRestartActionTests
     {
         var shown = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, null, Ct);
         var answer = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
-        // The person's yes answers the plan they were shown. A plan that read differently on the second look (git's local transport
-        // failing once on a busy computer gives the clone another note) is shown again, and the yes goes to that one.
-        return answer.Stale
-            ? await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, answer.Token, Ct)
-            : answer;
+        // Nothing changes between the two calls, so a Stale answer is a fault, not something to ask again: it fails here with both plans.
+        if (answer.Stale)
+            Assert.Fail("The yes was answered Stale although nothing changed since the plan was shown. The plan differed in one of these fields:\n"
+                + "shown:  " + Describe(shown.Plan) + "\n"
+                + "second: " + Describe(answer.Plan));
+        return answer;
     }
+
+    private static string Describe(RestartPlan p) =>
+        $"CloneNote={p.CloneNote ?? "null"} | CloneSha={p.CloneSha ?? "null"} | CloneHeadSha={p.CloneHeadSha ?? "null"} | TeamSha={p.TeamSha ?? "null"} | OriginSha={p.OriginSha ?? "null"} | "
+        + $"OriginChanges={p.OriginChanges} | OriginNote={p.OriginNote ?? "null"} | LostCount={p.LostCount} | SizeBytes={p.SizeBytes} | Text={p.Text}";
 
     /// <summary>
     /// Breaks the member's clone config so git cannot read the clone; the error git prints holds the line number, so a different
