@@ -264,7 +264,7 @@ public sealed class ConciergeTools(
             {
                 ConciergePlans.NextTool => await PlanNextAsync(args, ct),
                 ConciergePlans.RecordTool or ConciergePlans.StopTool => await PlanAsync(name, args, ct),
-                "team_list" => await TeamListAsync(ct),
+                "team_list" => await ConciergeScope.LineAsync(ui, ct) + "\n" + await TeamListAsync(ct),
                 "team_current" => teamInFocus() is { } t ? $"The person has team '{t}' in focus in this conversation." : "No team is in focus; the conversation is about all teams.",
                 "team_status" => await TeamStatusAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
                 "team_activity" => await ActivityAsync(await TeamAsync(a.Text("team", trim: false), ct), Int(a, "limit") ?? 25, ct),
@@ -281,7 +281,8 @@ public sealed class ConciergeTools(
                     a.Flag("follow_up", fromText: true), Int(a, "hours"), ct),
                 "watch_list" => WatchList(),
                 "unwatch" => Unwatch(Long(a, "id") ?? throw new ArgumentException("'id' is required")),
-                "team_deliverables" => await DeliverablesAsync(await TeamAsync(a.Text("team", trim: false), ct), ct),
+                "team_deliverables" => await DeliverablesAsync(await TeamAsync(a.Text("team", trim: false), ct),
+                    DeliverableRange.Parse(a.OptText("range"), a.OptText("from"), a.OptText("to"), bus.UtcNow, ConciergeTime.Zone), ct),
                 "deliverable_nudge" => await UiText("bus.nudgeDeliverable", await TeamAsync(a.Text("team", trim: false), ct),
                     new JsonObject { ["deliverable"] = Long(a, "deliverable") ?? throw new ArgumentException("'deliverable' is required"), ["note"] = a.OptText("note", trim: false) },
                     "nudged: its Manager is told to pick it up", ct),
@@ -414,21 +415,38 @@ public sealed class ConciergeTools(
         return $"ok: {team.Name}: {done}.";
     }
 
-    private async Task<string> DeliverablesAsync(TeamSummary team, CancellationToken ct)
+    /// <summary>How many ended deliverables the plain list shows besides every open one.</summary>
+    private const int NewestEnded = 20;
+
+    private async Task<string> DeliverablesAsync(TeamSummary team, DeliverableRange.Resolved? range, CancellationToken ct)
     {
-        var list = await bus.DeliverablesAsync(team.Name, 20, ct);
-        if (list.Count == 0) return $"{team.Name} has no deliverables yet.";
+        var scope = await ConciergeScope.LineAsync(ui, ct);
+        var listing = await bus.DeliverableListingAsync(team.Name, NewestEnded, range is null ? null : (range.From, range.To), ct);
+        var list = listing.Items;
+        if (list.Count == 0 && listing.LeftOut == 0)
+            return scope + "\n" + (range is null ? $"{team.Name} has no deliverables yet." : $"{team.Name}: no deliverable ended in {range.Words}, and none is open.");
         var stalls = bus.StallsNow();
-        return string.Join(Environment.NewLine, list.Select(w =>
+        var lines = list.Select(w =>
             $"#{w.Id} [{(stalls.ContainsKey(w.Id) ? "stalled" : w.Undeclared ? "open, nobody working it" : w.State)}] {w.Title} (owner {w.Owner}; last {ConciergeTime.Text(w.LastAt)})" +
+            (range is not null && w.State == "open" ? " - open now" : "") +
             (stalls.TryGetValue(w.Id, out var stall) ? $" - {stall.State.Words()}" : "") +
             (w.Busy.Count > 0 ? $" - {string.Join("; ", w.Busy)}" : "") +
+            (w.State is "completed" or "closed" && w.EndedAt is { } ended ? $" - {w.State} {ConciergeTime.Text(ended)}" : "") +
+            (w.State == "expired" && w.ExpiredAt is { } expired ? $" - expired {ConciergeTime.Text(expired)}" : "") +
             (w.Ending is { } e ? $" - {w.State switch { "closed" => "closed", "expired" => "expired", _ => "delivered" }}: {e}" : "") +
             (w.State == "expired" && w.EndedAt is { } end ? $" (last activity {ConciergeTime.Text(end)}; telling its team something reopens it)" : "") +
             (w.ExpiresAt is { } at ? $" - expires {ConciergeTime.Text(at)} unless something happens in it (deliverable_extend resets the clock)" : "") +
             (w.ExpiryWarning is { } warn ? $" - {warn}" : "") +
             // Its overall time and where it went (the same numbers as the Deliverables list).
-            (w.Time is { } time ? $" - time {Board.BoardTimeline.Describe(time)}" : "")));
+            (w.Time is { } time ? $" - time {Board.BoardTimeline.Describe(time)}" : ""));
+        var head = range is null
+            ? $"{team.Name}'s deliverables, newest first (every open one, and the newest {NewestEnded} ended):"
+            : $"{team.Name}'s deliverables that ended in {range.Words}, and every open one (marked open now):";
+        var tail = listing.LeftOut == 0 ? ""
+            : range is null
+                ? $"\n{listing.LeftOut} older completed, closed or expired deliverable(s) are not listed. To see them, call team_deliverables with a range: {DeliverableRange.Forms}."
+                : $"\n{listing.LeftOut} more ended in this range and are not listed (safety limit {DeliverableListing.RangeCap} ended ones). Narrow the range with from and to to see them.";
+        return scope + "\n" + head + "\n" + string.Join("\n", lines) + tail;
     }
 
     private async Task<string> DocumentsListAsync(TeamSummary team, string? path, CancellationToken ct)
@@ -863,7 +881,7 @@ public sealed class ConciergeTools(
 
     private static JsonArray Tools() =>
     [
-        Tool("team_list", "Every team on this computer: agents, running, queued, open decisions, repository."),
+        Tool("team_list", "Every team on this computer (only this computer's: other computers of the organization are not seen): agents, running, queued, open decisions, repository."),
         Tool("team_current", "The team the person has in focus in this conversation, if any (a hint, not a limit)."),
         Tool("team_status", "One team: each agent's state and what it says, its queue, the open decisions waiting for the person, its old questions (unanswered in deliverables that have ended, with their age), the team's folders (Settings > Folders) and its waiting folder requests.",
             ("team", "string", "The team's name.", true)),
@@ -917,8 +935,13 @@ public sealed class ConciergeTools(
         Tool("unwatch", "Stop a watch, when the person no longer wants updates.", ("id", "integer", "The watch's number (from watch_list).", true)),
         Tool("deliverable_extend", "Extend an open deliverable that is about to expire (nothing happened in it for the team's expiry days): its idle clock starts again now. When the person asks.",
             ("team", "string", "The team's name.", true), ("deliverable", "integer", "The deliverable's number (team_deliverables).", true)),
-        Tool("team_deliverables", "One team's deliverables, newest first: every open one however old (and who works them, or that nobody does, and when it expires), and the newest completed, closed and expired.",
-            ("team", "string", "The team's name.", true)),
+        Tool("team_deliverables", "One team's deliverables of this computer, newest first: every open one however old (and who works them, or that nobody does, and when it expires), " +
+                                  "and the newest 20 completed, closed and expired, each with when it ended (an expired one: when it expired, and its last activity). " +
+                                  "It says how many ended ones it leaves out. For a day or a period, pass range (or from and to): every one that ended in it, plus every open one marked open.",
+            ("team", "string", "The team's name.", true),
+            ("range", "string", "\"today\" or \"yesterday\" (the local calendar day). Leave out for the plain list.", false),
+            ("from", "string", "First local date of a period, YYYY-MM-DD (instead of range).", false),
+            ("to", "string", "Last local date of the period, YYYY-MM-DD, that whole day included (default: today).", false)),
         Tool("deliverable_nudge", "Nudge an open deliverable nobody is working: its Manager is told to pick it up. When the person asks, or after asking them.",
             ("team", "string", "The team's name.", true), ("deliverable", "integer", "The deliverable's number (team_deliverables).", true),
             ("note", "string", "A note for the Manager (optional).", false)),

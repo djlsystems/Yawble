@@ -351,8 +351,9 @@ public sealed class ConciergeReadTools(
     private async Task<string> BacklogListAsync(bool archived, CancellationToken ct)
     {
         var items = (await BoardCall("backlog.list", new JsonObject { ["archived"] = archived }, ct) as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (items.Count == 0) return archived ? "The archive is empty." : "The backlog is empty.";
-        var sb = new StringBuilder(archived ? "Archived backlog items:\n" : "Backlog (live items):\n");
+        var scope = await ConciergeScope.LineAsync(ui, ct) + "\n";
+        if (items.Count == 0) return scope + (archived ? "The archive is empty." : "The backlog is empty.");
+        var sb = new StringBuilder(scope + (archived ? "Archived backlog items:\n" : "Backlog (live items):\n"));
         foreach (var i in items)
         {
             sb.Append($"- {S(i, "label")} [{S(i, "state")}] [{S(i, "type")}] {S(i, "title")}");
@@ -617,6 +618,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count + blocked.Count + stalls.Count} item(s) " +
                       $"({needsYou} decision(s), {asks} approval(s), {hostLines.Count} network request(s), {toolLines.Count} tool request(s), " +
                       $"{folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s), {blocked.Count} blocked deliverable(s), {stalls.Count} stalled deliverable(s)).");
+        sb.AppendLine(await ReleaseLineAsync(ct));
         if (remote && !companion)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
@@ -634,6 +636,33 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>What a note about a release is checked against, said when nothing can say it.</summary>
+    private const string ReleaseNoteCaveat = "A \"do this before the release\" note in an old hand-back may be out of date: say so instead of repeating it.";
+
+    /// <summary>
+    /// system_status's release line (updates.status, which starts no network check): the version this computer runs, the newest
+    /// release seen and when that was checked ("not checked" when never). It covers this app only; with no answer it says so.
+    /// </summary>
+    private async Task<string> ReleaseLineAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (await ui("updates.status", null, ct) is not JsonObject u || u["current"] is not JsonValue cur || !cur.TryGetValue<string>(out var current) || string.IsNullOrWhiteSpace(current))
+                return $"Release: not available from here (no answer from the update check). {ReleaseNoteCaveat}";
+            string? Text(string key) => u[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? Scrub(s) : null;
+            var latest = Text("latest");
+            var at = Text("checkedAt");
+            var seen = latest is null ? "no newer release seen" : $"newest release seen {latest}";
+            var newer = u["available"] is JsonValue a && a.TryGetValue<bool>(out var yes) && yes ? " (newer than this computer's)" : "";
+            return $"Release: this computer runs {Scrub(current)}; {seen}{newer}; last checked {(at is null ? "not checked" : ConciergeTime.Text(at))}. " +
+                   $"This is this app only; for any other release, or an older hand-back's note, say it may be out of date.";
+        }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Release: not available from here ({e.Message}); check not run. {ReleaseNoteCaveat}";
+        }
     }
 
     /// <summary>
@@ -1324,7 +1353,7 @@ public sealed class ConciergeReadTools(
 
     public static IEnumerable<JsonObject> Definitions()
     {
-        yield return Tool("backlog_list", "The person's backlog: every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
+        yield return Tool("backlog_list", "The person's backlog on this computer (not other computers of the organization): every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
             ("archived", "boolean", "true for the archive instead of the live items.", false));
         yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
             ("item", "string", "The item's label, e.g. B006.", true));
@@ -1334,7 +1363,7 @@ public sealed class ConciergeReadTools(
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +
                                            "the host runs (programs run on this computer for a team, running or queued) per team, " +
                                            "open decisions across teams, approvals waiting, deliverables blocked on the person and stalled ones (the bell's Blocked on you and Stalled deliverable), " +
-                                           "and the Cloud Link state.");
+                                           "the Cloud Link state, and the release line (the version this computer runs, the newest release seen and when it was checked; this app only).");
         yield return Tool(NeedsYou, "Every item the bell shows now (the same list as app.overview, newest first): kind, id, fingerprint, team, title, time, the deliverable, card and request it names, whether it is dismissed, " +
                                     "and for each kind a plain sentence on why it needs the person and one on what resolves it. Only asks count as needing the person; notifications that need no answer (a finished export or import) follow in their own section. Dismissed items are listed after. Reads only. " +
                                     "Call it first when asked about a notification; it is the state as of the call, so check the live state of what an item names before acting.");
