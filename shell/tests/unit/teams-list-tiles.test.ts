@@ -428,7 +428,7 @@ describe('Teams list tiles: the button row', () => {
     sw.mockRestore(); cw.mockRestore();
   });
 
-  it('measures the labelled row as one nowrap row on a phone, so an overflowing row switches to wrapping 44 px icons; the Delete confirm keeps its words', async () => {
+  it('measures the labelled row as one nowrap row on a phone, so an overflowing row switches to wrapping 44 px icons; the Delete dialog keeps its words', async () => {
     // A 375 px phone: the labelled row needs more than the card's ~325 px, so it overflows and goes icons-only.
     const sw = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 360 : 0; });
     const cw = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('card-actions') ? 325 : 0; });
@@ -439,11 +439,12 @@ describe('Teams list tiles: the button row', () => {
       expect(w.get(`[data-test=${t}]`).attributes('aria-label')).toBe(label);
       expect(w.get(`[data-test=${t}]`).attributes('title')).toMatch(new RegExp(`^${label}`));
     }
+    // Delete asks in a dialog, whose buttons keep their words; the row stays as it is.
     await w.get('[data-test=card-delete]').trigger('click');
-    const row = w.get('[data-test=card-actions]');
-    expect(row.classes()).not.toContain('normal');
-    expect(row.get('.confirm-q').text()).toBe('Delete a?');
-    expect(row.get('[data-test=card-delete-no]').text()).toBe('Cancel');
+    expect(w.get('[data-test=card-actions]').find('[data-test=card-delete]').exists()).toBe(true);
+    expect(w.get('[role=dialog]').attributes('aria-label')).toBe('Delete a?');
+    expect(w.get('[data-test=card-delete-yes]').text()).toBe('Delete');
+    expect(w.get('[data-test=card-delete-no]').text()).toBe('Cancel');
     w.unmount();
     sw.mockRestore(); cw.mockRestore();
   });

@@ -128,6 +128,8 @@ When the move is done:
   must set again.
 - On the old computer the team is **archived**, and its Teams page marks it **Moved to <computer>** with the time of
   the move and, when both computers can show one, the package code. Its files stay there until you delete the team.
+  Deleting it leaves its scripts on that computer's Scripts page as **Unassigned**. To remove them, tick the box to delete
+  them too when you delete the team, or open each one on the Scripts page and choose **Delete** in its **⋯** menu.
   The Connections and integrations stay there too: a move deletes nothing on the old computer.
 - Each team writes the move in its own audit: **moved out to <computer>** on the old computer, **moved in from
   <computer>** on the new one. When the move creates, the new computer's line also says, by name, which entries were
