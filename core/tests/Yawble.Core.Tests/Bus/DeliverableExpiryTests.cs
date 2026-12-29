@@ -417,6 +417,7 @@ public class DeliverableExpiryTests
             Assert.Contains($"#{open.Seq} [open, nobody working it] an open one", list);
             Assert.Contains("deliverable_extend resets the clock", list);
 
+            calls.Clear(); // the list asked for the Cloud Link state (the scope line)
             var (said, error) = await Tools(person).CallToolAsync("deliverable_extend", new() { ["team"] = "Alpha", ["deliverable"] = open.Seq }, Ct);
             Assert.False(error, said);
             var call = Assert.Single(calls);
