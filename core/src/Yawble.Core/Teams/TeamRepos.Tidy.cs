@@ -58,6 +58,9 @@ public sealed record TeamGitRealign(string Repo, string Branch, string Member, s
 {
     /// <summary>A plan only (planOnly): something would change, nothing did yet.</summary>
     public bool Planned { get; init; }
+
+    /// <summary>Only the sentence saying the conflict notice may stay (it is also at the end of <see cref="Message"/>); null when there is nothing to say.</summary>
+    public string? ConflictNote { get; init; }
 }
 
 /// <summary>A refusal with a code the window shows (<c>running</c>: the member runs; <c>stale</c>: it changed since it was shown).</summary>
@@ -409,7 +412,7 @@ public sealed partial class TeamRepos
                     left = LeftConflictText(why1);
                 }
                 return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false,
-                    $"{branch} is already at {user.Member}'s clone ({Short(cloneSha)}).{originNote}{left}");
+                    $"{branch} is already at {user.Member}'s clone ({Short(cloneSha)}).{originNote}{left}") { ConflictNote = left?.Trim() };
             }
             var plan = $"{branch} in {shown}: {(old is null ? "none" : Short(old))} -> {Short(cloneSha)} ({user.Member}'s clone).{originNote}";
             if (planOnly) return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, false, false, plan) { Planned = true };
@@ -463,7 +466,7 @@ public sealed partial class TeamRepos
                 return new TeamGitRealign(shown, branch, user.Member, old, cloneSha, originOld, push, true,
                     $"realigned {branch} in {shown} to {user.Member}'s clone: {old ?? "none"} -> {cloneSha}."
                     + (push ? $" Origin's copy: {originOld ?? "none"} -> {cloneSha}." : originNote)
-                    + $" The old commit is recorded in .git/{RealignLog}; restore with: {restore}{leftOver}");
+                    + $" The old commit is recorded in .git/{RealignLog}; restore with: {restore}{leftOver}") { ConflictNote = leftOver?.Trim() };
             }
             finally
             {
