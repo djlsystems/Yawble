@@ -27,13 +27,14 @@ import { syncTeamsSort, teamsSort } from '../teamsSort';
 import { orderTeams } from '../teamsOrder';
 import { withTeamId } from '../teamRows';
 import ExportTeamDialog from './ExportTeamDialog.vue';
+import TeamDeleteDialog from './TeamDeleteDialog.vue';
 import BackgroundOpStatus from './BackgroundOpStatus.vue';
 import { exportsByTeam, useBackgroundOps } from '../backgroundOps';
 
 // The Teams page, in Tiles or Details, with a New team button in the page head in both. Tiles: one grid of equally sized tiles,
 // one per team, resized together by the grip on any of them (teamTileSize.ts). A tile is the header (name, state,
 // counts), a row of icon buttons, then the recent deliverables, which scroll inside the tile. The tile's buttons:
-// backlog, deliverables, settings, pause/resume, archive, delete (two clicks). Details: the toolbar (the actions on the
+// backlog, deliverables, settings, pause/resume, archive, delete (asks in a dialog). Details: the toolbar (the actions on the
 // selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name); teamInfo: its info items (the quiet bell when nothing waits). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; teamInfo?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
@@ -45,16 +46,18 @@ const archivedRows = computed(() => withTeamId(props.archived));
 const cards = useBusy();
 const cardBusy = computed(() => cards.any());
 const cardDoing = (method: string, teamId: TeamUid) => cards.is('card', `${method}:${teamId}`);
-const confirmDelete = ref<TeamUid | null>(null);
+/** The team its card's Delete asks about, as it was when clicked; null when not asking. */
+const deleting = ref<{ id: TeamUid; name: string } | null>(null);
+/** The team is gone: the dialog closes, and the cards' buttons are held until the list is read without it. */
+function deleted() { deleting.value = null; void cards.run('card', async () => { await props.refresh(); }); }
 const showArchived = ref(false);
 const failure = ref<string | null>(null);
 
-function teamAction(method: CoreMethod, teamId: TeamUid, params: Record<string, unknown> = {}) {
+function teamAction(method: CoreMethod, teamId: TeamUid) {
   return cards.run('card', async () => {
     failure.value = null;
     try {
-      await callByName(props.api, method, { teamId, ...params });
-      confirmDelete.value = null;
+      await callByName(props.api, method, { teamId });
     } catch (e) { failure.value = errorText(e); }
     await props.refresh();
   }, `${method}:${teamId}`);
@@ -70,7 +73,6 @@ const exportTeam = (t: { id: TeamUid }) => openExport([t.id]);
 // Each team's export as it runs, then its end until dismissed, on its tile or under its row: seen with the dialog closed.
 const { ops: backgroundOps } = useBackgroundOps(props.api);
 const teamExports = computed(() => exportsByTeam(backgroundOps.value));
-const deleteTeam = (t: { id: TeamUid; name: string }) => teamAction('teams.delete', t.id, { confirm: t.name });
 
 // The tiles' real width is the shared width, or less when the content area is narrower (watched with a
 // ResizeObserver on the list itself). The buttons show icon and label while every button row really fits; as soon as
@@ -84,7 +86,7 @@ async function fit() {
   iconsOnly.value = false;
   await nextTick();
   if (mine !== fitting) return;
-  const rows = wrap.value?.querySelectorAll<HTMLElement>('.card-actions.normal') ?? [];
+  const rows = wrap.value?.querySelectorAll<HTMLElement>('.card-actions') ?? [];
   iconsOnly.value = [...rows].some((r) => r.scrollWidth > r.clientWidth);
 }
 function measure() {
@@ -179,6 +181,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <p class="muted">Each team has a Manager that plans the work and members that do it, each agent in its own sandbox.</p>
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
     <ExportTeamDialog v-if="exportIds" :teams="exportTeams" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
+    <TeamDeleteDialog v-if="deleting" :team="deleting" :api="api" @close="deleting = null" @deleted="deleted" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
       <TeamsTable :teams="teamRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :team-info="teamInfo" :selected="selectedIn(false)" data-test="teams-details"
@@ -201,8 +204,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
           <TeamMembers :team-id="t.id" :api="api" :poll-ms="pollMs" :waiting-on="waitingMembers?.[t.id]" :fallback="`${memberCounts(t)} · ${t.running} running · ${t.queued} queued`" />
           <StallLine :stall="t.stall" />
         </button>
-        <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
-          <template v-if="confirmDelete !== t.id">
+        <div class="card-actions" data-test="card-actions">
             <button class="tile-btn" data-test="card-backlog" :title="`The Backlog of ${t.name}`" :aria-label="`Backlog of ${t.name}`"
               @click.stop="openBacklogPage({ teamId: t.id })"><Icon name="backlog" :size="16" /><span class="lbl">Backlog</span></button>
             <button class="tile-btn" data-test="card-deliverables" :title="`The deliverables of ${t.name}`" :aria-label="`Deliverables of ${t.name}`"
@@ -213,13 +215,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
             <button v-if="!t.paused" class="tile-btn" data-test="card-pause" :title="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :aria-label="lab('teams.pause', t.id, 'Pause', 'Pausing…')" :disabled="cardBusy" @click.stop="teamAction('teams.pause', t.id)"><BusyLabel :busy="cardDoing('teams.pause', t.id)" :text="iconsOnly ? undefined : 'Pausing…'"><Icon name="pause" :size="16" /><span class="lbl">Pause</span></BusyLabel></button>
             <button v-else class="tile-btn" data-test="card-resume" :title="lab('teams.resume', t.id, 'Resume', 'Resuming…')" :aria-label="lab('teams.resume', t.id, 'Resume', 'Resuming…')" :disabled="cardBusy" @click.stop="teamAction('teams.resume', t.id)"><BusyLabel :busy="cardDoing('teams.resume', t.id)" :text="iconsOnly ? undefined : 'Resuming…'"><Icon name="play" :size="16" /><span class="lbl">Resume</span></BusyLabel></button>
             <button class="tile-btn" data-test="card-archive" :title="lab('teams.archive', t.id, 'Archive', 'Archiving…')" :aria-label="lab('teams.archive', t.id, 'Archive', 'Archiving…')" :disabled="cardBusy" @click.stop="teamAction('teams.archive', t.id)"><BusyLabel :busy="cardDoing('teams.archive', t.id)" :text="iconsOnly ? undefined : 'Archiving…'"><Icon name="archive" :size="16" /><span class="lbl">Archive</span></BusyLabel></button>
-            <button class="tile-btn danger-text" data-test="card-delete" title="Delete" aria-label="Delete" :disabled="cardBusy" @click.stop="confirmDelete = t.id"><Icon name="trash" :size="16" /><span class="lbl">Delete</span></button>
-          </template>
-          <template v-else>
-            <span class="small confirm-q">Delete {{ t.name }}?</span>
-            <button class="tile-btn danger" data-test="card-delete-yes" :disabled="cardBusy" @click.stop="deleteTeam(t)"><BusyLabel :busy="cardDoing('teams.delete', t.id)" text="Deleting…">Delete</BusyLabel></button>
-            <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
-          </template>
+            <button class="tile-btn danger-text" data-test="card-delete" title="Delete" aria-label="Delete" :disabled="cardBusy" @click.stop="deleting = t"><Icon name="trash" :size="16" /><span class="lbl">Delete</span></button>
         </div>
         <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" clip :data-team-export="t.id" />
         <div class="card-work"><TeamDeliverables :team-id="t.id" :api="api" :poll-ms="pollMs" @open="openDeliverablesPage({ teamId: t.id, deliverable: $event })" /></div>
@@ -237,16 +233,9 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>
             <span class="muted small">archived · {{ memberCounts(t) }}</span>
           </button>
-          <div class="card-actions" :class="{ normal: confirmDelete !== t.id }" data-test="card-actions">
-            <template v-if="confirmDelete !== t.id">
+          <div class="card-actions" data-test="card-actions">
               <button class="tile-btn" data-test="card-unarchive" :title="lab('teams.unarchive', t.id, 'Unarchive', 'Unarchiving…')" :aria-label="lab('teams.unarchive', t.id, 'Unarchive', 'Unarchiving…')" :disabled="cardBusy" @click.stop="teamAction('teams.unarchive', t.id)"><BusyLabel :busy="cardDoing('teams.unarchive', t.id)" :text="iconsOnly ? undefined : 'Unarchiving…'"><Icon name="unarchive" :size="16" /><span class="lbl">Unarchive</span></BusyLabel></button>
-              <button class="tile-btn danger-text" data-test="card-delete" title="Delete" aria-label="Delete" :disabled="cardBusy" @click.stop="confirmDelete = t.id"><Icon name="trash" :size="16" /><span class="lbl">Delete</span></button>
-            </template>
-            <template v-else>
-              <span class="small confirm-q">Delete {{ t.name }}?</span>
-              <button class="tile-btn danger" data-test="card-delete-yes" :disabled="cardBusy" @click.stop="deleteTeam(t)"><BusyLabel :busy="cardDoing('teams.delete', t.id)" text="Deleting…">Delete</BusyLabel></button>
-              <button class="tile-btn" data-test="card-delete-no" :disabled="cardBusy" @click.stop="confirmDelete = null">Cancel</button>
-            </template>
+              <button class="tile-btn danger-text" data-test="card-delete" title="Delete" aria-label="Delete" :disabled="cardBusy" @click.stop="deleting = t"><Icon name="trash" :size="16" /><span class="lbl">Delete</span></button>
           </div>
           <BackgroundOpStatus v-if="teamExports[t.id]" :key="teamExports[t.id].opId" class="card-export" :op="teamExports[t.id]" :api="api" variant="line" clip :data-team-export="t.id" />
           <TileGrip v-if="!phone" />
@@ -309,12 +298,9 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
   font-size: 12px; line-height: 1; white-space: nowrap; border-radius: 6px; border: 1px solid var(--line); background: var(--surface); }
 .tile-btn:hover:not(:disabled) { background: var(--hover); }
 .tile-btn:disabled { opacity: .5; }
-/* Only the normal row's buttons shrink to their icon: the Delete confirm row keeps its worded Delete and Cancel (its question ellipsizes). */
-.icons-only .card-actions.normal .tile-btn { width: 32px; padding: 0; flex: none; }
+.icons-only .card-actions .tile-btn { width: 32px; padding: 0; flex: none; }
 .icons-only .tile-btn .lbl { display: none; }
-.confirm-q { flex: 1 1 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .danger-text { color: var(--bad); }
-.tile-btn.danger { background: var(--bad); border-color: var(--bad); color: var(--on-accent); }
 .team-card.archived { opacity: .75; }
 /* A team's state: the outline says it at a glance, the chip says it in words; running's dots move clockwise. */
 .team-card { --team-state: var(--state-idle); }
@@ -332,8 +318,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 /* A phone, set by usePhone()'s class: no size grips (in the template), tap-sized buttons; the column and the card height are the @media rules below. */
 .phone .team-grid { grid-template-columns: minmax(0, 1fr); gap: 10px; margin: 12px 0; }
 .phone .tile-btn { height: 44px; min-width: 44px; padding: 0 10px; }
-.phone .icons-only .card-actions.normal { flex-wrap: wrap; row-gap: 4px; }
-.phone .icons-only .card-actions.normal .tile-btn { width: 44px; }
+.phone .icons-only .card-actions { flex-wrap: wrap; row-gap: 4px; }
+.phone .icons-only .card-actions .tile-btn { width: 44px; }
 .phone .link { min-height: 44px; min-width: 0; }
 /* A phone: one column of team cards as tall as their content (the shared tile size and its grips do not
    apply), the buttons 44 px. */
@@ -341,12 +327,12 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
   .team-grid { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 12px; }
   .tile-cell > .team-card { height: auto; }
   .team-card { max-height: 22rem; }
-  /* The labelled row never wraps, so it overflows and fit() switches a phone to icons-only; only then may the normal row wrap
-     (seven 44 px icons need more than the card's width), the Delete confirm row stays one row. */
+  /* The labelled row never wraps, so it overflows and fit() switches a phone to icons-only; only then may the row wrap
+     (seven 44 px icons need more than the card's width). */
   .card-actions { flex-wrap: nowrap; }
-  .icons-only .card-actions.normal { flex-wrap: wrap; row-gap: 4px; }
+  .icons-only .card-actions { flex-wrap: wrap; row-gap: 4px; }
   .tile-btn { height: 44px; padding: 0 12px; }
-  .icons-only .card-actions.normal .tile-btn { width: 44px; }
+  .icons-only .card-actions .tile-btn { width: 44px; }
   .link { min-height: 44px; }
   .view-btn { width: 44px; height: 44px; }
   .head-btn { height: 44px; min-width: 44px; }

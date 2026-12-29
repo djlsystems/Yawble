@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
-import type { AgentCard, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
+import type { AgentCard, TeamDeleteResult, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
 import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
@@ -8,6 +8,8 @@ import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/ui
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/coreTypes';
 import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW } from '../../../shared/coreTypes';
 import { useTeamIntegrations, useTeamRepos } from '../teamManage';
+import { teamDeleteParams, tellTeamDeleted } from '../teamDelete';
+import TeamDeleteWhat from './TeamDeleteWhat.vue';
 import HireListEditor from './HireListEditor.vue';
 import { useAgentModels } from '../agentModels';
 import { hireRowOf } from '../hireRows';
@@ -78,7 +80,6 @@ watch([tab, sectionOpen], async () => {
   if (body) body.scrollTop = 0;
 });
 const error = ref<string | null>(null);
-const note = ref<string | null>(null);
 // One action at a time (every action button is held while one runs); the clicked one shows the spinner: work.is('act', method).
 const work = useBusy();
 const busy = computed(() => work.any());
@@ -89,13 +90,20 @@ const ready = reactive({ localhost: false, expiry: false, quiet: false, push: fa
 function act(method: CoreMethod, params: Record<string, unknown> = {}, done?: (r: any) => void) {
   return work.run('act', async () => {
     error.value = null;
-    note.value = null;
     try {
       const r = await callByName(api, method, { teamId: props.team.id, ...params });
       done?.(r);
       emit('changed');
     } catch (e) { error.value = errorText(e); }
   }, method);
+}
+
+// ---- Delete, with the scripts ticked to go too (TeamDeleteWhat). What it answers is told outside this dialog, which closes.
+const deleteScripts = ref<number[]>([]);
+function deleteTeam() {
+  const asked = deleteScripts.value;
+  const name = shownName.value;
+  return act('teams.delete', teamDeleteParams(name, asked), (r: TeamDeleteResult) => { tellTeamDeleted(name, asked, r); emit('deleted'); });
 }
 
 // The Repositories and Integrations tabs' state (teamManage.ts), on the dialog's one action runner and error line.
@@ -544,20 +552,14 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
     </section>
 
     <section v-else class="pane" data-test="team-delete-pane">
-      <p>
-        Deleting <b>{{ shownName }}</b> removes its members, their settings, schedules and Board cards, and its folder in the app's
-        data: the members' working copies and, if the app made it, the team's repository with any work not pushed anywhere.
-        A repository folder you picked yourself is left alone. The record of what was said stays in the app's history.
-      </p>
+      <TeamDeleteWhat v-model="deleteScripts" :team-id="team.id" :team-name="shownName" :api="api" :disabled="busy" />
       <p v-if="quiet && !quiet.quiet" class="warn">Not quiet yet: {{ quiet.working.join('; ') }}.</p>
       <div class="buttons">
         <span class="grow" />
-        <button class="danger" data-test="team-delete" :disabled="busy"
-          @click="act('teams.delete', { confirm: shownName }, (r) => { if (r?.left?.length) note = 'Some files could not be removed: ' + r.left.join('; '); emit('deleted'); })">
+        <button class="danger" data-test="team-delete" :disabled="busy" @click="deleteTeam">
           <BusyLabel :busy="doing('teams.delete')" text="Deleting…">Delete {{ shownName }}</BusyLabel>
         </button>
       </div>
-      <p v-if="note" class="warn">{{ note }}</p>
     </section>
     </template>
     </div>

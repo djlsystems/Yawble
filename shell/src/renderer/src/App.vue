@@ -35,6 +35,7 @@ import UpdateBanner from './components/UpdateBanner.vue';
 import PolicyBanner from './components/PolicyBanner.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import ConfirmDialog from './components/ConfirmDialog.vue';
+import TeamDeletedNotice from './components/TeamDeletedNotice.vue';
 import { closeHostRun, openRunId, setHostRuns } from './hostRuns';
 import { hostTasksOf } from '../../shared/hostTasks';
 import { commitTarget, commitTeams, gitRequest, installCommitLinks, teamsFor } from './commitView';
@@ -564,6 +565,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
     <!-- A host run's live view, opened by a click on the run anywhere (team page, Monitor, Board, a member waiting on it). -->
     <HostRunDialog v-if="openRunId !== null" :key="openRunId" :api="api" :run-id="openRunId" @close="closeHostRun" />
     <CommitChooser />
+    <!-- What a team delete left to tell, after the team's card or Settings is gone. -->
+    <TeamDeletedNotice />
     <ConfirmDialog />
     <EmbedRenameDialog v-if="embedRename" :title="embedRename.title" @done="embedRename.resolve($event)" />
   </div>
