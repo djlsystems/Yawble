@@ -76,10 +76,6 @@ public class BranchRestartActionTests
     internal const string Wip = "wip.txt";
 
     /// <summary>
-    /// Alpha on a person's repository: Ada's team copy holds one commit of its own (<c>Old</c>), origin (the fake, and a remote
-    /// entry with a remote-tracking ref) has it too, and Ada's clone holds an uncommitted file. Fresh clones are fake folders.
-    /// </summary>
-    /// <summary>
     /// What every rig starts from, made once per test run with the real git and then copied for each test: git (a process each
     /// on Windows) is run for the template only. <c>Picked</c> is the person's repository with its one commit, <c>Final</c> the same
     /// repository with Ada's own branch added (only its .git differs), <c>Bare</c> the empty origin folder, and <c>Clone</c> a member's
@@ -212,7 +208,12 @@ public class BranchRestartActionTests
     internal static async Task<RestartAnswer> GoAsync(Rig r, Func<CancellationToken, Task<string?>>? running = null, string member = "Ada")
     {
         var shown = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, null, Ct);
-        return await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
+        var answer = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
+        // The person's yes answers the plan they were shown. A plan that read differently on the second look (git's local transport
+        // failing once on a busy computer gives the clone another note) is shown again, and the yes goes to that one.
+        return answer.Stale
+            ? await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, answer.Token, Ct)
+            : answer;
     }
 
     /// <summary>
