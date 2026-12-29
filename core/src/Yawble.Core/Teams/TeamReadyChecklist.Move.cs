@@ -141,23 +141,19 @@ public sealed partial class TeamReadyChecklist
 
     // ------------------------------------------------------------------ read again
 
-    /// <summary>The item as the row says now; null when it is done or the row is gone. When its row or the credential store cannot be read it is <see cref="NotChecked"/>.</summary>
+    /// <summary>The item as the row says now; null when it is done or the row is gone. A row or credential store that cannot be read is caught by the caller (<see cref="StillOpen"/>).</summary>
     private ReadyItem? MoveStillOpen(long teamId, ReadyItem item)
     {
         if (item.NamedFields.Count != 1 || !long.TryParse(item.NamedFields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id)) return null;
-        try
+        using var c = Db.Open(Cs);
+        return item.Subject switch
         {
-            using var c = Db.Open(Cs);
-            return item.Subject switch
-            {
-                MadeConnection => MadeConnectionNow(c, teamId, item, id),
-                MadeSignIn => MadeSignInNow(c, teamId, item, id),
-                MadeMcpEnv => MadeMcpEnvNow(c, teamId, item, id),
-                MadeMailbox => MadeMailboxNow(c, item, id),
-                _ => AsksEachRunNow(c, teamId, item, id),
-            };
-        }
-        catch (Exception e) when (e is SqliteException or JsonException or InvalidOperationException || StoreFailed(e)) { return NotChecked(item); }
+            MadeConnection => MadeConnectionNow(c, teamId, item, id),
+            MadeSignIn => MadeSignInNow(c, teamId, item, id),
+            MadeMcpEnv => MadeMcpEnvNow(c, teamId, item, id),
+            MadeMailbox => MadeMailboxNow(c, item, id),
+            _ => AsksEachRunNow(c, teamId, item, id),
+        };
     }
 
     private ReadyItem? MadeConnectionNow(SqliteConnection c, long teamId, ReadyItem item, long id)

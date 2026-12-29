@@ -24,6 +24,12 @@ public sealed record ConnectionSecretKeys(long Id, string Name, string Kind, IRe
 {
     /// <summary>The keys of every secret field the Connection has, set or not.</summary>
     public IReadOnlyList<string> SecretFields { get; init; } = [];
+
+    /// <summary>
+    /// The keys among <see cref="Unknown"/> whose existence check failed with a <see cref="Credentials.CredentialStoreException"/> (a locked store): they may or may
+    /// not be stored. A store with no existence check leaves its keys in Unknown only.
+    /// </summary>
+    public IReadOnlyList<string> Failed { get; init; } = [];
 }
 
 public sealed record ConnectionBrief(long Id, string Name, string Status, string? StatusReason);
@@ -179,6 +185,8 @@ public sealed class ConnectionService
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
                 c.Exec(tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
                     ("$n", name), ("$f", storedJson), ("$kind", kind), ("$t", now), ("$i", id));
+                // The Ready entries of the old name follow in this same transaction: a save that fails leaves them as they were.
+                Teams.TeamReadyChecklist.FollowRename(c, tx, oldRow.Name, name);
                 if (takeOver) c.Exec(tx, "UPDATE connections SET made_by_move = NULL WHERE id = $i;", ("$i", id));
                 if (window) c.Exec(tx, "UPDATE connections SET confirmed_at = $t WHERE id = $i;", ("$t", now), ("$i", id));
                 else if (takeOver && leadsChanged) c.Exec(tx, "UPDATE connections SET confirmed_at = NULL WHERE id = $i;", ("$i", id));
@@ -269,6 +277,7 @@ public sealed class ConnectionService
                 var row = c.Query(tx, "SELECT store_key, fields, name FROM connections WHERE id = $i;", r => (r.GetString(0), r.GetString(1), r.GetString(2)), ("$i", id));
                 if (row.Count == 0) return false;
                 (storeKey, fieldsJson, name) = row[0];
+                Teams.TeamReadyChecklist.FollowDelete(c, tx, id, name);
                 c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }
@@ -384,15 +393,17 @@ public sealed class ConnectionService
                 catch (Exception e) when (IsLoadFailure(e)) { fields = []; }
                 var set = new List<string>();
                 var unknown = new List<string>();
+                var failed = new List<string>();
                 foreach (var f in fields.Where(f => f.Secret))
                 {
                     bool? has;
                     try { has = index?.Has(Key(r.StoreKey, f.Key)); }
-                    catch (Exception e) when (e is CredentialStoreException or NotSupportedException) { has = null; }
+                    catch (CredentialStoreException) { has = null; failed.Add(f.Key); }
+                    catch (NotSupportedException) { has = null; }
                     if (has is null) unknown.Add(f.Key);
                     else if (has.Value) set.Add(f.Key);
                 }
-                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown) { SecretFields = [.. fields.Where(f => f.Secret).Select(f => f.Key)] };
+                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown) { SecretFields = [.. fields.Where(f => f.Secret).Select(f => f.Key)], Failed = failed };
             }).ToList();
     }
 
@@ -401,8 +412,23 @@ public sealed class ConnectionService
         lock (_gate) return _broken.Contains(id);
     }
 
+    /// <summary>Whether the Connection's stored fields cannot be read (it could not be loaded at start, or they broke since). No secret is read.</summary>
+    public bool FieldsUnreadable(long id)
+    {
+        if (IsBroken(id)) return true;
+        return Rows(id).Cast<Row?>().FirstOrDefault() is { } r && TryFields(r.FieldsJson) is null;
+    }
+
+    /// <summary>Whether an MCP server uses this Connection for its sign-in (read from the server's row, never from the text of <see cref="ConnectionView.UsedBy"/>).</summary>
+    public bool UsedByMcpServer(long id)
+    {
+        using var c = Open();
+        return c.ScalarLong("SELECT count(*) FROM mcp_servers WHERE connection_id = $i;", ("$i", id)) > 0;
+    }
+
+    // Fields that cannot be read count as broken here too, so every reader agrees with the Connections list without a restart.
     private ConnectionBrief BriefOf(Row r) =>
-        IsBroken(r.Id) ? new ConnectionBrief(r.Id, r.Name, "needs_reconnect", BrokenReason) : new ConnectionBrief(r.Id, r.Name, r.Status, r.StatusReason);
+        IsBroken(r.Id) || TryFields(r.FieldsJson) is null ? new ConnectionBrief(r.Id, r.Name, "needs_reconnect", BrokenReason) : new ConnectionBrief(r.Id, r.Name, r.Status, r.StatusReason);
 
     /// <summary>
     /// The row's random store key (null: no such connection). A website login's browser session is kept under the partition
@@ -419,6 +445,7 @@ public sealed class ConnectionService
             using (var c = Open())
             using (var tx = c.BeginTransaction())
             {
+                Teams.TeamReadyChecklist.FollowDelete(c, tx, id, row.Value.Name);
                 c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }

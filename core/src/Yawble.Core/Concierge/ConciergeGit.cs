@@ -302,9 +302,11 @@ public sealed class ConciergeGit(HostGit git, PersonGitPush pusher, Func<DateTim
         var push = await pusher.PushAsync(path, branch, ct);
         var said = PersonGitPush.Redact(string.Join('\n', push.Stderr, push.Stdout).Trim());
         if (push.ExitCode == 0) return $"pushed {branch} at {sha} to origin (not forced).";
-        throw new ArgumentException(PersonGitPush.IsRefused(said)
-            ? $"origin refused {branch} (it is not a fast-forward; the app never forces). Nothing changed. git said: {said}"
-            : $"could not push {branch}; nothing changed. git said: {said}");
+        if (!PersonGitPush.IsRefused(said)) throw new ArgumentException($"could not push {branch}; nothing changed: {PushRefusal.FailureLine(said)}.");
+        var why = PushRefusal.WhyOf(said);
+        throw new ArgumentException(why == PushRefusal.Rewritten
+            ? $"origin has commits on {branch} that this copy lacks, so the push is not a fast-forward (the app never forces). Nothing changed. Fetch and try again."
+            : $"origin refused {branch}: {why.TrimEnd('.')}. Nothing changed.");
     }
 
     /// <summary>Brings a branch current with the base: a merge commit made without touching any working tree; a conflict changes nothing.</summary>

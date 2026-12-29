@@ -969,6 +969,52 @@ public class OAuthConnectionTests
         Assert.Contains("'notesmcp sign-in' is the sign-in of an MCP server; sign in again in Settings → Integrations → MCP servers (Sign in), or sign in as a new connection instead", e.Message);
     }
 
+    private static void DamageFields(Rig r, long id)
+    {
+        using var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString);
+        Yawble.Core.Storage.DbCommands.Exec(c, "UPDATE connections SET fields = 'not json' WHERE id = $i;", ("$i", id));
+    }
+
+    /// <summary>A service started after the damage: the Connection could not be loaded at start.</summary>
+    private static async Task Restart(Rig r)
+    {
+        await r.Svc.DisposeAsync();
+        r.Conns = new ConnectionService(r.Store, r.Db.ConnectionString, log: _ => { });
+        r.Svc = new IntegrationService(r.Db.ConnectionString, r.Engine, clock: r.Clock, connections: r.Conns, httpHandler: () => r.Http, apiCallHandler: () => r.Http,
+            mcpHandler: () => r.Http, browser: r.Browser, redirect: () => new FakeReceiver(r.Browser, Answer.Code));
+        r.Engine.Integrations = r.Svc;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APlainSignInIntoAnMcpServersConnectionWhoseFieldsCannotBeRead_IsRefusedAsToday(bool brokenBeforeStart)
+    {
+        await using var r = await Rig.Make();
+        var (id, _) = await McpSignIn(r, "https://mcp.notes.example/mcp");
+        await r.Rpc("integrations.apiSave", new JsonObject { ["name"] = "notes", ["auth"] = null });
+        await r.Discover();
+        DamageFields(r, id);
+        if (brokenBeforeStart) await Restart(r);
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => r.SignIn(connectionId: id));
+        Assert.Contains("'notesmcp sign-in' is the sign-in of an MCP server; sign in again in Settings → Integrations → MCP servers (Sign in), or sign in as a new connection instead", e.Message);
+        using var c = Yawble.Core.Storage.Db.Open(r.Db.ConnectionString);
+        Assert.Equal("not json", Yawble.Core.Storage.DbCommands.Query(c, "SELECT fields FROM connections WHERE id = $i;", x => x.GetString(0), ("$i", id)).Single());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task APlainSignInIntoAnUnreadableConnectionNoMcpServerUses_IsNotRefusedAsAnMcpServers(bool brokenBeforeStart)
+    {
+        await using var r = await Rig.Make();
+        var id = await r.SignIn();
+        DamageFields(r, id);
+        if (brokenBeforeStart) await Restart(r);
+        try { await r.SignIn(connectionId: id); }
+        catch (Exception e) { Assert.DoesNotContain("sign-in of an MCP server", e.Message, StringComparison.Ordinal); }
+    }
+
     [Fact]
     public async Task WithNoRulesSavedTheScopesFollowTheSuggestion()
     {

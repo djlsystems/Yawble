@@ -366,8 +366,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the agent's default. A read-only viewer sees the sentence without the button.
   - Until you switch, it goes on running where it ran before. Where it cannot run, the run does not start and says the same
     sentence.
-- Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
-  every launch and runs it by absolute path.
+- Yawble does not ship or update them. It detects your own install at every launch and runs it by absolute path. On
+  Windows it looks on PATH, then in the vendor's install locations. On macOS and Linux it looks first where your own
+  terminal does (your login shell's PATH), so an agent installed with nvm is found, with nvm's Node.js, when the app is
+  started from the Dock. A copy that only your terminal finds is passed over when it does not run and another one is
+  installed. The app asks your shell at most once a minute and waits up to 3 seconds; when it cannot read the PATH, it
+  uses the last one it read, or else looks only on its own PATH and in the vendor's install locations.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
   off in the sandbox.
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
@@ -1425,7 +1429,10 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   also sets that ref (to the clone's commit, to the base commit, or removes it) and clears the member's conflict and
   the conflict text left in the member's clone row, in the same step under the team's lock; a realign that is refused or
   fails, and one that only plans, change neither. A realign of a branch already at its clone clears them too, and a
-  rolled-back restart keeps them. **Sync now** looks at each member's clone first (never running git inside it): when
+  rolled-back restart keeps them. When a realign works but git cannot set that ref, the Tidy panel shows one more line
+  under "Realigned ...": the conflict notice may stay, with the reason, and Sync now tries again (`conflictNote` of the
+  answer; an older core sends none). A refused push of a realign, of the Concierge's push or of landing on the base
+  gives origin's own reason (a rule, push protection) and says to fetch and try again only when origin moved. **Sync now** looks at each member's clone first (never running git inside it): when
   the clone's branch no longer has the parked commit (it was reset or amended), the ref is set to the clone's tip and
   git judges again, so a reset clone's conflict goes and an amended commit that still conflicts stays, now about the
   new commit. A conflict is never dropped while the clone's branch still has the parked commit, or when the clone
