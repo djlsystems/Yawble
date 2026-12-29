@@ -69,7 +69,7 @@ public class TeamMoveTargetTests : IDisposable
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);
-        var db = new TempDb();
+        var db = new TempDb(pooled: true);
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, Log = _log.Enqueue })
         { DrainPoll = TimeSpan.FromMilliseconds(10), TeamBundler = new FakeBundler() };

@@ -1,6 +1,6 @@
 {
   "name": "release-watcher",
-  "description": "Every few minutes: when the newest Yawble release lacks this computer's platform files (macOS or Linux), runs the team's release host task, which builds, signs and uploads them (scripts/release-platform.mjs). No agent runs.",
+  "description": "Every few minutes: when the newest Yawble release lacks this computer's platform files (macOS or Linux), runs the team's release host task, which builds, signs and uploads them (scripts/release-platform.mjs). It also finishes a partial release, one that has only some of the files. No agent runs.",
   "main": "main.js",
   "triggers": ["every", "cron"],
   "settings": [
