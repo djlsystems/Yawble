@@ -849,6 +849,11 @@ public https sites that are not on their allowlist, without a network request fo
   - **When a step is due**, the Concierge gets one turn for it. It reads the outcome first; when that is not what the
     plan needs, it leaves the step and says why, and the step waits for your word. A yes in your next message does it.
     A failed run, a blocked member or a question in the deliverable gives a review, and the plan keeps waiting.
+  - **When no agent can answer a due step** (you are signed out, or the Concierge's saved agent does not run here), the
+    app tries again every few seconds. After 5 minutes it posts one Update in the chat: the step, the reason, and what
+    helps (sign in in **Settings > Agents**, or choose another agent in **Settings > Concierge**), and that the plan
+    goes on by itself, without a message from you, as soon as an agent is ready, and until when it is kept. It says
+    it once for each wait, also after the app restarts; the tries that were refused do not count towards the 16 turns.
   - **When it ends**: every step is done; you press **Stop plan** or ask the Concierge to stop it; you agree to a new
     plan; a step fails or can no longer be done as agreed; you answer **Don't allow** or **Don't approve**; the
     deliverable is closed, expires, or its last run does not end well; the time limit passes (48 hours by default, up to
