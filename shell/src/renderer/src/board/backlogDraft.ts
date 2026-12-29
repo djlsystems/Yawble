@@ -7,9 +7,9 @@ import type { BacklogType } from '../../../shared/coreTypes';
  * unsaved title and spec. Add or Cancel clears the new item; Save, Discard, closing the item, or the item leaving the
  * list (archived, deleted) clears its edits.
  */
-/** The Add item form: its title, spec and type ('' until the person picks one). */
-export type NewItemDraft = { title: string; body: string; type: BacklogType | '' };
-export const emptyNewItem = (): NewItemDraft => ({ title: '', body: '', type: '' });
+/** The Add item form: its title, spec, type ('' until the person picks one) and the team it is meant for ('' for none). */
+export type NewItemDraft = { title: string; body: string; type: BacklogType | ''; team: string };
+export const emptyNewItem = (): NewItemDraft => ({ title: '', body: '', type: '', team: '' });
 
 export interface BacklogDraft {
   adding: boolean;

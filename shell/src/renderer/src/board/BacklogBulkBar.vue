@@ -6,19 +6,21 @@ import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
+import BacklogTeamSelect from './BacklogTeamSelect.vue';
 import NewTeamAgentSelect from './NewTeamAgentSelect.vue';
+import { sameTeamName } from './backlogStates';
 
 /**
  * The Backlog's ticked rows and what can be done to all of them at once: what the item's own pane offers (mark ready,
- * back to pending, mark implemented, dispatch, archive; on the Archived tab restore and delete). Each item is sent
- * with the same call the pane makes, one after another; an item an action does not apply to is named and skipped, one
+ * back to pending, mark implemented, dispatch, archive; on the Archived tab restore and delete; on both the team they
+ * are meant for). Each item is sent with the same call the pane makes, one after another; an item an action does not apply to is named and skipped, one
  * that fails is named with the core's answer and the rest still go. The list is read again once, at the end.
  */
 const props = defineProps<{ rows: BacklogItem[]; archived: boolean; teams: TeamSummary[]; teamsLoading?: boolean; api: YawbleApi; held?: boolean }>();
 // busy: an action is running (the page holds its own buttons). done: it ended; the ids to keep ticked (the failed ones).
 const emit = defineEmits<{ busy: [on: boolean]; done: [keep: number[]]; clear: [] }>();
 
-type Kind = 'ready' | 'pending' | 'implemented' | 'dispatch' | 'archive' | 'restore' | 'delete';
+type Kind = 'ready' | 'pending' | 'implemented' | 'dispatch' | 'team' | 'archive' | 'restore' | 'delete';
 const doing = ref<Kind | null>(null);
 const progress = ref('');
 type Report = { done: number; what: string; skipped: { label: string; why: string }[]; failed: { label: string; error: string }[] };
@@ -27,7 +29,7 @@ const report = ref<Report | null>(null);
 const StateWord: Record<BacklogItem['state'], string> = { pending: 'pending', ready: 'ready', declared: 'declared done', implemented: 'implemented' };
 
 // Which rows an action applies to, and why each other one is skipped (null: it applies).
-const why: Record<Exclude<Kind, 'restore' | 'delete' | 'archive'>, (i: BacklogItem) => string | null> = {
+const why: Record<Exclude<Kind, 'restore' | 'delete' | 'archive' | 'team'>, (i: BacklogItem) => string | null> = {
   ready: (i) => (i.state === 'pending' ? null : `already ${StateWord[i.state]}`),
   pending: (i) => (i.state === 'pending' ? 'already pending' : null),
   implemented: (i) => (i.state === 'ready' || i.state === 'declared' ? null : i.state === 'pending' ? 'pending: mark it ready first' : 'already implemented'),
@@ -46,15 +48,15 @@ const count = (kind: Kind) => split(kind).go.length;
 
 const Says: Record<Kind, [string, string]> = {
   ready: ['Marking ready', 'marked ready'], pending: ['Moving to pending', 'moved to pending'], implemented: ['Marking implemented', 'marked implemented'],
-  dispatch: ['Dispatching', 'dispatched'], archive: ['Archiving', 'archived'], restore: ['Restoring', 'restored'], delete: ['Deleting', 'deleted'],
+  dispatch: ['Dispatching', 'dispatched'], team: ['Setting the team of', 'now meant for'], archive: ['Archiving', 'archived'], restore: ['Restoring', 'restored'], delete: ['Deleting', 'deleted'],
 };
 
 /** Sends `call` for each item that applies, one at a time; a failure is noted and the next one still goes. */
-async function run(kind: Kind, call: (i: BacklogItem, n: number) => Promise<string | null>, items = split(kind)) {
+async function run(kind: Kind, call: (i: BacklogItem, n: number) => Promise<string | null>, items = split(kind), what = Says[kind][1]) {
   if (doing.value || props.held) return;
   doing.value = kind;
   emit('busy', true);
-  const r: Report = { done: 0, what: Says[kind][1], skipped: [...items.skip], failed: [] };
+  const r: Report = { done: 0, what, skipped: [...items.skip], failed: [] };
   const keep: number[] = [];
   try {
     for (const [n, i] of items.go.entries()) {
@@ -77,6 +79,20 @@ async function run(kind: Kind, call: (i: BacklogItem, n: number) => Promise<stri
 const call = (method: CoreMethod, params: Record<string, unknown>) => callByName(props.api, method, params);
 const setState = (state: 'ready' | 'pending' | 'implemented') => run(state, async (i) => { await call('backlog.edit', { id: i.id, state }); return null; });
 const simple = (kind: 'archive' | 'restore' | 'delete') => run(kind, async (i) => { await call(`backlog.${kind}` as CoreMethod, { id: i.id }); return null; });
+
+// ---- the team they are meant for ('' for none); an archived item takes one too, as an export carries it
+const teamOpen = ref(false);
+const meantFor = ref<string | null>(null);
+async function setTeam() {
+  const team = meantFor.value;
+  if (team === null) return;
+  const has = (i: BacklogItem) => (team ? sameTeamName(i.team, team) : !i.team);
+  const name = team || 'no team';
+  await run('team', async (i) => { await call('backlog.edit', { id: i.id, team }); return null; }, {
+    go: props.rows.filter((i) => !has(i)), skip: props.rows.filter(has).map((i) => ({ label: i.label, why: `already meant for ${name}` })),
+  }, `now meant for ${name}`);
+  teamOpen.value = false;
+}
 
 // ---- delete: one confirm for all of them
 const confirmDelete = ref(false);
@@ -123,13 +139,15 @@ async function dispatch() {
   newTeam.value = { name: '', cli: '', repo: '' };
 }
 
-function toggle(which: 'dispatch' | 'delete') {
+function toggle(which: 'dispatch' | 'delete' | 'team') {
   report.value = null;
+  if (which === 'team') { teamOpen.value = !teamOpen.value; meantFor.value = null; dispatchOpen.value = false; confirmDelete.value = false; confirmAgain.value = false; return; }
+  teamOpen.value = false;
   if (which === 'dispatch') { dispatchOpen.value = !dispatchOpen.value; confirmAgain.value = false; confirmDelete.value = false; }
   else { confirmDelete.value = !confirmDelete.value; dispatchOpen.value = false; }
 }
-watch(() => props.rows.length, (n) => { if (!n) { dispatchOpen.value = false; confirmDelete.value = false; confirmAgain.value = false; } });
-watch(() => props.archived, () => { report.value = null; dispatchOpen.value = false; confirmDelete.value = false; });
+watch(() => props.rows.length, (n) => { if (!n) { teamOpen.value = false; dispatchOpen.value = false; confirmDelete.value = false; confirmAgain.value = false; } });
+watch(() => props.archived, () => { report.value = null; teamOpen.value = false; dispatchOpen.value = false; confirmDelete.value = false; });
 const labels = (list: BacklogItem[]) => list.map((i) => i.label).join(', ');
 const stop = computed(() => !!doing.value || !!props.held);
 </script>
@@ -155,8 +173,18 @@ const stop = computed(() => !!doing.value || !!props.held);
           <BusyLabel :busy="doing === 'restore'" :text="progress"><Icon name="unarchive" :size="14" />Restore</BusyLabel></button>
         <button type="button" class="bad" :class="{ on: confirmDelete }" data-test="backlog-bulk-delete" :disabled="stop" @click="toggle('delete')"><Icon name="trash" :size="14" />Delete…</button>
       </template>
+      <button type="button" data-test="backlog-bulk-team-open" :class="{ on: teamOpen }" :aria-expanded="teamOpen" :disabled="stop" title="Choose the team these are meant for: its export and move take them along" @click="toggle('team')">
+        Meant for…</button>
       <span class="grow" />
       <button type="button" class="link" data-test="backlog-picked-clear" :disabled="!!doing" @click="emit('clear')">Clear selection</button>
+    </div>
+
+    <div v-if="teamOpen" class="row" data-test="backlog-bulk-team-panel">
+      <label class="small meant">Set the team {{ rows.length === 1 ? rows[0].label : `these ${rows.length} items` }} {{ rows.length === 1 ? 'is' : 'are' }} meant for:
+        <BacklogTeamSelect :value="meantFor" ask :teams="teams" :disabled="stop" data-test="backlog-bulk-meant-for" @pick="meantFor = $event" /></label>
+      <span class="grow" />
+      <button type="button" :disabled="stop" data-test="backlog-bulk-team-cancel" @click="teamOpen = false">Cancel</button>
+      <button type="button" class="primary" :disabled="stop || meantFor === null" :title="meantFor === null ? 'Choose a team first' : ''" data-test="backlog-bulk-team-set" @click="setTeam"><BusyLabel :busy="doing === 'team'" :text="progress">Set</BusyLabel></button>
     </div>
 
     <div v-if="confirmDelete && archived" class="row" data-test="backlog-bulk-delete-confirm">
@@ -210,6 +238,7 @@ const stop = computed(() => !!doing.value || !!props.held);
   background: color-mix(in srgb, var(--accent) 7%, var(--surface)); min-width: 0; box-sizing: border-box; }
 .bar, .row { display: flex; align-items: center; gap: 6px 10px; flex-wrap: wrap; min-width: 0; }
 .row.end { justify-content: flex-end; }
+.meant { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .bar button:not(.link), .row button { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; }
 .bar button.on { border-color: var(--accent); color: var(--accent); }
 .bar button.bad:not(:disabled) { color: var(--bad); }

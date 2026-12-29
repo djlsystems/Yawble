@@ -280,6 +280,61 @@ public class BranchRestartPlanTests
         Assert.Contains("kept whole", plan.CloneNote);
     }
 
+    /// <summary>Breaks the clone's config so git fails reading it; the text it prints holds the line number, so each call's error differs.</summary>
+    private static void BreakConfig(Rig r, int line)
+    {
+        var config = Path.Combine(r.AdaClone, ".git", "config");
+        // The file keeps its size whichever line is bad: the plan counts the clone's size.
+        var rows = Enumerable.Range(1, 12).Select(i => i == line ? "=== not a config line" : "# a comment line ").ToList();
+        File.WriteAllText(config, string.Join('\n', rows) + "\n");
+    }
+
+    [Fact]
+    public async Task AnUnreadableClone_WhoseGitErrorChangesEachTime_StillAcceptsTheTokenOfTheFirstAnswer()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        BreakConfig(r, 1);
+        var first = await Plan(r);
+        BreakConfig(r, 4);
+        var second = await Plan(r);
+
+        Assert.Null(first.Plan.CloneSha);
+        Assert.Contains("cannot be read by git", first.Plan.CloneNote);
+        Assert.DoesNotContain("fatal", first.Plan.CloneNote, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("fatal", first.Plan.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("=== not a config line", first.Plan.Text, StringComparison.Ordinal);
+        Assert.Equal(first.Token, second.Token);
+
+        BreakConfig(r, 7);
+        var yes = await Plan(r, first.Token);
+        Assert.False(yes.Stale);
+        Assert.Equal(first.Token, yes.Token);
+    }
+
+    [Fact]
+    public async Task TheToken_ChangesWhenTheCloneGoesFromReadableToUnreadable_AndBack()
+    {
+        SandboxGit.RequireLocalTransport();
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        var config = Path.Combine(r.AdaClone, ".git", "config");
+        var good = File.ReadAllText(config);
+        var readable = await Plan(r);
+        Assert.NotNull(readable.Plan.CloneSha);
+
+        BreakConfig(r, 2);
+        var broken = await Plan(r);
+        Assert.Null(broken.Plan.CloneSha);
+        Assert.NotEqual(readable.Token, broken.Token);
+        Assert.True((await Plan(r, readable.Token)).Stale);
+
+        File.WriteAllText(config, good);
+        var again = await Plan(r);
+        Assert.Equal(readable.Token, again.Token);
+        Assert.True((await Plan(r, broken.Token)).Stale);
+    }
+
     [Fact]
     public async Task ThePlansCloneFacts_TheCloneTip_CommitsOnlyTheCloneHas_AndADetachedHead()
     {
