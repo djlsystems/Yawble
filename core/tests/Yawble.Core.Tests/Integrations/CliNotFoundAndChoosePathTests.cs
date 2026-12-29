@@ -58,31 +58,20 @@ public sealed class CliNotFoundAndChoosePathTests
     }
 
     [Fact]
-    public void WithoutTheOffer_TheSentenceKeepsTheRest_OnWindowsAndMac()
+    public void TheSentenceIsRecognisedAsNotFound_AndOtherTextIsNot()
     {
-        Assert.Equal("Yawble did not find gh. It looked in the folders on PATH.", CliLookup.NotFoundSentence("gh", new Fake { Os = CliLookupOs.Windows, Path = @"C:\a" }.Host, offerChoosing: false));
-        Assert.Equal("Yawble did not find gh. It looked in the PATH Yawble started with, in /etc/paths and /etc/paths.d, and in /opt/homebrew/bin and /usr/local/bin.",
-            CliLookup.NotFoundSentence("gh", new Fake().Host, offerChoosing: false));
-    }
-
-    [Fact]
-    public void BothFormsAreRecognisedAsNotFound_AndOtherTextIsNot()
-    {
-        var host = new Fake().Host;
-        Assert.True(CliLookup.IsNotFoundSentence(CliLookup.NotFoundSentence("gh", host)));
-        Assert.True(CliLookup.IsNotFoundSentence(CliLookup.NotFoundSentence("gh", host, offerChoosing: false)));
+        Assert.True(CliLookup.IsNotFoundSentence(CliLookup.NotFoundSentence("gh", new Fake().Host)));
         Assert.False(CliLookup.IsNotFoundSentence("gh is not installed on this computer"));
         Assert.False(CliLookup.IsNotFoundSentence(null));
     }
 
     [Fact]
-    public async Task TheRealHostRunnerAnswersAMissingCliWithTheSentenceTheProviderRecognises_AndNoOfferToChoose()
+    public async Task TheRealHostRunnerAnswersAMissingCliWithTheSentenceTheProviderRecognises_AndTheOfferToChoose()
     {
-        var r = await Yawble.Core.Teams.PullRequestProviders.RunOnHostAsync("yawble-nosuch-cli", Path.GetTempPath(), ["--version"], Ct);
-        Assert.Equal(-1, r.ExitCode);
+        var r = await Yawble.Core.Teams.PullRequestProviders.HostRunner(CliFiles.LookupOnly)("yawble-nosuch-cli", Path.GetTempPath(), ["--version"], Ct);
+        Assert.Equal((-1, CliLookup.NotFoundSentence("yawble-nosuch-cli")), (r.ExitCode, r.Stderr));
         Assert.True(CliLookup.IsNotFoundSentence(r.Stderr));
-        Assert.Contains("yawble-nosuch-cli", r.Stderr);
-        Assert.DoesNotContain("choose its file", r.Stderr);
+        Assert.EndsWith("You can choose its file in the Yawble window on this computer.", r.Stderr);
     }
 
     [Fact]
