@@ -40,7 +40,7 @@ public static class TeamMoveNotes
             first.Add($"Some rules of {C(r.Name)} could not be carried: every action asks until you check them");
         foreach (var n in made.NotCreated)
             first.Add((n.Type.Length == 0 ? C(n.Name) : $"{Sort(n.Type)} {C(n.Name)}") + $" was not created: {C(n.Why, 200)}"
-                + (n.NamesRefused.Count == 0 ? "" : $". Another entry here is called {C(string.Join(", ", n.NamesRefused), 120)}, so this team's scripts are refused that name; Stop doing this on the Integrations page ends that"));
+                + RefusedText(n));
         foreach (var r in made.Rules.Where(r => r.PolicyNotWritten is not null))
             first.Add($"The send policy of {C(r.Name)} was not written: {C(r.PolicyNotWritten, 200)}");
         foreach (var u in made.Unbound)
@@ -66,6 +66,32 @@ public static class TeamMoveNotes
         foreach (var r in made.Rules.Where(r => r.SourceLeftOut > 0))
             last.Add($"The package left out {r.SourceLeftOut.ToString(CultureInfo.InvariantCulture)} rules of {C(r.Name)}");
         return new MoveNoteLines(first, last);
+    }
+
+    /// <summary>
+    /// What is said of the names a script of the team is refused, because something else here has them; empty when there are none. A name that is refused
+    /// only with its kind ("email:Twilio") is told apart: the other mailbox is called Twilio, and only that way of writing the name is refused.
+    /// </summary>
+    private static string RefusedText(LinkNotCreated n)
+    {
+        if (n.NamesRefused.Count == 0) return "";
+        var kind = TeamMoveCreated.AliasKind(n.Type) is { } k ? k + ":" : null;
+        bool WithKind(string name) => kind is not null && name.StartsWith(kind, StringComparison.Ordinal);
+        static string List(IEnumerable<string> names) => C(string.Join(", ", names), 120);
+        var plain = n.NamesRefused.Where(x => !WithKind(x)).ToList();
+        var kindOnly = n.NamesRefused.Where(WithKind).ToList();
+        var text = "";
+        if (plain.Count > 0)
+            text += plain.Count == 1 ? $". Another entry here is called {List(plain)}, so this team's scripts are refused that name"
+                : $". Other entries here are called {List(plain)}, so this team's scripts are refused those names";
+        if (kindOnly.Count > 0)
+        {
+            var called = List(kindOnly.Select(x => x[kind!.Length..]));
+            var (one, several) = kind == "email:" ? ("mailbox", "mailboxes") : ("API or website", "APIs or websites");
+            text += kindOnly.Count == 1 ? $". Another {one} here is called {called}, so this team's scripts are refused the name {List(kindOnly)}"
+                : $". Other {several} here are called {called}, so this team's scripts are refused the names {List(kindOnly)}";
+        }
+        return text + "; Stop doing this on the Integrations page ends that";
     }
 
     /// <summary>

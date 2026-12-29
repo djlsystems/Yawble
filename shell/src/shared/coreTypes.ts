@@ -2692,8 +2692,11 @@ export type TeamSetDefaultsParams = {
 /** teams.hireList / teams.setHireList name the team by teamId, or by team (its id, or its name, case-insensitive). With both, teamId wins. */
 export type TeamHireListTeam = { teamId: TeamUid; team?: number | string } | { team: number | string };
 
-/** teams.delete: the deleted team's name, and what could not be removed from this computer. */
-export interface TeamDeleteResult { deleted: string; left: string[] }
+/**
+ * teams.delete: the deleted team's name, what could not be removed from this computer (of the team, or of a script deleted
+ * with it), and of the scripts asked for in deleteScripts: the names of those deleted, and those that stayed, each with why.
+ */
+export interface TeamDeleteResult { deleted: string; left: string[]; scriptsDeleted: string[]; scriptsKept: { name: string; why: string }[] }
 
 /** teams.reset: the members to reset (by name) and what to clear for each; every flag absent = false. */
 export type TeamResetParams = {

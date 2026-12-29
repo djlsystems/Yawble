@@ -17,10 +17,11 @@ public sealed record HireListEntry(string Role, string Job, string Agent, string
 
 /// <summary>
 /// A row of the hiring tool: a role the Manager may hire, its description, agent and model, whether the agent can run
-/// now, and the row's setting ("count: 2", "1 per 3 Developer"; left out when the row has none).
+/// now, and the row's setting ("count: 2", "1 per 3 Developer"; left out when the row has none). A row whose role is not on
+/// this computer (<paramref name="RoleMissing"/>, never written) has what to do about it as its description.
 /// </summary>
 public sealed record HiringRow(string Role, string Description, string Agent, string? Model, bool Ready, string Detail,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Setting = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Setting = null, [property: JsonIgnore] bool RoleMissing = false);
 
 /// <summary>A member the Manager already has, as the hiring tool shows it when new hiring is off.</summary>
 public sealed record HiringMember(string Name, string Role, string Agent, string Model, string State);
@@ -107,7 +108,7 @@ public sealed partial class BusEngine
         var agents = (IReadOnlyList<AgentChoice>)[.. lookup.Where(c => AgentResolver.RunsOfferedCli(c.Cli))];
         var snapshot = await WithGate(() =>
         {
-            var list = _store.HireList(run.Member.TeamId).Select(r => (Row: r, Job: _store.Role(r.Role)?.Job ?? "")).ToList();
+            var list = _store.HireList(run.Member.TeamId).Select(r => (Row: r, Job: _store.Role(r.Role)?.Job)).ToList();
             var existing = _store.MemberRows(run.Member.TeamId).Where(m => m.Role != "manager").ToList();
             var states = TeamStatus(run.Member.TeamId).ToDictionary(m => m.Name, m => m.State, StringComparer.OrdinalIgnoreCase);
             return (List: list, On: _store.TeamAllowsHiring(run.Member.TeamId), Existing: existing, States: states);
@@ -115,7 +116,8 @@ public sealed partial class BusEngine
         var rows = snapshot.List.Select(x =>
         {
             var ready = lookup.FirstOrDefault(a => string.Equals(a.Cli, x.Row.Agent, StringComparison.OrdinalIgnoreCase));
-            return new HiringRow(x.Row.Role, x.Job, x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer", x.Row.Setting);
+            return new HiringRow(x.Row.Role, x.Job ?? RoleMissingText(x.Row.Role), x.Row.Agent, x.Row.Model, ready?.Ready ?? false, ready?.Detail ?? "not an agent on this computer",
+                x.Row.Setting, RoleMissing: x.Job is null);
         }).ToList();
         var members = snapshot.Existing.Select(m => new HiringMember(m.Name, m.HireRole ?? m.Role, m.Cli, m.Model,
             snapshot.States.GetValueOrDefault(m.Name) ?? "idle")).ToList();

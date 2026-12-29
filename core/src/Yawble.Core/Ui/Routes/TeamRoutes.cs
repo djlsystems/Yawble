@@ -18,6 +18,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     /// <summary>teams.agents' agentModel per card: the model the member's pill names and where the name comes from.</summary>
     public Agents.MemberModels? Models { get; set; }
 
+    /// <summary>The scripts, for a team delete that takes the team's own scripts with it; gives null: not in this core.</summary>
+    public Func<ScriptsRpc?> Scripts { get; init; } = () => null;
+
     internal static JsonObject KillSwitchJson(KillSwitchResult r) => new()
     {
         ["teamsPaused"] = r.TeamsPaused,
@@ -217,7 +220,10 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         routes.Read("teams.quiet", async (p, ct) => S(await bus.TeamQuietAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.archive", async (p, ct) => await Then(bus.ArchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
         routes.Change("teams.unarchive", async (p, ct) => await Then(bus.UnarchiveTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), ct)));
-        routes.Change("teams.delete", async (p, ct) => await DeleteTeamAsync(await TeamIdAsync(p, ct), p.Str("confirm"), ct));
+        // delete: { teamId, confirm, deleteScripts?: [script id] } -> { deleted, left, scriptsDeleted: [name], scriptsKept: [{ name, why }] }.
+        // deleteScripts: the scripts the person picked to go with the team; each goes only when this team used it and no other
+        // team does at that moment, else it stays and scriptsKept says why. Without it every script stays.
+        routes.Change("teams.delete", async (p, ct) => await DeleteTeamAsync(await TeamIdAsync(p, ct), p.Str("confirm"), ScriptIds(p["deleteScripts"]), ct));
         routes.Change("teams.reset", async (p, ct) => S(await bus.ResetTeamAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct),
             (p["members"] as JsonArray ?? []).Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
             new TeamResetOptions(p.Flag("dropWaiting"), p.Flag("clearHome"), p.Flag("removeClone"), p.Flag("clearDocuments")), ct)));
@@ -933,14 +939,42 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
     };
 
     /// <summary>A team is deleted only when the person typed its name (the confirmation, checked here too).</summary>
-    private async Task<JsonNode?> DeleteTeamAsync(long teamId, string confirm, CancellationToken ct)
+    private async Task<JsonNode?> DeleteTeamAsync(long teamId, string confirm, IReadOnlyList<long> scriptIds, CancellationToken ct)
     {
+        ScriptsRpc? scripts = null;
+        if (scriptIds.Count > 0)
+        {
+            // Refused before the team is touched, so a caller who may not delete scripts never deletes half of what it asked.
+            ScriptsRpc.RefuseDeleteUnlessPerson();
+            scripts = Scripts() ?? throw new RpcException("unavailable", "scripts are not available in this core");
+        }
         var team = await TeamNameOf(teamId, ct);
         if (!string.Equals(confirm.Trim(), team, StringComparison.Ordinal))
             throw new RpcException("not_confirmed", $"type the team's name, {team}, to delete it");
-        var left = await bus.DeleteTeamAsync(team, ct);
-        return new JsonObject { ["deleted"] = team, ["left"] = new JsonArray(left.Select(l => (JsonNode?)l).ToArray()) };
+        IReadOnlyList<Yawble.Core.Scripts.ScriptUse> used = [];
+        var left = scripts is null
+            ? await bus.DeleteTeamAsync(team, ct)
+            : await bus.DeleteTeamAfterReadingAsync(team, id => used = scripts.UsesOfTeam(id), ct);
+        // The team's uses went with it: a script it alone used is used by none now.
+        var gone = scripts?.DeleteWithTeam(scriptIds, used);
+        return new JsonObject
+        {
+            ["deleted"] = team,
+            ["left"] = new JsonArray([.. left.Concat(gone?.Left ?? []).Select(l => (JsonNode?)l)]),
+            ["scriptsDeleted"] = new JsonArray([.. (gone?.Deleted ?? []).Select(n => (JsonNode?)n)]),
+            ["scriptsKept"] = new JsonArray([.. (gone?.Kept ?? []).Select(k => (JsonNode?)new JsonObject { ["name"] = k.Name, ["why"] = k.Why })]),
+        };
     }
+
+    /// <summary>teams.delete's deleteScripts: absent or null is none; anything but a list of whole numbers is refused.</summary>
+    private static IReadOnlyList<long> ScriptIds(JsonNode? given) => given switch
+    {
+        null => [],
+        JsonArray list => [.. list.Select(n => n is JsonValue v && RpcArgs.WholeNumber(v, out var id) ? id : throw BadScriptIds())],
+        _ => throw BadScriptIds(),
+    };
+
+    private static RpcException BadScriptIds() => new("invalid_params", "deleteScripts is a list of script ids. Nothing was deleted.");
 
     /// <summary>Whether the call in progress is a Cloud Link viewer's.</summary>
     private static bool ViaCloud => Provenance.Actor.Current?.Via == Provenance.Actor.Cloud;

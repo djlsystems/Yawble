@@ -49,6 +49,19 @@ public partial class TeamMoveCreatesTests
         Assert.False(after.ContainsKey("secretsSetAgain"));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheMoveNotes_NameAHireListRoleThatIsNotHere_WhetherTheMoveCreatesOrNot(bool links)
+    {
+        var m = await NewMove();
+        foreach (var role in new[] { "Painter", "tester" })
+            m.Source.Sql("INSERT INTO team_hire_list (team_id, role, agent, model, position) VALUES ($t, $r, 'claude', NULL, 0)", ("$t", m.TeamId), ("$r", role));
+        await Send(m, secrets: false, links: links);
+        Assert.True((await Receive(m, links))!.Ok);
+        Assert.Equal(["The hire list role 'Painter' is not on this computer: add it under Settings > Teams > Roles"], Lines(m).Where(l => l.Contains("hire list role", StringComparison.Ordinal)));
+    }
+
     [Fact]
     public async Task AFieldThatWasNotCarried_IsCountedToSetAgain()
     {
