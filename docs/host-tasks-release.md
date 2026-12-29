@@ -306,7 +306,8 @@ enable it on the team) starts it: an **Every**
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
 lacks any of the platform's files (none are there, only some are, or one whose upload did not complete) it runs the host
 task named in its `task` setting, with `platform` set to `mac` or `linux`. It tries a release at most `maxAttempts`
-times (3), then reports that it gave up, and says so when the connection was the last reason; three failed runs in a
+times (3), then reports that it gave up. When the last try ended with exit code 6 (the connection failed, or a half-sent
+file on GitHub never completed), that report carries its reason, the text of the `RESULT:` line. Three failed runs in a
 row put a question in Needs you. What does not use up a try:
 - A try the app's restart cut short, up to 2 in a row (a third in a row counts, so a restart loop still stops).
 - A try the connection ended (exit code 6), up to 6 per release in all. From the 7th each one counts, so a long outage
