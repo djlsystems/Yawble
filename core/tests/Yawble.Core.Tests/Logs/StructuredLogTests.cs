@@ -245,6 +245,31 @@ public sealed class StructuredLogTests : IDisposable
     }
 
     [Fact]
+    public async Task Diag_ReturnsAtOnce_WhenNobodyReadsStderr_AndTheLogHasEveryLine()
+    {
+        var log = new DiagnosticLog(_db.Dir, "core", _clock);
+        using var stuck = new NonBlockingWriterTests.GatedWriter();
+        using var raw = new NonBlockingWriter(stuck, capacity: 10, drainLimit: TimeSpan.FromMilliseconds(200));
+        var text = "nobody reads " + Guid.NewGuid().ToString("N");
+        Diag.Attach(log, raw);
+        try
+        {
+            await Task.Run(() =>
+            {
+                for (var i = 0; i < 100; i++) Diag.Info("teams", $"{text} {i}");
+            }, TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        }
+        finally
+        {
+            Diag.Attach(null, null);
+        }
+
+        Assert.Empty(stuck.Lines);
+        Assert.Equal(Enumerable.Range(0, 100).Select(i => $"{text} {i}"),
+            Lines(_db.Dir).Where(l => l.Contains(text, StringComparison.Ordinal)).Select(l => l.Split('\t')[2]));
+    }
+
+    [Fact]
     public void Diag_Capture_TakesTheEntriesOfItsOwnFlow()
     {
         var seen = new List<DiagEntry>();
