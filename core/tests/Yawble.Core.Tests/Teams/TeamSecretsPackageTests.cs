@@ -99,7 +99,7 @@ public class TeamSecretsPackageTests : IDisposable
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);
-        var db = new TempDb();
+        var db = new TempDb(pooled: true);
         var log = new List<string>();
         var creds = new IndexedStore();
         var vault = new TeamEnvVault(creds);
