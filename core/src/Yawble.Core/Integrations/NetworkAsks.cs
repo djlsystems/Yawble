@@ -513,7 +513,7 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
     public IReadOnlyList<string> PendingLines() => Asks().Select(a =>
         $"- {a.Member} asks for {a.Host}{(NetworkAskFilter.Hint(a.Host) is { } hint ? $" ({hint})" : "")}: " +
         (a.Reason is { Length: > 0 } why ? $"\"{Clip(why, 200)}\"" : $"refused {a.Method ?? "a request"}{(a.PathSample is null ? "" : " " + a.PathSample)}") +
-        $"; {a.Count} time(s) since {a.At} (network request {a.Id})").ToList();
+        $"; {a.Count} time(s) since {Concierge.ConciergeTime.Text(a.At)} (network request {a.Id})").ToList();
 
     // ------------------------------------------------------------------ the person's answer
 

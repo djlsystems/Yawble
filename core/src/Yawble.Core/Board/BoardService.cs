@@ -746,7 +746,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private async Task<JsonNode> ItemDetailAsync(long id, CancellationToken ct)
     {
         var item = ItemOr(id);
-        var node = ItemJson(item);
+        var work = store.WorkOfItems([item])[id];
+        var node = ItemJson(item, work);
+        var ends = work.Involved.ToDictionary(d => d.Deliverable, d => d.End);
         // A screen's read (an open item is polled): the teams and their deliverables are read without the bus gate.
         var teams = await bus.TeamsForScreenAsync(ct);
         var deliverables = new Dictionary<string, IReadOnlyList<DeliverableSummary>>(StringComparer.OrdinalIgnoreCase);
@@ -771,6 +773,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             {
                 ["team"] = d.Team, ["teamId"] = team?.Id, ["teamGone"] = team is null, ["deliverable"] = d.Deliverable,
                 ["dispatchedAt"] = d.DispatchedAt, ["dispatchedBy"] = d.DispatchedBy,
+                ["endedAt"] = ends.GetValueOrDefault(d.Deliverable)?.At, ["endedHow"] = ends.GetValueOrDefault(d.Deliverable)?.How,
+                ["reopened"] = ends.GetValueOrDefault(d.Deliverable)?.Reopened,
                 ["state"] = wf?.State, ["ending"] = wf?.Ending, ["busy"] = wf is null ? null : new JsonArray([.. wf.Busy.Select(b => (JsonNode?)JsonValue.Create(b))]),
                 ["lastAt"] = wf?.LastAt.ToString("O"),
                 ["cards"] = cards.Count, ["cardsDone"] = cards.Count(c => c.Lane == Lanes.Done),
@@ -780,6 +784,12 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             });
         }
         node["dispatches"] = list;
+        // Work of the item under deliverables it was not dispatched as (its cards carry the item).
+        node["otherDeliverables"] = new JsonArray([.. work.Involved.Where(d => !d.Dispatched).Select(d => (JsonNode)new JsonObject
+        {
+            ["team"] = d.Team, ["deliverable"] = d.Deliverable, ["cards"] = d.Cards,
+            ["endedAt"] = d.End?.At, ["endedHow"] = d.End?.How, ["reopened"] = d.End?.Reopened,
+        })]);
         return node;
     }
 
@@ -1081,10 +1091,16 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             };
     }
 
-    private JsonNode Items(IEnumerable<ItemRow> items) => new JsonArray(items.Select(i => (JsonNode)ItemJson(i)).ToArray());
-
-    private JsonObject ItemJson(ItemRow i)
+    private JsonNode Items(IEnumerable<ItemRow> items)
     {
+        var rows = items.ToList();
+        var work = store.WorkOfItems(rows);
+        return new JsonArray(rows.Select(i => (JsonNode)ItemJson(i, work[i.Id])).ToArray());
+    }
+
+    private JsonObject ItemJson(ItemRow i, BoardStore.ItemWork? work = null)
+    {
+        work ??= store.WorkOfItems([i])[i.Id];
         var inFlight = i.DispatchedDeliverable is { } w && store.CardsOfDeliverable(w).Any(c => c.Lane != Lanes.Done);
         return new JsonObject
         {
@@ -1092,6 +1108,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             ["archivedAt"] = i.ArchivedAt, ["dispatchedTeam"] = i.DispatchedTeam, ["dispatchedDeliverable"] = i.DispatchedDeliverable,
             ["dispatchedAt"] = i.DispatchedAt, ["inFlight"] = inFlight, ["createdAt"] = i.CreatedAt, ["updatedAt"] = i.UpdatedAt,
             ["dispatchCount"] = store.DispatchCount(i.Id),
+            ["completedAt"] = work.CompletedAt, ["completedDeliverable"] = work.CompletedDeliverable, ["completedTeam"] = work.CompletedTeam,
+            ["completedElsewhere"] = work.CompletedElsewhere, ["openWorkDeliverable"] = work.OpenWorkDeliverable, ["openWorkTeam"] = work.OpenWorkTeam,
             ["attachments"] = new JsonArray([.. BacklogFiles.List(DataDir, i.Label).Select(f => (JsonNode)new JsonObject
             {
                 ["name"] = f.Name, ["size"] = f.Size, ["image"] = f.Image,

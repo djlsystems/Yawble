@@ -445,7 +445,7 @@ public sealed class FolderAskService
 
     private static string Line(FolderAskRow a) =>
         $"- {a.Member} asks for {FolderAccess.Words(a.Access)} access to {a.Path}" + (a.AskedBy == a.Member ? "" : $" (asked by {(a.AskedBy == ConciergeAsker ? "the Concierge" : a.AskedByName)})") +
-        $": \"{Clip(a.Reason, 200)}\" since {a.At} (folder request {a.Id})";
+        $": \"{Clip(a.Reason, 200)}\" since {Concierge.ConciergeTime.Text(a.At)} (folder request {a.Id})";
 
     // ------------------------------------------------------------------ the person's answer
 
