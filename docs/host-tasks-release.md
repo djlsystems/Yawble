@@ -260,14 +260,25 @@ The same setup can be made by hand, with the key files instead of a Connection. 
 | Check afterwards (Advanced) | the release page: its `-mac-arm64.dmg`, `.zip`, `SHA256SUMS-mac` and `.sig` (or `-linux-x64.tar.gz`, `SHA256SUMS-linux` and `.sig`) |
 
 What it does: it picks the newest published release named `v<yyyy.mm.dd.N>`, stops with "nothing to do" when the
-release already has the platform's files and refuses when it has only some of them. Otherwise it builds at that tag in
-its own clone (`~/yawble-release/<platform>-build`, never your checkout), after checking the tag is on `origin/main`,
+release already has all of the platform's files, and finishes a release that has only some of them (below). Otherwise it
+builds at that tag in its own clone (`~/yawble-release/<platform>-build`, never your checkout), after checking the tag is on `origin/main`,
 checks every file against its checksum list, and starts the built app as a person would get it (Linux: unpacked from
 the tarball; macOS: the signed `Yawble.app`): `packaging/smoke-installed.mjs` must see its window with the bundled
 core, and `ELECTRON_RUN_AS_NODE=1` must not make it act as Node. Only then does it upload, with `gh release upload`
 (never `--clobber`), and check the release lists each file at its size. Its last line is `RESULT: ...`. One run at a
 time per platform. Its programs get the `node` that runs it and `~/.dotnet` first on PATH (a host task's own PATH is
 small), so the build uses the same Node and .NET SDK as a build by hand.
+
+When the connection to GitHub fails, it tries again for about 15 minutes in all before it ends. On a release that has
+only some of the platform's files, it uploads only the missing ones, from the build still on this computer's disk. It
+never replaces or deletes a file of the release. Its exit code says how it ended:
+
+| Exit code | Meaning |
+|---|---|
+| 0 | uploaded, finished a partial release, or nothing to do |
+| 3 | a person must look: the release has files that differ from the build on disk, or that cannot be checked |
+| 6 | the connection failed until the 15 minutes were up, or a half-sent file on GitHub did not complete; trying again later may work |
+| any other | it failed; the `RESULT:` line says why |
 
 The computer needs, once (the checklist names each one that is missing):
 - `GH_TOKEN` from the Connection, or `gh auth login` done for the account that may upload to the repository's
@@ -293,9 +304,21 @@ The computer needs, once (the checklist names each one that is missing):
 The script `scripts/release-watcher` (the one-request setup makes it; by hand, import it on the Scripts page and
 enable it on the team) starts it: an **Every**
 trigger of 5 minutes asks GitHub's API for the releases (allow `api.github.com` for the team), and when the newest one
-has none of the platform's files it runs the host task named in its `task` setting, with `platform` set to `mac` or
-`linux`. It tries a release at most `maxAttempts` times (3); three failed runs in a row put a question in Needs you.
-A try the app's restart cut short does not count, up to 2 in a row (a third in a row counts, so a restart loop still stops).
+lacks any of the platform's files (none are there, only some are, or one whose upload did not complete) it runs the host
+task named in its `task` setting, with `platform` set to `mac` or `linux`. It tries a release at most `maxAttempts`
+times (3), then reports that it gave up, and says so when the connection was the last reason; three failed runs in a
+row put a question in Needs you. What does not use up a try:
+- A try the app's restart cut short, up to 2 in a row (a third in a row counts, so a restart loop still stops).
+- A try the connection ended (exit code 6), up to 6 per release in all. From the 7th each one counts, so a long outage
+  still ends in giving up. These runs do not count as failed runs. A successful run starts the count again.
+- The watcher's own look at GitHub getting no answer (no connection, a time-out or HTTP 5xx). The run does not fail; after
+  12 in a row (an hour at 5 minutes) it reports once that it cannot reach GitHub, and it keeps looking. An HTTP 4xx
+  fails the run.
+
+When the host task ends with exit code 3, the watcher reports once what a person must look at, with the text of the
+`RESULT:` line. It does not run the host task for that release again until the platform's files on it change (a name, a
+size or an upload's state), and then only within the tries that are left.
+
 The watcher itself is a script, so it runs on Node.js 22 or later inside the team's sandbox (see
 [Scripts](features.md#scripts) for where the app looks for it):
 - Linux: a system Node.js in `/usr/local/bin`, `/usr/bin` or `/bin` is used first and needs no grant
