@@ -239,6 +239,25 @@ public class DeliverableRangeTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task OpenOnesAmongTheNewest20_TakeTheirPlaces_TheHeadingIsTrue_AndTheLeftOutCountIsExact()
+    {
+        for (var i = 0; i < 30; i++) Done($"Work {i}", $"2026-12-02T{i / 60:00}:{i % 60:00}:00Z");
+        var old = Seed("Very old open", "2026-10-01T15:00:00Z");
+        for (var i = 0; i < 5; i++) Seed($"Open {i}", $"2026-12-10T10:0{i}:00Z");
+
+        var plain = await Call("2026-12-24T22:14:00Z", []);
+        var lines = plain.Split('\n').Where(l => l.StartsWith('#')).ToList();
+        Assert.Contains("(the newest 20, and every older open one):", plain);
+        Assert.DoesNotContain("ended):", plain);
+        Assert.Equal(5, lines.Count(l => l.Contains("] Open ")));
+        Assert.Equal(15, lines.Count(l => l.Contains("] Work ")));
+        Assert.Contains(lines, l => l.StartsWith($"#{old} ", StringComparison.Ordinal));
+        Assert.Equal(21, lines.Count);
+        // 30 ended, 15 of them shown: 15 left out.
+        Assert.Contains("15 older completed, closed or expired deliverable(s) are not listed", plain);
+    }
+
+    [Fact]
     public async Task TheSafetyLimitOfARange_CountsWhatItLeavesOut()
     {
         for (var i = 0; i < 8; i++) Done($"Work {i}", $"2026-12-24T14:{i:00}:00Z");
@@ -289,12 +308,19 @@ public class DeliverableRangeTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task AnUnreadableLinkState_CountsAsUnlinked_AndDoesNotPointToTheCloud()
+    public async Task AnUnreadableLinkState_SaysItCouldNotBeRead_NotThatTheComputerIsUnlinked_AndDoesNotPointToTheCloud()
     {
-        var (text, error) = await Tools().CallToolAsync("team_list", [], Ct);
-        Assert.False(error, text);
-        Assert.StartsWith("Scope: this answer covers only the teams on this computer.", text);
-        Assert.DoesNotContain("Organization's Concierge", text);
+        // No link.status answer at all (the call fails), and an answer with no state.
+        foreach (var answer in new Func<string, JsonNode?>[] { _ => null, m => m == "link.status" ? new JsonObject() : null })
+        {
+            var (text, error) = await Tools(answer).CallToolAsync("team_list", [], Ct);
+            Assert.False(error, text);
+            Assert.StartsWith("Scope: this answer covers only the teams on this computer.", text);
+            var first = text.Split('\n')[0];
+            Assert.Contains("could not be read", first);
+            Assert.DoesNotContain("is not linked", first);
+            Assert.DoesNotContain("Organization's Concierge", text);
+        }
     }
 
     [Theory]
@@ -344,7 +370,8 @@ public class DeliverableRangeTests : IAsyncLifetime
         var none = await Status(_ => new JsonObject { ["current"] = "1.4.0", ["latest"] = null, ["available"] = false, ["checkedAt"] = "2026-12-24T22:14:00Z" });
         Assert.Contains("no newer release seen", none);
         var never = await Status(_ => new JsonObject { ["current"] = "1.4.0", ["latest"] = null, ["available"] = false, ["checkedAt"] = null });
-        Assert.Contains("last checked not checked", never);
+        Assert.Contains("not checked yet", never);
+        Assert.DoesNotContain("last checked", never);
     }
 
     [Fact]

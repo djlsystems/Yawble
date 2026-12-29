@@ -416,12 +416,12 @@ public sealed class ConciergeTools(
     }
 
     /// <summary>How many ended deliverables the plain list shows besides every open one.</summary>
-    private const int NewestEnded = 20;
+    private const int NewestListed = 20;
 
     private async Task<string> DeliverablesAsync(TeamSummary team, DeliverableRange.Resolved? range, CancellationToken ct)
     {
         var scope = await ConciergeScope.LineAsync(ui, ct);
-        var listing = await bus.DeliverableListingAsync(team.Name, NewestEnded, range is null ? null : (range.From, range.To), ct);
+        var listing = await bus.DeliverableListingAsync(team.Name, NewestListed, range is null ? null : (range.From, range.To), ct);
         var list = listing.Items;
         if (list.Count == 0 && listing.LeftOut == 0)
             return scope + "\n" + (range is null ? $"{team.Name} has no deliverables yet." : $"{team.Name}: no deliverable ended in {range.Words}, and none is open.");
@@ -440,7 +440,7 @@ public sealed class ConciergeTools(
             // Its overall time and where it went (the same numbers as the Deliverables list).
             (w.Time is { } time ? $" - time {Board.BoardTimeline.Describe(time)}" : ""));
         var head = range is null
-            ? $"{team.Name}'s deliverables, newest first (every open one, and the newest {NewestEnded} ended):"
+            ? $"{team.Name}'s deliverables, newest first (the newest {NewestListed}, and every older open one):"
             : $"{team.Name}'s deliverables that ended in {range.Words}, and every open one (marked open now):";
         var tail = listing.LeftOut == 0 ? ""
             : range is null
@@ -936,7 +936,7 @@ public sealed class ConciergeTools(
         Tool("deliverable_extend", "Extend an open deliverable that is about to expire (nothing happened in it for the team's expiry days): its idle clock starts again now. When the person asks.",
             ("team", "string", "The team's name.", true), ("deliverable", "integer", "The deliverable's number (team_deliverables).", true)),
         Tool("team_deliverables", "One team's deliverables of this computer, newest first: every open one however old (and who works them, or that nobody does, and when it expires), " +
-                                  "and the newest 20 completed, closed and expired, each with when it ended (an expired one: when it expired, and its last activity). " +
+                                  "and the newest 20 deliverables of any state, an ended one with when it ended (an expired one: when it expired, and its last activity). " +
                                   "It says how many ended ones it leaves out. For a day or a period, pass range (or from and to): every one that ended in it, plus every open one marked open.",
             ("team", "string", "The team's name.", true),
             ("range", "string", "\"today\" or \"yesterday\" (the local calendar day). Leave out for the plain list.", false),

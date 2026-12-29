@@ -643,7 +643,7 @@ public sealed class ConciergeReadTools(
 
     /// <summary>
     /// system_status's release line (updates.status, which starts no network check): the version this computer runs, the newest
-    /// release seen and when that was checked ("not checked" when never). It covers this app only; with no answer it says so.
+    /// release seen and when that was checked ("not checked yet" when never). It covers this app only; with no answer it says so.
     /// </summary>
     private async Task<string> ReleaseLineAsync(CancellationToken ct)
     {
@@ -656,7 +656,7 @@ public sealed class ConciergeReadTools(
             var at = Text("checkedAt");
             var seen = latest is null ? "no newer release seen" : $"newest release seen {latest}";
             var newer = u["available"] is JsonValue a && a.TryGetValue<bool>(out var yes) && yes ? " (newer than this computer's)" : "";
-            return $"Release: this computer runs {Scrub(current)}; {seen}{newer}; last checked {(at is null ? "not checked" : ConciergeTime.Text(at))}. " +
+            return $"Release: this computer runs {Scrub(current)}; {seen}{newer}; {(at is null ? "not checked yet" : "last checked " + ConciergeTime.Text(at))}. " +
                    $"This is this app only; for any other release, or an older hand-back's note, say it may be out of date.";
         }
         catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)

@@ -792,7 +792,7 @@ public https sites that are not on their allowlist, without a network request fo
 - Its deliverable list for a team shows when each ended one was completed, closed or expired (an expired one: when it
   expired and its last activity), in this computer's local time. Asked for a range (today, yesterday, or from and to as
   local dates), it lists every deliverable that ended in it, however many, and every open one, marked open. Without a
-  range it lists the newest ended ones and says how many it leaves out.
+  range it lists the newest 20 deliverables and every older open one, and says how many ended ones it leaves out.
 - Its status shows the version this computer runs, the newest release the app has seen and when it checked, for this
   app only. It starts no check of its own, and says that a "do this before the release" note may be out of date when
   it cannot tell.
