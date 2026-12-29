@@ -375,6 +375,7 @@ public class TeamReadyChecklistTests
             new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI"),
         ]);
         Sql(rig, "ALTER TABLE mcp_servers RENAME TO mcp_away");
+        Sql(rig, "ALTER TABLE connections RENAME COLUMN setup_note TO note_away");
         rig.Probe.StoreFails = name => name is "Billing" or "Twilio" ? Failure(how) : null;
 
         var items = await rig.Items(rig.Alpha);

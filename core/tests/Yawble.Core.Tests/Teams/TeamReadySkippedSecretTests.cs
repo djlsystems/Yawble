@@ -316,7 +316,7 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
     {
         await Team();
         var fields = new List<ConnectionField> { new("a", "A", true, null), new("b", "B", true, null) };
-        using (Actor.Use(Actor.Window)) _svc.Save(null, "Two keys", fields, new Dictionary<string, string> { ["a"] = Old }, takeOver: true);
+        using (Actor.Use(Actor.Window)) _svc.Save(null, "Two keys", fields, new Dictionary<string, string> { ["a"] = Old, ["b"] = Moved }, takeOver: true);
         _store.Locked = key => key.EndsWith("b", StringComparison.Ordinal);
         // Naming the stored field: the locked one does not matter.
         Assert.Equal(ConnectionState.Ready, ConnectionReadiness.Of(_svc, "Two keys", ["a"]));
@@ -364,7 +364,7 @@ public sealed class TeamReadySkippedSecretTests : IAsyncDisposable
         await Team();
         var plain = new PlainStore();
         var svc = new ConnectionService(plain, _db.ConnectionString);
-        using (Actor.Use(Actor.Window)) svc.Save(null, "Twilio account", Fields, new Dictionary<string, string>(), takeOver: true);
+        using (Actor.Use(Actor.Window)) svc.Save(null, "Twilio account", Fields, new Dictionary<string, string> { ["token"] = Old }, takeOver: true);
         var probe = new DependencyProbe(
             connectionExists: (_, name) => svc.Index().Any(c => c.Name == name),
             connectionState: (_, name, fields) => ConnectionReadiness.Of(svc, name, fields));
