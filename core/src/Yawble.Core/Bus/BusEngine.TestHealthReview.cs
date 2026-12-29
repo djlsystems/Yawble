@@ -23,7 +23,7 @@ public sealed partial class BusEngine
     public static readonly TimeSpan TestHealthReviewWeek = TimeSpan.FromDays(7);
 
     public const string TestHealthReviewText =
-        "Review your team's test runs (skills_get test-health-review). Change no code: write the report and file backlog items.";
+        "Review your team's test runs (skills_get test-health-review). Change no code: write the report; file a backlog item only for a real fault.";
 
     /// <summary>After a deliverable_complete: a review item when one is due. Never fails the declaration: a problem is logged.</summary>
     internal async Task QueueTestHealthReviewAsync(long teamId, CancellationToken ct)
