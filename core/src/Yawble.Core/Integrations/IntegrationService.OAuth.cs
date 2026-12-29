@@ -67,7 +67,8 @@ public sealed partial class IntegrationService
         var existing = OptLong(p, "connectionId") is { } cid ? Conns.Get(cid) ?? throw new ArgumentException("no such connection") : null;
         if (existing is { Kind: not "oauth" }) throw new ArgumentException($"'{existing.Name}' is not an OAuth sign-in; sign in into a new connection instead");
         // an MCP server's sign-in is bound to its resource: signing in again here (with an API or without) would drop that, so it is the server's to do
-        if (existing is not null && PlainField(existing, "resource") is not null)
+        // (when the fields cannot be read the resource cannot be seen, so a server that uses the Connection says it is one)
+        if (existing is not null && (PlainField(existing, "resource") is not null || (Conns.FieldsUnreadable(existing.Id) && Conns.UsedByMcpServer(existing.Id))))
             throw new ArgumentException($"'{existing.Name}' is the sign-in of an MCP server; sign in again in {McpPlace} (Sign in), or sign in as a new connection instead");
         var clientId = OptStr(p, "clientId")?.Trim() is { Length: > 0 } ci ? ci : throw new ArgumentException("give your app's client ID");
         var secretText = OptStr(p, "clientSecret");

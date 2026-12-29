@@ -67,8 +67,10 @@ public static class ConnectionReadiness
     /// <summary>
     /// <paramref name="status"/> null (no such Connection): Missing. needs_reconnect: NotWorking. No secret field (a website): Ready by existing.
     /// Otherwise every named field that is a secret field of the Connection must be stored (a named field it does not have as
-    /// a secret field is ignored); with none left to name, at least one secret must be stored. A secret the store cannot
-    /// answer for (<paramref name="unknown"/>) counts as stored: a checklist item the person cannot clear is worse than one that reads ready.
+    /// a secret field is ignored); with none left to name, at least one secret must be stored. A secret that a store without an
+    /// existence check cannot answer for (<paramref name="unknown"/>) counts as stored, so its item does not stay for good. A secret whose
+    /// check failed (a locked store) may be stored or not: when the answer is the same either way it is given, and when it hangs on that secret
+    /// the call throws <see cref="Credentials.CredentialStoreException"/>, so the caller says that it could not be checked.
     /// </summary>
     public static ConnectionState Of(Connections.ConnectionService connections, string name, IReadOnlyCollection<string> named)
     {
@@ -76,7 +78,15 @@ public static class ConnectionReadiness
         var entry = connections.Index().FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase));
         if (entry is null) return ConnectionState.Missing;
         var keys = connections.SecretKeys().FirstOrDefault(k => k.Id == entry.Id);
-        return Evaluate(entry.Status, keys?.SecretFields ?? [], keys?.Set ?? [], keys?.Unknown ?? [], named, entry.Kind);
+        var failed = keys?.Failed ?? [];
+        var unknown = keys?.Unknown ?? [];
+        var secretFields = keys?.SecretFields ?? [];
+        var set = keys?.Set ?? [];
+        // The answer if every failed key were stored, and if none were.
+        var ifStored = Evaluate(entry.Status, secretFields, set, unknown, named, entry.Kind);
+        if (failed.Count == 0) return ifStored;
+        var ifNot = Evaluate(entry.Status, secretFields, set, [.. unknown.Except(failed)], named, entry.Kind);
+        return ifStored == ifNot ? ifStored : throw new Credentials.CredentialStoreException("the credential store could not say whether the secret is stored");
     }
 
     /// <summary>

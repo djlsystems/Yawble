@@ -335,8 +335,24 @@ is not listed. The team can work while items are open.
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
 - **This could not be checked now** means that Yawble could not read what it needs to check the item, for example because
-  the file of this computer's credential store cannot be read. It does not mean that the item fails. Open the page again
-  later: each item is checked every time the list is read.
+  this computer's credential store is locked (it cannot say whether a Connection's secret is stored) or its file cannot be
+  read, or because the item's own data cannot be read. It does not mean that the item fails, and the other items are still
+  listed. A Connection whose secret is missing is listed this way, and kept, while the store is locked, also when the
+  import or the move was done then; it gets its usual words once the store answers, and goes once its value is there. Open
+  the page again later: each item is checked every time the list is read. **Keep this value** says that this computer
+  cannot say whether a value is here, and removes nothing, while the store is locked. **Allow** on an item that has
+  become one that could not be checked says so ("This item could not be checked now, so nothing was allowed. Try again
+  later.") and allows nothing.
+- An item about a Connection follows it when you rename it: the item of the old name (any capitals) takes the new name in
+  every team, and a skipped secret keeps its **Keep this value**. When the new name already has an item, the two become
+  one, with every field they name; the item of a skipped secret wins over the plain one. When you delete the Connection,
+  a team's item is removed if nothing of that team uses it any more. Something does when an API, website, MCP server or
+  mailbox that uses it is on for the team (for every team, or linked to it), or a program of the team takes a variable
+  from it. Then the item stays and says to add the Connection. It goes once none of those is left, on for the team and
+  without another Connection. A save or delete that is refused changes no item. An item of a Connection that was never on
+  this computer stays as it is.
+- A Connection whose stored fields cannot be read is shown as needing a reconnect everywhere at once, the Needs You list
+  and this box included, without restarting the app. This needs no secret to be read.
 - A Connection or an integration you left for later, or whose link failed, has the same row here as in
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
