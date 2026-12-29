@@ -100,9 +100,6 @@ public sealed class UiRpc
     /// <inheritdoc cref="ConversationRoutes.Dispatch"/>
     public Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>? Dispatch { get => _conversation.Dispatch; set => _conversation.Dispatch = value; }
 
-    /// <inheritdoc cref="ConversationRoutes.IsMacOS"/>
-    public Func<bool> IsMacOS { get => _conversation.IsMacOS; set => _conversation.IsMacOS = value; }
-
     /// <inheritdoc cref="DocRoutes.DeleteDocument"/>
     internal Action<string, string>? DeleteDocument { get => _docs.DeleteDocument; set => _docs.DeleteDocument = value; }
 

@@ -44,7 +44,7 @@ async function open(browser: Browser, access: Access = 'full', width = 1280) {
   await page.goto(`${ORIGIN}/remote.html`);
   await expect(page.locator('[data-test=sidebar]')).toBeAttached({ timeout: 30_000 });
   await settled(page);
-  return { page, ctx, errors, sent };
+  return { page, ctx, errors, sent, core };
 }
 
 async function networkTab(page: Page) {
@@ -54,6 +54,31 @@ async function networkTab(page: Page) {
   await page.locator('[data-test=manage-tab-network]').click();
   await expect(page.locator('[data-test=team-localhost]')).toBeVisible();
 }
+
+for (const system of ['windows', 'linux'] as const) {
+  test(`a team that runs on ${system}: on, one plain line and no warning; turned off, the section goes and stays away`, async ({ browser }) => {
+    const { page, ctx, errors, sent, core } = await open(browser);
+    core.setLocalhost(system, TEAM1_UID);
+    await networkTab(page);
+    const toggle = page.locator('[data-test=team-localhost-toggle]');
+    await expect(toggle).toBeChecked();
+    await expect(page.locator('[data-test=team-localhost] p')).toHaveText(['This matters only when the team runs on a Mac.']);
+
+    await toggle.click();
+    await expect(page.locator('[data-test=team-localhost]')).toHaveCount(0);
+    expect(sent.filter((s) => s.method === 'teams.localhost' && s.params?.on !== undefined).map((s) => s.params)).toEqual([{ teamId: TEAM1_UID, on: false }]);
+
+    // Closed and opened again: off, so not shown.
+    await page.keyboard.press('Escape');
+    await page.locator('[data-test=open-manage]').first().click();
+    await page.locator('[data-test=manage-tab-network]').click();
+    await expect(page.locator('[data-test=team-network]')).toBeVisible();
+    await expect(page.locator('[data-test=team-localhost]')).toHaveCount(0);
+    expect(errors).toEqual([]);
+    await ctx.close();
+  });
+}
+
 
 test('off by default with the warning; turning it on sends teams.localhost { teamId, on: true } and it stays on', async ({ browser }) => {
   const { page, ctx, errors, sent } = await open(browser);
