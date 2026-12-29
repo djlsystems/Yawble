@@ -43,6 +43,11 @@ async function run(kind: 'allow' | 'cover' | 'on', work: () => Promise<void>, ag
       const r = await readAgain(api(), props.teamId, props.item);
       if (!r.same) {
         always.cancel();
+        if (r.unchecked) {
+          // The list is not read again here: the item would lose its Allow box, and the sentence with it.
+          refused.value = 'This item could not be checked now, so nothing was allowed. Try again later.';
+          return;
+        }
         refused.value = r.gone
           ? 'This item is no longer on the list, so nothing was allowed.'
           : `It changed since you looked, so nothing was allowed. It now reads: ${allowNow(r.now!)}`;

@@ -325,11 +325,90 @@ public class TeamReadyChecklistTests
 
         var items = await rig.Items(rig.Alpha);
 
-        Assert.Equal(["Billing", "Gmail", "Old account"], asked.Order(StringComparer.Ordinal));
-        Assert.Equal(rig.List.Stored(rig.Alpha).Select(i => (i.Name, i.Fails, i.Fix)),
-            items.Select(i => (i!["name"]!.GetValue<string>(), i["fails"]!.GetValue<string>(), i["fix"]!.GetValue<string>())));
+        // The old row is told apart by whether a Connection of its name is here, which needs no secret: the store is not asked.
+        Assert.Equal(["Billing", "Gmail"], asked.Order(StringComparer.Ordinal));
         Assert.Equal(4, items.Count);
-        Assert.DoesNotContain(items, i => i!.AsObject().ContainsKey("unchecked"));
+        foreach (var name in new[] { "Billing", "Gmail" })
+        {
+            var item = items.Single(i => i!["name"]!.GetValue<string>() == name)!.AsObject();
+            Assert.Equal((NotChecked, OpenLater), (item["fails"]!.GetValue<string>(), item["fix"]!.GetValue<string>()));
+            Assert.True(item["unchecked"]!.GetValue<bool>());
+        }
+        var stored = rig.List.Stored(rig.Alpha).Where(i => i.Name is "API_TOKEN" or "Old account").Select(i => (i.Name, i.Fails, i.Fix));
+        Assert.Equal(stored, items.Select(i => (i!["name"]!.GetValue<string>(), i["fails"]!.GetValue<string>(), i["fix"]!.GetValue<string>()))
+            .Where(i => i.Item1 is "API_TOKEN" or "Old account"));
+    }
+
+    private static Exception Failure(string how) => how switch
+    {
+        "sqlite" => new SqliteException("database is locked", 5),
+        "json" => new System.Text.Json.JsonException("bad json"),
+        "invalid" => new InvalidOperationException("bad state"),
+        _ => FakeDependencyProbe.StoreFailure("store"),
+    };
+
+    private static void Sql(Rig rig, string sql)
+    {
+        using var c = new SqliteConnection(rig.Db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        cmd.ExecuteNonQuery();
+    }
+
+    [Theory]
+    [InlineData("sqlite")]
+    [InlineData("json")]
+    [InlineData("invalid")]
+    [InlineData("store")]
+    public async Task OneItemThatFails_ForAnySortOfItem_SaysItCouldNotBeChecked_AndTheOthersAreStillListed(string how)
+    {
+        await using var rig = await Rig.StartAsync();
+        const string entry = """{"key":"k1","type":"cli","name":"Shared tool"}""";
+        rig.List.Write(rig.Alpha,
+        [
+            new ReadyItem(TeamReadyChecklist.Secret, "Billing", "calls through the Connection Billing fail", "enter the secret of the Connection Billing", TeamReadyChecklist.ConnectionSubject),
+            new ReadyItem(TeamReadyChecklist.Secret, "Twilio", "", TeamSecrets.ConfirmReason, TeamReadyChecklist.ConfirmConnectionSubject),
+            new ReadyItem(TeamReadyChecklist.NotLinked, "files", "the old words", "the old fix", TeamReadyChecklist.McpSort, ["7"]),
+            new ReadyItem(TeamReadyChecklist.NotLinked, "k1", "", "", TeamReadyChecklist.LinkSubject, null, entry),
+            new ReadyItem(TeamReadyChecklist.Secret, "API_TOKEN", "no value", "set API_TOKEN", TeamReadyChecklist.EnvSubject),
+            new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI"),
+        ]);
+        Sql(rig, "ALTER TABLE mcp_servers RENAME TO mcp_away");
+        Sql(rig, "ALTER TABLE connections RENAME COLUMN setup_note TO note_away");
+        rig.Probe.StoreFails = name => name is "Billing" or "Twilio" ? Failure(how) : null;
+
+        var items = await rig.Items(rig.Alpha);
+
+        Assert.Equal(6, items.Count);
+        JsonObject Item(string name) => items.Single(i => i!["name"]!.GetValue<string>() == name)!.AsObject();
+        Assert.Equal((NotChecked, OpenLater), (Item("Billing")["fails"]!.GetValue<string>(), Item("Billing")["fix"]!.GetValue<string>()));
+        Assert.Equal((NotChecked, TeamSecrets.ConfirmReason), (Item("Twilio")["fails"]!.GetValue<string>(), Item("Twilio")["fix"]!.GetValue<string>()));
+        var mcp = Item("files");
+        Assert.Equal((NotChecked, OpenLater), (mcp["fails"]!.GetValue<string>(), mcp["fix"]!.GetValue<string>()));
+        Assert.Equal(("mcp", 7L), (mcp["sort"]!.GetValue<string>(), mcp["id"]!.GetValue<long>()));
+        Assert.False(mcp.ContainsKey("what"));
+        // A link item's stored name is the file's entry key: the entry's own name is shown.
+        Assert.DoesNotContain(items, i => i!["name"]!.GetValue<string>() == "k1");
+        Assert.Equal((NotChecked, OpenLater), (Item("Shared tool")["fails"]!.GetValue<string>(), Item("Shared tool")["fix"]!.GetValue<string>()));
+        foreach (var name in new[] { "Billing", "Twilio", "files", "Shared tool" }) Assert.True(Item(name)["unchecked"]!.GetValue<bool>());
+        Assert.Equal("no value", Item("API_TOKEN")["fails"]!.GetValue<string>());
+        Assert.Equal("Ada cannot run: the claude CLI is not installed", Item("claude")["fails"]!.GetValue<string>());
+        // Nothing of the sentence is stored.
+        Assert.Equal("the old words", rig.List.Stored(rig.Alpha).Single(i => i.Name == "files").Fails);
+        Assert.Equal("", rig.List.Stored(rig.Alpha).Single(i => i.Name == "k1").Fails);
+    }
+
+    [Fact]
+    public async Task ASentenceForAnItemTiedToAProgramRow_CarriesItsIdWithoutWhat()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.ProgramWaitingKind, "build", "", "", TeamReadyChecklist.AsksEachRun, ["5"], "{\"move\":true}")]);
+        Sql(rig, "ALTER TABLE host_tasks RENAME TO tasks_away");
+        var item = Assert.Single(await rig.Items(rig.Alpha))!.AsObject();
+        Assert.Equal((NotChecked, OpenLater, 5L), (item["fails"]!.GetValue<string>(), item["fix"]!.GetValue<string>(), item["id"]!.GetValue<long>()));
+        Assert.False(item.ContainsKey("what"));
+        Assert.False(item.ContainsKey("sort"));
     }
 
     [Fact]
