@@ -42,21 +42,49 @@ internal sealed class TaskFixture : IDisposable
         }
         Repo = Path.Combine(Db.Dir, "checkout");
         Docs = Path.Combine(Db.Dir, "docs");
-        Directory.CreateDirectory(Repo);
         Git = new HostGit(Path.Combine(Db.Dir, "empty.gitconfig"));
         using (var s = Db.OpenStore()) TeamId = s.CreateTeam("Alpha");
-        G("init");
-        G("config", "core.autocrlf", "false");
-        G("config", "core.longpaths", "true");
-        Write(ScriptPath, "print hello");
-        Write("other.txt", "unpinned");
-        Commit("first");
+        CopyTree(Template.Value, Repo);
         Svc = new HostTaskService(Db.ConnectionString, Git, (_, name) => name == "main" ? new TaskRepoInfo(Repo, BaseBranch) : null, _ => Docs,
             w => { lock (Wakes) Wakes.Add(w); return System.Threading.Tasks.Task.CompletedTask; }, connections: Conns, teamKeyOf: _ => Key)
         {
             // Asking again means a run again in the approval and queue tests; the reuse tests turn it on.
             ReuseEarlierPasses = false,
         };
+    }
+
+    /// <summary>
+    /// The checkout every fixture starts from: made once per test process with the real git (init, two settings, one commit) and
+    /// copied for each fixture, so no git process runs to set a fixture up. Nothing changes it after it is made.
+    /// </summary>
+    private static readonly Lazy<string> Template = new(() =>
+    {
+        var dir = Path.Combine(TestTemp.Root, "yawble-test-taskrepo-" + Environment.ProcessId);
+        TestFiles.DeleteTree(dir);
+        Directory.CreateDirectory(dir);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { TestFiles.DeleteTree(dir); } catch (Exception) { } };
+        // The repository is a subfolder: HostGit writes its config file into the folder it is given, which must not be inside the repository.
+        var repo = Path.Combine(dir, "repo");
+        Directory.CreateDirectory(repo);
+        var git = new HostGit(Path.Combine(dir, "empty.gitconfig"));
+        void G(params string[] args) => git.RunAsync(repo, args).GetAwaiter().GetResult();
+        G("init");
+        G("config", "core.autocrlf", "false");
+        G("config", "core.longpaths", "true");
+        Directory.CreateDirectory(Path.Combine(repo, "scripts"));
+        File.WriteAllText(Path.Combine(repo, "scripts", "run.task"), "print hello");
+        File.WriteAllText(Path.Combine(repo, "other.txt"), "unpinned");
+        G("add", "-A");
+        G("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "first");
+        return repo;
+    });
+
+    private static void CopyTree(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from))
+            File.Copy(file, Path.Combine(to, Path.GetFileName(file)));
+        foreach (var dir in Directory.GetDirectories(from)) CopyTree(dir, Path.Combine(to, Path.GetFileName(dir)));
     }
 
     /// <summary>The team's key, which names a run's log file; null (the team has none) until a test sets it.</summary>

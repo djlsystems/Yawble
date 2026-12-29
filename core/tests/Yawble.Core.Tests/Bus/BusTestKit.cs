@@ -13,8 +13,17 @@ namespace Yawble.Core.Tests.Bus;
 /// </summary>
 internal sealed class TempDb : IDisposable
 {
-    public TempDb()
+    private readonly bool _pooled;
+
+    /// <param name="pooled">
+    /// True: connections are pooled, as the app's own are, for tests whose code opens many short ones. A new connection
+    /// reads the whole schema again (milliseconds of processor time, many times that when test classes run side by
+    /// side); a pooled one has it already. The file then stays open until this is disposed, so a test that copies,
+    /// replaces or deletes the file itself leaves this false.
+    /// </param>
+    public TempDb(bool pooled = false)
     {
+        _pooled = pooled;
         Dir = Directory.CreateTempSubdirectory("yawble-bus-").FullName;
         Path = System.IO.Path.Combine(Dir, "yawble.db");
         TemplateDb.CopyTo(Path);
@@ -22,7 +31,7 @@ internal sealed class TempDb : IDisposable
 
     public string Dir { get; }
     public string Path { get; }
-    public string ConnectionString => $"Data Source={Path};Pooling=False";
+    public string ConnectionString => _pooled ? $"Data Source={Path}" : $"Data Source={Path};Pooling=False";
 
     public BusStore OpenStore() => new(ConnectionString);
 
@@ -46,6 +55,16 @@ internal sealed class TempDb : IDisposable
 
     public void Dispose()
     {
+        if (_pooled)
+        {
+            // This file's pools only (one for each connection string: the writers' and Db.OpenReadOnly's), never another test's.
+            var readOnly = new SqliteConnectionStringBuilder(ConnectionString) { Mode = SqliteOpenMode.ReadOnly }.ToString();
+            foreach (var used in new[] { ConnectionString, readOnly })
+            {
+                using var c = new SqliteConnection(used);
+                SqliteConnection.ClearPool(c);
+            }
+        }
         // TestFiles.DeleteTree: the team repo tests leave git clones here, whose read-only object files a plain
         // recursive delete cannot remove on Windows (the temp folder would leak on every run).
         try { TestFiles.DeleteTree(Dir); } catch (IOException) { } catch (UnauthorizedAccessException) { }
