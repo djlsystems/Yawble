@@ -2059,6 +2059,11 @@ work with your teams, as an MCP server (`yawble-companion mcp`) or a CLI.
   task it offers **Wait, then quit**, **Quit now** and **Keep running**: **Wait, then quit** quits by itself once no
   host task runs, and a notification says it is waiting. Quit from the tray again to quit now or keep it running.
   An older core that does not list host tasks gets the question as before.
+- **A start without a display** (a remote login whose only monitor exists while a client is connected): the core starts
+  at once and does not wait for the display; the window, the tray and any dialog come when there is one. The window's own
+  log (`<data>/logs/shell-<day>.log`) says how far a start got: the single-instance lock, the core's process, waiting
+  for Electron to be ready, ready and after how long, and the window, or that Yawble started in the background. Opening
+  Yawble again meanwhile is remembered, and the window opens as soon as it can.
 - With automatic checks off, a newer release is offered with **Download** instead.
 - A Cloud Link viewer is told an update is available; it is installed on the computer itself.
 - On Linux the release's file is `yawble-<version>-linux-<arch>.tar.gz`, listed in the release's own

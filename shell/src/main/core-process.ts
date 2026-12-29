@@ -117,12 +117,15 @@ function isTestSwitch(key: string): boolean {
   return upper === 'YAWBLE_RUNNER' || upper.startsWith('YAWBLE_FAKE_') || upper === DEV_RUN;
 }
 
+/** How much longer than its timeout a start waits, so that a READY line already written is read. */
+const READY_GRACE_MS = 5_000;
+
 /**
  * Starts the core sidecar and resolves once it prints its READY line. Before that it prints YAWBLE-STARTING once it holds the
  * data folder (onStarting): until then it may still exit refused (DataFolderInUseError), so the shell opens no window yet.
- * A packaged app (packaged: Electron's app.isPackaged) starts it without test switches (coreEnv).
+ * The process is started before this returns (onSpawned). A packaged app (packaged: Electron's app.isPackaged) starts it without test switches (coreEnv).
  */
-export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDir?: string; packaged?: boolean; timeoutMs?: number; onStarting?: () => void }): Promise<RunningCore> {
+export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDir?: string; packaged?: boolean; timeoutMs?: number; onSpawned?: (child: ChildProcess) => void; onStarting?: () => void }): Promise<RunningCore> {
   const token = randomBytes(32).toString('hex');
   const address = newIpcAddress();
   const args = [...launch.args, '--ipc', address, '--data-dir', opts.dataDir];
@@ -133,10 +136,15 @@ export function startCore(launch: CoreLaunch, opts: { dataDir: string; installDi
     env: coreEnv(process.env, opts.packaged ?? false, token),
     windowsHide: true,
   });
+  opts.onSpawned?.(child);
   const tail = new StderrTail();
   child.stderr?.on('data', (d: Buffer) => { tail.push(d.toString()); process.stderr.write(`[core] ${d}`); });
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('the core did not report READY in time')), opts.timeoutMs ?? 30_000);
+    const timeoutMs = opts.timeoutMs ?? 30_000;
+    const late = (): void => reject(new Error('the core did not report READY in time'));
+    // Electron can hold this thread for hours (no display). The timer is then overdue when the thread goes on, and it runs
+    // before the READY line waiting in the pipe is read: a second, short wait lets that line be read first.
+    let timer = setTimeout(() => { timer = setTimeout(late, Math.min(READY_GRACE_MS, timeoutMs)); }, timeoutMs);
     const lines = readline.createInterface({ input: child.stdout! });
     lines.on('line', (line) => {
       if (line === 'YAWBLE-STARTING') {
