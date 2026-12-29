@@ -1425,7 +1425,10 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   also sets that ref (to the clone's commit, to the base commit, or removes it) and clears the member's conflict and
   the conflict text left in the member's clone row, in the same step under the team's lock; a realign that is refused or
   fails, and one that only plans, change neither. A realign of a branch already at its clone clears them too, and a
-  rolled-back restart keeps them. **Sync now** looks at each member's clone first (never running git inside it): when
+  rolled-back restart keeps them. When a realign works but git cannot set that ref, the Tidy panel shows one more line
+  under "Realigned ...": the conflict notice may stay, with the reason, and Sync now tries again (`conflictNote` of the
+  answer; an older core sends none). A refused push of a realign, of the Concierge's push or of landing on the base
+  gives origin's own reason (a rule, push protection) and says to fetch and try again only when origin moved. **Sync now** looks at each member's clone first (never running git inside it): when
   the clone's branch no longer has the parked commit (it was reset or amended), the ref is set to the clone's tip and
   git judges again, so a reset clone's conflict goes and an amended commit that still conflicts stays, now about the
   new commit. A conflict is never dropped while the clone's branch still has the parked commit, or when the clone

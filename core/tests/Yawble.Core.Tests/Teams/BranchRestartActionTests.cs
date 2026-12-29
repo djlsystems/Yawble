@@ -145,6 +145,35 @@ public class BranchRestartActionTests
         return await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
     }
 
+    /// <summary>
+    /// Breaks the member's clone config so git cannot read the clone; the error git prints holds the line number, so a different
+    /// <paramref name="line"/> is a different error text. The clone folder is made a git folder first when it is not one.
+    /// </summary>
+    internal static void BreakCloneConfig(Rig r, int line)
+    {
+        if (!Directory.Exists(Path.Combine(r.AdaClone, ".git"))) AgentGit.Host(r.AdaClone, "init", "-q");
+        var config = Path.Combine(r.AdaClone, ".git", "config");
+        // The file keeps its size whichever line is bad: the plan counts the clone's size.
+        var rows = Enumerable.Range(1, 12).Select(i => i == line ? "=== not a config line" : "# a comment line ").ToList();
+        File.WriteAllText(config, string.Join('\n', rows) + "\n");
+    }
+
+    [Fact]
+    public async Task ARestart_OfAClone_WhoseGitErrorChangesBetweenThePlanAndTheYes_StillGoesThrough()
+    {
+        using var f = new TeamsFixture();
+        var r = await RigAsync(f);
+        BreakCloneConfig(r, 1);
+        var shown = await f.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, "Ada", Idle, null, Ct);
+        Assert.Contains("cannot be read by git", shown.Plan.CloneNote);
+        BreakCloneConfig(r, 9);
+
+        var answer = await f.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, "Ada", Idle, shown.Token, Ct);
+
+        Assert.False(answer.Stale);
+        Assert.True(answer.Result!.Finished);
+        Assert.Equal(r.Trunk, TeamRef(r));
+    }
     internal static string TeamRef(Rig r) => Rev(r.Picked, "refs/heads/" + r.AdaBranch)!;
 
     internal static RestartManifest OnlyJournal(Rig r)

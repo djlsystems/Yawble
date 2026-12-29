@@ -71,6 +71,9 @@ public sealed class PersonGitPush(TimeSpan? timeout = null, string? globalConfig
 {
     private readonly TimeSpan _timeout = timeout ?? TimeSpan.FromMinutes(2);
 
+    /// <summary>Tests only: answers every command in place of git, so a refusal of any wording can be tried without a remote.</summary>
+    internal Func<IReadOnlyList<string>, CancellationToken, Task<GitResult>>? Seam { get; set; }
+
     /// <summary>
     /// Pushes one branch (or, with <paramref name="source"/>, a commit) to origin's refs/heads/<paramref name="branch"/>.
     /// Never forced: the refspec has no '+', and there is no --force anywhere.
@@ -86,6 +89,7 @@ public sealed class PersonGitPush(TimeSpan? timeout = null, string? globalConfig
     /// </summary>
     public async Task<GitResult> RunAsync(string teamRepo, IReadOnlyList<string> args, CancellationToken ct)
     {
+        if (Seam is { } seam) return await seam(args, ct);
         var psi = new ProcessStartInfo("git")
         {
             UseShellExecute = false,
@@ -176,6 +180,12 @@ public static class PushRefusal
                 || status.Contains("rule violations", StringComparison.OrdinalIgnoreCase)));
         return (rule ? "a rule of the repository refused it: " : "origin refused it: ") + reason;
     }
+
+    /// <summary>Whether a force-with-lease push was refused because origin's copy is no longer the commit it was given (git says "stale info").</summary>
+    public static bool IsStale(string output) => output.Contains("(stale info)", StringComparison.Ordinal);
+
+    /// <summary>A push that failed without origin refusing the ref (network, sign-in): git's text as one masked line, never a refusal.</summary>
+    public static string FailureLine(string output) => OneLine(PersonGitPush.Redact(output), 300).TrimEnd('.', ' ');
 
     /// <summary>
     /// The refused branches of one repository, each with its own reason; branches refused for the same reason are named
