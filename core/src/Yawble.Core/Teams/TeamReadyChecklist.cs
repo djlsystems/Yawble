@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Microsoft.Data.Sqlite;
 using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Storage;
 using Yawble.Core.Tasks;
@@ -180,8 +181,17 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         return open;
     }
 
-    /// <summary>The item as it stands now, or null when it is done.</summary>
+    /// <summary>
+    /// The item as it stands now, or null when it is done. An item whose row, file or credential store cannot be read is <see cref="NotChecked"/>:
+    /// one failing item never ends the read of the others, nor the writing of a move's items.
+    /// </summary>
     private ReadyItem? StillOpen(long teamId, ReadyItem item, Func<string, bool>? envSet, Func<string, bool>? envKnown)
+    {
+        try { return StillOpenNow(teamId, item, envSet, envKnown); }
+        catch (Exception e) when (e is SqliteException or System.Text.Json.JsonException or InvalidOperationException || StoreFailed(e)) { return NotChecked(item); }
+    }
+
+    private ReadyItem? StillOpenNow(long teamId, ReadyItem item, Func<string, bool>? envSet, Func<string, bool>? envKnown)
     {
         if (IsMoveSubject(item.Subject)) return MoveStillOpen(teamId, item);
         switch (item.Kind)
@@ -458,23 +468,33 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     private const string NotCheckedText = "This could not be checked now", NotCheckedFix = "open this page again later: it is checked each time the list is read";
 
     /// <summary>
-    /// An item that could not be checked on this read. One with words stays as it was written; one stored without any (what a move wrote, or an import
-    /// while the store failed) says that it could not be checked, marked <c>unchecked</c>. For the reader only: it is never stored, so the next read
-    /// that can check it gives the usual words.
+    /// An item that could not be checked on this read says so, marked <c>unchecked</c>, whether it was stored with words or without: the words
+    /// it was stored with would claim a failure nobody checked. An item a move left unwritten keeps its reason as its fix; the others say to open the
+    /// page again later. An item tied to a row carries its id (and the sort of an integration) but not what it is, so it offers no Allow. The name
+    /// of a link item is the file's entry, never the key it is stored under. For the reader only: it is never stored, so the next read that can check it gives the usual words.
     /// </summary>
-    private static ReadyItem NotChecked(ReadyItem item) => item.Fails.Length > 0 ? item : item with
+    private static ReadyItem NotChecked(ReadyItem item)
     {
-        Fails = NotCheckedText,
-        Fix = item.Fix.Length > 0 ? item.Fix : NotCheckedFix,
-        Detail = new JsonObject { ["unchecked"] = true },
-    };
-
-    /// <summary>Whether a Connection of this name is here; false when the store cannot be asked.</summary>
-    private bool ConnectionIsHere(long teamId, string name)
-    {
-        try { return Probe.ConnectionStateOf(teamId, name, []) != ConnectionState.Missing; }
-        catch (Exception e) when (StoreFailed(e)) { return false; }
+        var detail = new JsonObject { ["unchecked"] = true };
+        var tied = item.NamedFields.Count == 1 && long.TryParse(item.NamedFields[0], NumberStyles.None, CultureInfo.InvariantCulture, out var id)
+            && (IsMoveSubject(item.Subject) || (item.Kind == NotLinked && NotLinkedTable(item.Subject) is not null)) ? id : (long?)null;
+        if (tied is { } row)
+        {
+            detail["id"] = row;
+            if (item.Kind == NotLinked && NotLinkedTable(item.Subject) is not null) detail["sort"] = item.Subject;
+        }
+        var name = item.Kind == NotLinked && item.Subject == LinkSubject && EntryOf(item.LinkEntry) is { Name.Length: > 0 } entry ? entry.Name : item.Name;
+        return item with
+        {
+            Name = name,
+            Fails = NotCheckedText,
+            Fix = IsConfirmSubject(item.Subject) && item.Fix.Length > 0 ? ReasonOf(item.Fix) : NotCheckedFix,
+            Detail = detail,
+        };
     }
+
+    /// <summary>Whether a Connection of this name is here: it needs its existence only, so a locked credential store does not change the answer.</summary>
+    private bool ConnectionIsHere(long teamId, string name) => Probe.ConnectionExists(teamId, name);
 
     /// <summary>
     /// A Connection's (or oauth sign-in's) item as it stands now: null when it works here, else with the text for where it is. When the credential

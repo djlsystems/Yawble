@@ -29,12 +29,19 @@ export function allowNow(it: ReadyItem): string {
   return parts.filter(Boolean).join(', ');
 }
 
-export type ReadAgain = { same: true } | { same: false; gone: boolean; now: ReadyItem | null };
+/** `unchecked`: the item is still on the list, but this computer could not check it on that read (it has its row's id, and no `what`). */
+export type ReadAgain = { same: true } | { same: false; gone: boolean; unchecked?: boolean; now: ReadyItem | null };
 
 /** Reads the checklist again and compares the item with what is on screen. */
 export async function readAgain(api: YawbleApi, teamId: TeamUid, shown: ReadyItem): Promise<ReadAgain> {
   const r = await api.call('teams.readyChecklist', { teamId });
-  const now = (Array.isArray(r?.items) ? r.items : []).find((i) => i.what === shown.what && (i.sort ?? null) === (shown.sort ?? null) && i.id === shown.id) ?? null;
-  if (!now) return { same: false, gone: true, now: null };
+  const items: ReadyItem[] = Array.isArray(r?.items) ? r.items : [];
+  const sameRow = (i: ReadyItem) => i.kind === shown.kind && (i.sort ?? null) === (shown.sort ?? null) && i.id === shown.id;
+  const now = items.find((i) => sameRow(i) && i.what === shown.what) ?? null;
+  if (!now) {
+    // An item the core could not check on this read stays on the list, with its row's id and without what it is: not gone.
+    const unchecked = items.find((i) => i.unchecked === true && i.what === undefined && sameRow(i));
+    return unchecked ? { same: false, gone: false, unchecked: true, now: unchecked } : { same: false, gone: true, now: null };
+  }
   return allowTarget(now) === allowTarget(shown) ? { same: true } : { same: false, gone: false, now };
 }

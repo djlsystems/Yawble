@@ -24,6 +24,12 @@ public sealed record ConnectionSecretKeys(long Id, string Name, string Kind, IRe
 {
     /// <summary>The keys of every secret field the Connection has, set or not.</summary>
     public IReadOnlyList<string> SecretFields { get; init; } = [];
+
+    /// <summary>
+    /// The keys among <see cref="Unknown"/> whose existence check failed with a <see cref="Credentials.CredentialStoreException"/> (a locked store): they may or may
+    /// not be stored. A store with no existence check leaves its keys in Unknown only.
+    /// </summary>
+    public IReadOnlyList<string> Failed { get; init; } = [];
 }
 
 public sealed record ConnectionBrief(long Id, string Name, string Status, string? StatusReason);
@@ -384,15 +390,17 @@ public sealed class ConnectionService
                 catch (Exception e) when (IsLoadFailure(e)) { fields = []; }
                 var set = new List<string>();
                 var unknown = new List<string>();
+                var failed = new List<string>();
                 foreach (var f in fields.Where(f => f.Secret))
                 {
                     bool? has;
                     try { has = index?.Has(Key(r.StoreKey, f.Key)); }
-                    catch (Exception e) when (e is CredentialStoreException or NotSupportedException) { has = null; }
+                    catch (CredentialStoreException) { has = null; failed.Add(f.Key); }
+                    catch (NotSupportedException) { has = null; }
                     if (has is null) unknown.Add(f.Key);
                     else if (has.Value) set.Add(f.Key);
                 }
-                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown) { SecretFields = [.. fields.Where(f => f.Secret).Select(f => f.Key)] };
+                return new ConnectionSecretKeys(r.Id, r.Name, r.Kind, set, unknown) { SecretFields = [.. fields.Where(f => f.Secret).Select(f => f.Key)], Failed = failed };
             }).ToList();
     }
 
