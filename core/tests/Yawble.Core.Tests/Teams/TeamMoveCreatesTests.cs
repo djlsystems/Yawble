@@ -86,7 +86,7 @@ public partial class TeamMoveCreatesTests : IDisposable
     private async Task<Pc> NewPc(string name)
     {
         var root = Directory.CreateDirectory(Path.Combine(_dir, name)).FullName;
-        var db = new TempDb();
+        var db = new TempDb(pooled: true);
         var log = new System.Collections.Concurrent.ConcurrentQueue<string>();
         var store = new MemoryCredentialStore();
         var vault = new TeamEnvVault(store);
