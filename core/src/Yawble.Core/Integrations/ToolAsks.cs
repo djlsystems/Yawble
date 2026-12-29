@@ -535,7 +535,7 @@ public sealed class ToolAskService
 
     /// <summary>The open asks as plain lines (the Concierge's and the companion's status reads).</summary>
     public IReadOnlyList<string> PendingLines() => Asks().Select(a =>
-        $"- {a.Member} asks for {ToolCatalog.Find(a.Tool)?.DisplayName ?? a.Tool}: \"{Clip(a.Reason ?? "", 200)}\"; {a.Count} time(s) since {a.At}" +
+        $"- {a.Member} asks for {ToolCatalog.Find(a.Tool)?.DisplayName ?? a.Tool}: \"{Clip(a.Reason ?? "", 200)}\"; {a.Count} time(s) since {Concierge.ConciergeTime.Text(a.At)}" +
         (a.State == "installing" ? ", installing now" : a.Error is null ? "" : $", the last install failed: {Clip(a.Error, 200)}") + $" (tool request {a.Id})").ToList();
 
     // ------------------------------------------------------------------ the person's answer

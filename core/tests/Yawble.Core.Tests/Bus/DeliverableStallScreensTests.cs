@@ -183,7 +183,7 @@ public class DeliverableStallScreensTests
         Assert.Contains($"- deliverable {root}: {words}", status);
 
         var deliverables = await rig.Tool("team_deliverables");
-        Assert.StartsWith($"#{root} [stalled] plan the work", deliverables);
+        Assert.Contains($"\n#{root} [stalled] plan the work", deliverables);
         Assert.Contains($" - {words}", deliverables);
 
         // Raised: the Concierge says so too.

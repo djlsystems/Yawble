@@ -162,7 +162,7 @@ public class NeedsYouToolTests : IDisposable
             _ => new JsonArray(),
         })).CallAsync(ConciergeReadTools.NeedsYou, [], Ct);
 
-        Assert.Contains("[question] Which database? | team: Alpha (uid 0194c1a0-0000-7000-8000-000000000001) | at 2031-03-04T21:45:00.0000000Z | id: 7", text);
+        Assert.Contains($"[question] Which database? | team: Alpha (uid 0194c1a0-0000-7000-8000-000000000001) | at {ConciergeTime.Text("2031-03-04T21:45:00.0000000Z")} | id: 7", text);
         Assert.Contains("| request: 7", text);
         Assert.Contains("| deliverable: 41", text);
         Assert.Contains("| cards: 512,513", text);
