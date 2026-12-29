@@ -79,17 +79,88 @@ public class BranchRestartActionTests
     /// Alpha on a person's repository: Ada's team copy holds one commit of its own (<c>Old</c>), origin (the fake, and a remote
     /// entry with a remote-tracking ref) has it too, and Ada's clone holds an uncommitted file. Fresh clones are fake folders.
     /// </summary>
-    internal static async Task<Rig> RigAsync(TeamsFixture f, bool originCopy = true)
+    /// <summary>
+    /// What every rig starts from, made once per test run with the real git and then copied for each test: git (a process each
+    /// on Windows) is run for the template only. <c>Picked</c> is the person's repository with its one commit, <c>Final</c> the same
+    /// repository with Ada's own branch added (only its .git differs), <c>Bare</c> the empty origin folder, and <c>Clone</c> a member's
+    /// clone (no remote, on the member's own branch) by name. The origin url in the template's config is the template's own bare path.
+    /// </summary>
+    private sealed record Template(string Dir, string Picked, string Final, string Bare, string First, string Old, Dictionary<string, string> Clones);
+
+    private static readonly Lazy<Template> RigTemplate = new(BuildTemplate);
+
+    private static Template BuildTemplate()
     {
-        var (_, ada, ben) = f.Team();
-        var picked = Path.Combine(f.Db.Dir, "local-repo");
+        var dir = Path.Combine(TestTemp.Root, "yawble-test-restartrig-" + Environment.ProcessId);
+        TestFiles.DeleteTree(dir);
+        Directory.CreateDirectory(dir);
+        AppDomain.CurrentDomain.ProcessExit += (_, _) => { try { TestFiles.DeleteTree(dir); } catch (Exception) { } };
+        var picked = Path.Combine(dir, "picked");
         Directory.CreateDirectory(picked);
         AgentGit.Host(picked, "init", "-q", "-b", "trunk");
         var first = Commit(picked, "README.md", "# service\n");
-        var bare = Path.Combine(f.Db.Dir, "origin.git");
-        AgentGit.Host(f.Db.Dir, "init", "-q", "--bare", bare);
+        var bare = Path.Combine(dir, "origin.git");
+        AgentGit.Host(dir, "init", "-q", "--bare", bare);
         AgentGit.Host(picked, "remote", "add", "origin", bare);
         AgentGit.Host(picked, "update-ref", "refs/remotes/origin/trunk", first);
+        var clones = new Dictionary<string, string>();
+        foreach (var name in new[] { "Ada", "Ben" })
+        {
+            var path = Path.Combine(dir, "clone-" + name);
+            Copy(picked, path);
+            AgentGit.Host(path, "remote", "remove", "origin");
+            AgentGit.Host(path, "switch", "-q", "-c", TeamRepos.BranchFor("Alpha", name));
+            clones[name] = path;
+        }
+        var final = Path.Combine(dir, "final");
+        Copy(picked, final);
+        AgentGit.Host(final, "switch", "-q", "-c", TeamRepos.BranchFor("Alpha", "Ada"), "trunk");
+        var old = Commit(final, "ada.txt", "ada");
+        AgentGit.Host(final, "switch", "-q", "trunk");
+        return new Template(dir, picked, final, bare, first, old, clones);
+    }
+
+    /// <summary>Copies a folder; a file that is already there and read-only (a git object, named by its content) is left as it is.</summary>
+    private static void CopyOver(string from, string to)
+    {
+        Directory.CreateDirectory(to);
+        foreach (var file in Directory.GetFiles(from))
+        {
+            var target = Path.Combine(to, Path.GetFileName(file));
+            if (File.Exists(target) && File.GetAttributes(target).HasFlag(FileAttributes.ReadOnly)) continue;
+            File.Copy(file, target, overwrite: true);
+        }
+        foreach (var dir in Directory.GetDirectories(from)) CopyOver(dir, Path.Combine(to, Path.GetFileName(dir)));
+    }
+
+    /// <summary>The prepared repository's origin url (the template's bare folder) is this test's bare folder.</summary>
+    private static void PointOriginAt(string repo, string templateBare, string bare)
+    {
+        var config = Path.Combine(repo, ".git", "config");
+        var text = File.ReadAllText(config);
+        var changed = text.Replace(InConfig(templateBare), InConfig(bare), StringComparison.Ordinal);
+        if (changed == text) throw new InvalidOperationException("the prepared repository's origin url was not found in its config");
+        File.WriteAllText(config, changed);
+    }
+
+    /// <summary>Git writes a path into its config with every backslash doubled.</summary>
+    private static string InConfig(string path) => path.Replace("\\", "\\\\", StringComparison.Ordinal);
+
+    /// <summary>
+    /// Alpha on a person's repository: Ada's team copy holds one commit of its own (<c>Old</c>), origin (the fake, and a remote
+    /// entry with a remote-tracking ref) has it too, and Ada's clone holds an uncommitted file. Fresh clones are fake folders.
+    /// The repositories are copies of one prepared set (<see cref="RigTemplate"/>): no git runs here except one update-ref.
+    /// </summary>
+    internal static async Task<Rig> RigAsync(TeamsFixture f, bool originCopy = true)
+    {
+        var t = RigTemplate.Value;
+        var first = t.First;
+        var (_, ada, ben) = f.Team();
+        var picked = Path.Combine(f.Db.Dir, "local-repo");
+        Copy(t.Picked, picked);
+        var bare = Path.Combine(f.Db.Dir, "origin.git");
+        Copy(t.Bare, bare);
+        PointOriginAt(picked, t.Bare, bare);
         await f.Repos.UseExistingRepoAsync(ada.TeamId, "Alpha", picked, Ct);
         var repo = f.Repos.RepoOf(ada.TeamId)!;
         var adaBranch = TeamRepos.BranchFor("Alpha", "Ada");
@@ -97,9 +168,7 @@ public class BranchRestartActionTests
         foreach (var m in new[] { ada, ben })
         {
             var path = f.Repos.CheckoutOf(m, repo).ClonePath;
-            Copy(picked, path);
-            AgentGit.Host(path, "remote", "remove", "origin");
-            AgentGit.Host(path, "switch", "-q", "-c", TeamRepos.BranchFor("Alpha", m.Name));
+            Copy(t.Clones[m.Name], path);
         }
         var adaClone = f.Repos.CheckoutOf(ada, repo).ClonePath;
         File.WriteAllText(Path.Combine(adaClone, Wip), "not committed");
@@ -117,9 +186,10 @@ public class BranchRestartActionTests
                 cmd.ExecuteNonQuery();
             }
         }
-        AgentGit.Host(picked, "switch", "-q", "-c", adaBranch, "trunk");
-        var old = Commit(picked, "ada.txt", "ada");
-        AgentGit.Host(picked, "switch", "-q", "trunk");
+        // Ada's own branch in the team's copy: what the template's second repository has more than the first (refs, logs, objects).
+        CopyOver(Path.Combine(t.Final, ".git"), Path.Combine(picked, ".git"));
+        PointOriginAt(picked, t.Bare, bare);
+        var old = t.Old;
         var origin = new FakeOrigin();
         origin.Refs["trunk"] = first;
         if (originCopy)
