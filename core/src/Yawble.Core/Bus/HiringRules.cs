@@ -246,10 +246,16 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
         return r with { RatioOf = of.Role };
     }
 
+    /// <summary>What the Manager is told of a hire list row whose role is not in the catalog: by the hiring tool, and by a hire that gave no job.</summary>
+    internal static string RoleMissingText(string role) =>
+        $"the role {role} is not on this computer, so it has no job here: give job (its standing job on the team) with the hire, or ask the person to add the role under Settings > Teams > Roles";
+
     /// <summary>
     /// What a hire takes from the team's hire list: with a list, the role is required and must be on it,
     /// and the agent, model and job are the row's (a <paramref name="cli"/> or <paramref name="job"/> that differs is
-    /// refused). Without a list a role is optional (a catalog role; its job when none is given) and the rest is as given.
+    /// refused). A row whose role is not on this computer (it came with a team file) has no job of its own: the
+    /// <paramref name="job"/> given is taken, and a hire with none is refused. Without a list a role is optional (a catalog
+    /// role; its job when none is given) and the rest is as given.
     /// The name defaults to the role word, and a name given must start with it.
     /// </summary>
     internal (string Name, string? Cli, string? Job, string Model, string? Role) HireTerms(long teamId, string? name, string? cli, string? job, string? role)
@@ -286,9 +292,11 @@ internal sealed class HiringRules(BusStore store, Func<string, string> checkCli,
         if (row is null)
             return (label, cli, string.IsNullOrWhiteSpace(job) ? catalog!.Job : job, "", catalog!.Name);
 
-        var roleJob = catalog?.Job ?? "";
         if (!string.IsNullOrWhiteSpace(cli) && !string.Equals(CheckCli(cli.Trim()), row.Agent, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("bad_cli", $"a {row.Role} on this team runs on {row.Agent} (the team's hire list); leave cli out");
+        if (catalog is null)
+            return (label, row.Agent, string.IsNullOrWhiteSpace(job) ? throw new BusRefusal("role_missing", RoleMissingText(row.Role)) : job.Trim(), row.Model ?? "", row.Role);
+        var roleJob = catalog.Job;
         if (!string.IsNullOrWhiteSpace(job) && !string.Equals(job.Trim(), roleJob, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("bad_job", $"a {row.Role}'s job is the role's own: \"{roleJob}\"; leave job out and put the work in the card you tell it");
         return (label, row.Agent, roleJob, row.Model ?? "", row.Role);

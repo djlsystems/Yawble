@@ -103,6 +103,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     job, is refused with the reason; the refusal for a role names the roles on the list.
   - The Manager's `hiring` tool lists the rows (role, description, agent, model) and whether each agent can run on this
     computer now.
+  - A row of an imported or moved team can name a role that is not on this computer. `hiring` says so on that row, and
+    a hire from it takes the job the Manager gives, with the row's agent and model; with no job it is refused, and the
+    reason says to give one or to have you add the role under Settings > Teams > Roles. Once the role is added, the row
+    is like any other. See [The computer's roles](export-import-team.md#what-the-file-does-not-hold).
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
   - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
     - **Count** (1 to 40): hire this many of the role.
