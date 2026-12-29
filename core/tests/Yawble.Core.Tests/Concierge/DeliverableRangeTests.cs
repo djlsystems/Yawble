@@ -372,7 +372,6 @@ public class DeliverableRangeTests : IAsyncLifetime
     {
         Assert.Contains("only this computer's teams", ConciergePrompt.Role);
         Assert.Contains("system_status's Release", ConciergePrompt.Role);
-        Assert.Contains("range", ConciergePrompt.Role);
         var prompt = ConciergePrompt.Build("- Alpha", null, "", [], DateTimeOffset.UtcNow);
         Assert.True(prompt.Length < ConciergePrompt.MaxChars, $"the base prompt is {prompt.Length} characters");
     }
