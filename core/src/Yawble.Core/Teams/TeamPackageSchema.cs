@@ -78,7 +78,8 @@ internal static class TeamPackageSchema
 
     /// <summary>
     /// The primary keys and unique values that are text, not ids moved by an offset at the merge: they would collide with the
-    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging.
+    /// original when a copy is imported to the computer the original is on, so a copy re-keys them in staging. A team that is no
+    /// copy re-keys only those already here: a team deleted here leaves rows behind that keep theirs.
     /// </summary>
     public static readonly IReadOnlyList<CopyRekey> CopyRekeys =
     [
@@ -122,6 +123,8 @@ internal static class TeamPackageSchema
     private static readonly HashSet<string> MessageColumns = new(StringComparer.Ordinal)
     {
         "deliverable", "deliverable_id", "correlation_id", "causation_seq", "since_seq", "position", "dispatched_deliverable",
+        "max_seq", "last_end", "last_instr", "first_member", // deliverable_heads: its newest message, end and instruction, its first from a member
+        "origin_seq", "fired_seq", "last_seq", "failure_decision_seq",
     };
 
     /// <summary>Columns that hold a bus run's id.</summary>
@@ -231,6 +234,7 @@ internal static class TeamPackageSchema
         if (column == "script_id") return "scripts";
         if (t.Name == Messages && column == "seq") return Messages;
         if (t.Name == "deliverable_heads" && column == "id") return Messages;
+        if (t.Name == "concierge_messages" && column == "seq") return Messages; // what an update was about
         if (column == "id" && soleKey) return t.Name;
         if (column == "member_id") return "members";
         if (MessageColumns.Contains(column)) return Messages;
@@ -259,15 +263,21 @@ internal static class TeamPackageSchema
         }
     }
 
-    /// <summary>Columns that hold a place in the log, not a link to a row: a subscriber's cursor, where a watch starts matching.</summary>
+    /// <summary>
+    /// Columns a row is not left out for: a place in the log (a subscriber's cursor, where a watch starts matching), or a
+    /// message the row only names (a deliverable's row goes by its own id).
+    /// </summary>
     private static readonly HashSet<(string Table, string Column)> LogMarks =
-        [("cursors", "position"), ("concierge_watches", "since_seq"), ("backlog_items", "dispatched_deliverable"), ("script_proposals", "script_id")];
+        [("cursors", "position"), ("concierge_watches", "since_seq"), ("backlog_items", "dispatched_deliverable"), ("script_proposals", "script_id"),
+         ("deliverable_heads", "max_seq"), ("deliverable_heads", "last_end"), ("deliverable_heads", "last_instr"), ("deliverable_heads", "first_member"),
+         ("messages", "origin_seq"), ("wakes", "fired_seq")];
 
     /// <summary>
-    /// Columns that only say which deliverable a row of essentials was written in (a skill version): when that deliverable is
+    /// Columns that only say which deliverable a row of essentials was written in (a skill version), or which message a row
+    /// last had to do with (a trigger's last fire, a script's open decision, a Concierge update): when that deliverable is
     /// left out the row stays and the column is cleared.
     /// </summary>
-    private static readonly HashSet<(string Table, string Column)> Provenance = [("skill_versions", "deliverable_id")];
+    private static readonly HashSet<(string Table, string Column)> Provenance = [("skill_versions", "deliverable_id"), ("triggers", "last_seq"), ("script_uses", "failure_decision_seq"), ("concierge_messages", "seq")];
 
     /// <summary>
     /// The rows an export leaves out with the deliverables <paramref name="deliverables"/> (a query of their ids): their

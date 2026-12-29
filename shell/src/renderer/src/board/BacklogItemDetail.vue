@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { deliverableIdLabel } from '../../../shared/deliverableLabel';
-// An opened backlog item: its type (saved when picked), its toolbar (Read / Edit the spec; mark ready, dispatch, mark implemented, archive; or
+// An opened backlog item: its type and the team it is meant for (saved when picked), its toolbar (Read / Edit the spec; mark ready, dispatch, mark implemented, archive; or
 // restore and delete when archived), the dispatch form, the title and spec with Save and Discard, its attachments (the
 // page's slot: the same files code serves the new item's form), and the teams it went to.
 import { computed } from 'vue';
 import type { BacklogItem, BacklogItemDetail, BacklogType, TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
 import { readOnly } from '../remoteAccess';
+import BacklogTeamSelect from './BacklogTeamSelect.vue';
 import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import type { YawbleApi } from '../../../shared/ipc';
 import type { CoreMethod } from '../../../shared/methods';
@@ -15,7 +16,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
 import BacklogDispatch, { type DispatchChoice } from './BacklogDispatch.vue';
 import { ago } from './cards';
-import { ShownLabel, TitleMax, shownState } from './backlogStates';
+import { sentElsewhere, ShownLabel, TitleMax, shownState } from './backlogStates';
 
 const props = defineProps<{
   api: YawbleApi;
@@ -44,6 +45,8 @@ const props = defineProps<{
   reload: () => Promise<void>;
   /** Saves the item's type picked here (true when saved; a refusal shows on the page). */
   saveType: (item: BacklogItem, type: BacklogType) => Promise<boolean>;
+  /** Saves the team the item is meant for ('' for none), the same way. */
+  saveTeam: (item: BacklogItem, team: string) => Promise<boolean>;
 }>();
 const emit = defineEmits<{
   close: [];
@@ -92,6 +95,13 @@ const teamLinks = computed(() => {
       <button v-if="phone" class="tool back" title="Back to the backlog" data-test="backlog-item-back" @click="emit('close')">← Backlog</button>
       <button v-else class="tool" title="Close" aria-label="Close" @click="emit('close')"><Icon name="close" :size="16" /></button>
     </div>
+
+    <!-- An archived item's team can be set too: an export carries archived items. -->
+    <label class="meant small">Meant for
+      <BacklogTeamSelect :value="item.team" :teams="teams" small :save="(t) => saveTeam(item, t)" :disabled="readOnly || busy" data-test="backlog-item-team"
+        title="Exporting or moving this team takes the item with it" />
+      <span v-if="sentElsewhere(item)" class="muted" data-test="backlog-item-sent">sent to {{ sentElsewhere(item) }}</span>
+    </label>
 
     <!-- The item's toolbar: how the spec is shown (Read / Edit) on the left; what to do with the item on the right,
          in the order it happens (mark ready, dispatch, mark implemented), then Archive. -->
@@ -167,6 +177,7 @@ const teamLinks = computed(() => {
 .item > textarea.ibody { resize: none; box-sizing: border-box; }
 .item.dropping { outline: 2px dashed var(--accent); outline-offset: -2px; }
 .ihead { display: flex; align-items: center; gap: 8px; }
+.meant { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink-soft); }
 .item input, .item textarea { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .item textarea { font-family: ui-monospace, Consolas, monospace; font-size: 12.5px; }
 /* The item's toolbar: icon buttons as in a window's toolbar (a tooltip names each); Read / Edit is a segmented pair. */

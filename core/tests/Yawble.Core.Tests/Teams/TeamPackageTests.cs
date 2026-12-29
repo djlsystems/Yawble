@@ -287,6 +287,138 @@ public class TeamPackageTests : IDisposable
         Assert.True(target.Scalar("SELECT seq FROM board_cursor;") >= target.Scalar("SELECT max(seq) FROM messages WHERE team_id = $t;", ("$t", result.TeamId)));
     }
 
+    private const string HeadsThatDifferFromTheirMessages = """
+        SELECT count(*) FROM deliverable_heads h JOIN (
+            SELECT correlation_id AS id, max(seq) AS top,
+                   max(CASE WHEN type IN ('deliverable.completed', 'deliverable.closed', 'deliverable.expired') THEN seq END) AS ended,
+                   max(CASE WHEN type LIKE 'agent.instruction.%' THEN seq END) AS told,
+                   min(CASE WHEN instr(source, '/') > 0 THEN seq END) AS member
+            FROM messages GROUP BY correlation_id) m ON m.id = h.id
+        WHERE h.max_seq IS NOT m.top OR h.last_end IS NOT m.ended OR h.last_instr IS NOT m.told OR h.first_member IS NOT m.member;
+        """;
+    private const string OriginsOutsideTheirDeliverable =
+        "SELECT count(*) FROM messages m WHERE m.origin_seq IS NOT NULL AND NOT EXISTS (SELECT 1 FROM messages o WHERE o.seq = m.origin_seq AND o.correlation_id = m.correlation_id);";
+
+    /// <summary>
+    /// Alpha with one ended and one open deliverable, imported on a computer whose own messages already use those numbers, so
+    /// every message of the team gets a new one.
+    /// </summary>
+    private async Task<(Computer Target, long TeamId)> AlphaWithAnEndedDeliverable_Imported()
+    {
+        var (target, id, _) = await AlphaImported_WithItsFile();
+        return (target, id);
+    }
+
+    private async Task<(Computer Target, long TeamId, string File)> AlphaImported_WithItsFile()
+    {
+        var (source, id) = await SourceWithAlpha();
+        var messages = new BusStore(source.Db.ConnectionString);
+        var root = messages.Append(new NewMessage("agent.instruction.Alpha/Ada", "{\"text\":\"do it\"}", "person"));
+        var said = messages.Append(new NewMessage("agent.progress", "{}", "Alpha/Ada", root.Seq));
+        messages.Append(new NewMessage(MessageTypes.DeliverableCompleted, "{}", "Alpha/Manager", said.Seq));
+        messages.Append(new NewMessage("agent.instruction.Alpha/Ada", "{\"text\":\"and this\"}", "person"));
+        source.Exec("INSERT INTO run_records (run_key, team, team_id, member, cli, kind, backend, started_at) VALUES ('r-one', 'Alpha', $t, 'Ada', 'claude', 'headless', 'fake', 't');", ("$t", id));
+        var file = Export(source, id);
+        var target = await NewComputer("target");
+        await target.Engine.CreateTeamAsync("Local", ct: Ct);
+        await target.Engine.AddMemberAsync("Local", "Bob", ct: Ct);
+        for (var i = 0; i < 20; i++) await target.Engine.PersonTellAsync("Local", "Bob", "work here " + i, ct: Ct);
+        target.Exec("INSERT OR REPLACE INTO board_cursor (id, seq) VALUES (1, (SELECT max(seq) FROM messages));");
+        return (target, (await target.Engine.ImportTeamAsync(file, null, Ct)).TeamId, file);
+    }
+
+    [Fact]
+    public async Task AnImportedDeliverable_PointsAtItsOwnMessages_AndTheListReadsWhichHaveEnded()
+    {
+        var (target, id) = await AlphaWithAnEndedDeliverable_Imported();
+
+        Assert.Equal(0, target.Scalar(HeadsThatDifferFromTheirMessages));
+        Assert.Equal(0, target.Scalar(OriginsOutsideTheirDeliverable));
+        var heads = new BusStore(target.Db.ConnectionString).DeliverableHeads();
+        var ended = Assert.Single(heads, h => h.Ended);
+        Assert.Equal(id, target.Scalar("SELECT team_id FROM deliverable_heads WHERE id = $d;", ("$d", ended.Id)));
+        Assert.Equal((MessageTypes.DeliverableCompleted, "Alpha/Ada"), (ended.EndType, ended.FirstMemberSource));
+    }
+
+    /// <summary>Deletes the imported team, its waiting work gone first (a team with work waiting is not deleted).</summary>
+    private static async Task DeleteAlpha(Computer pc, long id)
+    {
+        pc.Exec("DELETE FROM run_queue WHERE member_id IN (SELECT id FROM members WHERE team_id = $t);", ("$t", id));
+        pc.Exec("DELETE FROM pending_deliveries WHERE subscriber LIKE 'Alpha/%';");
+        var folder = Path.Combine(pc.Teams, pc.Text("SELECT folder FROM teams WHERE id = $t;", ("$t", id))!);
+        await pc.Engine.DeleteTeamAsync("Alpha", Ct);
+        TestFiles.DeleteTree(folder); // the app's repositories service does it; there is none here
+    }
+
+    /// <summary>
+    /// A team moved here, deleted, and moved here again: the deleted team's messages stay in the history under its id, so the new one
+    /// must not get that id (their numbers would collide, and it would take over the old rows).
+    /// </summary>
+    [Fact]
+    public async Task ATeamImportedAgain_AfterItWasDeleted_GetsAnIdNoTeamHadBefore()
+    {
+        var (target, first, file) = await AlphaImported_WithItsFile();
+        await DeleteAlpha(target, first);
+        Assert.NotEqual(0, target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first)));
+        var old = target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first));
+
+        var again = await target.Engine.ImportTeamAsync(file, null, Ct);
+
+        // The run's record is here twice, each under its own team and key: the first keeps the one it had.
+        Assert.Equal("r-one", target.Text("SELECT run_key FROM run_records WHERE team_id = $t;", ("$t", first)));
+        Assert.StartsWith("r-", target.Text("SELECT run_key FROM run_records WHERE team_id = $t AND run_key <> 'r-one';", ("$t", again.TeamId)));
+        Assert.True(again.TeamId > first, $"{again.TeamId} was used before (the first was {first})");
+        Assert.Equal(old, target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", first)));
+        Assert.Equal(1, new BusStore(target.Db.ConnectionString).DeliverableHeads()
+            .Count(h => h.Ended && target.Scalar("SELECT team_id FROM deliverable_heads WHERE id = $d;", ("$d", h.Id)) == again.TeamId));
+    }
+
+    [Fact]
+    public async Task Migration0131_PutsRightTheNumbersAnEarlierImportLeft_AndOneBadRowNeverFailsTheList()
+    {
+        var (target, id) = await AlphaWithAnEndedDeliverable_Imported();
+        // The imported team is paused, so its rows stand still; the computer's own team goes on working meanwhile.
+        string All() => target.Text("SELECT group_concat(id || ':' || max_seq || ':' || ifnull(last_end, '-') || ':' || ifnull(last_instr, '-') || ':' || ifnull(first_member, '-'), ' ') FROM (SELECT * FROM deliverable_heads WHERE team_id = $t ORDER BY id);", ("$t", id))
+            + " | " + target.Text("SELECT group_concat(seq || ':' || ifnull(origin_seq, '-'), ' ') FROM (SELECT * FROM messages WHERE team_id = $t ORDER BY seq);", ("$t", id));
+        var right = All();
+        // As the import left them: the old computer's numbers, 5000 lower than the new ones would be, so none of them is a message here.
+        target.Exec("UPDATE deliverable_heads SET max_seq = max_seq + 5000, last_end = last_end + 5000, last_instr = last_instr + 5000, first_member = first_member + 5000 WHERE team_id = $t;", ("$t", id));
+        target.Exec("UPDATE messages SET origin_seq = origin_seq + 5000 WHERE team_id = $t AND origin_seq IS NOT NULL;", ("$t", id));
+        Assert.NotEqual(0, target.Scalar(HeadsThatDifferFromTheirMessages));
+
+        // One row that points nowhere does not fail the list of every team's deliverables.
+        var heads = new BusStore(target.Db.ConnectionString).DeliverableHeads();
+        Assert.Contains(heads, h => !h.Ended);
+        var ended = Assert.Single(heads, h => h.Ended);
+        Assert.Null(ended.EndType);
+        Assert.Equal(ended.Last, ended.EndAt);
+
+        target.Exec("DELETE FROM schema_migrations WHERE name = '0131_imported_message_numbers';");
+        SchemaMigrator.Migrate(target.Db.ConnectionString);
+        Assert.Equal(right, All());
+        Assert.Equal(0, target.Scalar(HeadsThatDifferFromTheirMessages));
+        Assert.Equal(0, target.Scalar(OriginsOutsideTheirDeliverable));
+    }
+
+    /// <summary>
+    /// Every whole-number column of a table a package carries is either renumbered on import or listed here as not an id, so a new
+    /// column that holds one cannot be forgotten.
+    /// </summary>
+    [Fact]
+    public void EveryNumberNamedLikeAMessage_IsRenumberedOnImport()
+    {
+        using var db = new TempDb();
+        using var c = Db.Open(db.ConnectionString);
+        var (carried, _) = TeamPackageSchema.Plan(c);
+        // run_items.seq counts a run's own items.
+        var notMessages = new HashSet<string> { "run_items.seq" };
+        var forgotten = carried
+            .SelectMany(t => t.Columns.Where(n => n is "seq" or "last_end" or "last_instr" or "first_member" || n.EndsWith("_seq", StringComparison.Ordinal))
+                .Where(n => !t.Spaces.ContainsKey(n)).Select(n => $"{t.Name}.{n}"))
+            .Where(n => !notMessages.Contains(n)).ToList();
+        Assert.Empty(forgotten);
+    }
+
     [Fact]
     public async Task TheSameTeamTwice_IsBlocked_WithoutADuplicate()
     {

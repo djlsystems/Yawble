@@ -28,16 +28,18 @@ public sealed partial class BusEngine
             var homeFiles = TeamExportProfile.HomeFileCandidates(source.TeamRoot, ct: ct);
             IReadOnlyList<DataGroupSize> groups;
             IReadOnlyList<DataExportPart> parts;
+            DataBacklogCounts backlog;
             using (var c = Db.OpenReadOnly(_store.ConnectionString))
             {
                 groups = TeamDataDiagnostics.MeasureDatabase(c, teamId, team.Name, ct);
                 parts = TeamDataDiagnostics.MeasureParts(c, teamId, team.Name, source.TranscriptsRoot, homeFiles, ct);
+                backlog = TeamDataDiagnostics.CountBacklog(c, teamId);
             }
             var folder = TeamDataDiagnostics.MeasureFolder(source.TeamRoot, members, m => cleanup?.IsGoing(team.Name, m) == true, ct);
             var (estimate, pieces) = TeamPackage.EstimateByPiece(source, ct, ExportOptions.Essentials, _store.Clock);
             var essentials = new DataExportProfile(TeamPackageImport.ProfileEssentials, TeamExportProfile.EssentialsLabel, TeamExportProfile.EssentialsIncludes,
                 estimate.Bytes, pieces, TeamExportProfile.EssentialsNotCounted);
-            return new TeamDataReport(teamId, _store.Clock.GetUtcNow(), groups, folder.Files, folder.Members, [essentials], parts, homeFiles);
+            return new TeamDataReport(teamId, _store.Clock.GetUtcNow(), groups, folder.Files, folder.Members, [essentials], parts, homeFiles, backlog);
         }, ct);
     }
 

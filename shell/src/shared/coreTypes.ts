@@ -305,6 +305,8 @@ export interface UpdateStatus {
   current: string; state: 'idle' | 'checking' | 'upToDate' | 'available' | 'downloading' | 'ready' | 'error' | 'managed';
   latest: string | null; available: boolean; notesUrl: string; canInstall: boolean; auto: boolean;
   checkedAt: string | null; error: string | null; downloaded: number; size: number;
+  /** The newest release has no files for this computer yet: they are expected, and looked for every few minutes (state "error"). An older core never says so. */
+  waitingForFiles?: boolean;
   /** The organization manages updates (a Windows policy): the app checks nothing. */
   managed?: boolean;
   /** The download's publisher signature is checked (Windows); false on Linux, where only its SHA-256 and contents are. */
@@ -3096,6 +3098,8 @@ export interface DataDiagnosticsAnswer {
   groups: DataGroup[]; files: DataFileKindRow[]; members: DataMemberRow[]; profiles: DataExportProfile[];
   /** The optional parts and the large home files to pick from (absent on an older core). */
   parts?: DataExportPart[]; homeFiles?: DataHomeFile[];
+  /** The backlog items an export carries (archived: how many of them are), and the live items meant for no team (absent on an older core). */
+  backlog?: { items: number; archived: number; noTeam: number } | null;
 }
 /** teams.dataCleanup, teams.dataRemoveMemberFolder and teams.dataRemoveHomeEntry: what a clean-up removed and what it left. */
 export interface DataCleanupAnswer { removedBytes: number; removedEntries: number; skipped: { path: string; reason: string }[] }

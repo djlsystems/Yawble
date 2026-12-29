@@ -421,6 +421,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             ["worktreeBytes"] = m.WorktreeBytes, ["profileBytes"] = m.ProfileBytes, ["tempBytes"] = m.TempBytes,
             ["deleted"] = m.Deleted, ["folderBytes"] = m.FolderBytes,
         })]),
+        ["backlog"] = r.Backlog is { } b ? new JsonObject { ["items"] = b.Items, ["archived"] = b.Archived, ["noTeam"] = b.NoTeam } : null,
         ["profiles"] = new JsonArray([.. r.Profiles.Select(p => (JsonNode?)new JsonObject
         {
             ["key"] = p.Key, ["label"] = p.Label, ["includes"] = new JsonArray([.. p.Includes.Select(i => (JsonNode?)i)]), ["estimateBytes"] = p.EstimateBytes,

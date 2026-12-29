@@ -8,7 +8,7 @@ import { errorText } from '../api';
 import { dateTime } from '../time';
 import BusyLabel from './BusyLabel.vue';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
-import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy } from '../updateActivity';
+import { downloadPercent, downloadingText, fastUpdateReads, onUpdateActivity, updateBusy, waitingForFilesText } from '../updateActivity';
 
 /**
  * The line at the top of the window about an update to the app itself (updates.status): downloading, ready to install
@@ -238,7 +238,7 @@ async function checkNow() {
   catch (e) { told.value = errorText(e); return; }
   const s = status.value;
   if (s.state === 'upToDate') told.value = `Yawble ${s.current} is the latest version.`;
-  else if (s.state === 'error') told.value = s.error;
+  else if (s.state === 'error') told.value = s.waitingForFiles ? waitingForFilesText(s) : s.error;
 }
 
 let gone = false;
@@ -264,6 +264,12 @@ defineExpose({ checkNow, refresh });
   <div v-if="show" class="update-banner" role="status" data-test="update-banner" :data-state="status!.state">
     <template v-if="installProblem">
       <span class="text" data-test="update-install-problem">Yawble {{ status!.latest }} is available, but this copy cannot update itself: {{ installProblem }}.</span>
+    </template>
+    <template v-else-if="status!.waitingForFiles && status!.canInstall && !adminOnly">
+      <span class="text" data-test="update-waiting-files">{{ waitingForFilesText(status!) }}</span>
+      <button v-if="!api.remote || !readOnly" type="button" :disabled="busy === 'download'" data-test="update-look-again" @click="download">
+        <BusyLabel :busy="busy === 'download'" text="Looking…">Look again</BusyLabel>
+      </button>
     </template>
     <template v-else-if="api.remote">
       <span class="text">Yawble {{ status!.latest }} is available. The app restarts on the computer to install it.</span>
@@ -313,7 +319,7 @@ defineExpose({ checkNow, refresh });
         <button type="button" class="mini" data-test="update-wait" @click="confirm = null">Wait</button>
       </template>
     </span>
-    <span v-if="error || (status!.state === 'error' && status!.error)" class="error" data-test="update-error">{{ error ?? status!.error }}</span>
+    <span v-if="error || (status!.state === 'error' && status!.error && !status!.waitingForFiles)" class="error" data-test="update-error">{{ error ?? status!.error }}</span>
   </div>
   <p v-else-if="told" class="told" data-test="update-told">{{ told }} <button class="mini" type="button" @click="told = null">Dismiss</button></p>
   <div v-if="!api.remote && countdownSeconds !== null" class="update-banner" role="alert" data-test="update-auto-countdown">

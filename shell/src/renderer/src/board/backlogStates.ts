@@ -12,6 +12,10 @@ export function shownState(i: BacklogItem): Shown {
   if ((i.state === 'ready' || i.state === 'pending') && i.dispatchedAt) return i.inFlight ? 'flight' : 'dispatched';
   return i.state;
 }
+/** Two names of one team: the core compares them ignoring case. */
+export const sameTeamName = (a: string | null | undefined, b: string | null | undefined): boolean => !!a && !!b && a.toLowerCase() === b.toLowerCase();
+/** The team it was sent to when that is not the team it is meant for (null: never sent, or sent to its own team). */
+export const sentElsewhere = (i: BacklogItem): string | null => (i.dispatchedTeam && !sameTeamName(i.dispatchedTeam, i.team) ? i.dispatchedTeam : null);
 /** The longest title an item takes. */
 export const TitleMax = 200;
 

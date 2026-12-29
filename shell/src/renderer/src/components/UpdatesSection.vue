@@ -8,7 +8,7 @@ import BusyLabel from './BusyLabel.vue';
 import InfoTip from './InfoTip.vue';
 import { generalTips } from '../settingsTips';
 import { READ_ONLY_TITLE, readOnly, vChange } from '../remoteAccess';
-import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy } from '../updateActivity';
+import { downloadPercent, downloadingText, fastUpdateReads, noteUpdateActivity, updateBusy, waitingForFilesText } from '../updateActivity';
 
 /** Settings > General, Updates: this version, the newest release, automatic checks, Check now. */
 const props = defineProps<{ api: YawbleApi; pollMs?: number }>();
@@ -69,7 +69,7 @@ function line(s: UpdateStatus): string {
     case 'available': return `Yawble ${s.latest} is available.`;
     case 'downloading': return downloadingText(s);
     case 'ready': return `Yawble ${s.latest} is downloaded and ready: Restart to update, at the top of the window.`;
-    case 'error': return s.error ?? 'The last check did not work.';
+    case 'error': return s.waitingForFiles ? waitingForFilesText(s) : s.error ?? 'The last check did not work.';
     case 'checking': return 'Checking…';
     default: return s.checkedAt ? '' : 'Not checked yet.';
   }
@@ -91,7 +91,7 @@ usePoll(async () => {
     <h3>Updates</h3>
     <p v-if="status?.managed" data-test="updates-managed">Yawble {{ status.current }}. Updates to this app are managed by your organization.</p>
     <p v-else-if="status" data-test="updates-line">
-      Yawble {{ status.current }}. <span :class="{ error: status.state === 'error' }">{{ line(status) }}</span>
+      Yawble {{ status.current }}. <span :class="{ error: status.state === 'error' && !status.waitingForFiles }">{{ line(status) }}</span>
       <a v-if="status.available" :href="status.notesUrl" target="_blank" rel="noopener">What's new</a>
     </p>
     <progress v-if="status?.state === 'downloading'" class="update-progress" data-test="updates-progress"
