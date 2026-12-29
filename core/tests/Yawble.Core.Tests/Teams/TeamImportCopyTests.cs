@@ -132,7 +132,7 @@ public class TeamImportCopyTests : IDisposable
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);
-        var db = new TempDb();
+        var db = new TempDb(pooled: true);
         var creds = new MemoryCredentialStore();
         var vault = new TeamEnvVault(creds);
         var conns = new ConnectionService(creds, db.ConnectionString);
