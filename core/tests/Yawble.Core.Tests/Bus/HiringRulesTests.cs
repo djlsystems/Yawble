@@ -123,6 +123,25 @@ public sealed class HiringRulesTests : IDisposable
     }
 
     [Fact]
+    public void A_row_whose_role_is_not_in_the_catalog_takes_the_job_given_and_is_refused_without_one()
+    {
+        _store.SetHireList(_team, [new HireListRow("Painter", "codex", "fast")]);
+
+        Assert.Equal(("Painter Kim", "codex", "Paint.", "fast", "Painter"), _rules.HireTerms(_team, "painter Kim", null, " Paint. ", "painter"));
+        foreach (var job in new[] { null, "", "  " })
+        {
+            var refused = Assert.Throws<BusRefusal>(() => _rules.HireTerms(_team, null, null, job, "Painter"));
+            Assert.Equal(("role_missing", HiringRules.RoleMissingText("Painter")), (refused.Code, refused.Message));
+        }
+        Assert.Equal("bad_cli", Assert.Throws<BusRefusal>(() => _rules.HireTerms(_team, null, "claude", "Paint.", "Painter")).Code);
+
+        // once the person has added the role, the row is as any other
+        _store.SaveRole(new RoleRow("painter", "Paints.", "claude", null), null);
+        Assert.Equal(("Painter", "codex", "Paints.", "fast", "Painter"), _rules.HireTerms(_team, null, null, null, "Painter"));
+        Assert.Equal("bad_job", Assert.Throws<BusRefusal>(() => _rules.HireTerms(_team, null, null, "Paint.", "Painter")).Code);
+    }
+
+    [Fact]
     public void A_renamed_role_is_renamed_in_the_default_hire_list()
     {
         Save(BusEngine.HireListKey, new[] { new HireListRow("Developer", "claude", null), new HireListRow("Tester", "codex", "fast") });
