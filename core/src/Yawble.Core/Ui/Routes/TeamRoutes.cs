@@ -732,8 +732,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         return Teams.NewTeamRepos.Json(await Teams.NewTeamRepos.CheckAsync(RepoList(p), name, bus.Repos, ct, folder: folder));
     }
 
-    /// <summary>The person's CLIs on this computer (gh for teams.githubRepos). Tests set a fake.</summary>
-    public Teams.HostCliRunner HostCli { get; set; } = Teams.PullRequestProviders.RunOnHostAsync;
+    /// <summary>The person's CLIs on this computer (gh for teams.githubRepos), from the files kept for them, else the lookup's. Tests set a fake.</summary>
+    public Teams.HostCliRunner HostCli
+    {
+        get => _hostCli ?? Teams.PullRequestProviders.HostRunner(bus.Repos?.CliFiles ?? Integrations.CliFiles.LookupOnly);
+        set => _hostCli = value;
+    }
+
+    private Teams.HostCliRunner? _hostCli;
 
     /// <summary>
     /// teams.githubRepos -> {github: [{nameWithOwner, url}], recent: [address]}: the person's GitHub repositories from

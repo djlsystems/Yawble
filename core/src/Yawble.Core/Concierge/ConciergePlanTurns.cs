@@ -292,6 +292,39 @@ public sealed partial class ConciergePlans
         return c.Exec("UPDATE concierge_plans SET offer = 1, turns = turns + 1 WHERE id = $p AND state = 'active' AND due = 1 AND offer = 0 AND held IS NULL;", ("$p", plan.Id)) == 1 ? plan : null;
     }
 
+    /// <summary>The words every Update about a step that waits for an agent holds: how a later look finds that one was said.</summary>
+    private const string AgentWaitMarker = "The plan then goes on by itself";
+
+    /// <summary>
+    /// Whether the chat's newest Update about a step that waits for an agent is newer than the last turn or message of the person:
+    /// then this wait was said already, also by an earlier run of the app. A turn (or a message) ends a wait.
+    /// </summary>
+    public bool AgentWaitSaid(string conversationId)
+    {
+        using var c = Db.Open(store.ConnectionString);
+        return c.ScalarLong("""
+            SELECT coalesce((SELECT max(id) FROM concierge_messages WHERE conversation_id = $c AND role = 'update' AND instr(text, $m) > 0), 0)
+                 > coalesce((SELECT max(id) FROM concierge_messages WHERE conversation_id = $c AND role IN ('user', 'assistant')), 0);
+            """, ("$c", conversationId), ("$m", AgentWaitMarker)) != 0;
+    }
+
+    /// <summary>
+    /// Says in the chat that its plan's due step waits because no agent can answer, once for this wait. Null when the plan has no
+    /// due step to offer (held, stopped, ended, expired, offered already): then there is nothing to say.
+    /// </summary>
+    /// <param name="reason">The refusal's own words.</param>
+    /// <param name="notRunning">The saved agent does not run (choosing another is the way out); false: nothing is ready (sign in, or choose another).</param>
+    public long? SayAgentWait(string conversationId, string reason, bool notRunning)
+    {
+        if (Active(conversationId) is not { } plan || !Offers(plan) || TimeOver(plan) || Current(plan) is not { } step) return null;
+        var help = notRunning
+            ? "Choose another agent for the Concierge in Settings > Concierge."
+            : "Sign in to an agent in Settings > Agents, or choose another agent for the Concierge in Settings > Concierge.";
+        var text = $"Step {step.N} of the plan ({Clip(OneLine(step.Team), 40)}: {Clip(OneLine(step.Text), 120)}) is due, but no agent could answer for the Concierge: " +
+                   $"{reason.TrimEnd('.', ' ')}. {help} {AgentWaitMarker}, without a message from you, as soon as an agent is ready; the app keeps it until {ConciergeTime.Text(plan.ExpiresAt)}.";
+        return store.AddUpdate(conversationId, text, plan.Team, "blocked", null);
+    }
+
     /// <summary>The turn could not start: the step is still to be offered.</summary>
     public void TakeBackOffer(long planId)
     {

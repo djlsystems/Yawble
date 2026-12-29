@@ -127,7 +127,7 @@ public sealed class NewTeamReposTests
         Assert.True(File.Exists(Path.Combine(extra.Path, "README.md")));
 
         // The addresses teams use are suggested again.
-        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false)));
+        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli)));
         var recent = (await rig.Call("teams.githubRepos"))!["recent"]!.AsArray().Select(a => a!.GetValue<string>().TrimEnd('/')).ToList();
         Assert.Contains(web.TrimEnd('/'), recent);
         Assert.Contains(api.TrimEnd('/'), recent);
@@ -235,13 +235,55 @@ public sealed class NewTeamReposTests
     public async Task GitHubRepos_IsEmpty_WhenGhIsMissingOrSignedOut()
     {
         await using var rig = await Rig.StartAsync();
-        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false)));
+        rig.Ui.HostCli = (cli, _, _, _) => Task.FromResult(new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli)));
         var missing = (await rig.Call("teams.githubRepos"))!;
         Assert.Empty(missing["github"]!.AsArray());
         Assert.Empty(missing["recent"]!.AsArray());
 
         rig.Ui.HostCli = (_, _, _, _) => Task.FromResult(new GitResult(4, "", "To get started with GitHub CLI, please run:  gh auth login"));
         Assert.Empty((await rig.Call("teams.githubRepos"))!["github"]!.AsArray());
+    }
+
+    /// <summary>Every caller that starts gh, glab or az itself, as the app wires it, starts the file kept for that CLI.</summary>
+    [Fact]
+    public async Task ThePersonsChosenFiles_AreStartedByTheSuggestions_TheAppsPullRequests_AndTheConcierge()
+    {
+        await using var rig = await Rig.StartAsync();
+        var web = rig.Folder("web");
+        AgentGit.Host(web, "remote", "add", "origin", "https://github.com/pat/web.git");
+        var made = (await rig.Call("teams.create", new { name = "alpha", members = Array.Empty<object>(), repos = new object[] { new { path = web } } }))!;
+        var teamId = made["teamId"]!.GetValue<long>();
+        Task<JsonNode?> Route(string method, JsonObject? p, CancellationToken ct) => rig.Call(method, p);
+        var concierge = ConciergeActions.ForApp(rig.Bus, rig.Repos, Route, Route);
+
+        // Chosen after all of them were made. Each script answers with the file beside it.
+        foreach (var (cli, answer) in new[]
+        {
+            ("gh", """[{"nameWithOwner":"pat/odd","url":"https://github.com/pat/odd","number":3,"title":"Hub","headRefName":"h"}]"""),
+            ("glab", """[{"iid":4,"title":"Lab","source_branch":"h","state":"opened"}]"""),
+            ("az", """[{"pullRequestId":5,"title":"Azure","sourceRefName":"refs/heads/h"}]"""),
+        })
+        {
+            var folder = rig.EmptyFolder("odd place " + cli);
+            File.WriteAllText(Path.Combine(folder, "answer.json"), answer);
+            var script = Integrations.CliFilesTests.Script(folder, cli, "", "type \"%~dp0answer.json\"", "cat \"$(dirname \"$0\")/answer.json\"");
+            Integrations.CliFilesTests.Store(rig.Db.ConnectionString, cli, script);
+        }
+
+        Assert.Equal("pat/odd", (await rig.Call("teams.githubRepos"))!["github"]!.AsArray().Single()!["nameWithOwner"]!.GetValue<string>());
+        foreach (var (kind, origin, expected) in new[]
+        {
+            (RepoProviderKind.GitHub, "https://github.com/pat/web.git", "#3 Hub"),
+            (RepoProviderKind.GitLab, "https://gitlab.com/pat/web.git", "#4 Lab"),
+            (RepoProviderKind.AzureDevOps, "https://dev.azure.com/pat/P/_git/web", "#5 Azure"),
+        })
+        {
+            AgentGit.Host(web, "remote", "set-url", "origin", origin);
+            Assert.Equal(expected, (await rig.Repos.PullRequestsFor(kind)!.OpenListAsync(web, Ct))?["h"]);
+            Assert.Equal(expected, (await concierge.OpenPullRequestsAsync(new GitRepoTarget("alpha", "main", web, "main", []), Ct))?["h"]);
+            var view = await rig.Repos.HostViewAsync(teamId, "main", Ct);
+            Assert.Equal((kind, true, (string?)null), (view.Provider, view.PrSupported, view.PrUnavailable));
+        }
     }
 
     [Fact]

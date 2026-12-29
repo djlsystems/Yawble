@@ -404,9 +404,9 @@ public sealed class McpBusServer : IBusEndpoint
             ("text", "string", "comment: what to say on the card.", false),
             ToolParam.Strings("hosts", "plan / edit: the hosts the card's work needs (e.g. api.nuget.org); those not already allowed are asked in one Needs you entry " +
                                        "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
-        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add a follow-up item for the person to review.",
+        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add an item: on your own only for a real bug or issue that was seen going wrong; anything else only when the person asked for it.",
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
-            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false),
+            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why; for a bug, where it was seen.", false),
             ("type", "string", "add (needed): what kind of work it is; pick the type that best fits the work. " +
                                string.Join(" ", Yawble.Core.Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")), false)),
         Tool("lease", "The computer's heavy-work lease: take it (acquire) before the repository's full test suite, a full build, an image build or anything else heavy, " +
