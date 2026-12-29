@@ -686,7 +686,7 @@ export const CORE_METHODS = {
   // Without on: whether new hiring is allowed.
   'teams.allowHiring': m<{ teamId: TeamUid; on?: boolean }, { on: boolean }>(),
   // Without on: whether it is on.
-  'teams.localhost': m<{ teamId: TeamUid; on?: boolean }, { on: boolean }>(),
+  'teams.localhost': m<{ teamId: TeamUid; on?: boolean }, import('./coreTypes').TeamLocalhost>(),
   'teams.readWeb': m<{ teamId: TeamUid; on?: boolean; confirm?: boolean }, import('./coreTypes').ReadWebState>(),
   'teams.readWebSites': m<{ teamId: TeamUid }, { sites: import('./coreTypes').ReadWebSite[] }>(),
   'teams.secretsManifest': m<{ teamId: TeamUid }, import('./coreTypes').SecretsManifest>(),

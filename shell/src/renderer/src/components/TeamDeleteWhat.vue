@@ -47,7 +47,7 @@ function tick(on: boolean) { picked.value = on ? (own.value ?? []).map((s) => s.
 
 <style scoped>
 .what { display: flex; flex-direction: column; gap: 10px; font-size: 13.5px; }
-.what p { margin: 0; }
+.what p { margin: 0; overflow-wrap: anywhere; }
 .scripts { display: flex; flex-direction: column; gap: 6px; border: 1px solid var(--line-soft); border-radius: 8px; padding: 10px 12px; }
 .scripts ul { margin: 0; padding-left: 20px; max-height: 30vh; overflow: auto; overflow-wrap: anywhere; }
 .too { display: flex; flex-direction: row; align-items: center; gap: 8px; }
