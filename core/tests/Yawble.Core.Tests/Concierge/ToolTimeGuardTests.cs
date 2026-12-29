@@ -27,7 +27,7 @@ public class ToolTimeGuardTests : IAsyncLifetime
 
     /// <summary>The tools run below with seeded data.</summary>
     private static readonly string[] Exercised =
-        ["backlog_list", "backlog_item", "board_card", ConciergeReadTools.NeedsYou, "backup_now", ConciergeReadTools.BranchBackups, "scripts_list", "script_runs"];
+        ["backlog_list", "backlog_item", "board_card", ConciergeReadTools.NeedsYou, "backup_now", ConciergeReadTools.BranchBackups, "scripts_list", "script_runs", "team_deliverables", "system_status"];
 
     /// <summary>Tools not run here, each with why its answer holds no UTC time.</summary>
     private static readonly Dictionary<string, string> Exceptions = BuildExceptions();
@@ -41,7 +41,7 @@ public class ToolTimeGuardTests : IAsyncLifetime
         Because("its answer is the run records as JSON a caller parses and filters by UTC (since, startedAt, endedAt); the instants stay UTC on purpose",
             HostTaskRpc.TestRunsTool, ConciergeHostTasks.PassedRunsTool);
         Because("its answer words every time through ConciergeTime.Text, checked in ConciergeTimeTests and the stall and host run screens tests",
-            "team_status", "team_activity", "team_deliverables", "watch_list", ConciergeHostTasks.ListTool, ConciergeHostTasks.StatusTool, "system_status", "team_current");
+            "team_status", "team_activity", "watch_list", ConciergeHostTasks.ListTool, ConciergeHostTasks.StatusTool, "team_current");
         Because("its answer is a sentence saying what was done or refused, a number or a name; it holds no time",
             "tell", "answer", ConciergeTools.CloseObsoleteTool, "team_create", "watch", "unwatch", "deliverable_nudge", "deliverable_close", "deliverable_extend", "team_pause", "team_resume",
             "backlog_add", "team_repo_add", "team_repo_remove", "team_repos", "team_list", ConciergeHostTasks.RunTool, ConciergeHostTasks.RequestTool, ConciergeReleaseSetup.Tool);
@@ -160,6 +160,28 @@ public class ToolTimeGuardTests : IAsyncLifetime
         Assert.Contains($"2026-12-24 19:30 ({_ny.Id})", seen["backup_now"]);
         Assert.Contains($"2026-12-24 17:14 ({_ny.Id})", seen[ConciergeReadTools.BranchBackups]);
         Assert.Contains($"2026-12-24 19:30 ({_ny.Id})", seen["board_card"]);
+    }
+
+    [Fact]
+    public async Task TeamDeliverablesAndSystemStatus_ShowNoRawUtcTime_UnderNewYorkTime()
+    {
+        var root = await _bus.PersonTellAsync("alpha", "Manager", "plan the work", ct: Ct);
+        await _bus.CloseDeliverableAsync("alpha", root.Seq, "not needed", Ct);
+        var tools = new ConciergeTools(_bus, new ConciergeStore(_db.ConnectionString), (m, _, _) => m == "updates.status"
+                ? Task.FromResult<JsonNode?>(new JsonObject { ["current"] = "1.4.0", ["latest"] = "1.5.0", ["available"] = true, ["checkedAt"] = "2026-12-24T22:14:00.0000000Z" })
+                : throw new Ipc.RpcException("unknown_method", m),
+            () => null, "c1", TimeProvider.System, null, false, new ConciergeTurn("c1", byPerson: true, remote: false));
+        foreach (var args in new[] { new JsonObject { ["team"] = "alpha" }, new JsonObject { ["team"] = "alpha", ["range"] = "today" } })
+        {
+            var (list, failed) = await tools.CallToolAsync("team_deliverables", args, Ct);
+            Assert.False(failed, list);
+            Assert.Contains("closed 20", list);
+            Clean("team_deliverables", list);
+        }
+        var status = await tools.CallToolAsync("system_status", [], Ct);
+        Assert.False(status.Item2, status.Item1);
+        Clean("system_status", status.Item1);
+        Assert.Contains($"last checked 2026-12-24 17:14 ({_ny.Id})", status.Item1);
     }
 
     [Fact]
