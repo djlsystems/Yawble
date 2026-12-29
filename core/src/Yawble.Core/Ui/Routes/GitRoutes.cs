@@ -174,11 +174,19 @@ internal sealed class GitRoutes(BusEngine engine, TerminalHub terminals) : BusRo
         {
             throw new RpcException("git_failed", e.Message);
         }
-        return new JsonObject
+        return RealignJson(done);
+    }
+
+    /// <summary>The git.branchRealign answer's shape (BranchRealignResult in the shell's types); <c>conflictNote</c> is left out when there is none.</summary>
+    public static JsonObject RealignJson(Teams.TeamGitRealign done)
+    {
+        var o = new JsonObject
         {
             ["oldSha"] = done.OldSha, ["newSha"] = done.NewSha, ["branch"] = done.Branch, ["repo"] = done.Repo, ["member"] = done.Member,
             ["originOldSha"] = done.OriginOldSha, ["originUpdated"] = done.OriginUpdated, ["changed"] = done.Changed, ["message"] = done.Message,
         };
+        if (done.ConflictNote is { Length: > 0 } note) o["conflictNote"] = note;
+        return o;
     }
 
     /// <summary>Why the member may not be touched now: a run of it, or its open terminal; null when neither.</summary>

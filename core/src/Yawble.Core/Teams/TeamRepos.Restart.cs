@@ -605,7 +605,7 @@ public sealed partial class TeamRepos
         var refs = new List<string> { "refs/heads/" + branch };
         if (detached is not null) refs.Add("HEAD");
         var listed = await Git.FetchLocalAsync(hostRepo, ["ls-remote", StrictUploadPack, "--", gitDir, .. refs], ct);
-        if (listed.ExitCode != 0) return (null, null, $"{user.Member}'s clone cannot be read ({listed.Stderr.Trim()}); it is kept whole in the backup");
+        if (listed.ExitCode != 0) return (null, null, GitCouldNotReadClone(user, "ls-remote", listed.Stderr));
         string? cloneSha = null, headSha = null;
         foreach (var line in listed.Stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
@@ -621,11 +621,21 @@ public sealed partial class TeamRepos
         {
             var fetched = await Git.FetchLocalAsync(scratch,
                 ["fetch", "-q", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", StrictUploadPack, "--", gitDir, .. specs], ct);
-            if (fetched.ExitCode != 0) return (null, null, $"{user.Member}'s clone cannot be read ({fetched.Stderr.Trim()}); it is kept whole in the backup");
+            if (fetched.ExitCode != 0) return (null, null, GitCouldNotReadClone(user, "fetch", fetched.Stderr));
         }
         var note = cloneSha is null ? $"{user.Member}'s clone has no branch {branch}" : null;
         if (detached is not null) note = (note is null ? "" : note + "; ") + $"the clone is on a detached HEAD at {Short(detached)}";
         return (cloneSha, headSha, note);
+    }
+
+    /// <summary>
+    /// The note for a clone git could not read. Git's own text (it can hold a process number or a path that changes from one call to the
+    /// next) goes to the log only: the plan and its token hold a fixed sentence, so the token fits again on the yes.
+    /// </summary>
+    private string GitCouldNotReadClone(RepoUser user, string step, string gitError)
+    {
+        _log?.Invoke($"{user.Member}: the clone cannot be read by git ({step}): {gitError.Trim()}");
+        return $"{user.Member}'s clone cannot be read by git; it is kept whole in the backup";
     }
 
     private async Task<List<RestartCommit>> SubjectsAsync(string repo, IEnumerable<string> shas, CancellationToken ct)
