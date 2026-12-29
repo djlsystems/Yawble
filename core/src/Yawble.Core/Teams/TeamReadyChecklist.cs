@@ -505,7 +505,10 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         ConnectionState state;
         try { state = Probe.ConnectionStateOf(teamId, item.Name, item.NamedFields); }
         catch (Exception e) when (StoreFailed(e)) { return NotChecked(item); }
-        return state == ConnectionState.Ready ? null : ConnectionText(item, state);
+        if (state == ConnectionState.Ready) return null;
+        // A Connection that was deleted while something of the team used it: the entry goes once none of those users is left.
+        if (state == ConnectionState.Missing && !AnyRecordedUserLeft(teamId, item)) return null;
+        return ConnectionText(item, state);
     }
 
     /// <summary>

@@ -185,6 +185,8 @@ public sealed class ConnectionService
                     if (!newSecrets.ContainsKey(f.Key)) throw new ArgumentException($"'{f.Label}' is required");
                 c.Exec(tx, "UPDATE connections SET name = $n, fields = $f, kind = coalesce($kind, kind), updated_at = $t WHERE id = $i;",
                     ("$n", name), ("$f", storedJson), ("$kind", kind), ("$t", now), ("$i", id));
+                // The Ready entries of the old name follow in this same transaction: a save that fails leaves them as they were.
+                Teams.TeamReadyChecklist.FollowRename(c, tx, oldRow.Name, name);
                 if (takeOver) c.Exec(tx, "UPDATE connections SET made_by_move = NULL WHERE id = $i;", ("$i", id));
                 if (window) c.Exec(tx, "UPDATE connections SET confirmed_at = $t WHERE id = $i;", ("$t", now), ("$i", id));
                 else if (takeOver && leadsChanged) c.Exec(tx, "UPDATE connections SET confirmed_at = NULL WHERE id = $i;", ("$i", id));
@@ -275,6 +277,7 @@ public sealed class ConnectionService
                 var row = c.Query(tx, "SELECT store_key, fields, name FROM connections WHERE id = $i;", r => (r.GetString(0), r.GetString(1), r.GetString(2)), ("$i", id));
                 if (row.Count == 0) return false;
                 (storeKey, fieldsJson, name) = row[0];
+                Teams.TeamReadyChecklist.FollowDelete(c, tx, id, name);
                 c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }
@@ -427,6 +430,7 @@ public sealed class ConnectionService
             using (var c = Open())
             using (var tx = c.BeginTransaction())
             {
+                Teams.TeamReadyChecklist.FollowDelete(c, tx, id, row.Value.Name);
                 c.Exec(tx, "DELETE FROM connections WHERE id = $i;", ("$i", id));
                 tx.Commit();
             }
