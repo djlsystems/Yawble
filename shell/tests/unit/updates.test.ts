@@ -154,6 +154,49 @@ describe('UpdateBanner', () => {
   });
 });
 
+describe('a release whose files for this computer are not uploaded yet', () => {
+  const why = 'release 2026.11.20.1 has no yawble-2026.11.20.1-linux-x64.tar.gz with a SHA256SUMS-linux for this computer';
+  const waiting = (extra: Partial<UpdateStatus> = {}) => status('error', { error: why, waitingForFiles: true, ...extra });
+
+  it('is said plainly, not as an error, and Look again asks the core', async () => {
+    let s = waiting();
+    const f = fakeApi({ 'updates.status': () => s, 'updates.download': () => (s = status('ready')) });
+    const w = mount(UpdateBanner, { props: { api: f.api } });
+    await flushPromises();
+    expect(w.get('[data-test=update-waiting-files]').text()).toBe('Yawble 2026.11.20.1 is out, but its files for this computer are not ready yet. Yawble looks again every 10 minutes.');
+    expect(w.find('[data-test=update-error]').exists()).toBe(false);
+    expect(w.find('[data-test=update-download]').exists()).toBe(false);
+    await w.get('[data-test=update-look-again]').trigger('click');
+    await flushPromises();
+    expect(f.calls).toContain('updates.download');
+    expect(w.find('[data-test=update-install]').exists()).toBe(true);
+  });
+
+  it('promises no look of its own when automatic checks are off, and is an error once the core stops waiting', async () => {
+    const off = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => waiting({ auto: false }) }).api } });
+    await flushPromises();
+    expect(off.get('[data-test=update-waiting-files]').text()).toContain('Look again in a while.');
+    const late = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => waiting({ waitingForFiles: false }) }).api } });
+    await flushPromises();
+    expect(late.find('[data-test=update-waiting-files]').exists()).toBe(false);
+    expect(late.get('[data-test=update-error]').text()).toBe(why);
+  });
+
+  it('a Visitor in the cloud reads it without the button; Settings says the same and not in red', async () => {
+    applyRemoteAccess('read');
+    try {
+      const viewer = mount(UpdateBanner, { props: { api: fakeApi({ 'updates.status': () => waiting() }, { remote: true }).api } });
+      await flushPromises();
+      expect(viewer.find('[data-test=update-waiting-files]').exists()).toBe(true);
+      expect(viewer.find('[data-test=update-look-again]').exists()).toBe(false);
+    } finally { applyRemoteAccess('full'); }
+    const w = mount(UpdatesSection, { props: { api: fakeApi({ 'updates.status': () => waiting() }).api } });
+    await flushPromises();
+    expect(w.get('[data-test=updates-line]').text()).toContain('its files for this computer are not ready yet');
+    expect(w.find('[data-test=updates-line] .error').exists()).toBe(false);
+  });
+});
+
 describe('Settings > General, Updates', () => {
   it('ShowsTheVersion_TurnsAutomaticChecksOff_AndChecksNow', async () => {
     let s = status('upToDate', { latest: '2026.11.12.1' });

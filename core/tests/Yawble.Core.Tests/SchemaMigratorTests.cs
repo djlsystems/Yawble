@@ -283,6 +283,7 @@ public class SchemaMigratorTests
         "0128_integration_alias_kind_only",
         "0129_host_task_runs_at_once_16",
         "0130_concierge_plans",
+        "0131_imported_message_numbers",
     ];
 
     [Fact]

@@ -659,7 +659,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         if (item.State != "ready") throw new RpcException("not_ready", "only a ready item can be dispatched: read it and mark it ready first");
         if (item.DispatchedDeliverable is { } w && !again && store.CardsOfDeliverable(w).Any(c => c.Lane != Lanes.Done))
             throw new RpcException("in_flight", $"{item.Label} is in flight with {item.DispatchedTeam}; dispatch it again only on purpose (again: true)");
-        var team = (await bus.TeamsAsync(ct)).FirstOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
+        var teams = await bus.TeamsAsync(ct);
+        var team = teams.FirstOrDefault(t => t.Id == teamId) ?? throw new RpcException("no_such_team", $"there is no team {teamId}");
         var manager = await ManagerOfAsync(team.Name, ct);
         var text = $"Backlog item {item.Label} \"{item.Title}\" is dispatched to your team. It is a SPEC, not a task: read it with " +
                    $"`backlog` (action show, item {item.Label}), cut it into a few cards with `board` (action plan, item {item.Label}) - " +
@@ -676,7 +677,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         }
         var message = await bus.PersonTellAsync(team.Name, manager, text, null, ct, new JsonObject { ["item"] = item.Label });
         store.AddDispatch(item.Id, team.Name, message.CorrelationId, Provenance.Actor.Current?.User);
-        return ItemJson(Save(item with { DispatchedTeam = team.Name, DispatchedDeliverable = message.CorrelationId, DispatchedAt = store.Now() }));
+        // An item meant for no team (or one that is gone) is this team's from now on, so an export or a move of the team carries it.
+        var meantFor = TeamNames.Find(teams, t => t.Name, item.Team) is null ? team.Name : item.Team;
+        return ItemJson(Save(item with { Team = meantFor, DispatchedTeam = team.Name, DispatchedDeliverable = message.CorrelationId, DispatchedAt = store.Now() }));
     }
 
     /// <summary>

@@ -76,6 +76,20 @@ export function diagnosticsLine(d: DataDiagnosticsAnswer): string {
   return `Database ${rows.toLocaleString('en-US')} ${rows === 1 ? 'row' : 'rows'}, ${size(dbBytes)}\u00a0· files ${size(fileBytes)}`;
 }
 
+const items = (n: number) => `${n.toLocaleString('en-US')} backlog ${n === 1 ? 'item' : 'items'}`;
+/** The backlog items that go with the team: "12 backlog items, 4 of them archived"; empty when the core does not say. */
+export function backlogLine(d: DataDiagnosticsAnswer): string {
+  const b = d.backlog;
+  if (!b) return '';
+  if (!b.items) return 'No backlog items';
+  return b.archived ? `${items(b.items)}, ${b.archived === b.items ? 'all' : `${b.archived.toLocaleString('en-US')} of them`} archived` : items(b.items);
+}
+/** What stays behind, whichever team is exported: the live items meant for no team; empty when there are none. */
+export function noTeamLine(n: number | undefined): string {
+  if (!n) return '';
+  return `${items(n)} ${n === 1 ? 'is' : 'are'} meant for no team, so no export takes ${n === 1 ? 'it' : 'them'} along. To include ${n === 1 ? 'it' : 'them'}, set "Meant for" on the Backlog page first.`;
+}
+
 /** One line for a left-out rule: "Tool caches left out: 12,345 files, 3.2 GB." */
 export function leftOutLine(l: { rule: string; count: number; bytes: number }): string {
   const size = estimateText(l.bytes).replace(/^about /, '');

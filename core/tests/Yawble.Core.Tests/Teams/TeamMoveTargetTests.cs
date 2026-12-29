@@ -657,11 +657,11 @@ public class TeamMoveTargetTests : IDisposable
         var moved = Assert.Single(await s.Target.TeamsAsync(Ct));
         Assert.NotNull(await s.Target.MoveNotesAsync(moved.Id, Ct));
 
-        // The same uid, and the same id: an import counts on from the highest id here, and the deleted team had it.
+        // The same uid under a new id: an import counts on from the highest id any team here ever had, the deleted one too.
         await s.Target.DeleteTeamAsync("Alpha", Ct);
         ClearTeamFolders();
         var again = await s.Target.ImportTeamAsync(s.PackageFile, null, Ct);
-        Assert.Equal(moved.Id, again.TeamId);
+        Assert.True(again.TeamId > moved.Id);
         Assert.Null(await s.Target.MoveNotesAsync(again.TeamId, Ct));
     }
 

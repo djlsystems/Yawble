@@ -26,8 +26,10 @@ public partial class TeamMoveCreatesTests
 
         await m.Target.Engine.DeleteTeamAsync("Alpha", Ct);
         TestFiles.DeleteTree(Path.Combine(m.Target.Root, "teams"));
-        // An import counts its ids on from the highest one here: another team in between gives the second one another id.
-        if (!sameId)
+        // An import counts its ids on from the highest one any team here ever had, so the second one gets another id. A team brought back
+        // before that was so can still have the same one: the count is taken back for it.
+        if (sameId) m.Target.Sql("UPDATE sqlite_sequence SET seq = 0 WHERE name = 'teams'");
+        else
         {
             await m.Target.Engine.CreateTeamAsync("Beta", ct: Ct);
             await m.Target.Engine.CreateTeamAsync("Gamma", ct: Ct);

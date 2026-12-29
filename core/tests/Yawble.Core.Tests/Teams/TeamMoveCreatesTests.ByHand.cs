@@ -51,6 +51,7 @@ public partial class TeamMoveCreatesTests
         var file = await FileOfTheSource(m);
         await m.Target.Engine.DeleteTeamAsync("Alpha", Ct);
         TestFiles.DeleteTree(Path.Combine(m.Target.Root, "teams"));
+        if (sameId) m.Target.Sql("UPDATE sqlite_sequence SET seq = 0 WHERE name = 'teams'");
         if (!sameId) await m.Target.Engine.CreateTeamAsync("Beta", ct: Ct);
         if (!sameId) await m.Target.Engine.CreateTeamAsync("Gamma", ct: Ct);
         var team = (await ByHand(m, file)).TeamId;
