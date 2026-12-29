@@ -24,6 +24,9 @@ public sealed record DetectedCli(
     /// </summary>
     public CliSignIn? SignIn { get; init; }
 
+    /// <summary>The Node.js that a JavaScript CLI was detected with, after links; null for a native program and when there is none.</summary>
+    public string? NodeExecutable { get; init; }
+
     /// <summary>
     /// Which build of the CLI is installed when one command has two that the app runs as different agents (Grok:
     /// <see cref="GrokDetector.Legacy"/> for 1.0.x, <see cref="GrokDetector.Unified"/> for 2.x); null otherwise.

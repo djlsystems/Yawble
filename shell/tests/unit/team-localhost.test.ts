@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { TeamSummary } from '../../src/shared/coreTypes';
+import type { TeamLocalhost, TeamSummary } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { TEAM_LOCALHOST } from '../../src/shared/coreTypes';
 import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../src/shared/uiText';
@@ -14,7 +14,8 @@ import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remot
 const WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
 const team = { id: 'tm4', name: 'payments', members: 1, running: 0, queued: 0, repoPath: null } as unknown as TeamSummary;
 
-function fakeApi(localhost: { on: boolean } | null) {
+/** localhost null: a core without the setting; without system: a core that does not say which system it runs on. */
+function fakeApi(localhost: TeamLocalhost | null) {
   const calls: { method: string; params: any }[] = [];
   const answers: Record<string, (p: any) => unknown> = {
     'teams.quiet': () => ({ quiet: true, working: [], openDeliverables: [] }), 'teams.env': () => ({}), 'teams.agents': () => [],
@@ -22,7 +23,7 @@ function fakeApi(localhost: { on: boolean } | null) {
     'teams.repos': () => ({ main: null, extras: [] }), 'teams.deliverableExpiry': () => ({ days: 3 }),
     'integrations.list': () => ({ integrations: [], pendingAsks: 0 }), 'integrations.mcpList': () => [], 'integrations.apiList': () => [],
   };
-  if (localhost) answers[TEAM_LOCALHOST] = (p: any) => { if (p.on !== undefined) localhost.on = p.on; return { on: localhost.on }; };
+  if (localhost) answers[TEAM_LOCALHOST] = (p: any) => { if (p.on !== undefined) localhost.on = p.on; return { ...localhost }; };
   const api = {
     call: async (method: string, params?: any) => {
       calls.push({ method, params });
@@ -100,6 +101,59 @@ describe('Team settings: Allow localhost (macOS)', () => {
     expect(w.get('[data-test=team-localhost-warning]').text()).toBe(WARNING.replaceAll('`', ''));
     w.unmount();
   });
+
+  // No system: an older core, shown as on a Mac.
+  for (const system of ['macos', undefined] as const) {
+    for (const on of [false, true]) {
+      it(`system ${system ?? 'absent'}, ${on ? 'on' : 'off'}: the checkbox with the warning`, async () => {
+        const w = await openNetwork(fakeApi(system ? { on, system } : { on }).api);
+        expect(toggle(w).checked).toBe(on);
+        expect(w.get('[data-test=team-localhost-warning]').text()).toBe(WARNING.replaceAll('`', ''));
+        expect(w.get('[data-test=team-localhost]').text()).toContain('Off by default.');
+        expect(w.find('[data-test=team-localhost-mac-only]').exists()).toBe(false);
+        w.unmount();
+      });
+    }
+  }
+
+  for (const system of ['windows', 'linux'] as const) {
+    it(`system ${system}, off: the section is not shown`, async () => {
+      const w = await openNetwork(fakeApi({ on: false, system }).api);
+      expect(w.find('[data-test=team-localhost]').exists()).toBe(false);
+      expect(w.get('[data-test=team-network]').text()).not.toContain('Localhost');
+      w.unmount();
+    });
+
+    it(`system ${system}, on: the checkbox and one plain line, no warning; turning it off takes the section away`, async () => {
+      const state: TeamLocalhost = { on: true, system };
+      const { api, calls } = fakeApi(state);
+      const w = await openNetwork(api);
+      const block = w.get('[data-test=team-localhost]');
+      expect(toggle(w).checked).toBe(true);
+      const line = w.get('[data-test=team-localhost-mac-only]');
+      expect(line.text()).toBe('This matters only when the team runs on a Mac.');
+      expect(line.classes()).toContain('muted');
+      expect(block.findAll('p')).toHaveLength(1);
+      expect(block.find('.note').exists()).toBe(false);
+
+      toggle(w).checked = false;
+      await w.get('[data-test=team-localhost-toggle]').trigger('change');
+      await flushPromises();
+      expect(calls.filter((c) => c.method === 'teams.localhost').at(-1)!.params).toEqual({ teamId: 'tm4', on: false });
+      expect(state.on).toBe(false);
+      expect(w.find('[data-test=team-localhost]').exists()).toBe(false);
+      w.unmount();
+    });
+
+    it(`system ${system}, on, a Visitor: read-only with the plain line`, async () => {
+      applyRemoteAccess('read');
+      const w = await openNetwork(fakeApi({ on: true, system }).api);
+      expect(toggle(w).disabled).toBe(true);
+      expect(toggle(w).title).toBe(READ_ONLY_TITLE);
+      expect(w.find('[data-test=team-localhost-mac-only]').exists()).toBe(true);
+      w.unmount();
+    });
+  }
 
   it('an older core without the setting: the block is not shown', async () => {
     const w = await openNetwork(fakeApi(null).api);

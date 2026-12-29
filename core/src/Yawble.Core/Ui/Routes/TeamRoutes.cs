@@ -229,7 +229,7 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             new TeamResetOptions(p.Flag("dropWaiting"), p.Flag("clearHome"), p.Flag("removeClone"), p.Flag("clearDocuments")), ct)));
         // { teamId } reads the team's deliverableExpiryDays (default 3), { teamId, days: 1-365 } sets it; both return { days }.
         routes.ReadOrSet("teams.deliverableExpiry", "days", async (p, ct) => await DeliverableExpiryAsync(p, ct));
-        // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on }.
+        // { teamId } reads "Allow localhost (macOS)" (off by default), { teamId, on } sets it; both return { on, system }.
         routes.ReadOrSet("teams.localhost", "on", async (p, ct) => await LocalhostSettingAsync(p, ct));
         // { teamId } reads "Allow new hiring" (on by default), { teamId, on } sets it; both return { on }.
         routes.ReadOrSet("teams.allowHiring", "on", async (p, ct) => await AllowHiringSettingAsync(p, ct));
@@ -732,8 +732,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         return Teams.NewTeamRepos.Json(await Teams.NewTeamRepos.CheckAsync(RepoList(p), name, bus.Repos, ct, folder: folder));
     }
 
-    /// <summary>The person's CLIs on this computer (gh for teams.githubRepos). Tests set a fake.</summary>
-    public Teams.HostCliRunner HostCli { get; set; } = Teams.PullRequestProviders.RunOnHostAsync;
+    /// <summary>The person's CLIs on this computer (gh for teams.githubRepos), from the files kept for them, else the lookup's. Tests set a fake.</summary>
+    public Teams.HostCliRunner HostCli
+    {
+        get => _hostCli ?? Teams.PullRequestProviders.HostRunner(bus.Repos?.CliFiles ?? Integrations.CliFiles.LookupOnly);
+        set => _hostCli = value;
+    }
+
+    private Teams.HostCliRunner? _hostCli;
 
     /// <summary>
     /// teams.githubRepos -> {github: [{nameWithOwner, url}], recent: [address]}: the person's GitHub repositories from
@@ -859,7 +865,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
 
     /// <summary>
     /// teams.localhost: reads, or sets with "on" (true or false; anything else is refused), the team's "Allow localhost
-    /// (macOS)". A set is audited and is a full-access change (RemoteAccess: refused for a Visitor).
+    /// (macOS)". A set is audited and is a full-access change (RemoteAccess: refused for a Visitor). The answer's system is
+    /// this computer's ("macos", "windows" or "linux"), where the team runs: a viewer elsewhere cannot tell it.
     /// </summary>
     private async Task<JsonNode> LocalhostSettingAsync(RpcArgs p, CancellationToken ct)
     {
@@ -869,7 +876,11 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             if (raw is not JsonValue v || !v.TryGetValue<bool>(out var b)) throw new RpcException("bad_request", "on must be true or false");
             on = b;
         }
-        return new JsonObject { ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), on, ct) };
+        return new JsonObject
+        {
+            ["on"] = await bus.TeamLocalhostAsync(await TeamNameOf(await TeamIdAsync(p, ct), ct), on, ct),
+            ["system"] = bus.RunsOn.Slug(),
+        };
     }
 
     /// <summary>teams.allowHiring: reads, or sets with "on" (true or false; anything else is refused), Allow new hiring.</summary>

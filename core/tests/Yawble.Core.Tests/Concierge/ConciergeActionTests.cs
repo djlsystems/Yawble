@@ -692,8 +692,10 @@ public class ConciergeActionTests : IDisposable
         var refused = Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" });
         Assert.Contains("glab refused: 401 Unauthorized", refused);
         Assert.Contains("glab auth login", refused);
-        rig.CliAnswer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false));
-        Assert.Contains("glab is not available on this computer", Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" }));
+        rig.CliAnswer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli));
+        var missing = Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" });
+        Assert.Contains("glab is not available on this computer", missing);
+        Assert.Contains("You can choose its file in the Yawble window on this computer", missing);
         Assert.Empty(rig.GhCalls);
     }
 
@@ -1073,7 +1075,8 @@ public class ConciergeActionTests : IDisposable
         var calls = new List<string>();
         ConciergeTools Tools(ConciergeTurn turn) => new(rig.Bus, store, (m, _, _) =>
             {
-                lock (calls) calls.Add(m);
+                // link.status is a read (team_list shows the scope line from it), so it is not an acting call.
+                if (m != "link.status") lock (calls) calls.Add(m);
                 return Task.FromResult<JsonNode?>(new JsonObject { ["seq"] = 5, ["label"] = "B001", ["name"] = "docs", ["path"] = "p", ["teamId"] = 2 });
             }, () => null, "c1", null, rig.Actions(turn), turn.Remote, turn);
         var other = Path.Combine(_root, "someone-elses-repo");

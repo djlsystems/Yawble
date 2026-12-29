@@ -156,7 +156,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     chevron); a tap opens that section alone under a Back and its title, and Back returns to the list.
 - **Deliverables** lists each piece of work with **Nudge** (tell the Manager to pick it up) and **Stop runs**. Every open
   deliverable is listed however old, with the newest completed, closed and expired ones; the cloud dashboard, the Concierge and the
-  companion list them the same way. Ask the Concierge to close the open ones whose work is done: it checks each one
+  companion list them the same way (the Concierge also takes a time range, and says how many ended ones it leaves out). Ask the Concierge to close the open ones whose work is done: it checks each one
   and closes only those with nothing left, saying why (on this computer: the remote view's Concierge cannot close
   deliverables).
 - Each team's tile on **Teams** lists its 50 newest deliverables and every open one, last updated first, scrolling inside
@@ -366,8 +366,12 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the agent's default. A read-only viewer sees the sentence without the button.
   - Until you switch, it goes on running where it ran before. Where it cannot run, the run does not start and says the same
     sentence.
-- Yawble does not ship or update them. It detects your own install (PATH, then the vendor's install locations) at
-  every launch and runs it by absolute path.
+- Yawble does not ship or update them. It detects your own install at every launch and runs it by absolute path. On
+  Windows it looks on PATH, then in the vendor's install locations. On macOS and Linux it looks first where your own
+  terminal does (your login shell's PATH), so an agent installed with nvm is found, with nvm's Node.js, when the app is
+  started from the Dock. A copy that only your terminal finds is passed over when it does not run and another one is
+  installed. The app asks your shell at most once a minute and waits up to 3 seconds; when it cannot read the PATH, it
+  uses the last one it read, or else looks only on its own PATH and in the vendor's install locations.
 - Each run gets the install folders read-only. The CLI's config and credential folders are blocked. Self-update is
   off in the sandbox.
 - **Install** (on a CLI that is not found) and **Update** open a terminal that runs the maker's own install or update
@@ -670,7 +674,10 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     machines on the network unless the macOS firewall blocks it. Keep the macOS firewall on while the setting is on.
   - Outbound traffic still goes only through the run's gateway: the setting opens local ports and the Mac's loopback,
     never a direct connection to another host.
-  - Windows and Linux runs do not read it: their sandboxes give each run a loopback of its own.
+  - Windows and Linux runs do not read it: their sandboxes give each run a loopback of its own. So when the team runs
+    on Windows or Linux, the Network tab does not show the setting while it is off. While it is on, the tab shows the
+    checkbox to turn it off and one line, "This matters only when the team runs on a Mac.", without the warning. What
+    counts is the computer the team runs on, not the one you look from.
   - Turning it on or off is in the audit log. It is a full-access change: a Cloud Link Workgroup Visitor sees it read-only and
     cannot set it, and the core refuses a Workgroup Visitor's change.
   - Classic VSTest `dotnet test` needs a local port, so on macOS it works only with the setting on.
@@ -683,7 +690,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     the setting is, and for an xUnit v3 / Microsoft.Testing.Platform project also that its tests run as the
     executable.
   - A decision can offer it as an answer (see Decisions below): the option "Allow localhost" turns it on for you
-    when you pick it, exactly as the Network tab does (the same rights and the same audit entry), and only on a Mac.
+    when you pick it, exactly as the Network tab does (the same rights and the same audit entry). An agent can offer
+    it only when the team runs on a Mac.
 - **Decisions** (`needs_decision`): an agent asks you with a **summary** (the decision in one plain sentence),
   2 to 4 **options** (each a button with a label of at most 40 characters and the reply it sends), and **details**
   (its findings, in Markdown, under the summary). A question may also be one Markdown text (`question`); it is
@@ -691,7 +699,8 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - At most one option may carry an **action**, from a fixed list the app knows: `team.allowLocalhostMac`
     (turn on the team's Allow localhost (macOS)) and `deliverable.closeOverFail` (below). The agent only names it; nothing changes when it asks. When you
     pick that option the app applies the action first, then sends the option's reply as your answer. Anything else
-    named as an action is refused and the question is not asked.
+    named as an action is refused and the question is not asked. So is `team.allowLocalhostMac` when the team does not
+    run on a Mac: the agent is told to ask again without that option.
   - **Closing over a tester's FAIL**: `deliverable_complete` is refused (`tester_fail`) while a card's latest
     tester hand-back in the deliverable starts with FAIL (a later PASS clears it). The refusal names the card, quotes the
     FAIL line and gives the ways forward: fix it and have the tester verify again; or ask you with `needs_decision`
@@ -702,7 +711,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   - An option whose action you cannot apply is shown disabled with the reason: a Cloud Link Workgroup Visitor ("Only a
     Workgroup Member, a Workgroup Owner or an Org Admin can change this; you are a Workgroup Visitor"),
     anything but the app or a cloud viewer ("Only the person can pick
-    this, in the app"), a computer that is not a Mac ("Only on macOS").
+    this, in the app"), a computer that is not a Mac ("Only on macOS", on a question that was already open).
   - While a member's question is open, its card and the team status say **Waiting on you** with a link to the
     question, whatever it reported after asking (a hand-back, or the deliverable declared complete). Once you answer it,
     the card shows its last report again.
@@ -793,6 +802,16 @@ public https sites that are not on their allowlist, without a network request fo
 ## Concierge
 
 - The Concierge is a chat with an agent that knows every team on this computer and acts for you.
+- It sees only this computer's teams. Its team, deliverable and backlog lists say so first; when this computer is linked
+  to Yawble Cloud they also say that the Organization's Concierge there covers all of the organization's computers, and
+  when it is not linked they do not point there.
+- Its deliverable list for a team shows when each ended one was completed, closed or expired (an expired one: when it
+  expired and its last activity), in this computer's local time. Asked for a range (today, yesterday, or from and to as
+  local dates), it lists every deliverable that ended in it, up to 1000 (past that it says how many it left out), and
+  every open one, marked open. Without a range it lists the newest 20 deliverables and every older open one, and says how many ended ones it leaves out.
+- Its status shows the version this computer runs, the newest release the app has seen and when it checked, for this
+  app only. It starts no check of its own, and says that a "do this before the release" note may be out of date when
+  it cannot tell.
 - Conversations are kept. Each reply is one sandboxed run of the conversation's agent CLI.
 - Text typed but not sent stays in the message box while you look at another page, one draft per conversation,
   until the app closes. **Clear**, or Esc pressed twice, empties the box.
