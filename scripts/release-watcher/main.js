@@ -142,8 +142,9 @@ async function main() {
   if (attempts >= maxAttempts) {
     if (!saved.get(`gave-up:${tag}`, false)) {
       await saved.set(`gave-up:${tag}`, true);
-      const why = saved.get(`lastReason:${tag}`, null) === 'connection' ? '; the last one ended because the connection to GitHub failed' : '';
-      await report(`Gave up on ${version} for ${PlatformName[platform]} after ${attempts} tries${why}; left for a person`);
+      const reason = saved.get(`lastReason:${tag}`, null); // only a try that ended with exit 6 leaves one
+      const why = typeof reason === 'string' && reason.trim() ? `. The last try: ${reason.trim()}` : '';
+      await report(`Gave up on ${version} for ${PlatformName[platform]} after ${attempts} tries; left for a person${why}`);
     }
     return output({ state: 'gave-up', tag, attempts });
   }
@@ -183,7 +184,8 @@ async function main() {
   if (ended && r.exitCode === ConnectionFailed) {
     const failures = savedCount(`connection:${tag}`) + 1;
     await saved.set(`connection:${tag}`, failures);
-    await saved.set(`lastReason:${tag}`, 'connection');
+    // Exit 6 is also a half-sent file GitHub never completed: only the RESULT text says which, and what a person can do.
+    await saved.set(`lastReason:${tag}`, last.replace(/^RESULT:\s*/, '').trim() || `the connection to GitHub failed (see ${r.log})`);
     const free = failures <= FreeConnection;
     if (free) await saved.set(`attempts:${tag}`, attempts);
     log(`${tag}: the connection to GitHub failed; ${free ? `that try does not count (${failures} of ${FreeConnection} free)` : `it was the ${failures}th time, so this one counts`}: ${last || 'see ' + r.log}`);

@@ -346,7 +346,7 @@ test('a host task stopped or timed out is not read by its exit code', async () =
 
 // ---- the connection ----
 
-test('exit 6 gives the try back six times, then each counts, and gave-up names the connection', async () => {
+test('exit 6 gives the try back six times, then each counts, and gave-up carries the RESULT text', async () => {
   for (let i = 1; i <= 9; i++) {
     const r = await watch(noConnection);
     assert.equal(r.error, undefined, 'the run does not fail');
@@ -359,11 +359,34 @@ test('exit 6 gives the try back six times, then each counts, and gave-up names t
   }
   const r = await watch(mustNotRun);
   assert.equal(r.outputs.at(-1).state, 'gave-up');
-  assert.deepEqual(r.reports, [`Gave up on ${V} for Linux after 3 tries; the last one ended because the connection to GitHub failed; left for a person`]);
+  assert.deepEqual(r.reports, [`Gave up on ${V} for Linux after 3 tries; left for a person. The last try: the connection failed for 15 minutes`]);
   assert.deepEqual((await watch(mustNotRun)).reports, [], 'said once');
 });
 
-test('gave-up does not name the connection when the last try failed for another reason', async () => {
+test('gave-up after a half-sent file names the file and what a person can do', async () => {
+  const text = `yawble-${V}-linux-x64.tar.gz on ${Tag} is still not complete (GitHub lists it as half-sent) after 15 minutes of waiting; trying again later may work, or a person can delete that one unfinished file on the release page`;
+  for (let i = 0; i < 9; i++) await watch(() => failed({ exitCode: 6, output: `waiting\nRESULT: ${text}\n` }));
+  assert.deepEqual((await watch(mustNotRun)).reports, [`Gave up on ${V} for Linux after 3 tries; left for a person. The last try: ${text}`]);
+});
+
+test('gave-up after exit 6 without a RESULT text names the connection and the log', async () => {
+  for (const output of ['uploading', 'RESULT: ', '', null]) {
+    store = new Map();
+    for (let i = 0; i < 9; i++) await watch(() => failed({ exitCode: 6, output }));
+    assert.deepEqual((await watch(mustNotRun)).reports, [`Gave up on ${V} for Linux after 3 tries; left for a person. The last try: the connection to GitHub failed (see run.log)`], String(output));
+  }
+});
+
+test('gave-up with a saved reason of a wrong type leaves it out', async () => {
+  for (const v of [{}, { a: 1 }, [], ['x'], true, 7, '', ' ']) {
+    store = new Map([[`attempts:${Tag}`, 3], [`lastReason:${Tag}`, v]]);
+    const r = await watch(mustNotRun);
+    assert.equal(r.error, undefined);
+    assert.deepEqual(r.reports, [`Gave up on ${V} for Linux after 3 tries; left for a person`], JSON.stringify(v));
+  }
+});
+
+test('gave-up does not show an old exit 6 text when the last try failed for another reason', async () => {
   for (let i = 0; i < 8; i++) await watch(noConnection);
   assert.equal(attempts(), 2);
   await watch(() => failed());
