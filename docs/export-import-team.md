@@ -203,8 +203,10 @@ has no field of its own: its description uses the note of its Connection.
   - **Concierge plans and their steps**: the person agreed to them at this computer, so they never run on another one;
   - **The computer's roles**: roles are shared by the whole computer and stay on it. The team's hire list is not in this
     group: it is in the file (see *What the file holds*) and arrives with each row's role, agent, model, position, count
-    and ratio. A row whose role is not on the computer it lands on still arrives; the role has no job text there until
-    it is added under Settings > Teams > Roles.
+    and ratio. A row whose role is not on the computer it lands on still arrives, and the list of things to know about
+    the import (after a move, the move notes) names each such role and says to add it under Settings > Teams > Roles. No
+    role is added or changed for you. Until you add it, a hire from that row gets the job the Manager writes for it,
+    with the row's agent and model. A hire with no job is refused, and the reason says that the role is missing.
 
   A file made before the counts were written shows the same groups with no count. A file made before scripts, backlog
   and goals were carried shows a note, *This file was made before scripts, backlog and goals were carried. Export the
