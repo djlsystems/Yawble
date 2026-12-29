@@ -3,8 +3,8 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { AgentCard, TeamDeleteResult, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
-import { TEAM_LOCALHOST } from '../../../shared/coreTypes';
-import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_WARNING } from '../../../shared/uiText';
+import { TEAM_LOCALHOST, type TeamLocalhost } from '../../../shared/coreTypes';
+import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_MAC_ONLY, TEAM_LOCALHOST_WARNING } from '../../../shared/uiText';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/coreTypes';
 import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW } from '../../../shared/coreTypes';
 import { useTeamIntegrations, useTeamRepos } from '../teamManage';
@@ -183,10 +183,13 @@ const setSync = (on: boolean) => act('teams.syncToBase', { on }, (r) => { sync.v
 const baseName = computed(() => repos.value?.main?.baseBranch ?? 'the base branch');
 
 // ---- "Allow localhost (macOS)" (off by default). An older core without it: the block is not shown. A Visitor sees it
-// read-only (v-change); the core refuses a Visitor's set anyway.
-const localhost = ref<{ on: boolean } | null>(null);
+// read-only (v-change); the core refuses a Visitor's set anyway. On a computer that is not a Mac (the core's, never the
+// viewer's) it does nothing: shown only while it is on, to turn it off. A core that does not say its system: as on a Mac.
+const localhost = ref<TeamLocalhost | null>(null);
+const localhostOffMac = computed(() => !!localhost.value?.system && localhost.value.system !== 'macos');
+const localhostShown = computed(() => !ready.localhost || (!!localhost.value && (localhost.value.on || !localhostOffMac.value)));
 async function loadLocalhost() { try { localhost.value = await api.call(TEAM_LOCALHOST, { teamId: props.team.id }); } catch { localhost.value = null; } finally { ready.localhost = true; } }
-const setLocalhost = (on: boolean) => act(TEAM_LOCALHOST, { on }, (r: { on: boolean }) => { localhost.value = r; });
+const setLocalhost = (on: boolean) => act(TEAM_LOCALHOST, { on }, (r: TeamLocalhost) => { localhost.value = r; });
 // The warning's `code` spans (the text is kept word for word in TEAM_LOCALHOST_WARNING).
 const localhostWarning = TEAM_LOCALHOST_WARNING.split('`').map((text, i) => ({ text, code: i % 2 === 1 }));
 
@@ -486,14 +489,17 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
     <section v-else-if="tab === 'network'" class="pane" data-test="team-network">
       <div class="block"><TeamNetworkAllows :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
       <div class="block"><TeamReadWeb :team-id="team.id" :api="api" @changed="emit('changed')" /></div>
-      <div v-if="!ready.localhost || localhost" class="block" data-test="team-localhost">
+      <div v-if="localhostShown" class="block" data-test="team-localhost">
         <h4>Localhost</h4>
         <LoadingNote v-if="!ready.localhost" text="Loading…" />
         <template v-else-if="localhost">
           <label class="check"><input v-change type="checkbox" :checked="localhost.on" data-test="team-localhost-toggle" :disabled="busy"
             @change="setLocalhost(($event.target as HTMLInputElement).checked)" />{{ TEAM_LOCALHOST_LABEL }}</label>
-          <p class="note small" data-test="team-localhost-warning"><template v-for="(s, i) in localhostWarning" :key="i"><code v-if="s.code">{{ s.text }}</code><template v-else>{{ s.text }}</template></template></p>
-          <p class="muted small">Off by default. It applies to this team's runs on macOS from their next run; Windows and Linux runs already have a loopback of their own.</p>
+          <p v-if="localhostOffMac" class="muted small" data-test="team-localhost-mac-only">{{ TEAM_LOCALHOST_MAC_ONLY }}</p>
+          <template v-else>
+            <p class="note small" data-test="team-localhost-warning"><template v-for="(s, i) in localhostWarning" :key="i"><code v-if="s.code">{{ s.text }}</code><template v-else>{{ s.text }}</template></template></p>
+            <p class="muted small">Off by default. It applies to this team's runs on macOS from their next run; Windows and Linux runs already have a loopback of their own.</p>
+          </template>
         </template>
       </div>
       <p class="muted small">Each member's own policy (its override and Loosen…) is in the member's settings, on its Policy tab, next to this list.</p>

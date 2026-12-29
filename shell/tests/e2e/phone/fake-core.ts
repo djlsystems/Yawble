@@ -228,6 +228,8 @@ const expiry = { on: false, extended: new Map<string, string>(), days: new Map<s
 const expiryDays = (teamId: string) => expiry.days.get(teamId) ?? 3;
 /** The teams whose "Allow localhost (macOS)" is on (off by default; a new fake core starts with none). */
 const localhostOn = new Set<string>();
+/** The system of the computer the fake core's teams run on, whatever the browser runs on (a new fake core is a Mac). */
+let localhostSystem: 'macos' | 'windows' | 'linux' = 'macos';
 
 /** The Deliverables page's rows (deliverables.list / deliverables.get, as the core's contract has them), across
  *  both teams: #10 running (item "B011", Ada on it), #12 waiting on you, #15 waiting for the lease, #16 idle (expires in 20 h),
@@ -382,7 +384,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
       if (typeof p.on !== 'boolean') throw Object.assign(new Error('on must be true or false'), { code: 'bad_request' });
       if (p.on) localhostOn.add(id); else localhostOn.delete(id);
     }
-    return { on: localhostOn.has(id) };
+    return { on: localhostOn.has(id), system: localhostSystem };
   },
   'teams.agents': (p) => agents[p?.teamId ?? p?.id ?? 'tm1'] ?? [],
   'teams.quiet': () => ({ quiet: false, working: ['DeveloperAda'], openDeliverables: [10] }),
@@ -744,12 +746,15 @@ export function createFakeCore() {
   let access: Access = 'full';
   let asks = true;
   localhostOn.clear();
+  localhostSystem = 'macos';
   alerts = null;
   return {
     unknown, calls,
     setAccess(a: Access) { access = a; },
     /** With false, no network or tool asks are pending (the global Needs-you banners stay away). */
     setAsks(on: boolean) { asks = on; },
+    /** The system the teams run on, and the teams whose "Allow localhost (macOS)" is already on. */
+    setLocalhost(system: 'macos' | 'windows' | 'linux', ...on: string[]) { localhostSystem = system; for (const id of on) localhostOn.add(id); },
     /** What app.overview names as waiting for the person (the title bar's bell); null: it names nothing. */
     setAlerts(list: unknown[] | null) { alerts = list; },
     /** With true, one read-write folder ask is pending (off by default); manager adds the Manager's read-only ask for DeveloperAda; answers are forgotten. */
