@@ -21,7 +21,8 @@ import { ORG_TOAST_TITLE, OrgActionToasts } from '../shared/orgActionToasts';
 import { NeedsYouNotice, ToastSlot, type ToastFactory } from './toastHold';
 import { AppTray, applyStartAtLogin,ShellSettingsFile, startAtLoginRegistered, startedInBackground, type ShellSettings } from './background';
 import { CoreClient } from './core-client';
-import { DataFolderInUseError, locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
+import { locateCore, locateInstallDir, startCore, type RunningCore } from './core-process';
+import { CoreKeeper, startApp } from './start-order';
 import { inUseDialog, removedDialog, type LifetimeDialog } from './lifetime-dialogs';
 import { WebsiteBridge, type PageWindow, type WindowFactory } from './website-host';
 import { channelOf, TERMINAL_ATTACH, TERMINAL_DETACH, TerminalSubscriptions } from './terminal-subscriptions';
@@ -32,6 +33,7 @@ import { ThemeFile, TitleBars, TITLE_BAR, windowBackground } from './title-bar';
 // network port and never reads the database.
 const repoRoot = path.resolve(__dirname, '..', '..', '..', '..');
 let core: RunningCore | null = null;
+let corePid: number | null = null; // the core's process while it runs, also before it reports READY
 let client: CoreClient | null = null;
 let mainWindow: BrowserWindow | null = null;
 const terminalWindows = new Map<number, BrowserWindow>();
@@ -72,6 +74,7 @@ async function showAndQuit(d: LifetimeDialog): Promise<void> {
   if (lifetimeDialogShown) return;
   lifetimeDialogShown = true;
   report(`${d.message}: ${d.detail}`);
+  await app.whenReady(); // no dialog before
   const owner = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
   if (owner) await dialog.showMessageBox(owner, d);
   else await dialog.showMessageBox(d);
@@ -79,19 +82,24 @@ async function showAndQuit(d: LifetimeDialog): Promise<void> {
   app.quit();
 }
 
-async function connectCore(): Promise<CoreClient> {
+/** Starts the core's process (before it returns) and waits for its READY line. Runs before Electron is ready. */
+async function launchCore(): Promise<RunningCore> {
   const launch = locateCore(repoRoot, app.isPackaged ? process.resourcesPath : undefined);
   // The app's install folder (bin/ with yawble-bridge, yawble-grok-auth, yawble-guardcheck; roles/). The agent CLIs are not in
   // it: the core runs the ones the person installed, found where they are at every launch.
   const installDir = locateInstallDir(repoRoot, app.isPackaged ? process.resourcesPath : undefined);
-  core = await startCore(launch, { dataDir, installDir, packaged: app.isPackaged, onStarting: () => onCoreStarting?.() });
-  report.file(`the core started (process ${core.child.pid ?? '?'})`);
-  core.child.once('exit', (code) => {
-    report(`the core exited (${code})`);
-    client = null;
-    if (!quitting) void restartCore();
+  core = await startCore(launch, {
+    dataDir, installDir, packaged: app.isPackaged, onStarting: () => onCoreStarting?.(),
+    onSpawned: (child) => {
+      if (child.pid === undefined) return; // it could not be started: startCore rejects with the reason
+      const pid = child.pid;
+      corePid = pid;
+      child.once('exit', () => { if (corePid === pid) corePid = null; });
+      report.file(`the core's process started (process ${pid}); waiting for it to report READY`);
+    },
   });
-  return CoreClient.connect(core.address, core.token);
+  report.file(`the core started (process ${core.child.pid ?? '?'})`);
+  return core;
 }
 
 // ---- Website login: pages the agents browse, and the sign-in window ----
@@ -181,54 +189,39 @@ function startWebsiteBridge(address: string, token: string): void {
   websiteBridge.start();
 }
 
-// The core leaves on its own after ops.restore (the database file was replaced); start it again, point every window at
-// the new one and reload them. A core that keeps dying (more than 3 times in a minute) is left stopped.
-const coreStarts: number[] = [];
-let ready: Promise<CoreClient> = Promise.reject(new Error('the core is not started'));
-ready.catch(() => {}); // replaced at start; never an unhandled rejection
-
-function startAndAttach(): Promise<CoreClient> {
-  const p = connectCore().then((c) => {
-    client = c;
-    if (core) startWebsiteBridge(core.address, core.token); // a restarted core gets a new address and token
-    // Pushes go to every window, except a terminal's output: that goes to the windows that show its channel.
-    c.onEvent((event) => {
-      const removed = removedDialog(event); // the core's removal watch: uninstalled, or its data removed
-      if (removed) void showAndQuit(removed);
-      if (event.event === 'link.orgActionsChanged') {
-        const told = orgToasts.next(event.data);
-        if (told && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) orgToastSlot.show(ORG_TOAST_TITLE, told);
-      }
-      for (const win of BrowserWindow.getAllWindows()) {
-        if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
-      }
-    });
-    return c;
+/** Connects to a running core (after ready) and hands its pushes to the windows and notifications. */
+async function attachCore(running: RunningCore): Promise<CoreClient> {
+  const c = await CoreClient.connect(running.address, running.token);
+  client = c;
+  startWebsiteBridge(running.address, running.token); // a restarted core gets a new address and token
+  // Pushes go to every window, except a terminal's output: that goes to the windows that show its channel.
+  c.onEvent((event) => {
+    const removed = removedDialog(event); // the core's removal watch: uninstalled, or its data removed
+    if (removed) void showAndQuit(removed);
+    if (event.event === 'link.orgActionsChanged') {
+      const told = orgToasts.next(event.data);
+      if (told && !(mainWindow?.isFocused() ?? false) && Notification.isSupported()) orgToastSlot.show(ORG_TOAST_TITLE, told);
+    }
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed() && !websiteWindows.has(win) && terminalShown.wants(win.webContents.id, event)) win.webContents.send(Channels.event, event);
+    }
   });
-  return p;
+  return c;
 }
 
-async function restartCore(): Promise<void> {
-  const now = Date.now();
-  while (coreStarts.length > 0 && now - coreStarts[0]! > 60_000) coreStarts.shift();
-  if (coreStarts.length >= 3) {
-    report('the core keeps exiting; not starting it again');
-    return;
-  }
-  coreStarts.push(now);
-  report('starting the core again');
-  ready = startAndAttach();
-  try {
-    await ready;
-    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !websiteWindows.has(win)) win.webContents.reload();
-  } catch (e) {
-    // Another Yawble took the data folder while ours was down: say so and quit, never a window on a core that is not there.
-    if (e instanceof DataFolderInUseError) { void showAndQuit(inUseDialog(e.message)); return; }
-    report(`the core did not start again: ${e instanceof Error ? e.message : String(e)}`);
-    // Reload anyway: each page's first call then fails with the core's reason (its "fatal:" lines), which it shows.
-    for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !websiteWindows.has(win)) win.webContents.reload();
-  }
-}
+const keeper = new CoreKeeper<RunningCore, CoreClient>({
+  launch: launchCore,
+  onExit: (c, listener) => { c.child.once('exit', listener); },
+  whenReady: () => app.whenReady(),
+  attach: attachCore,
+  lost: () => { client = null; },
+  quitting: () => quitting,
+  reloadWindows: () => { for (const win of BrowserWindow.getAllWindows()) if (!win.isDestroyed() && !websiteWindows.has(win)) win.webContents.reload(); },
+  refused: (e) => { void showAndQuit(inUseDialog(e.message)); },
+  log: report,
+  // Without the single-instance lock another Yawble on the folder is a real one: said at once.
+  inUseTries: process.env.YAWBLE_DATA_DIR ? 0 : 10,
+});
 
 // The main window draws its own title bar (the page's top bar), so the Cloud Link indicator can sit in it next to the
 // window controls. Windows and Linux: the system draws the controls over the top right (titleBarOverlay), the page
@@ -376,17 +369,13 @@ function keepDevStartMenuShortcut(): void {
 // Ctrl/Cmd + mouse wheel zooms every window like View > Zoom in / Zoom out.
 app.on('web-contents-created', (_e, wc) => wheelZoom(wc));
 
-app.whenReady().then(async () => {
+/** Once, when Electron is ready and before a window opens: what the pages may call, the permissions and the tray. */
+function prepareApp(): void {
   keepDevStartMenuShortcut();
   // Everything is refused except writing text to the clipboard (the copy buttons on the Concierge's code blocks).
   session.defaultSession.setPermissionRequestHandler((_wc, perm, cb) => cb(perm === 'clipboard-sanitized-write'));
-  coreStarts.push(Date.now());
-  // No window until the core holds the data folder: a second Yawble on it gets the "already running" dialog instead.
-  const holdsDataFolder = new Promise<void>((resolve) => { onCoreStarting = resolve; });
-  ready = startAndAttach();
-  const first = ready;
   const requireClient = async () => {
-    await ready;
+    await keeper.client();
     if (!client) throw new Error('the core is not running');
     return client;
   };
@@ -620,15 +609,7 @@ app.whenReady().then(async () => {
       needsYouNotice.update(needs, o.newest, mainWindow?.isFocused() ?? false);
     }, () => tray?.update(null));
   }, 5000);
-  first.catch((e) => report(`${e.message}`));
-  // A core that never says YAWBLE-STARTING (an older one through YAWBLE_CORE_PATH) is waited for until READY or its exit.
-  const refused = await Promise.race([holdsDataFolder.then(() => null), first.then(() => null, (e: unknown) => e)]);
-  if (refused instanceof DataFolderInUseError) {
-    await showAndQuit(inUseDialog(refused.message));
-    return;
-  }
-  if (!startedInBackground(process.argv)) showMain();
-});
+}
 
 /** Opens the main window, or brings it forward. The core (and the teams' work) is already running either way. */
 function showMain(): void {
@@ -761,13 +742,6 @@ async function quitAsked(): Promise<void> {
   }
 }
 
-// One app per person: a second start (the shortcut, a sign-in start) opens the running app's window. A run with its
-// own data folder (development and tests) is separate and does not take part.
-if (!process.env.YAWBLE_DATA_DIR) {
-  if (!app.requestSingleInstanceLock()) app.quit();
-  else app.on('second-instance', () => { if (app.isReady()) showMain(); });
-}
-
 app.on('activate', () => { if (app.isReady()) showMain(); }); // macOS: the Dock icon
 // A quit that did not ask (macOS Cmd+Q and the app menu's Quit) goes through the tray's Quit: it reads the work
 // fresh (not only the last poll), asks while something would be stopped, and quits at once otherwise.
@@ -789,4 +763,24 @@ app.on('will-quit', () => {
   websiteBridge?.stop();
   client?.close();
   core?.child.stdin?.end(); // the core exits on stdin EOF
+});
+
+// Last, so that every listener above is there. One app per person: a second start (the shortcut, a sign-in start) opens the
+// running app's window. A run with its own data folder (development and tests) is separate and does not take part.
+// The core starts here, without waiting for Electron to be ready; no window opens until the core holds the data folder.
+startApp({
+  takeLock: process.env.YAWBLE_DATA_DIR ? null : () => app.requestSingleInstanceLock(),
+  onSecondInstance: (listener) => { app.on('second-instance', listener); },
+  quit: () => app.quit(),
+  startCore: (onHolds) => { onCoreStarting = onHolds; return keeper.start(); },
+  corePid: () => corePid,
+  whenReady: () => app.whenReady(),
+  prepare: prepareApp,
+  refused: (e) => showAndQuit(inUseDialog(e.message)),
+  startedInBackground: () => startedInBackground(process.argv),
+  showMain,
+  log: report.file,
+  report,
+  platform: process.platform,
+  env: process.env,
 });
