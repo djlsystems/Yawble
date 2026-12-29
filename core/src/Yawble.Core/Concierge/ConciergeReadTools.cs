@@ -145,7 +145,7 @@ public sealed class ConciergeReadTools(
             var kind = S(a, "kind");
             var id = NeedsYouIds.Show(kind, S(a, "id"), S(a, "teamId") is { Length: > 0 } alertUid ? alertUid : null, keys);
             var guide = NeedsYouGuide.For(kind);
-            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {ConciergeTime.Text(S(a, "at"))} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             foreach (var (label, value) in NamedIds(kind, id, S(a, "fingerprint"))) sb.Append($" | {label}: {value}");
             sb.AppendLine();
             sb.AppendLine($"    why it needs the person: {guide.Why}");
@@ -160,7 +160,7 @@ public sealed class ConciergeReadTools(
         foreach (var a in notices)
         {
             var kind = S(a, "kind");
-            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {ConciergeTime.Text(S(a, "at"))} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             sb.AppendLine($"    {NeedsYouGuide.For(kind).Why}");
         }
         await SecretBranchesOfEveryTeamAsync(sb, ct);
@@ -333,7 +333,7 @@ public sealed class ConciergeReadTools(
         try
         {
             var b = await ui("ops.backupNow", null, ct) as JsonObject;
-            return b is null ? "The backup did not report anything (check not run)." : $"Backed up: {S(b, "name")} ({S(b, "size")} bytes, {S(b, "time")}). Restoring is only for the person, in Settings > General.";
+            return b is null ? "The backup did not report anything (check not run)." : $"Backed up: {S(b, "name")} ({S(b, "size")} bytes, {ConciergeTime.Text(S(b, "time"))}). Restoring is only for the person, in Settings > General.";
         }
         catch (Ipc.RpcException e) { throw new ArgumentException($"the backup was not made: {e.Message}"); }
     }
@@ -359,7 +359,7 @@ public sealed class ConciergeReadTools(
             if (S(i, "team") is { Length: > 0 } meant) sb.Append($" (meant for {meant})");
             if (S(i, "dispatchedTeam") is { Length: > 0 } sent)
                 sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
-            if (archived && S(i, "archivedAt") is { Length: > 0 } at) sb.Append($"; archived {at}");
+            if (archived && S(i, "archivedAt") is { Length: > 0 } at) sb.Append($"; archived {ConciergeTime.Text(at)}");
             sb.AppendLine();
         }
         return sb.ToString().TrimEnd();
@@ -380,14 +380,14 @@ public sealed class ConciergeReadTools(
         var sb = new StringBuilder();
         sb.AppendLine($"{S(o, "label")} [{S(o, "state")}] [{S(o, "type")}] {S(o, "title")}");
         if (S(o, "team") is { Length: > 0 } meant) sb.AppendLine($"Meant for: {meant}");
-        if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {arch}");
-        sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
+        if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {ConciergeTime.Text(arch)}");
+        sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
         sb.AppendLine().AppendLine(S(o, "body"));
         var dispatches = (o["dispatches"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         sb.AppendLine().AppendLine(dispatches.Count == 0 ? "Never dispatched." : "Dispatch history (oldest first):");
         foreach (var d in dispatches)
         {
-            sb.Append($"- {S(d, "dispatchedAt")} to {S(d, "team")}{(d["teamGone"]?.GetValue<bool>() == true ? " (team removed)" : "")}, deliverable {S(d, "deliverable")}");
+            sb.Append($"- {ConciergeTime.Text(S(d, "dispatchedAt"))} to {S(d, "team")}{(d["teamGone"]?.GetValue<bool>() == true ? " (team removed)" : "")}, deliverable {S(d, "deliverable")}");
             if (S(d, "state") is { Length: > 0 } st) sb.Append($" [{st}]");
             sb.Append($"; cards {S(d, "cardsDone")}/{S(d, "cards")} done; {S(d, "runs")} run(s), {S(d, "inputTokens")} input / {S(d, "outputTokens")} output tokens");
             if (S(d, "ending") is { Length: > 0 } end) sb.Append($"; ended: {end}");
@@ -462,7 +462,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Card {id}: {S(o, "title")}");
         sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, {StatusText(o)}" +
                       $"{(S(o, "item") is { Length: > 0 } item ? $"; from backlog {item}" : "")}{(S(o, "deliverable") is { Length: > 0 } w ? $"; deliverable {w}" : "")}");
-        sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
+        sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
         // Its overall time (created to its last Done) and where that time went, as the board shows it.
         if (o["time"] is JsonObject time)
         {
@@ -470,15 +470,15 @@ public sealed class ConciergeReadTools(
             var parts = (time["breakdown"] as JsonArray ?? []).OfType<JsonObject>()
                 .Select(b => $"{S(b, "category")} {Board.BoardTimeline.Duration(b["ms"] is JsonValue v && v.TryGetValue<long>(out var x) ? x : 0)}").ToList();
             var open = time["open"] is JsonValue ov && ov.TryGetValue<bool>(out var isOpen) && isOpen;
-            sb.AppendLine($"Time: {Board.BoardTimeline.Duration(overall)}{(open ? " so far, open" : $", ended {S(time, "endedHow")} {S(time, "endedAt")}")}" +
-                $"; planned {S(time, "createdAt")}{(S(time, "startedAt") is { Length: > 0 } st ? $", started {st}" : ", not started")}" +
+            sb.AppendLine($"Time: {Board.BoardTimeline.Duration(overall)}{(open ? " so far, open" : $", ended {S(time, "endedHow")} {ConciergeTime.Text(S(time, "endedAt"))}")}" +
+                $"; planned {ConciergeTime.Text(S(time, "createdAt"))}{(S(time, "startedAt") is { Length: > 0 } st ? $", started {ConciergeTime.Text(st)}" : ", not started")}" +
                 $"{(parts.Count > 0 ? $" ({string.Join(", ", parts)})" : "")}" +
                 $"{(time["rebuilt"] is JsonValue rb && rb.TryGetValue<bool>(out var r) && r ? " [rebuilt from history]" : "")}");
         }
         sb.AppendLine().AppendLine(S(o, "body"));
         sb.AppendLine().AppendLine("Trail:");
         foreach (var t in (o["trail"] as JsonArray ?? []).OfType<JsonObject>())
-            sb.AppendLine($"  {S(t, "at")} {S(t, "source")} {S(t, "kind")}: {S(t, "text")}");
+            sb.AppendLine($"  {ConciergeTime.Text(S(t, "at"))} {S(t, "source")} {S(t, "kind")}: {S(t, "text")}");
         return sb.ToString().TrimEnd();
     }
 
@@ -914,7 +914,7 @@ public sealed class ConciergeReadTools(
         var sb = new StringBuilder($"Backups of restarted branches of {t.Name}, newest first: {backups.Count}, {SizeText(backups.Sum(Bytes))} in all. Nothing deletes one by itself.\n");
         foreach (var b in backups)
         {
-            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {S(b, "at")}";
+            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {ConciergeTime.Text(S(b, "at"))}";
             sb.AppendLine($"- {S(b, "id")}: {whose}; {SizeText(Bytes(b))} in {S(b, "path")} [{S(b, "state")}]{(May(b, "orphan") ? " (its team no longer exists)" : "")}");
             sb.AppendLine($"    put it back ({ConciergeActions.RestoreTool}): {(May(b, "canRestore") ? "yes" : "no")}; delete it ({ConciergeActions.BackupDeleteTool}): {(May(b, "canDelete") ? "yes" : "no")}");
             if (S(b, "whyNot") is { Length: > 0 } why) sb.AppendLine($"    why not: {why}");
