@@ -20,7 +20,7 @@ internal sealed class MoveRig : IAsyncDisposable
     public const string MoveId = "move-test-0001";
     public const string At = "'2026-01-01', '2026-01-01'";
 
-    public readonly TempDb SourceDb = new(), TargetDb = new();
+    public readonly TempDb SourceDb = new(pooled: true), TargetDb = new(pooled: true);
     public readonly MemoryCredentialStore SourceStore = new(), TargetStore = new();
     public readonly string Dir = Directory.CreateTempSubdirectory("yawble-move-").FullName;
     public BusEngine SourceEngine = null!, TargetEngine = null!;
