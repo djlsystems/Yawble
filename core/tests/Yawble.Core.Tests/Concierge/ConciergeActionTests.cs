@@ -1073,7 +1073,8 @@ public class ConciergeActionTests : IDisposable
         var calls = new List<string>();
         ConciergeTools Tools(ConciergeTurn turn) => new(rig.Bus, store, (m, _, _) =>
             {
-                lock (calls) calls.Add(m);
+                // link.status is a read (team_list shows the scope line from it), so it is not an acting call.
+                if (m != "link.status") lock (calls) calls.Add(m);
                 return Task.FromResult<JsonNode?>(new JsonObject { ["seq"] = 5, ["label"] = "B001", ["name"] = "docs", ["path"] = "p", ["teamId"] = 2 });
             }, () => null, "c1", null, rig.Actions(turn), turn.Remote, turn);
         var other = Path.Combine(_root, "someone-elses-repo");
