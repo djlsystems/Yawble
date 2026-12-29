@@ -37,7 +37,7 @@ async function realignError(code: string, message: string) {
 
 describe('realign codes the core sends', () => {
   it.each([
-    ['push_failed', "origin's members/payments/marlo was not changed (it moved on origin since the last fetch, or the push failed); nothing changed. git said: fatal: unable to access"],
+    ['push_failed', "origin's members/payments/marlo was not changed (fatal: unable to access 'https://***@example.invalid/x.git/': Could not resolve host); nothing changed."],
     ['clone', "Marlo's clone cannot be read: .git is missing. Nothing changed."],
     ['clone', "could not fetch Marlo's members/payments/marlo: fatal: bad object. Nothing changed."],
     ['git_failed', 'git exited 128'],
@@ -54,7 +54,8 @@ describe('realign codes the core sends', () => {
     ['no_clone_branch', "Marlo's clone has no branch members/payments/marlo. Nothing changed."],
     ['checked_out', 'members/payments/marlo is checked out in C:\\x: its files would not follow, so it is left alone. Nothing changed.'],
     ['attribution', 'Marlo\'s new commits carry AI attribution. Nothing changed.'],
-    ['push_rejected', "origin's members/payments/marlo was not changed (it moved on origin since the last fetch); nothing changed."],
+    ['push_rejected', "origin's copy of members/payments/marlo moved since the last fetch, so it was not changed; nothing changed. Fetch and look at the plan again."],
+    ['push_rejected', 'origin refused to change members/payments/marlo: a rule of the repository refused it: Changes must be made through a pull request. Nothing changed.'],
     ['no_such_team', 'there is no team 3'],
     ['no_repositories', 'this core has no team repositories (no app data folder)'],
   ])('%s is shown as "Refused: "', async (code, message) => {

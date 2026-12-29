@@ -156,7 +156,9 @@ async function confirmRealign() {
     });
     realigning.value = null;
     emit('changed');
-    await afterAction([`Realigned ${b.name}: ${short(res.oldSha)} → ${short(res.newSha)} (the old commit is recorded for recovery).`], new Set());
+    // An older core sends no conflictNote: the panel then reads as it always did.
+    await afterAction([`Realigned ${b.name}: ${short(res.oldSha)} → ${short(res.newSha)} (the old commit is recorded for recovery).`,
+      ...(res.conflictNote ? [res.conflictNote] : [])], new Set());
   } catch (e) {
     const code = errorCode(e);
     r.error = errorText(e);

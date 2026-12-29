@@ -1519,6 +1519,8 @@ export interface TidyPlan { repos: TidyRepo[] }
 export interface BranchRealignResult {
   oldSha: string | null; newSha: string; branch: string; repo: string; member: string;
   originOldSha: string | null; originUpdated: boolean; changed: boolean; message: string;
+  /** Only the sentence saying the conflict notice may stay (and that Sync now tries again); absent when there is nothing to say. */
+  conflictNote?: string;
 }
 /**
  * git.commitShow {team | teamId, sha, repo?}: one commit of the team's repository, from plain git. sha: 4 to 64 hex
