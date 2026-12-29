@@ -481,9 +481,12 @@ public sealed class ScriptsRpc
                                     $"give {team.Name} {(missing.Count == 1 ? "that integration" : "those integrations")} first. Nothing was changed.");
         var member = await _bus.AddScriptMemberAsync(teamId, s.Name, ct);
         try { return _store.Enable(s.Id, teamId, member.Id); }
-        catch
+        catch (Exception e)
         {
             try { await _bus.RemoveMemberAsync(member.Id, CancellationToken.None); } catch (BusRefusal) { }
+            // Deleted since it was read (with another team, say): the use has no script to point at.
+            if (e is Microsoft.Data.Sqlite.SqliteException && _store.Get(s.Id) is null)
+                throw new ScriptProblem($"{s.Name} was deleted meanwhile. Nothing was changed.");
             throw;
         }
     }
@@ -771,10 +774,79 @@ public sealed class ScriptsRpc
         if (Code?.IsWorking(s.Id) == true) throw new ScriptProblem($"the script's own Concierge is working on {s.Name}; stop it first");
         foreach (var use in uses) await DisableAsync(use, ct);
         _store.Delete(s.Id); // its chat and breakpoints go with it
-        _folders.Delete(s.Key);
-        Code?.Forget(s);
+        DeleteFiles(s);
         return new JsonObject { ["deleted"] = true, ["teams"] = new JsonArray([.. uses.Select(u => (JsonNode?)JsonValue.Create(u.Team))]) };
     }
+
+    /// <summary>What a script leaves on disk once its rows are gone: its files with their versions, and its own Concierge's folder.</summary>
+    private void DeleteFiles(ScriptRow s)
+    {
+        _folders.Delete(s.Key);
+        Code?.Forget(s);
+    }
+
+    /// <summary>What became of the scripts a team delete was asked to delete too.</summary>
+    /// <param name="Deleted">The names of the scripts deleted.</param>
+    /// <param name="Kept">The scripts that stayed, each with why.</param>
+    /// <param name="Left">What could not be removed from disk of a deleted script, in words.</param>
+    internal sealed record ScriptsOfDeletedTeam(IReadOnlyList<string> Deleted, IReadOnlyList<(string Name, string Why)> Kept, IReadOnlyList<string> Left);
+
+    /// <summary>Only the person deletes a script, with its team too: the same rule as scripts.delete.</summary>
+    internal static void RefuseDeleteUnlessPerson() => PersonOnly("scripts.delete");
+
+    /// <summary>The scripts a team uses.</summary>
+    internal IReadOnlyList<ScriptUse> UsesOfTeam(long teamId) => _store.UsesOfTeam(teamId);
+
+    /// <summary>
+    /// After a team was deleted: deletes those of its scripts the person picked, each only when no team uses it now. A script
+    /// goes as with scripts.delete, and the same things keep it: a run still going, its own Concierge working on it. The team
+    /// is gone already, so nothing throws here: what stays is named with why. An id of no script is passed over.
+    /// </summary>
+    /// <param name="ids">The scripts the person picked.</param>
+    /// <param name="used">The deleted team's uses, read as it was deleted.</param>
+    internal ScriptsOfDeletedTeam DeleteWithTeam(IEnumerable<long> ids, IReadOnlyList<ScriptUse> used)
+    {
+        var deleted = new List<string>();
+        var kept = new List<(string, string)>();
+        var left = new List<string>();
+        foreach (var id in ids.Distinct())
+        {
+            var name = used.FirstOrDefault(u => u.ScriptId == id)?.Name ?? $"script {id}";
+            try
+            {
+                if (_store.Get(id) is not { } s) continue;
+                name = s.Name;
+                if (WhyKept(s, used) is { } why)
+                {
+                    kept.Add((name, why));
+                    continue;
+                }
+                if (!_store.DeleteUnused(id))
+                {
+                    if (_store.Get(id) is not null) kept.Add((name, UsedBy(id) ?? "another team was using it"));
+                    continue;
+                }
+                deleted.Add(name);
+                // Its rows are gone, so it is deleted; files in use are named like the team's own.
+                try { DeleteFiles(s); }
+                catch (Exception e) { left.Add($"{_folders.FolderOf(s.Key)}: {e.Message}"); }
+            }
+            catch (Exception e) { kept.Add((name, $"it could not be deleted: {e.Message}")); }
+        }
+        return new ScriptsOfDeletedTeam(deleted, kept, left);
+    }
+
+    /// <summary>Why a picked script stays although its team was deleted; null when nothing seen here keeps it.</summary>
+    private string? WhyKept(ScriptRow s, IReadOnlyList<ScriptUse> used) =>
+        used.All(u => u.ScriptId != s.Id) ? "the deleted team did not use it"
+        : UsedBy(s.Id) is { } others ? others
+        : _runner.IsScriptRunning(s.Id) ? "a run of it was still going"
+        : Code?.IsWorking(s.Id) == true ? "its own Concierge is working on it"
+        : null;
+
+    /// <summary>"it is enabled on Ops, QA"; null when no team uses the script.</summary>
+    private string? UsedBy(long scriptId) =>
+        _store.UsesOf(scriptId) is { Count: > 0 } uses ? $"it is enabled on {string.Join(", ", uses.Select(u => u.Team))}" : null;
 
     // ------------------------------------------------------------------ a Manager's proposals
 

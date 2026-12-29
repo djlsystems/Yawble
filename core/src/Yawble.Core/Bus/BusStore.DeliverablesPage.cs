@@ -39,9 +39,12 @@ public sealed partial class BusStore
             var ended = lastEnd is { } e && (lastInstr is not { } i || i < e);
             var root = r.IsDBNull(7) ? null : new Message(r.GetInt64(7), r.GetString(8), r.GetString(9), r.GetString(10), id,
                 r.IsDBNull(11) ? null : r.GetInt64(11), r.GetInt32(12), ParseTime(r.GetString(13)));
-            DateTimeOffset? endAt = ended ? ParseTime(r.GetString(16)) : null;
-            var endType = ended ? r.GetString(15) : null;
-            list.Add(new DeliverableHead(id, ParseTime(r.GetString(1)), ParseTime(r.GetString(2)), r.GetInt32(3), r.GetInt64(4), ended,
+            // An end that is not among the messages leaves its type unknown and its time the last activity: one such row
+            // never fails the list of every other deliverable.
+            var last = ParseTime(r.GetString(2));
+            DateTimeOffset? endAt = !ended ? null : r.IsDBNull(16) ? last : ParseTime(r.GetString(16));
+            var endType = ended && !r.IsDBNull(15) ? r.GetString(15) : null;
+            list.Add(new DeliverableHead(id, ParseTime(r.GetString(1)), last, r.GetInt32(3), r.GetInt64(4), ended,
                 root, r.IsDBNull(14) ? null : r.GetString(14), endType, endAt,
                 endType == MessageTypes.DeliverableExpired ? ExpiredEnd(r.IsDBNull(17) ? null : r.GetString(17)) ?? endAt : endAt));
         }

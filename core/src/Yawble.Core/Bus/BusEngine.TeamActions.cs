@@ -101,6 +101,19 @@ public sealed partial class BusEngine
         (await DeleteFoundTeamAsync(() => TeamRow(team), ct))!;
 
     /// <summary>
+    /// Deletes a team as <see cref="DeleteTeamAsync"/> does, and lets the caller read what goes with it first:
+    /// <paramref name="before"/> gets the team's id in the same hold of the gate as the delete. It only reads; a team that
+    /// is not quiet is still refused after it.
+    /// </summary>
+    internal async Task<IReadOnlyList<string>> DeleteTeamAfterReadingAsync(string team, Action<long> before, CancellationToken ct = default) =>
+        (await DeleteFoundTeamAsync(() =>
+        {
+            var row = TeamRow(team);
+            before(row.Id);
+            return row;
+        }, ct))!;
+
+    /// <summary>
     /// Deletes a team as <see cref="DeleteTeamAsync"/> does, but only when it is still the very team the caller looked at: the check and the delete are one
     /// hold of the gate, so nothing can happen to the team in between. The check comes before the quiet check.
     /// </summary>

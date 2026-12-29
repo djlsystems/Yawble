@@ -97,6 +97,16 @@ public sealed class ScriptStore(string connectionString, TimeProvider? clock = n
     /// </summary>
     public void Delete(long id) => Execute("DELETE FROM scripts WHERE id = $i;", ("$i", id));
 
+    /// <summary>
+    /// Deletes the script's rows as <see cref="Delete"/> does, but only while no team uses it: the check and the delete are one
+    /// statement, so a team that enables the script meanwhile keeps it. False: a team uses it, or it is gone; nothing was changed.
+    /// </summary>
+    public bool DeleteUnused(long id)
+    {
+        using var c = Storage.Db.Open(connectionString);
+        return c.Exec("DELETE FROM scripts WHERE id = $i AND NOT EXISTS (SELECT 1 FROM script_uses u WHERE u.script_id = $i);", ("$i", id)) > 0;
+    }
+
     // ------------------------------------------------------------------ a team's use of a script
 
     /// <summary>

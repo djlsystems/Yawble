@@ -233,6 +233,27 @@ public class BoardTests
     }
 
     [Fact]
+    public async Task ADispatch_GivesTheTeam_ToAnItemMeantForNone_AndLeavesOneMeantForAnother()
+    {
+        await using var rig = await Rig.StartAsync();
+        var teamId = (await rig.Bus.TeamsAsync(Ct)).Single().Id;
+        await rig.Bus.CreateTeamAsync("billing", "Manager", "claude", null, Ct);
+        async Task<string?> TeamAfterDispatch(string title, string? team)
+        {
+            var id = (await rig.Call("backlog.add", new { title, type = "Fix", team }))!["id"]!.GetValue<long>();
+            await rig.Call("backlog.edit", new { id, state = "ready" });
+            var sent = (await rig.Call("backlog.dispatch", new { id, teamId }))!;
+            Assert.Equal("payments", sent["dispatchedTeam"]!.GetValue<string>());
+            return sent["team"]?.GetValue<string>();
+        }
+
+        // An export carries the items whose team is the exported team: one with no team, or a team that is gone, would stay behind.
+        Assert.Equal("payments", await TeamAfterDispatch("No team", null));
+        Assert.Equal("payments", await TeamAfterDispatch("A team that is gone", "retired"));
+        Assert.Equal("billing", await TeamAfterDispatch("Another team", "billing"));
+    }
+
+    [Fact]
     public async Task DispatchingToANewTeam_MakesTheTeam_AndTellsItsManager()
     {
         await using var rig = await Rig.StartAsync();
@@ -244,6 +265,7 @@ public class BoardTests
 
         var sent = (await rig.Call("backlog.dispatchNew", new { id, name = "billing" }))!;
         Assert.Equal("billing", sent["dispatchedTeam"]!.GetValue<string>());
+        Assert.Equal("billing", sent["team"]!.GetValue<string>());
         Assert.Contains(await rig.Bus.TeamsAsync(Ct), t => t.Name == "billing");
         Assert.Contains(await rig.Bus.MessagesFromAsync(0, 50, Ct), m => m.Type == "agent.instruction.billing/Manager");
     }

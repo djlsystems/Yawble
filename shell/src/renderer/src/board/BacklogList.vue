@@ -8,7 +8,7 @@ import { readOnly } from '../remoteAccess';
 import LoadingNote from '../components/LoadingNote.vue';
 import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import { ago } from './cards';
-import { ShownLabel, shownState, type Sort, type SortKey } from './backlogStates';
+import { sentElsewhere, ShownLabel, shownState, type Sort, type SortKey } from './backlogStates';
 
 const props = defineProps<{
   tab: 'live' | 'archived';
@@ -84,7 +84,7 @@ function drop(target: BacklogItem) {
         <th class="sortable" @click="emit('sortBy', 'title')">Title{{ arrow('title') }}</th>
         <th class="sortable" data-test="backlog-type-head" @click="emit('sortBy', 'type')">Type{{ arrow('type') }}</th>
         <th class="sortable" @click="emit('sortBy', 'state')">Status{{ arrow('state') }}</th>
-        <th class="sortable" @click="emit('sortBy', 'team')">Team{{ arrow('team') }}</th>
+        <th class="sortable" data-test="backlog-team-head" title="The team each item is meant for: its export and move carry the item" @click="emit('sortBy', 'team')">Meant for{{ arrow('team') }}</th>
         <th class="sortable" @click="emit('sortBy', tab === 'archived' ? 'archived' : 'updated')">{{ tab === 'archived' ? 'Archived' : 'Modified' }}{{ arrow(tab === 'archived' ? 'archived' : 'updated') }}</th>
         <th></th>
       </tr>
@@ -102,7 +102,7 @@ function drop(target: BacklogItem) {
             :aria-label="`Type of ${i.label}`" :title="i.archivedAt ? 'Restore it to change its type' : 'Its type'" />
         </td>
         <td class="st"><span class="state" :class="shownState(i)" data-test="backlog-status" :title="shownState(i) === 'flight' ? 'Its cards are being worked on' : shownState(i) === 'dispatched' ? 'Sent to ' + (i.dispatchedTeam ?? 'a team') + '; nothing is being worked right now' : ''">{{ ShownLabel[shownState(i)] }}</span></td>
-        <td class="muted tm">{{ i.dispatchedTeam ?? '—' }}<span v-if="i.dispatchCount > 1" class="muted small"> ×{{ i.dispatchCount }}</span></td>
+        <td class="muted tm" data-test="backlog-row-team">{{ i.team || 'No team' }}<span v-if="sentElsewhere(i)" class="muted small sent" data-test="backlog-row-sent">sent to {{ sentElsewhere(i) }}</span><span v-if="i.dispatchCount > 1" class="muted small" :title="`Dispatched ${i.dispatchCount} times`"> ×{{ i.dispatchCount }}</span></td>
         <td class="muted small when">{{ ago(tab === 'archived' ? (i.archivedAt ?? i.updatedAt) : i.updatedAt) }}</td>
         <td class="acts" @click.stop>
           <span v-if="phone && tab === 'live' && canDrag" class="row-menu">
@@ -147,6 +147,7 @@ function drop(target: BacklogItem) {
 .muted { color: var(--muted); }
 .small { font-size: 12px; }
 .empty { padding: 18px 6px; }
+.sent { display: block; }
 .acts { white-space: nowrap; }
 .list td.ty { padding-top: 4px; padding-bottom: 4px; white-space: nowrap; cursor: default; }
 .mini { padding: 0 6px; font-size: 12px; }

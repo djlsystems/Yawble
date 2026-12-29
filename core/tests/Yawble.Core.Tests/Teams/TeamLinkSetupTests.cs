@@ -309,6 +309,37 @@ public class TeamLinkSetupTests : IAsyncDisposable
 
     // ---- rules
 
+    /// <summary>
+    /// An action's long name is no secret: with its deny taken for one, the entry's allows were left out as well and every action asked
+    /// on the new computer. A rule that does hold a key is still left out.
+    /// </summary>
+    [Fact]
+    public async Task ARuleOnAnActionWithALongName_IsCarried_AndOneThatHoldsAKeyIsNot()
+    {
+        await Start();
+        string[] denied = ["CreateIncomingPhoneNumber", "DeleteConferenceRecording", "FetchSipAuthRegistrationsCredentialListMapping",
+            "CreateUserDefinedMessageSubscription", "ListAvailablePhoneNumberMachineToMachine", "DeleteKey"];
+        var api = Api("Texts", "https://api.example.com");
+        foreach (var name in denied) Rule("api_rules", "api_id", api, name, "deny", team: false);
+        Rule("api_rules", "api_id", api, "CreateMessage", "allow", team: false);
+        var mcp = Mcp("tools", "npx");
+        Rule("mcp_rules", "server_id", mcp, "getCustomerSubscriptionInvoices", "deny");
+        Rule("mcp_rules", "server_id", mcp, "listCustomerSubscription*", "allow");
+
+        var (_, data) = Roundtrip();
+
+        var texts = Named(data, "Texts");
+        Assert.Equal([.. denied.Select(n => new SetupRule(n, "deny", true)), new SetupRule("CreateMessage", "allow", true)], texts.Rules);
+        Assert.Equal((0, false), (texts.RulesLeftOut, texts.StrictRulesLeftOut));
+        Assert.Equal(2, Named(data, "tools").Rules.Count);
+
+        var key = "x" + string.Concat(Enumerable.Repeat("7fQ2", 8));   // token-shaped, built from parts
+        Rule("api_rules", "api_id", api, key, "deny", team: false);
+        var (file, after) = Roundtrip();
+        Assert.DoesNotContain(key, Encoding.UTF8.GetString(file.Bytes));
+        Assert.Equal((1, true), (Named(after, "Texts").RulesLeftOut, Named(after, "Texts").StrictRulesLeftOut));
+    }
+
     [Fact]
     public async Task TheTeamsRules_AllThreeDecisions_Travel_AsRowsOfTheTeam()
     {

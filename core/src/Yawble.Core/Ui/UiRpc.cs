@@ -40,7 +40,7 @@ public sealed class UiRpc
     {
         _bus = bus;
         _overview = new OverviewRoutes(bus);
-        _teams = new TeamRoutes(bus, policies, layouts);
+        _teams = new TeamRoutes(bus, policies, layouts) { Scripts = () => Scripts };
         _docs = new DocRoutes(bus);
         _conversation = new ConversationRoutes(bus, (method, p, ct) => DispatchAsync(method, p, ct));
 

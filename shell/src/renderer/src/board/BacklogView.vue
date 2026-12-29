@@ -18,7 +18,8 @@ import type { DispatchChoice } from './BacklogDispatch.vue';
 import { useNarrow } from '../narrowScreen';
 import { backlogDraft, emptyNewItem, type NewItemDraft } from './backlogDraft';
 import { formatSize, MaxAttachments, pastedImages, readFiles, saveFile, thumbUrl, type ReadyFile } from './backlogAttachments';
-import { BacklogTypes, ShownOrder, TitleMax, isBacklogType, shownState, type Sort, type SortKey } from './backlogStates';
+import { BacklogTypes, sameTeamName, ShownOrder, TitleMax, isBacklogType, shownState, type Sort, type SortKey } from './backlogStates';
+import BacklogTeamSelect from './BacklogTeamSelect.vue';
 import BacklogTypeSelect from './BacklogTypeSelect.vue';
 import { type BacklogRequest } from '../deliverables/page';
 
@@ -108,14 +109,16 @@ usePoll(async () => (await Promise.all([load(), loadDetail()]))[0], props.pollMs
 // ---- filter and sort (Yawble: the # column is priority; drag only when sorted by # with no filter)
 const sort = ref<Sort>({ key: 'pos', desc: false });
 const search = ref('');
-// The team filter: a team's name ('' for all teams), matched against the team each item was dispatched to (the core
-// keeps the name and compares it ignoring case).
+// The team filter: a team's name ('' for all teams, NoTeam for the items meant for none), matched against the team each
+// item is meant for and the one it was dispatched to. A team's name has no line break, so NoTeam is never one.
+const NoTeam = '\n';
 const teamFilter = ref('');
-const sameTeam = (a: string | null, b: string) => !!a && a.toLowerCase() === b.toLowerCase();
-// The teams items were dispatched to, plus the filtered one when none of its items is in this tab.
+const inTeam = (i: BacklogItem, f: string) => (f === NoTeam ? !i.team : sameTeamName(i.team, f) || sameTeamName(i.dispatchedTeam, f));
+// The teams of the items, once each, plus the filtered one when none of its items is in this tab.
 const teamOptions = computed(() => {
-  const names = [...new Set(items.value.map((i) => i.dispatchedTeam).filter((t): t is string => !!t))];
-  if (teamFilter.value && !names.some((t) => sameTeam(t, teamFilter.value))) names.push(teamFilter.value);
+  const names: string[] = [];
+  const filtered = teamFilter.value === NoTeam ? '' : teamFilter.value;
+  for (const t of [...items.value.flatMap((i) => [i.team, i.dispatchedTeam]), filtered]) if (t && !names.some((n) => sameTeamName(n, t))) names.push(t);
   return names.sort();
 });
 // Opened for a team (openBacklogPage): its name once the app's teams have it; a team that is gone shows all teams.
@@ -138,7 +141,7 @@ const position = computed(() => new Map(items.value.map((i, n) => [i.id, n + 1])
 const shown = computed(() => {
   const q = search.value.trim().toLowerCase();
   const list = items.value.filter((i) => (!q || i.title.toLowerCase().includes(q) || i.label.toLowerCase().includes(q) || i.body.toLowerCase().includes(q))
-    && (!teamFilter.value || sameTeam(i.dispatchedTeam, teamFilter.value)));
+    && (!teamFilter.value || inTeam(i, teamFilter.value)));
   const key = (i: BacklogItem): string | number => {
     switch (sort.value.key) {
       case 'pos': return position.value.get(i.id) ?? 0;
@@ -146,7 +149,7 @@ const shown = computed(() => {
       case 'title': return i.title.toLowerCase();
       case 'type': { const n = BacklogTypes.indexOf(i.type); return n < 0 ? BacklogTypes.length : n; }
       case 'state': return ShownOrder.indexOf(shownState(i));
-      case 'team': return (i.dispatchedTeam ?? '~').toLowerCase();
+      case 'team': return (i.team || '~').toLowerCase();
       case 'created': return i.createdAt;
       case 'updated': return i.updatedAt;
       case 'archived': return i.archivedAt ?? '';
@@ -191,7 +194,7 @@ async function bulkDone(keep: number[]) { picked.value = new Set(keep); pickedLa
 // opened item takes the page (Back returns to the list).
 const phone = useNarrow();
 const sortKeys = computed<{ key: SortKey; label: string }[]>(() => [
-  { key: 'pos', label: 'Priority' }, { key: 'label', label: 'Id' }, { key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'state', label: 'Status' }, { key: 'team', label: 'Team' },
+  { key: 'pos', label: 'Priority' }, { key: 'label', label: 'Id' }, { key: 'title', label: 'Title' }, { key: 'type', label: 'Type' }, { key: 'state', label: 'Status' }, { key: 'team', label: 'Meant for' },
   tab.value === 'archived' ? { key: 'archived', label: 'Archived' } : { key: 'updated', label: 'Modified' },
 ]);
 function pickSort(key: SortKey) { sort.value = { key, desc: false }; }
@@ -243,7 +246,7 @@ async function add() {
   doing.value = 'backlog.add';
   addError.value = null;
   let item: BacklogItem;
-  try { item = await callByName<BacklogItem>(api, 'backlog.add', { title: draft.value.title.trim(), body: draft.value.body, type }); }
+  try { item = await callByName<BacklogItem>(api, 'backlog.add', { title: draft.value.title.trim(), body: draft.value.body, type, ...(draft.value.team ? { team: draft.value.team } : {}) }); }
   catch (e) { addError.value = errorText(e); return; }
   finally { busy.value = false; doing.value = null; }
   const files = newFiles.value;
@@ -268,7 +271,7 @@ async function upload(files: FileList | null) {
   if (text.includes('\u0000')) { error.value = `${f.name} is not a text file`; return; }
   const heading = text.split(/\r?\n/).find((l) => /^#\s+\S/.test(l));
   const title = (heading ? heading.replace(/^#\s+/, '') : f.name.replace(/\.[^.]+$/, '')).trim().slice(0, TitleMax);
-  draft.value = { title, body: text, type: draft.value.type };
+  draft.value = { title, body: text, type: draft.value.type, team: draft.value.team };
   adding.value = true;
 }
 
@@ -276,6 +279,14 @@ async function upload(files: FileList | null) {
 // the page's error line and the select goes back to the saved type.
 async function saveType(item: BacklogItem, type: BacklogType): Promise<boolean> {
   const saved = await act<BacklogItem>('backlog.edit', { id: item.id, type }, 'type');
+  if (!saved) return false;
+  patch(saved);
+  return true;
+}
+
+// The team an item is meant for, picked in the opened item ('' for none): saved at once, in the same way.
+async function saveTeam(item: BacklogItem, team: string): Promise<boolean> {
+  const saved = await act<BacklogItem>('backlog.edit', { id: item.id, team }, 'team');
   if (!saved) return false;
   patch(saved);
   return true;
@@ -450,8 +461,9 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         </header>
         <div v-if="toolsOpen" class="phone-tools" data-test="backlog-tools">
           <input v-model="search" class="search" placeholder="Search" data-test="backlog-search" />
-          <select v-model="teamFilter" data-test="backlog-team-filter" title="Dispatched to">
+          <select v-model="teamFilter" data-test="backlog-team-filter" title="Meant for or dispatched to">
             <option value="">All teams</option>
+            <option :value="NoTeam">No team</option>
             <option v-for="t in teamOptions" :key="t" :value="t">{{ t }}</option>
           </select>
           <div class="phone-sort" data-test="backlog-sort">
@@ -474,8 +486,9 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         </nav>
         <span class="grow" />
         <input v-model="search" class="search" placeholder="Search" data-test="backlog-search" />
-        <select v-model="teamFilter" data-test="backlog-team-filter" title="Dispatched to">
+        <select v-model="teamFilter" data-test="backlog-team-filter" title="Meant for or dispatched to">
           <option value="">All teams</option>
+          <option :value="NoTeam">No team</option>
           <option v-for="t in teamOptions" :key="t" :value="t">{{ t }}</option>
         </select>
         <template v-if="tab === 'live'">
@@ -485,7 +498,8 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         </template>
       </header>
       <p v-if="teamFilter" class="filtered small" data-test="backlog-team-filtered">
-        Showing only the items dispatched to <strong>{{ teamFilter }}</strong>.
+        <template v-if="teamFilter === NoTeam">Showing only the items meant for no team. No team's export or move takes them along.</template>
+        <template v-else>Showing only the items meant for or dispatched to <strong>{{ teamFilter }}</strong>.</template>
         <button type="button" class="link" data-test="backlog-team-clear" @click="teamFilter = ''">Show all teams</button>
       </p>
       <p v-if="!phone && tab === 'live'" class="muted intro">Mark an item ready once you have read it, then dispatch it to a team.</p>
@@ -500,6 +514,10 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
           <span class="small">Type <span class="muted">(required)</span></span>
           <BacklogTypeSelect :value="draft.type" help data-test="backlog-new-type" aria-label="Type" aria-required="true" @pick="draft.type = $event" />
         </div>
+        <label class="type-row" data-test="backlog-new-team-row">
+          <span class="small">Meant for <span class="muted">(exporting or moving the team takes the item with it)</span></span>
+          <BacklogTeamSelect :value="draft.team" :teams="teams" data-test="backlog-new-item-team" @pick="draft.team = $event" />
+        </label>
         <textarea v-model="draft.body" rows="8" placeholder="The spec, in Markdown: what, why, and how you will know it is done" data-test="backlog-new-body"></textarea>
         <div class="attach" data-test="backlog-new-attachments">
           <div class="attach-head">
@@ -541,7 +559,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
         <div v-if="open" class="item-side" data-test="backlog-item-side">
         <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
           v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :api="api" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
-          :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType"
+          :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType" :save-team="saveTeam"
           @close="openId = null" @open-team="(id: TeamUid) => emit('openTeam', id)" @board="(id: TeamUid | null) => emit('board', id)"
           @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">
           <div class="attach" data-test="backlog-attachments">
@@ -593,7 +611,7 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 .tabs button { border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; padding: 6px 10px; font-weight: 600; color: var(--ink-soft); }
 .tabs button.on { color: var(--accent); border-bottom-color: var(--accent); }
 .search { font: inherit; font-size: 13px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; width: 180px; }
-.head select { font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
+.head select { max-width: 200px; font: inherit; font-size: 13px; padding: 5px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .intro { margin: 6px 0 12px; font-size: 13px; }
 .filtered { margin: 6px 0 0; color: var(--ink-soft); }
 .filtered .link { margin-left: 6px; }

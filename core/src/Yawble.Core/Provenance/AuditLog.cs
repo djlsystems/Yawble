@@ -328,6 +328,15 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         return t.ContainsKey("teamId") ? null : AppKey;
     }
 
+    /// <summary>
+    /// The outcome of a call that worked: "done", and for a team delete that deleted scripts too, how many and which (what
+    /// the call asked for is not enough: a script another team uses stays).
+    /// </summary>
+    public static string Done(string method, JsonNode? answer) =>
+        method == "teams.delete" && answer?["scriptsDeleted"] is JsonArray { Count: > 0 } scripts
+            ? $"done; {scripts.Count} {(scripts.Count == 1 ? "script" : "scripts")} deleted: {string.Join(", ", scripts.Select(s => s?.ToString()))}"
+            : "done";
+
     public void Record(Actor actor, string method, JsonObject? parameters, string outcome, string? names = null)
     {
         if (IsReadOnly(method, parameters)) return;
