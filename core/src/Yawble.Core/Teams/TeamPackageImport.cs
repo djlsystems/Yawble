@@ -705,6 +705,8 @@ public static class TeamPackageImport
             FixRepoPaths(stagingCs, sourceId, package, teamRoot, ctx.AppRoot);
             TeamFolderNames.WriteMarker(teamRoot, copyUid ?? Guid.Parse(preview.Team.Uid));
 
+            // Read before the write: nothing after the commit may fail for it.
+            var missingRoles = RolesNotHere(stagingCs, connectionString, sourceId);
             Step("merging", 88);
             var approvals = preview.Approvals ?? LegacyApprovals(stagingCs, sourceId);
             // The items' new ids are known only when the merge has moved them, so their files are put in place inside the merge,
@@ -719,6 +721,8 @@ public static class TeamPackageImport
             var needs = new List<string>();
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
+            foreach (var role in missingRoles)
+                needs.Add($"The hire list role '{TeamLinkClean.Cut(TeamLinkClean.Text(role, new HashSet<string>(StringComparer.Ordinal), "label"), 100)}' is not on this computer: add it under Settings > Teams > Roles");
             needs.AddRange(restore.NotRestored);
             needs.AddRange(attachmentNotes);
             // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
@@ -736,6 +740,15 @@ public static class TeamPackageImport
         {
             TryDeleteDirectory(stagingDir);
         }
+    }
+
+    /// <summary>The roles of the staged team's hire list, in its order, that this computer's catalog does not have (a name is the same in any letter case). The names are as the file has them.</summary>
+    private static List<string> RolesNotHere(string stagingCs, string connectionString, long sourceId)
+    {
+        using var staged = Db.Open(stagingCs);
+        using var here = Db.OpenReadOnly(connectionString);
+        var known = here.Query("SELECT name FROM roles;", r => r.GetString(0)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return [.. staged.Query("SELECT role FROM team_hire_list WHERE team_id = $t ORDER BY position, role;", r => r.GetString(0), ("$t", sourceId)).Where(r => !known.Contains(r))];
     }
 
     /// <summary>

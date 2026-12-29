@@ -284,6 +284,7 @@ public sealed class McpBusServer : IBusEndpoint
                 hireList = offer.HireList,
                 rule = "Hire only these roles: hire with role (and name only to give a first name). The agent, model and job are the row's; " +
                        "a different cli or job is refused. Hire only rows whose agent is ready." +
+                       (offer.HireList.Any(r => r.RoleMissing) ? " A row whose description says its role is not on this computer has no job of its own: a hire of it needs job." : "") +
                        (offer.HireList.Any(r => r.Setting is not null)
                            ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
                            : ""),
@@ -439,7 +440,7 @@ public sealed class McpBusServer : IBusEndpoint
             ("name", "string", "The job word alone, one word: 'Developer', 'Tester' (default: the role). The app adds a first name from the person's list; the answer gives " +
                 "the id to address it by ('DeveloperPriya'). Only when a refusal asks for one: the job, a space, then a first name as the refusal says.", false),
             ("cli", "string", "Which agent CLI runs it (see hiring). Default: your own, or the hire list row's.", false),
-            ("job", "string", "Its standing job on the team, e.g. 'Developer: writes the code' or 'Tester: builds and tests'. With a hire list: leave it out.", false)),
+            ("job", "string", "Its standing job on the team, e.g. 'Developer: writes the code' or 'Tester: builds and tests'. With a hire list: leave it out, unless hiring says the row's role is not on this computer.", false)),
         Tool("skills_get", "Load a skill: your role text (manager or member) or any skill skills_list offers you.",
             ("name", "string", "The skill's name, e.g. manager, member, team-git.", true)),
         Tool("skills_list", "The skills offered to you: name and one line each. Load one with skills_get."),

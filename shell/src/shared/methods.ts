@@ -660,7 +660,8 @@ export const CORE_METHODS = {
   'teams.create': m<TeamCreateParams, TeamCreateResult>(),
   'teams.githubRepos': m<None, TeamGitHubRepos>(),
   'teams.defaults': m<None, TeamDefaults>(),
-  'teams.delete': m<{ teamId: TeamUid; confirm: string }, TeamDeleteResult>(),
+  // deleteScripts: ids of scripts to delete with the team (the person only); each goes only when no other team uses it.
+  'teams.delete': m<{ teamId: TeamUid; confirm: string; deleteScripts?: number[] }, TeamDeleteResult>(),
   // Without days: the team's current expiry.
   'teams.deliverableExpiry': m<{ teamId: TeamUid; days?: number }, { days: number }>(),
   'teams.env': m<{ teamId: TeamUid }, Record<string, string>>(),
