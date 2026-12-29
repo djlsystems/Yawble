@@ -54,8 +54,10 @@ them resolves, and name each one in the report.
 Call `deliverable_complete` with:
 
 - a text that lists nothing as open ("not run", "remaining", "still open", "needs a host run" are refused for a
-  backlog item's deliverable): file follow-ups with `backlog` `action: add` first and name them as filed; when asked
-  work is really missing, start with "Partially done:" and what is missing;
+  backlog item's deliverable); when asked work is really missing, start with "Partially done:" and what is missing;
+- what you noticed outside the asked work: a real bug or issue, seen going wrong, is filed with `backlog` `action: add`
+  first and named as filed; anything else (a suspicion from reading code, an idea, an improvement) goes under
+  "Suggestions, not filed", one line each, and is filed only when the person asks;
 - your branch `team/<team>` and its commit (`git rev-parse HEAD`), and each member branch it includes;
 - how it was checked (the test command and its result);
 - the FULL PATH of anything the person can run or open, and of the report;

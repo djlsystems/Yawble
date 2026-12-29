@@ -986,6 +986,9 @@ public https sites that are not on their allowlist, without a network request fo
     meant for no team, or for a team that is gone, makes it meant for the team it goes to; an item meant for another
     team keeps that team. The team filter shows the items meant for or dispatched to a team; its **No team** choice
     shows the items meant for none.
+  - A team's Manager adds an item on its own only for a real bug or issue that was seen going wrong. Other things it
+    notices (a suspected fault, an idea, an improvement) are listed in its report as suggestions, and become an item only
+    when you ask for it.
   - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
     with what each type means listed under the select), the team it is meant for (No team unless you pick one), the spec in Markdown and its attachments (attach, drop or
     paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same

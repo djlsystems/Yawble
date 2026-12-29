@@ -96,7 +96,7 @@ public class TestHealthReviewTests
         var item = store.Find(kit.LastItemSeq())!;
         Assert.Equal(BusEngine.TestHealthReviewText, JsonNode.Parse(item.Payload)!["text"]!.GetValue<string>());
         Assert.Equal(kit.Alpha, BusStore.TestHealthReviewOf(item));
-        Assert.Equal("Review your team's test runs (skills_get test-health-review). Change no code: write the report and file backlog items.", BusEngine.TestHealthReviewText);
+        Assert.Equal("Review your team's test runs (skills_get test-health-review). Change no code: write the report; file a backlog item only for a real fault.", BusEngine.TestHealthReviewText);
     }
 
     [Fact]

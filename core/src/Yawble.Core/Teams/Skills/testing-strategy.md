@@ -19,7 +19,7 @@ command; the heavy-work lease rules in your role text still apply to anything he
 
 Outside a release, never run the full suite to check something a few named tests answer. That includes a test that
 can only run on the host (outside the sandbox): ask for a host run filtered to those tests, not the whole suite. If
-the host program has no filter, say so in the request and file a backlog item for one.
+the host program has no filter, say so in the request and suggest one in your report.
 
 When the host program takes test names (a `names` parameter, joined by `|`), pick them from the classes you wrote or
 changed, the failing test names in the last run's results file, or the classes the coverage map lists for the changed
@@ -53,8 +53,8 @@ map, is a build or test-runner file, or you are unsure. Keep the map in the repo
 
 ## Flaky tests
 
-- A test that fails once: run that test alone, once. If it then passes, report it as flaky and file a backlog item
-  naming the test, the first failure and what you saw.
+- A test that fails once: run that test alone, once. If it then passes, report it as flaky, naming the test, the
+  first failure and what you saw; the Manager files a backlog item for it (a seen fault).
 - Never loop retries, and never rerun the whole suite to check one test.
 - A long run that failed: rerun only the failing tests, once, filtered. The tests that passed are answered; the
   report names the first run and the filtered rerun together (`ran T<n>, failing tests rerun in T<m>`).
