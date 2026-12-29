@@ -498,9 +498,12 @@ public sealed partial class TeamRepos
             if (push.ExitCode != 0)
             {
                 var said = PersonGitPush.Redact(string.Join('\n', push.Stderr, push.Stdout).Trim());
-                return PersonGitPush.IsRefused(said)
-                    ? new TeamGitResult("push-rejected", $"origin refused the new {repo.BaseBranch} (it moved meanwhile?); nothing changed. Fetch and try again. git said: {said}", false)
-                    : new TeamGitResult("push-failed", $"Could not push {repo.BaseBranch} to origin; nothing changed. git said: {said}", false);
+                if (!PersonGitPush.IsRefused(said))
+                    return new TeamGitResult("push-failed", $"Could not push {repo.BaseBranch} to origin; nothing changed: {PushRefusal.FailureLine(said)}.", false);
+                var why = PushRefusal.WhyOf(said);
+                return new TeamGitResult("push-rejected", why == PushRefusal.Rewritten
+                    ? $"origin's {repo.BaseBranch} has moved on since it was fetched, so the push of the new {repo.BaseBranch} was refused; nothing changed. Fetch and try again."
+                    : $"origin refused the new {repo.BaseBranch}: {why.TrimEnd('.')}. Nothing changed.", false);
             }
         }
         if (await MoveBaseAsync(repo, local, merged, ct) is { } notMoved)

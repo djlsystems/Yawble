@@ -7,6 +7,7 @@ using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
+using Yawble.Core.Ui.Routes;
 using Xunit;
 using MemberRef = Yawble.Core.Bus.MemberRef;
 
@@ -589,6 +590,9 @@ public class TeamSyncConflictTests
         Assert.Empty(state.Members);
         Assert.Null(state.Note);
         Assert.Null(LastError(f, ada));
+        Assert.Null(done.ConflictNote);
+        Assert.DoesNotContain("conflict notice", done.Message);
+        Assert.False(GitRoutes.RealignJson(done).ContainsKey("conflictNote"));
         await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
         Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
         Assert.Equal(cloneSha, Staged(repo, AdaBranch));
@@ -612,6 +616,9 @@ public class TeamSyncConflictTests
 
         Assert.False(done.Changed);
         Assert.Contains("already", done.Message);
+        Assert.Null(done.ConflictNote);
+        Assert.DoesNotContain("conflict notice", done.Message);
+        Assert.False(GitRoutes.RealignJson(done).ContainsKey("conflictNote"));
         Assert.Equal(amended, Staged(repo, AdaBranch));
         Assert.Empty((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Members);
     }
@@ -624,6 +631,36 @@ public class TeamSyncConflictTests
         Directory.CreateDirectory(Path.GetDirectoryName(lockPath)!);
         File.WriteAllText(lockPath, "");
         return lockPath;
+    }
+
+    /// <summary>The answer carries only the sentence about the conflict notice, trimmed, as its own field; the message ends with it.</summary>
+    private static void AssertConflictNote(TeamGitRealign done)
+    {
+        Assert.NotNull(done.ConflictNote);
+        Assert.StartsWith("The conflict notice for this branch may stay, because ", done.ConflictNote);
+        Assert.EndsWith("; if it does, Sync now tries again.", done.ConflictNote);
+        Assert.Equal(done.ConflictNote.Trim(), done.ConflictNote);
+        Assert.EndsWith(done.ConflictNote, done.Message);
+        Assert.DoesNotContain("restore with", done.ConflictNote);
+        Assert.Equal(done.ConflictNote, GitRoutes.RealignJson(done)["conflictNote"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public void TheRealignAnswer_HasConflictNoteOnlyWhenThereIsOne_AndItsMessageIsUnchanged()
+    {
+        var without = new TeamGitRealign("main", "x", "Ada", "a", "b", null, false, true, "realigned x.");
+        var json = GitRoutes.RealignJson(without);
+        Assert.False(json.ContainsKey("conflictNote"));
+        Assert.Equal("realigned x.", json["message"]!.GetValue<string>());
+        Assert.Equal(["oldSha", "newSha", "branch", "repo", "member", "originOldSha", "originUpdated", "changed", "message"], json.Select(p => p.Key));
+
+        var note = "The conflict notice for this branch may stay, because the ref is locked; if it does, Sync now tries again.";
+        var with = without with { Message = "realigned x. " + note, ConflictNote = note };
+        var shown = GitRoutes.RealignJson(with);
+        Assert.Equal(note, shown["conflictNote"]!.GetValue<string>());
+        Assert.Equal("realigned x. " + note, shown["message"]!.GetValue<string>());
+
+        Assert.False(GitRoutes.RealignJson(without with { ConflictNote = "" }).ContainsKey("conflictNote"));
     }
 
     [Fact]
@@ -646,6 +683,7 @@ public class TeamSyncConflictTests
         Assert.Contains("conflict notice", done.Message);
         Assert.Contains("may stay", done.Message);
         Assert.Contains("Sync now tries again", done.Message);
+        AssertConflictNote(done);
         lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
     }
 
@@ -698,6 +736,7 @@ public class TeamSyncConflictTests
         Assert.Contains("could not be set", done.Message);
         Assert.Contains("may stay", done.Message);
         Assert.Contains("Sync now tries again", done.Message);
+        AssertConflictNote(done);
         lock (f.Log) Assert.Contains(f.Log, l => l.Contains("could not be set"));
     }
 
