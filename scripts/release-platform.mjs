@@ -29,12 +29,22 @@
 //      unpacked from the tarball; macOS: the signed Yawble.app): packaging/smoke-installed.mjs must see its window
 //      with the bundled core (a display is needed: on Linux without one it runs under xvfb-run, and with neither it
 //      stops before uploading), and ELECTRON_RUN_AS_NODE=1 must not make it act as Node;
-//   6. uploads with gh release upload (never --clobber), and checks the release then lists each file at its size.
+//   6. uploads with gh release upload (never --clobber), ONE gh call per file, each with its own time limit (5 minutes
+//      and 1 more per 25 MB). Before each try it reads the release again and sends only the files the release does not
+//      list; the read after the last upload checks every file is listed as "uploaded" at its size. A file GitHub lists
+//      in another state (half-sent) is never counted as there and never deleted: it is waited for, and the others go on.
+// A connection failure (no such host, connection refused or reset, a timeout, HTTP 5xx, also a proxy's 502; decided from
+// gh's output AFTER masking) of any gh call, and of git clone and git fetch, waits and tries again: 5 s, doubling up to
+// 5 minutes, about 15 minutes in all for the whole run (not per file). Sign-in trouble, not found, any other HTTP 4xx
+// and anything not recognised fail at once. Waiting is injected into run() (`wait`), so tests wait for nothing.
+// npm, the build and notarization are not retried (exit 1).
 // macOS also signs a scratch file first, with a time limit, so a keychain prompt for the Developer ID key fails the run
 // at once instead of hanging the build (answer it with Always Allow once, at the Mac).
 // One run at a time per platform (a lock in ~/.config/yawble-release naming its owner process; a lock whose owner is
 // gone, as after a run killed mid-build, is taken over at once). Nothing prompts: gh must already be signed in.
-// The last line is "RESULT: ..." (the release watcher shows it). Exit 0: uploaded, or nothing to do. Else it failed.
+// The last line is "RESULT: ..." (the release watcher shows it). Exit codes: 0 uploaded, or nothing to do; 1 failed;
+// 3 a person must look; 4 another run holds the lock; 5 the tag is not on origin/main; 6 the connection failed until the
+// time was up, or a half-sent file did not complete: trying again later may work; 7 --check-setup found problems.
 //
 // The secrets come first from environment variables (a host task binds each to a field of a Connection), then from the
 // files above; when both are there the variable wins: APPLE_NOTARY_KEY (the .p8's contents), APPLE_NOTARY_KEY_ID and
@@ -303,6 +313,51 @@ export function secretDir({ tmp = os.tmpdir(), proc = process, alive = pidAlive 
   };
 }
 
+// ---- waiting out a connection failure ----
+
+/** All the waiting one run may do for the connection, in all, whatever file or call: about 15 minutes. */
+export const RetryBudgetMs = 15 * 60_000;
+/** The first wait; each next one doubles, up to RetryMaxWaitMs (5, 10, 20, 40, 80, 160, 300, 285 s: the budget). */
+export const RetryFirstWaitMs = 5_000;
+export const RetryMaxWaitMs = 300_000;
+/** A read of the release (list, view) that has not answered by then counts as a timeout. */
+export const ReadLimitMs = 120_000;
+
+/**
+ * The time limit of ONE file's upload, so a stuck connection counts as a timeout: 5 minutes, and 1 more minute for each
+ * 25 MB (a floor of about 0.4 MB/s, slower than a bad home line), at most an hour. The .dmg is over 100 MB: about 10
+ * minutes. A limit too short would kill a slow but working upload and leave a half-sent file; one too long only
+ * delays noticing a stuck connection, and the next read of the release then finds out what arrived.
+ */
+export function uploadLimitMs(bytes) {
+  return Math.min(60 * 60_000, 5 * 60_000 + Math.ceil(bytes / (25 * 1024 * 1024)) * 60_000);
+}
+
+/** Waits `ms` (real); tests give `wait` to run() so nothing really waits. */
+const realWait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** A gh call that failed; `connection` is whether it is a connection failure (worth waiting for) or not. */
+export class GhFailure extends Error {
+  constructor(message, connection) { super(message); this.connection = connection; }
+}
+
+/** An end of the run that is a result, not an error: the exit code and the RESULT text. */
+class Stop extends Error {
+  constructor(code, text) { super(text); this.code = code; }
+}
+
+/**
+ * Whether a failed gh call (or git call) is a connection failure, from its output (already masked) and the result:
+ * no such host, connection refused or reset, a timeout, HTTP 5xx (a proxy's 502 too). Not one: sign-in trouble, not
+ * found, any other HTTP 4xx, and anything not recognised.
+ */
+export function ghFailureIsConnection(text, r = {}) {
+  if (/\bHTTP\s*5\d\d\b/i.test(text) || /\b(bad gateway|service unavailable|gateway time-?out)\b/i.test(text)) return true;
+  if (/\bHTTP\s*4\d\d\b/i.test(text) || /gh auth login|not logged in|bad credentials|requires authentication|authentication failed|\bnot found\b|already.?exists|validation failed/i.test(text)) return false;
+  if (r.timedOut) return true;
+  return /no such host|could not resolve host|name or service not known|temporary failure in name resolution|getaddrinfo|ENOTFOUND|EAI_AGAIN|connection refused|ECONNREFUSED|connection reset|ECONNRESET|reset by peer|broken pipe|timed? ?out|timeout|deadline exceeded|tls handshake|unexpected eof|network is unreachable|no route to host|dial tcp|proxyconnect|unable to connect|early eof|remote end hung up|RPC failed/i.test(text);
+}
+
 function parseArgs(argv) {
   const o = { platform: null, tag: null, dryRun: false, buildDir: null, checkSetup: false };
   for (let i = 0; i < argv.length; i++) {
@@ -325,7 +380,7 @@ function parseArgs(argv) {
  * ({ pid, alive(pid), startOf(pid) }) is this process and how the lock's owner is checked: tests give a fake.
  * The smoke checks' scratch folder (checksScratch) is in `tmp`, or for macOS in `shortTmp` (/tmp; tests give their own).
  */
-export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), shortTmp = '/tmp', proc = process, owner = realOwner } = {}) {
+export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform = process.platform, env = process.env, log = console.log, nodeDir = path.dirname(process.execPath), exists = existsSync, pinned = null, tmp = os.tmpdir(), shortTmp = '/tmp', proc = process, owner = realOwner, wait = realWait } = {}) {
   const o = parseArgs(argv);
   const p = Platforms[o.platform];
   if (platform !== p.os) throw new Error(`the ${o.platform} files are built on ${p.os}; this is ${platform}`);
@@ -346,9 +401,39 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
     if (r.stderr?.trim()) say(r.stderr.trimEnd()); // gh's warnings: still shown, masked
     return r.stdout ?? '';
   };
+  // One gh call that may need to be tried again: awaits cmd (a call with a time limit returns a promise), and on a
+  // failure throws a GhFailure that says, from the MASKED output, whether it is a connection failure.
+  const ghOnce = async (args, opts = {}) => {
+    const r = await cmd('gh', args, { env: ghEnv, ...opts, capture: true });
+    if (r.status !== 0 || r.timedOut) {
+      const said = childOutput(r, masked, 400);
+      const full = maskSecrets(`${r?.stdout ?? ''}\n${r?.stderr ?? ''}`, masked);
+      throw new GhFailure(`gh ${args.slice(0, 2).join(' ')} failed (exit ${r.status}${r.timedOut ? ', timed out' : ''}): ${said}`, ghFailureIsConnection(full, r));
+    }
+    if (r.stderr?.trim()) say(r.stderr.trimEnd());
+    return r.stdout ?? '';
+  };
+  // All waiting of one run comes out of one budget, whatever file or call needs it.
+  const budget = { left: RetryBudgetMs };
+  const pause = async (n) => {
+    const ms = Math.min(RetryFirstWaitMs * 2 ** n, RetryMaxWaitMs, budget.left);
+    budget.left -= ms;
+    say(`> connection trouble: waiting ${Math.round(ms / 1000)} s (${Math.round(budget.left / 1000)} s of the waiting budget left)`);
+    await wait(ms);
+  };
+  /** Runs `fn` until it works; a connection failure waits and tries again, until the budget is spent (then Stop 6). */
+  const retry = async (what, fn) => {
+    for (let n = 0; ; n++) {
+      try { return await fn(); } catch (e) {
+        if (!(e instanceof GhFailure) || !e.connection) throw e;
+        if (budget.left <= 0) throw new Stop(6, `${what}: the connection failed until the ${RetryBudgetMs / 60_000} minutes of waiting were up (${e.message}); trying again later may work`);
+        await pause(n);
+      }
+    }
+  };
   const secrets = secretDir({ tmp, proc });
   try {
-    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, pinned, secrets, masked, owner, tmp, shortTmp };
+    const ctx = { o, p, cmd, home, config, env, childEnv, platform, exists, log: say, gh, ghOnce, retry, pause, budget, pinned, secrets, masked, owner, tmp, shortTmp };
     return o.checkSetup ? await checkSetup(ctx) : await release(ctx);
   } catch (e) {
     if (e instanceof Error) e.message = mask(e.message);
@@ -359,17 +444,24 @@ export async function run(argv, { cmd = spawnCmd, home = os.homedir(), platform 
 }
 
 /** A release run (not --check-setup): see the top of this file. */
-async function release({ o, p, cmd, home, config, env, childEnv, platform, exists, log, gh, secrets, masked, owner, tmp, shortTmp }) {
-  // 1-2. Which release, and what it already has.
+async function release(ctx) {
+  try { return await releaseRun(ctx); } catch (e) {
+    if (e instanceof Stop) return result(ctx.log, e.code, e.message);
+    throw e;
+  }
+}
+
+async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, exists, log, ghOnce, retry, pause, budget, secrets, masked, owner, tmp, shortTmp }) {
+  // 1-2. Which release, and what it already has. Every read is tried again on a connection failure (retry).
   let target;
   if (o.tag) target = { tag: o.tag, version: o.tag.slice(1) };
   else {
-    const list = JSON.parse(gh(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt']));
+    const list = JSON.parse(await retry('reading the release list', () => ghOnce(['release', 'list', '--repo', Repo, '--limit', '10', '--json', 'tagName,isDraft,isPrerelease,publishedAt'], { timeoutMs: ReadLimitMs })));
     target = pickRelease(list);
     if (!target) return result(log, 0, `nothing to do: ${Repo} has no published release`);
   }
-  const assetsOf = () => JSON.parse(gh(['release', 'view', target.tag, '--repo', Repo, '--json', 'assets'])).assets ?? [];
-  const before = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
+  const assetsOf = () => retry(`reading ${target.tag}`, async () => JSON.parse(await ghOnce(['release', 'view', target.tag, '--repo', Repo, '--json', 'assets'], { timeoutMs: ReadLimitMs })).assets ?? []);
+  const before = assetState(o.platform, target.version, (await assetsOf()).map((a) => a.name));
   if (before.state === 'done') return result(log, 0, `nothing to do: ${target.tag} already has its ${o.platform} files`);
   if (before.state === 'partial') {
     return result(log, 3, `${target.tag} has only some ${o.platform} files (${before.present.join(', ')}; missing ${before.missing.join(', ') || 'none'}): a person must look; nothing was changed`);
@@ -399,11 +491,18 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
       if (r.status !== 0) throw new Error(`git ${args[0]} failed (exit ${r.status})`);
       return r.stdout ?? '';
     };
+    // clone and fetch use the network: captured (and masked), and a connection failure waits like gh's (exit 6 at the end).
+    const gitNet = (args, opts = {}) => retry(`git ${args[0]}`, async () => {
+      const r = await cmd('git', args, { cwd: dir, env: childEnv, ...opts, capture: true });
+      const said = childOutput(r, masked, 400);
+      if (r.status !== 0) throw new GhFailure(`git ${args[0]} failed (exit ${r.status})${said ? `: ${said}` : ''}`, ghFailureIsConnection(maskSecrets(`${r.stdout ?? ''}\n${r.stderr ?? ''}`, masked), r));
+      if (said) log(said);
+    });
     if (!existsSync(path.join(dir, '.git'))) {
       mkdirSync(path.dirname(dir), { recursive: true });
-      git(['clone', `https://github.com/${Repo}.git`, dir], { cwd: path.dirname(dir) });
+      await gitNet(['clone', `https://github.com/${Repo}.git`, dir], { cwd: path.dirname(dir) });
     }
-    git(['fetch', '--force', '--tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
+    await gitNet(['fetch', '--force', '--tags', 'origin', '+refs/heads/main:refs/remotes/origin/main']);
     git(['checkout', '--force', '--detach', target.tag]);
     git(['clean', '-ffdx']);
     if (cmd('git', ['merge-base', '--is-ancestor', target.tag, 'origin/main'], { cwd: dir, env: childEnv }).status !== 0) {
@@ -439,24 +538,71 @@ async function release({ o, p, cmd, home, config, env, childEnv, platform, exist
     await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log, tmp, shortTmp });
 
     // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
-    const now = assetState(o.platform, target.version, assetsOf().map((a) => a.name));
+    const now = assetState(o.platform, target.version, (await assetsOf()).map((a) => a.name));
     if (now.state !== 'none') return result(log, now.state === 'done' ? 0 : 3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}): nothing uploaded`);
-    // Last, on the files as they are now: every one there, and the .sig a signature of the list by the pinned key.
-    const gone = files.filter((f) => !existsSync(f));
-    if (gone.length) throw new Error(`${gone.map((f) => path.basename(f)).join(', ')} went missing: nothing uploaded`);
-    const sigProblem = sumsSignatureProblem(out, p.sums, keys);
-    if (sigProblem) throw new Error(`${sigProblem}: nothing uploaded`);
-    // Captured like every gh call: its stderr is shown masked by gh(), its stdout here, masked by log.
-    const uploaded = gh(['release', 'upload', target.tag, ...files, '--repo', Repo]);
-    if (uploaded.trim()) log(uploaded.trimEnd());
-    const listed = new Map(assetsOf().map((a) => [a.name, a.size]));
-    const wrong = files.filter((f) => listed.get(path.basename(f)) !== statSync(f).size);
-    if (wrong.length) throw new Error(`after the upload the release does not list ${wrong.map((f) => path.basename(f)).join(', ')} at its size`);
+    await uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retry, pause, budget, log });
     return result(log, 0, `uploaded ${want.join(', ')} to ${target.tag}`);
   } finally {
     releaseLock(lock, owner);
   }
 }
+
+/**
+ * Uploads `files` one gh call each, never --clobber, until the release lists every one as complete (state "uploaded",
+ * the local size). Before EACH try the release is read again and only the files it does not list are sent, so a file
+ * that arrived although gh reported a failure (a dropped answer, a timeout) is never sent twice; after the last one
+ * the same read is the check. Before each upload the files are checked as they are now: all there, and the .sig a
+ * signature of the list by the pinned key. A connection failure of an upload or a read waits (the shared budget) and
+ * goes round again; any other failure throws. A file the release lists in another state is half-sent: it is never
+ * counted as there, never deleted and never sent again under its name (GitHub would refuse it); the others go first,
+ * then it is waited for, in the same budget, because it may still complete. When the budget is spent: Stop 6.
+ */
+async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retry, pause, budget, log }) {
+  let failures = 0;
+  const half = new Set();
+  for (;;) {
+    const listed = new Map((await assetsOf()).map((a) => [a.name, a]));
+    const pending = [];
+    half.clear();
+    for (const f of files) {
+      const a = listed.get(path.basename(f));
+      if (!a) pending.push(f);
+      else if (a.state !== 'uploaded') half.add(path.basename(f));
+      else if (a.size !== statSync(f).size) throw new Error(`after the upload the release does not list ${path.basename(f)} at its size`);
+    }
+    if (!pending.length && !half.size) return;
+    if (pending.length) {
+      // Last, on the files as they are now: every one there, and the .sig a signature of the list by the pinned key.
+      const gone = files.filter((f) => !existsSync(f));
+      if (gone.length) throw new Error(`${gone.map((f) => path.basename(f)).join(', ')} went missing: nothing uploaded`);
+      const sigProblem = sumsSignatureProblem(out, p.sums, keys);
+      if (sigProblem) throw new Error(`${sigProblem}: nothing uploaded`);
+      const file = pending[0];
+      try {
+        // Captured like every gh call: its stderr is shown masked by ghOnce(), its stdout here, masked by log.
+        const uploaded = await ghOnce(['release', 'upload', target.tag, file, '--repo', Repo], { timeoutMs: uploadLimitMs(statSync(file).size) });
+        if (uploaded.trim()) log(uploaded.trimEnd());
+        failures = 0;
+      } catch (e) {
+        if (!(e instanceof GhFailure) || !e.connection) throw e;
+        if (budget.left <= 0) throw new Stop(6, `the connection failed until the ${RetryBudgetMs / 60_000} minutes of waiting were up while uploading ${path.basename(file)} to ${target.tag} (${e.message}); ${halfText(half)}trying again later may work`);
+        log(`> ${path.basename(file)}: ${e.message}`);
+        await pause(failures++);
+      }
+      continue;
+    }
+    // Only half-sent files are left: wait for them to complete.
+    if (budget.left <= 0) {
+      const names = [...half].join(', ');
+      throw new Stop(6, `${names} on ${target.tag} is still not complete (GitHub lists it as half-sent) after ${RetryBudgetMs / 60_000} minutes of waiting; trying again later may work, or a person can delete that one unfinished file on the release page`);
+    }
+    log(`> waiting for ${[...half].join(', ')} to complete`);
+    await pause(failures++);
+  }
+}
+
+/** For a message: "<names> is half-sent; " or nothing. */
+const halfText = (half) => (half.size ? `${[...half].join(', ')} is half-sent; ` : '');
 
 // ---- the per-platform lock ----
 
