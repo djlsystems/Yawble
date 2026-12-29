@@ -408,9 +408,20 @@ public class BranchRestartActionTests
 
     internal static async Task StopAtAsync(Rig r, string phase)
     {
-        r.F.Repos.RestartPhaseReached = reached => { if (reached == phase) throw new StopHere(); };
-        await Assert.ThrowsAsync<StopHere>(() => GoAsync(r));
-        r.F.Repos.RestartPhaseReached = null;
+        var phases = new List<string>();
+        r.F.Repos.RestartPhaseReached = reached => { phases.Add(reached); if (reached == phase) throw new StopHere(); };
+        try
+        {
+            var answer = await GoAsync(r);
+            Assert.Fail($"The restart did not reach the phase '{phase}'. It answered Stale={answer.Stale}, Result={(answer.Result is null ? "none" : $"Finished={answer.Result.Finished}, Message={answer.Result.Message}")}; phases reached: [{string.Join(", ", phases)}].");
+        }
+        catch (StopHere)
+        {
+        }
+        finally
+        {
+            r.F.Repos.RestartPhaseReached = null;
+        }
     }
 
     [Fact]
