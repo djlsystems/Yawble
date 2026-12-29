@@ -180,12 +180,18 @@ public sealed class RunContext
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);
 
-    /// <summary>A decision with a summary, 2-4 options and details (DecisionAsk); a question-only ask is stored as its question alone.</summary>
-    public Task<Message> NeedsDecisionAsync(DecisionAsk ask, CancellationToken ct = default) =>
-        ask.Close is not null ? _engine.AskCloseOverFailAsync(this, ask, ct) // tied to a tester's FAIL
-        : ask is { Summary: null, Options: null, Details: null }
-            ? NeedsDecisionAsync(ask.Question, ct)
-            : _engine.ReportAsync(this, MessageTypes.NeedsDecision, ask.ToPayload(), ct, statusLine: "needs decision: " + ask.Headline);
+    /// <summary>
+    /// A decision with a summary, 2-4 options and details (DecisionAsk); a question-only ask is stored as its question alone.
+    /// An option whose action does not apply on this computer is refused and nothing is asked.
+    /// </summary>
+    public Task<Message> NeedsDecisionAsync(DecisionAsk ask, CancellationToken ct = default)
+    {
+        ask.RefuseActionsNotFor(_engine.RunsOn);
+        return ask.Close is not null ? _engine.AskCloseOverFailAsync(this, ask, ct) // tied to a tester's FAIL
+            : ask is { Summary: null, Options: null, Details: null }
+                ? NeedsDecisionAsync(ask.Question, ct)
+                : _engine.ReportAsync(this, MessageTypes.NeedsDecision, ask.ToPayload(), ct, statusLine: "needs decision: " + ask.Headline);
+    }
 
     public Task<Message> DeliverableCompleteAsync(string delivered, CancellationToken ct = default) =>
         _engine.DeliverableCompleteAsync(this, delivered, ct);

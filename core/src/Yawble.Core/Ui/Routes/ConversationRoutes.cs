@@ -18,9 +18,6 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
     /// </summary>
     public Func<string, JsonObject?, CancellationToken, Task<JsonNode?>>? Dispatch { get; set; }
 
-    /// <summary>Whether this computer is a Mac: "Allow localhost (macOS)" applies only there. Tests set it.</summary>
-    public Func<bool> IsMacOS { get; set; } = OperatingSystem.IsMacOS;
-
     private Task<JsonNode?> DispatchAsync(string method, JsonObject? p, CancellationToken ct) => ownDispatch(method, p, ct);
 
     /// <summary>This area's routes, each with whether it reads or changes.</summary>
@@ -156,7 +153,7 @@ internal sealed class ConversationRoutes(BusEngine engine, Func<string, JsonObje
         if (actor is not { Via: Provenance.Actor.App or Provenance.Actor.Cloud }) return NotThePersonActionReason;
         return action switch
         {
-            DecisionActions.AllowLocalhostMac => IsMacOS() ? null : MacOnlyActionReason,
+            DecisionActions.AllowLocalhostMac => bus.RunsOn == Policy.TargetOs.MacOS ? null : MacOnlyActionReason,
             DecisionActions.CloseOverFail => null, // The person's yes; the bus records it on the answer
             _ => "The app does not know this action",
         };

@@ -4,6 +4,8 @@ import { CONCIERGE_WRITER, PERSON_WRITER, type Ident, type WatchFireOn } from '.
 export const TEAM_LOCALHOST_LABEL = 'Allow localhost (macOS)';
 /** The warning shown with the toggle, word for word. */
 export const TEAM_LOCALHOST_WARNING = "Agents on this team can open local ports and connect to any service listening on this Mac's localhost (your dev servers, local databases). Needed for classic `dotnet test` (VSTest) and some other test runners. While it is on, a server an agent starts on `0.0.0.0` can be reached from other machines on your network unless the macOS firewall blocks it. Keep the macOS firewall on. Outbound traffic still goes only through the gateway.";
+/** Shown instead of the warning when the setting is on for a team that runs on Windows or Linux. */
+export const TEAM_LOCALHOST_MAC_ONLY = 'This matters only when the team runs on a Mac.';
 export const TEAM_READ_WEB_LABEL = 'Read the web';
 // The core's checks of one allowed-recipients rule (core: Email/MailSend.cs, Rule, AddressProblem, DomainProblem, Shown), with its
 // words, so the screen refuses what the core would before asking. The core checks again and its refusal is shown as it comes.

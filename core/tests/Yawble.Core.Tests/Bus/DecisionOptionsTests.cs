@@ -121,7 +121,7 @@ public class DecisionOptionsTests
 
         /// <summary>Ada's script: an instruction "ask" calls needs_decision with <paramref name="ask"/> through the MCP tool;
         /// "finish" declares the deliverable complete; anything else (an answer) is only recorded.</summary>
-        public static async Task<Rig> StartAsync(JsonObject? ask = null, bool mac = true)
+        public static async Task<Rig> StartAsync(JsonObject? ask = null, TargetOs os = TargetOs.MacOS)
         {
             var rig = new Rig();
             var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
@@ -133,7 +133,7 @@ public class DecisionOptionsTests
                 return RunResult.Ok;
             });
             rig.Engine = new BusEngine(new BusStore(rig.Db.ConnectionString), runner,
-                new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+                new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false }) { RunsOn = os };
             await rig.Engine.CreateTeamAsync("Alpha", ct: Ct);
             await rig.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
             await rig.Engine.StartAsync(Ct);
@@ -142,8 +142,7 @@ public class DecisionOptionsTests
             var dataDir = OperatingSystem.IsWindows() ? @"C:\Users\pat\AppData\Local\Yawble\data" : "/home/pat/.local/share/yawble/data";
             var install = OperatingSystem.IsWindows() ? @"C:\Program Files\Yawble" : "/opt/yawble";
             rig.Ui = new UiRpc(rig.Engine, new PolicyStore(rig.Db.ConnectionString), new MemberLayouts(dataDir, install, home), new FakeModelCredentials(),
-                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384)
-            { IsMacOS = () => mac };
+                new FakeHostTerminals(terminals, TimeSpan.FromMilliseconds(5)), new FakeInteractiveSessions(terminals, rig.Engine), terminals, 16_384);
             rig.Audit = new AuditLog(rig.Db.ConnectionString);
             rig.Rpc = new RpcDispatcher(new SandboxPlatformInfo(), () => [], ui: rig.Ui, audit: rig.Audit);
             // As Program wires it: the action is the setting's own call, through the dispatcher, as the current caller.
@@ -333,11 +332,45 @@ public class DecisionOptionsTests
         Assert.Single(await rig.Decisions()); // still open: nothing was sent
     }
 
-    [Fact]
-    public async Task OffAMac_TheActionIsUnavailable_AndAnsweringWithItIsRefused()
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    public async Task OffAMac_AskingWithTheAction_IsRefusedWithWhy_AndNoQuestionIsMade(TargetOs os)
     {
-        await using var rig = await Rig.StartAsync(LocalhostAsk(), mac: false);
+        var ask = LocalhostAsk();
+        await using var rig = await Rig.StartAsync(ask, os);
         await rig.TellAdaAsync("ask");
+        var reply = rig.ToolReplies.Single();
+        Assert.StartsWith("ERROR: refused (bad_decision)", reply);
+        Assert.Contains("applies only to runs on a Mac", reply);
+        Assert.Contains("ask again without that option", reply);
+        Assert.Empty(await rig.Decisions());
+        using (var store = rig.Db.OpenStore())
+            Assert.DoesNotContain(store.MessagesFrom(0, 1000), m => m.Type == MessageTypes.NeedsDecision);
+
+        // The same ask without the action is asked as ever.
+        ask["options"]![0]!.AsObject().Remove("action");
+        await rig.TellAdaAsync("ask");
+        Assert.StartsWith("ok", rig.ToolReplies[^1]);
+        Assert.Single(await rig.Decisions());
+    }
+
+    [Fact]
+    public void TheToolSchema_SaysTheLocalhostActionIsForAMacOnly()
+    {
+        var tool = McpBusServer.ToolList().Single(t => t!["name"]!.GetValue<string>() == "needs_decision")!;
+        Assert.Contains("only for runs on a Mac", tool["inputSchema"]!["properties"]!["options"]!["description"]!.GetValue<string>());
+    }
+
+    [Theory]
+    [InlineData(TargetOs.Windows)]
+    [InlineData(TargetOs.Linux)]
+    public async Task OffAMac_AnOpenQuestionsActionIsUnavailable_AndAnsweringWithItIsRefused(TargetOs os)
+    {
+        // Asked on a Mac (or by a core that did not check), read and answered on another computer.
+        await using var rig = await Rig.StartAsync(LocalhostAsk());
+        await rig.TellAdaAsync("ask");
+        rig.Engine.RunsOn = os;
         var option = (await rig.OnlyDecision())["options"]![0]!;
         Assert.False(option["actionAvailable"]!.GetValue<bool>());
         Assert.Equal(ConversationRoutes.MacOnlyActionReason, option["actionUnavailableReason"]!.GetValue<string>());
