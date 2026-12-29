@@ -1,4 +1,4 @@
-﻿// scripts/release-platform.mjs: the pure parts (which release, what it already has, checksums, the Linux signature)
+// scripts/release-platform.mjs: the pure parts (which release, what it already has, checksums, the Linux signature)
 // and whole runs against FAKES: a fake gh holding a release's files, fake git, npm and build.mjs that write files into
 // a temp folder. Nothing real runs: no gh, no git, no network, no build.
 // Run: node --test scripts/tests/release-platform.test.mjs
@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import {
   assetState, buildPath, ghFailureIsConnection, uploadLimitMs, checkSums, checksScratch, childOutput, compareTags, maskSecrets, parseLock, pickRelease, pinnedKeysFrom, releaseKeyFile, releaseLock, run, secretDir, secretValues, signatureValid, signSums, spawnCmd,
   sumsSignatureProblem, sumsText,
@@ -74,6 +75,9 @@ test('the pinned keys are read from ReleaseSignature.cs', () => {
 
 // ---- whole runs against fakes ----
 
+const digestOf = (file) => `sha256:${createHash('sha256').update(readFileSync(file)).digest('hex')}`;
+const Commit = 'c0ffee0000000000000000000000000000000001';
+const OtherCommit = 'badc0de000000000000000000000000000000002';
 const OwnPid = 7001;
 const OwnStart = 'Sat Dec 5 10:00:00 2026';
 
@@ -133,11 +137,11 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
       if (ghFails?.(args)) return { status: 1, stdout: `HTTP 404: Not Found (token ${opts.env?.GH_TOKEN ?? 'none'})` }; // a gh that echoes the token back
       if (args[0] === 'auth') return { status: 0, stdout: 'Logged in' };
       if (args[1] === 'list') return { status: 0, stdout: JSON.stringify([rel(`v${v}`, '2026-12-01T04:29:41Z'), rel('v2026.12.01.1', '2026-12-01T00:36:12Z')]) };
-      if (args[1] === 'view') return { status: 0, stdout: JSON.stringify({ assets: state.assets }) };
+      if (args[0] === 'api') return { status: 0, stdout: JSON.stringify({ assets: state.assets }) };
       if (args[1] === 'upload') {
         for (const f of args.slice(3).filter((a) => !a.startsWith('--') && a !== 'djlsystems/Yawble')) {
           state.uploads.push(path.basename(f));
-          state.assets.push({ name: path.basename(f), size: readFileSync(f).length, state: 'uploaded' });
+          state.assets.push({ name: path.basename(f), size: readFileSync(f).length, state: 'uploaded', digest: digestOf(f) });
         }
         return { status: 0, stdout: '' };
       }
@@ -153,6 +157,9 @@ function world({ platform = 'linux', assets = ['SHA256SUMS', 'Yawble-Setup-2026.
         return { status: 0, stdout: '' };
       }
       if (args[0] === 'merge-base') return { status: onMain ? 0 : 1, stdout: '' };
+      if (args[0] === 'rev-parse') return { status: 0, stdout: `${Commit}\n` };
+      if (args[0] === 'ls-remote') return { status: 0, stdout: `${Commit}\trefs/tags/v${v}\n` };
+      if (args[0] === 'show') return { status: 0, stdout: readFileSync(path.join(cwd, 'core', 'src', 'Yawble.Core', 'Updates', 'ReleaseSignature.cs'), 'utf8') };
       return { status: 0, stdout: '' };
     }
     if (program === 'npm') return { status: 0, stdout: '' };
@@ -240,7 +247,7 @@ test('partial files, a tag not on main, a held lock and a dry run change nothing
   try {
     assert.equal(await run(['--platform', 'linux', '--dry-run'], dry.opts), 0);
     assert.match(dry.lines.at(-1), /dry run: would build and upload the linux files of v2026\.12\.01\.2/);
-    assert.ok(!dry.state.calls.some((c) => !c.startsWith('gh release ')));
+    assert.ok(!dry.state.calls.some((c) => !c.startsWith('gh ')));
   } finally { dry.done(); }
 });
 
@@ -1270,7 +1277,7 @@ async function linuxRun(w, extra = []) {
   try { return { code: await run(['--platform', 'linux', ...extra], w.opts), error: null }; } catch (e) { return { code: null, error: e.message }; }
 }
 const uploadCalls = (w) => w.state.calls.filter((c) => c.startsWith('gh release upload'));
-const viewCalls = (w) => w.state.calls.filter((c) => c.startsWith('gh release view'));
+const viewCalls = (w) => w.state.calls.filter((c) => c.startsWith('gh api'));
 /** Lets the fake's upload through (what the fake gh does itself) by returning nothing from the hook. */
 
 test('which gh and git failures are connection failures: from the masked output', () => {
@@ -1300,9 +1307,9 @@ test('one gh call per file, each with its own time limit, and the release read b
     assert.equal(uploadCalls(w).length, 3);
     for (const c of uploadCalls(w)) assert.equal(c.split(' ').filter((a) => /\.(gz|sig)$|SHA256SUMS-linux$/.test(a)).length, 1, c);
     assert.ok(limits.length === 3 && limits.every((l) => l >= 5 * 60_000), limits.join());
-    const order = w.state.calls.filter((c) => c.startsWith('gh release upload') || c.startsWith('gh release view'));
-    for (let i = 0; i < order.length; i++) if (order[i].startsWith('gh release upload')) assert.ok(order[i - 1].startsWith('gh release view'), 'a read before each upload');
-    assert.ok(order.at(-1).startsWith('gh release view'), 'a read after the last upload');
+    const order = w.state.calls.filter((c) => c.startsWith('gh release upload') || c.startsWith('gh api'));
+    for (let i = 0; i < order.length; i++) if (order[i].startsWith('gh release upload')) assert.ok(order[i - 1].startsWith('gh api'), 'a read before each upload');
+    assert.ok(order.at(-1).startsWith('gh api'), 'a read after the last upload');
     assert.deepEqual(w.state.waits, []);
   } finally { w.done(); }
 });
@@ -1319,7 +1326,7 @@ test('the first read of the run fails with no such host, then works: it waits, t
 
 test('an outage before the first file: the read of the release is retried, then the files go', async () => {
   let n = 0;
-  const w = world({ ghHook: (args, state) => (args[1] === 'view' && state.calls.filter((c) => c.startsWith('gh release view')).length >= 3 && n++ < 3 ? down() : undefined) });
+  const w = world({ ghHook: (args, state) => (args[0] === 'api' && state.calls.filter((c) => c.startsWith('gh api')).length >= 3 && n++ < 3 ? down() : undefined) });
   try {
     assert.equal((await linuxRun(w)).code, 0);
     assert.deepEqual(w.state.waits, [5_000, 10_000, 20_000]);
@@ -1371,7 +1378,7 @@ test('an upload gh reports as failed although the file arrived complete: it is n
       dropped = true;
       const f = args[3];
       state.uploads.push(path.basename(f));
-      state.assets.push({ name: path.basename(f), size: readFileSync(f).length, state: 'uploaded' });
+      state.assets.push({ name: path.basename(f), size: readFileSync(f).length, state: 'uploaded', digest: digestOf(f) });
       return down({ stderr: 'read: connection reset by peer' }); // the answer was lost, the file is there
     },
   });
@@ -1393,9 +1400,9 @@ test('an upload that times out and leaves a half-sent file: the others go first,
         state.assets.push({ name: path.basename(stuck), size: 3, state: 'starter' });
         return { status: 124, stdout: '', stderr: '', timedOut: true };
       }
-      if (args[1] === 'view' && stuck && ++views === 5) {
+      if (args[0] === 'api' && stuck && ++views === 5) {
         const a = state.assets.find((x) => x.name === path.basename(stuck));
-        a.state = 'uploaded'; a.size = readFileSync(stuck).length; // it completed, as the .dmg did
+        a.state = 'uploaded'; a.size = readFileSync(stuck).length; a.digest = digestOf(stuck); // it completed, as the .dmg did
       }
       return undefined;
     },
@@ -1472,4 +1479,264 @@ test('git clone and git fetch: a connection failure waits like gh; at the end ex
     assert.match(r.error, /^git fetch failed \(exit 128\)/);
     assert.deepEqual(broken.state.waits, []);
   } finally { broken.done(); }
+});
+
+// ---- finishing a partial release, and using a build on disk ----
+
+const Tar = (w) => `yawble-${w.v}-linux-x64.tar.gz`;
+/** A full run first: the build (with its record) is on disk and the release has all of it. Returns the output folder. */
+async function fullRun(w) {
+  assert.equal((await linuxRun(w)).code, 0);
+  return w.state.out;
+}
+/** The release loses these files (as if they never arrived); the counters start again. */
+function dropAssets(w, ...names) {
+  w.state.assets = w.state.assets.filter((a) => !names.includes(a.name));
+  w.state.calls.length = 0; w.state.uploads.length = 0; w.state.waits.length = 0; w.lines.length = 0;
+}
+const assetOf = (w, name) => w.state.assets.find((a) => a.name === name);
+const wiped = (w) => w.state.calls.some((c) => /^git (checkout|clean)|^node |^npm |^codesign|^xcrun/.test(c));
+/** Every file of the build folder with its bytes, to see that nothing on disk changed. */
+const snap = (out) => (existsSync(out) ? readdirSync(out).sort().filter((n) => statSync(path.join(out, n)).isFile()).map((n) => `${n}:${readFileSync(path.join(out, n)).toString('base64')}`).join('|') : 'none');
+
+test('a partial release that matches the build on disk: only the missing files are sent; no clean, build or signing', async () => {
+  const w = world();
+  try {
+    const out = await fullRun(w);
+    assert.ok(existsSync(path.join(out, 'release-record.json')));
+    const before = snap(out);
+    dropAssets(w, 'SHA256SUMS-linux.sig');
+    assert.equal((await linuxRun(w)).code, 0);
+    assert.deepEqual(w.state.uploads, ['SHA256SUMS-linux.sig']);
+    assert.ok(!wiped(w), w.state.calls.join('\n'));
+    assert.equal(snap(out), before, 'the same .sig bytes: it was not signed again');
+    assert.match(w.lines.at(-1), /^RESULT: finished v2026\.12\.01\.2: uploaded SHA256SUMS-linux\.sig/);
+    assert.equal(existsSync(path.join(w.config, 'linux.lock')), false);
+  } finally { w.done(); }
+});
+
+test('a partial release the build on disk cannot finish: exit 3, nothing uploaded, nothing on disk changed', async () => {
+  const stranger = generateKeyPairSync('ec', { namedCurve: 'prime256v1' }).privateKey;
+  const cases = [
+    ['a different hash', (w) => { assetOf(w, Tar(w)).digest = `sha256:${'0'.repeat(64)}`; }, /SHA-256 is sha256:0+/],
+    ['a different size', (w) => { assetOf(w, Tar(w)).size += 1; }, /bytes, the build has/],
+    ['no digest', (w) => { delete assetOf(w, Tar(w)).digest; }, /gives no digest/],
+    ['an unexpected extra name', (w) => { w.state.assets.push({ name: `yawble-${w.v}-linux-arm64.tar.gz`, size: 1, state: 'uploaded', digest: `sha256:${'1'.repeat(64)}` }); }, /not one of this build's files/],
+    ['no build on disk', (w, out) => { rmSync(out, { recursive: true, force: true }); }, /there is no build on disk/],
+    ['no record', (w, out) => { rmSync(path.join(out, 'release-record.json')); }, /no readable build record/],
+    ['a record for another tag', (w, out) => { const f = path.join(out, 'release-record.json'); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), tag: 'v2026.12.01.1' })); }, /build record is for v2026\.12\.01\.1/],
+    ['a record for another commit', (w, out) => { const f = path.join(out, 'release-record.json'); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), commit: OtherCommit })); }, /the tag is at c0ffee0+1 on origin/],
+    ['a local file changed', (w, out) => { writeFileSync(path.join(out, Tar(w)), 'changed after the build'); }, /the list says/],
+    ['a .sig that does not verify', (w, out) => { writeFileSync(path.join(out, 'SHA256SUMS-linux.sig'), signSums(readFileSync(path.join(out, 'SHA256SUMS-linux')), stranger.export({ format: 'pem', type: 'pkcs8' })) + '\n'); }, /\.sig does not verify with the key the app pins/],
+  ];
+  for (const [what, change, why] of cases) {
+    const w = world();
+    try {
+      const out = await fullRun(w);
+      dropAssets(w, 'SHA256SUMS-linux.sig');
+      change(w, out);
+      const before = snap(out);
+      const r = await linuxRun(w);
+      assert.equal(r.code, 3, `${what}: ${r.error ?? w.lines.at(-1)}`);
+      assert.match(w.lines.at(-1), why, what);
+      assert.match(w.lines.at(-1), /a person must look; nothing was uploaded and nothing on disk was changed/, what);
+      assert.deepEqual(w.state.uploads, [], what);
+      assert.ok(!wiped(w), `${what}: ${w.state.calls.join('\n')}`);
+      assert.equal(snap(out), before, what);
+      assert.equal(existsSync(path.join(w.config, 'linux.lock')), false, what);
+    } finally { w.done(); }
+  }
+});
+
+test('none of the files on the release and a good build on disk: that build is uploaded, nothing is rebuilt', async () => {
+  const w = world();
+  try {
+    const out = await fullRun(w);
+    const before = snap(out);
+    dropAssets(w, Tar(w), 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig');
+    assert.equal((await linuxRun(w)).code, 0);
+    assert.deepEqual(w.state.uploads.sort(), linuxFiles(w).sort());
+    assert.ok(!wiped(w), w.state.calls.join('\n'));
+    assert.equal(snap(out), before);
+    assert.match(w.lines.at(-1), /^RESULT: uploaded /);
+  } finally { w.done(); }
+});
+
+test('none of the files, and no record, a record of another tag or a failed check on disk: it builds as before', async () => {
+  for (const spoil of [(w, out) => rmSync(path.join(out, 'release-record.json')), (w, out) => { const f = path.join(out, 'release-record.json'); writeFileSync(f, JSON.stringify({ ...JSON.parse(readFileSync(f, 'utf8')), tag: 'v2026.12.01.1' })); }, (w, out) => writeFileSync(path.join(out, Tar(w)), 'changed')]) {
+    const w = world();
+    try {
+      const out = await fullRun(w);
+      dropAssets(w, Tar(w), 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig');
+      spoil(w, out);
+      assert.equal((await linuxRun(w)).code, 0);
+      assert.ok(w.state.calls.some((c) => c.startsWith('node packaging/build.mjs')), 'built again');
+      assert.deepEqual(w.state.uploads.sort(), linuxFiles(w).sort());
+    } finally { w.done(); }
+  }
+});
+
+test('all names are listed but one is not "uploaded": never "nothing to do", never exit 0', async () => {
+  // No build on disk: a person must look.
+  const fresh = world({ assets: ['SHA256SUMS', `yawble-2026.12.01.2-linux-x64.tar.gz`, 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig'] });
+  try {
+    assetOf(fresh, 'SHA256SUMS-linux.sig').state = 'starter';
+    const r = await linuxRun(fresh);
+    assert.equal(r.code, 3);
+    assert.match(fresh.lines.at(-1), /only some linux files .*SHA256SUMS-linux\.sig not complete on GitHub/);
+    assert.deepEqual(fresh.state.uploads, []);
+  } finally { fresh.done(); }
+  // A build on disk that matches: the half-sent file is waited for, and while it stays so the run ends with exit 6.
+  const w = world();
+  try {
+    await fullRun(w);
+    dropAssets(w);
+    assetOf(w, 'SHA256SUMS-linux.sig').state = 'starter';
+    assert.equal((await linuxRun(w)).code, 6);
+    assert.match(w.lines.at(-1), /SHA256SUMS-linux\.sig on v2026\.12\.01\.2 is still not complete/);
+    assert.deepEqual(w.state.uploads, []);
+    assert.equal(sum(w.state.waits), 15 * 60_000);
+  } finally { w.done(); }
+  // The same, and it completes: finished, exit 0.
+  const c = world();
+  try {
+    await fullRun(c);
+    dropAssets(c);
+    const sig = assetOf(c, 'SHA256SUMS-linux.sig');
+    sig.state = 'starter';
+    let reads = 0;
+    const cmd = c.opts.cmd;
+    c.opts.cmd = (p, args, o) => { if (p === 'gh' && args[0] === 'api' && ++reads === 4) Object.assign(sig, { state: 'uploaded' }); return cmd(p, args, o); };
+    assert.equal((await linuxRun(c)).code, 0);
+    assert.deepEqual(c.state.uploads, []);
+    assert.ok(c.state.waits.length >= 1);
+  } finally { c.done(); }
+});
+
+test('a platform file that GitHub lists with no state cannot be checked: exit 3, not half-sent', async () => {
+  const w = world({ assets: ['SHA256SUMS', 'yawble-2026.12.01.2-linux-x64.tar.gz'] });
+  try {
+    for (const a of w.state.assets) delete a.state;
+    assert.equal((await linuxRun(w)).code, 3);
+    assert.match(w.lines.at(-1), /GitHub gives no state for yawble-2026\.12\.01\.2-linux-x64\.tar\.gz .* cannot be checked/);
+    assert.ok(!w.state.calls.some((c) => c.startsWith('git ')));
+  } finally { w.done(); }
+});
+
+test('every read of the release is gh api repos/<repo>/releases/tags/<tag>', async () => {
+  const w = world();
+  try {
+    assert.equal((await linuxRun(w)).code, 0);
+    assert.ok(w.state.calls.filter((c) => c.startsWith('gh api')).every((c) => c === 'gh api repos/djlsystems/Yawble/releases/tags/v2026.12.01.2'));
+    assert.ok(!w.state.calls.some((c) => c.startsWith('gh release view')));
+  } finally { w.done(); }
+});
+
+test('a connection failure while checking a partial release is exit 6, not 3; nothing is changed', async () => {
+  let off = false;
+  const w = world({ gitHook: (args) => (off && args[0] === 'ls-remote' ? { status: 128, stdout: '', stderr: 'fatal: unable to access: Could not resolve host: github.com' } : undefined) });
+  try {
+    const out = await fullRun(w);
+    dropAssets(w, 'SHA256SUMS-linux.sig');
+    off = true;
+    const before = snap(out);
+    assert.equal((await linuxRun(w)).code, 6);
+    assert.equal(sum(w.state.waits), 15 * 60_000);
+    assert.deepEqual(w.state.uploads, []);
+    assert.ok(!wiped(w));
+    assert.equal(snap(out), before);
+  } finally { w.done(); }
+});
+
+test('--dry-run on a partial release says what it would do and changes nothing', async () => {
+  const w = world();
+  try {
+    const out = await fullRun(w);
+    dropAssets(w, 'SHA256SUMS-linux.sig');
+    const before = snap(out);
+    assert.equal((await linuxRun(w, ['--dry-run'])).code, 0);
+    assert.match(w.lines.at(-1), /^RESULT: dry run: .*only some linux files .*would .*upload only the missing files/);
+    assert.ok(w.state.calls.every((c) => c.startsWith('gh ')));
+    assert.deepEqual(w.state.uploads, []);
+    assert.equal(snap(out), before);
+    assert.equal(existsSync(path.join(w.config, 'linux.lock')), false);
+  } finally { w.done(); }
+});
+
+test('files that arrive during the build get the same check: matching ones are finished, others stop with exit 3', async () => {
+  for (const [what, make, code] of [
+    ['a matching file', (w, out) => [{ name: Tar(w), size: readFileSync(path.join(out, Tar(w))).length, state: 'uploaded', digest: digestOf(path.join(out, Tar(w))) }], 0],
+    ['a file with another hash', (w, out) => [{ name: Tar(w), size: readFileSync(path.join(out, Tar(w))).length, state: 'uploaded', digest: `sha256:${'2'.repeat(64)}` }], 3],
+  ]) {
+    let w;
+    w = world({ onSmoke: (out) => { if (!w.state.arrived) { w.state.arrived = true; w.state.assets.push(...make(w, out)); } } });
+    try {
+      const r = await linuxRun(w);
+      assert.equal(r.code, code, `${what}: ${r.error ?? w.lines.at(-1)}`);
+      if (code === 0) { assert.deepEqual(w.state.uploads.sort(), ['SHA256SUMS-linux', 'SHA256SUMS-linux.sig']); assert.match(w.lines.at(-1), /^RESULT: finished /); }
+      else { assert.deepEqual(w.state.uploads, []); assert.match(w.lines.at(-1), /got linux files while this built .* do not match this build/); }
+    } finally { w.done(); }
+  }
+});
+
+test('an upload gh reports as fine that the next read does not list: it waits in the budget and does not send again', async () => {
+  for (const arrives of [true, false]) {
+    let ghost = null;
+    let reads = 0;
+    const w = world({
+      ghHook: (args, state) => {
+        if (args[1] === 'upload' && args[3].endsWith('.tar.gz') && !ghost) { ghost = args[3]; return { status: 0, stdout: '', stderr: '' }; }
+        if (args[0] === 'api' && ghost && ++reads === 4 && arrives) state.assets.push({ name: path.basename(ghost), size: readFileSync(ghost).length, state: 'uploaded', digest: digestOf(ghost) });
+        return undefined;
+      },
+    });
+    try {
+      const r = await linuxRun(w);
+      assert.equal(uploadCalls(w).filter((c) => c.includes('.tar.gz')).length, 1, 'never sent again');
+      if (arrives) { assert.equal(r.code, 0); assert.ok(w.state.waits.length >= 1); }
+      else {
+        assert.equal(r.code, 6);
+        assert.equal(sum(w.state.waits), 15 * 60_000);
+        assert.match(w.lines.at(-1), /was sent to v2026\.12\.01\.2 but the release still does not list it after 15 minutes of waiting/);
+      }
+    } finally { w.done(); }
+  }
+});
+
+test('"already exists" (422) for a file the read did not list: not sent again, the release is read again; else exit 6', async () => {
+  for (const arrives of [true, false]) {
+    let seen = null;
+    let reads = 0;
+    const w = world({
+      ghHook: (args, state) => {
+        if (args[1] === 'upload' && args[3].endsWith('.tar.gz') && !seen) { seen = args[3]; return { status: 1, stdout: 'HTTP 422: Validation Failed (already_exists)', stderr: '' }; }
+        if (args[0] === 'api' && seen && ++reads === 3 && arrives) state.assets.push({ name: path.basename(seen), size: readFileSync(seen).length, state: 'uploaded', digest: digestOf(seen) });
+        return undefined;
+      },
+    });
+    try {
+      const r = await linuxRun(w);
+      assert.equal(uploadCalls(w).filter((c) => c.includes('.tar.gz')).length, 1, 'never sent a second time');
+      if (arrives) assert.equal(r.code, 0, r.error);
+      else { assert.equal(r.code, 6); assert.equal(sum(w.state.waits), 15 * 60_000); }
+      assert.ok(!w.state.calls.some((c) => /delete|--clobber/.test(c)));
+    } finally { w.done(); }
+  }
+});
+
+test('macOS: a partial release is finished from the build on disk without a notary key, codesign or a build', async () => {
+  const w = macWorld();
+  try {
+    w.key('release-signing.pem');
+    assert.equal(await run(['--platform', 'mac'], w.opts), 0);
+    const out = w.state.out;
+    const before = snap(out);
+    dropAssets(w, `Yawble-${w.v}-mac-arm64.zip`);
+    rmSync(path.join(w.config, 'notary.json'));
+    rmSync(path.join(w.config, 'release-signing.pem'));
+    assert.equal(await run(['--platform', 'mac'], w.opts), 0);
+    assert.deepEqual(w.state.uploads, [`Yawble-${w.v}-mac-arm64.zip`]);
+    assert.ok(!wiped(w), w.state.calls.join('\n'));
+    assert.equal(snap(out), before);
+  } finally { w.done(); }
 });
