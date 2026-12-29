@@ -39,7 +39,7 @@ import {
   keepCodePane, keptCodePane, scriptRequest, pausedText,
   type ScriptDetail, type ScriptFile, type ScriptProblem, type ScriptRun, type ScriptSummary, type ScriptVersion, type Breakpoint,
 } from './scripts';
-import { UNASSIGNED, keepRunAs, runAsOf, sameScriptRun, type ScriptBreak } from './scripts';
+import { UNASSIGNED, keepRunAs, runAsOf, sameScriptRun, sharesName, type ScriptBreak } from './scripts';
 import type { TeamUid } from '../../../shared/coreTypes';
 import { useScriptFile, type ScriptPane } from './scriptFileState';
 import { useScriptRun, when } from './scriptRunState';
@@ -335,7 +335,7 @@ async function removeScript() {
   menuOpen.value = false;
   if (!s) return;
   const used = s.teams.map((t) => t.team);
-  const message = `Delete the script ${s.name}? Its files, versions and chat are removed. `
+  const message = `Delete the script ${s.name}${sharesName(s, scripts.value) ? ` (${s.key})` : ''}? Its files, versions and chat are removed. `
     + (used.length ? `It is used by ${used.join(', ')}: ${used.length === 1 ? 'that team loses' : 'each of those teams loses'} its member for it, with its triggers, setting values, saved values and runs.`
       : 'No team uses it.');
   if (!(await confirmDialog({ message, okLabel: 'Delete', danger: true }))) return;
