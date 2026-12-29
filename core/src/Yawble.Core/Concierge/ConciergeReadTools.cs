@@ -358,7 +358,8 @@ public sealed class ConciergeReadTools(
             sb.Append($"- {S(i, "label")} [{S(i, "state")}] [{S(i, "type")}] {S(i, "title")}");
             if (S(i, "team") is { Length: > 0 } meant) sb.Append($" (meant for {meant})");
             if (S(i, "dispatchedTeam") is { Length: > 0 } sent)
-                sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
+                sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(S(i, "dispatchedAt") is { Length: > 0 } sentAt ? $" on {ConciergeTime.Text(sentAt)}" : "")}{(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
+            if (CompletionText(i) is { Length: > 0 } done) sb.Append("; " + done);
             if (archived && S(i, "archivedAt") is { Length: > 0 } at) sb.Append($"; archived {ConciergeTime.Text(at)}");
             sb.AppendLine();
         }
@@ -382,6 +383,8 @@ public sealed class ConciergeReadTools(
         if (S(o, "team") is { Length: > 0 } meant) sb.AppendLine($"Meant for: {meant}");
         if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {ConciergeTime.Text(arch)}");
         sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
+        if (S(o, "dispatchedAt") is { Length: > 0 } lastSent) sb.AppendLine($"Last dispatched {ConciergeTime.Text(lastSent)}");
+        sb.AppendLine(CompletionText(o) is { Length: > 0 } completion ? completion[..1].ToUpperInvariant() + completion[1..] : "No completed deliverable is recorded for it.");
         sb.AppendLine().AppendLine(S(o, "body"));
         var dispatches = (o["dispatches"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         sb.AppendLine().AppendLine(dispatches.Count == 0 ? "Never dispatched." : "Dispatch history (oldest first):");
@@ -390,11 +393,30 @@ public sealed class ConciergeReadTools(
             sb.Append($"- {ConciergeTime.Text(S(d, "dispatchedAt"))} to {S(d, "team")}{(d["teamGone"]?.GetValue<bool>() == true ? " (team removed)" : "")}, deliverable {S(d, "deliverable")}");
             if (S(d, "state") is { Length: > 0 } st) sb.Append($" [{st}]");
             sb.Append($"; cards {S(d, "cardsDone")}/{S(d, "cards")} done; {S(d, "runs")} run(s), {S(d, "inputTokens")} input / {S(d, "outputTokens")} output tokens");
-            if (S(d, "ending") is { Length: > 0 } end) sb.Append($"; ended: {end}");
+            if (S(d, "endedAt") is { Length: > 0 } endedAt)
+                sb.Append($"; {S(d, "endedHow")} {ConciergeTime.Text(endedAt)}{(d["reopened"]?.GetValue<bool>() == true ? " (new work since: open again)" : "")}");
+            else if (S(d, "ending") is { Length: > 0 } end) sb.Append($"; ended: {end}");
             if (S(d, "dispatchedBy") is { Length: > 0 } by) sb.Append($"; by {by}");
             sb.AppendLine();
         }
+        var others = (o["otherDeliverables"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (others.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Cards of this item under other deliverables:");
+            foreach (var d in others)
+                sb.AppendLine($"- deliverable {S(d, "deliverable")} of {S(d, "team")}, {S(d, "cards")} card(s); " +
+                              (S(d, "endedAt") is { Length: > 0 } at ? $"{S(d, "endedHow")} {ConciergeTime.Text(at)}{(d["reopened"]?.GetValue<bool>() == true ? " (new work since: open again)" : "")}" : "open"));
+        }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>When an item completed (and under which deliverable, when that is not one it was dispatched as); newer open work is said; "" for no completion.</summary>
+    private static string CompletionText(JsonObject item)
+    {
+        if (S(item, "completedAt") is not { Length: > 0 } at) return "";
+        var under = item["completedElsewhere"]?.GetValue<bool>() == true ? $" under deliverable {S(item, "completedDeliverable")} of {S(item, "completedTeam")}, not the one it was dispatched as" : $" (deliverable {S(item, "completedDeliverable")})";
+        var open = S(item, "openWorkDeliverable") is { Length: > 0 } w ? $"; newer work is still open in deliverable {w} of {S(item, "openWorkTeam")}" : "";
+        return $"completed {ConciergeTime.Text(at)}{under}{open}";
     }
 
     // ------------------------------------------------------------------------------------------------ board
