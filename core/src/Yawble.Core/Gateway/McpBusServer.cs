@@ -543,7 +543,7 @@ public sealed class McpBusServer : IBusEndpoint
             ["type"] = "array",
             ["description"] = $"{DecisionAsk.MinOptions} to {DecisionAsk.MaxOptions} answers the person can pick. label: the button (at most {DecisionAsk.MaxLabel} characters); " +
                               "reply: the answer you get when it is picked; action (optional, at most one option): a change the app makes for the person " +
-                              $"when they pick it - only {DecisionActions.AllowLocalhostMac} (turns on the team's 'Allow localhost (macOS)') or, with card and kind, " +
+                              $"when they pick it - only {DecisionActions.AllowLocalhostMac} (turns on the team's 'Allow localhost (macOS)'; only for runs on a Mac, refused on any other computer) or, with card and kind, " +
                               $"{DecisionActions.CloseOverFail} (the person's yes to closing over the tester's FAIL). " +
                               "You never make that change yourself.",
             ["minItems"] = DecisionAsk.MinOptions,

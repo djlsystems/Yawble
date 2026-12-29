@@ -80,7 +80,7 @@ public class TeamLocalhostSettingTests
         Assert.False(members.Find("Alpha", "Ada")!.AllowLocalhost);
 
         var set = (await rig.Call("teams.localhost", new { teamId = rig.TeamId, on = true }))!.AsObject();
-        Assert.Equal("""{"on":true}""", set.ToJsonString());
+        Assert.Equal($$"""{"on":true,"system":"{{TargetOsExtensions.Host.Slug()}}"}""", set.ToJsonString()); // this computer's, when nothing sets it
         Assert.True(await rig.On(rig.TeamId));
         Assert.False(await rig.On(beta)); // per team
         Assert.True(members.Find("Alpha", "Ada")!.AllowLocalhost);
@@ -88,6 +88,23 @@ public class TeamLocalhostSettingTests
 
         Assert.False((await rig.Call("teams.localhost", new { teamId = rig.TeamId, on = false }))!["on"]!.GetValue<bool>());
         Assert.False(members.Find("Alpha", "Ada")!.AllowLocalhost);
+    }
+
+    [Theory]
+    [InlineData(TargetOs.MacOS, "macos")]
+    [InlineData(TargetOs.Windows, "windows")]
+    [InlineData(TargetOs.Linux, "linux")]
+    public async Task AReadAndASet_NameTheSystemTheTeamRunsOn_ForEveryViewer(TargetOs os, string system)
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Engine.RunsOn = os;
+        async Task<string> Answer(object args, Actor? actor = null) => (await rig.Call("teams.localhost", args, actor))!.ToJsonString();
+        string Json(string on) => $$"""{"on":{{on}},"system":"{{system}}"}""";
+
+        Assert.Equal(Json("false"), await Answer(new { teamId = rig.TeamId }));
+        Assert.Equal(Json("true"), await Answer(new { teamId = rig.TeamId, on = true }));
+        Assert.Equal(Json("true"), await Answer(new { teamId = rig.TeamId }, Actor.CloudViewer("vic@example.com", "read")));
+        Assert.Equal(Json("false"), await Answer(new { teamId = rig.TeamId, on = false }, Actor.CloudViewer("pat@example.com")));
     }
 
     [Fact]
