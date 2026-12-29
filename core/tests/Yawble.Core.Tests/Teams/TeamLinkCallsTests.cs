@@ -367,7 +367,76 @@ public sealed class TeamLinkCallsTests : IAsyncDisposable
         if (!another) return;
         Assert.Contains("email:Twilio only removed", b.Rows(team));
         Assert.Equal("'email:Twilio' was removed", b.Svc.ScriptNameFor(team, "email:Twilio").RemovedText);
-        Assert.Contains("are refused that name", Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("email:Twilio")));
+        Assert.EndsWith(". Another mailbox here is called Twilio, so this team's scripts are refused the name email:Twilio; Stop doing this on the Integrations page ends that",
+            Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, made, null).First, l => l.Contains("was not created")));
+    }
+
+    [Theory]
+    [InlineData("email", "Notes", "Another entry here is called Notes, so this team's scripts are refused that name")]
+    [InlineData("email", "Notes|Post", "Other entries here are called Notes, Post, so this team's scripts are refused those names")]
+    [InlineData("email", "email:Notes|email:Post", "Other mailboxes here are called Notes, Post, so this team's scripts are refused the names email:Notes, email:Post")]
+    [InlineData("email", "Notes|email:Twilio", "Another entry here is called Notes, so this team's scripts are refused that name. Another mailbox here is called Twilio, so this team's scripts are refused the name email:Twilio")]
+    [InlineData("api", "api:Twilio", "Another API or website here is called Twilio, so this team's scripts are refused the name api:Twilio")]
+    [InlineData("website", "api:Twilio|api:Notes", "Other APIs or websites here are called Twilio, Notes, so this team's scripts are refused the names api:Twilio, api:Notes")]
+    public void TheNoteOfRefusedNames_SaysWhatIsCalledSo_AndWhichWayOfWritingItIsRefused(string type, string names, string expected)
+    {
+        var not = new LinkNotCreated(type + ":1", type, "Mine", "it is odd") { NamesRefused = names.Split('|') };
+        var line = Assert.Single(TeamMoveNotes.Lines(SetupData.Empty, new LinkCreateResult([], [], [], [not], [], [], [], [], new Dictionary<string, long>(), []), null).First);
+        Assert.EndsWith(" Mine was not created: it is odd. " + expected + "; Stop doing this on the Integrations page ends that", line);
+    }
+
+    // ---- a name that was refused before the move: its row is used again
+
+    [Fact]
+    public async Task ARemovedRowThatNeededItsKind_IsRevivedAsAPlainName()
+    {
+        Pc a = Computer(), b = Computer();
+        var alpha = await a.Team("Alpha");
+        a.Mailbox("Notes", Own, alpha);
+        b.Mailbox("Notes", Shared, null);   // so the moved one is "Notes (2)" there, and needs a row for its name
+        var there = await b.Team("There");
+        b.Alias(there, "Notes", "email", null, removed: true, kindOnly: true);
+
+        var (bytes, links) = a.Pack(alpha);
+        b.Create.Apply(new LinkCreateRequest("move-calls-revived", there, TeamLinkSetup.Read(bytes), links, null));
+        Assert.Equal(["email:Notes"], b.Rows(there));
+        Assert.Equal(Own, b.Leads(there, "Notes"));
+        Assert.Equal(Own, b.Leads(there, "email:Notes"));
+    }
+
+    [Fact]
+    public async Task ARemovedRowOfAPlainName_IsRevivedAsOneThatNeedsItsKind()
+    {
+        var (a, alpha, _, _) = await ApiAliasAndMailbox();
+        var b = Computer();
+        b.Mailbox("Twilio", Shared, null);
+        var there = await b.Team("There");
+        b.Alias(there, "Twilio", "email", null, removed: true);
+
+        var (bytes, links) = a.Pack(alpha);
+        b.Create.Apply(new LinkCreateRequest("move-calls-revived", there, TeamLinkSetup.Read(bytes), links, null));
+        Assert.Contains("email:Twilio only", b.Rows(there));
+        TwilioLeadsToBoth(b, there);
+    }
+
+    [Fact]
+    public async Task AnApisAliasThatNeedsItsKind_DoesNotTakeThePlainNameFromTheMailbox()
+    {
+        var a = Computer();
+        var alpha = await a.Team("Alpha");
+        a.Alias(alpha, "Twilio", "api", a.Api("Texting", OwnApi, alpha), kindOnly: true);
+        a.Mailbox("Twilio", Own, alpha);
+        Assert.Equal((Own, OwnApi), (a.Leads(alpha, "Twilio"), a.Leads(alpha, "api:Twilio")));
+
+        var entry = Assert.Single(Read(a, alpha).Entries, e => e.Type == TeamLinks.Email);
+        Assert.Equal(["Twilio"], entry.Calls);
+        Assert.Empty(entry.KindCalls);
+
+        // there the name is another mailbox's: plain Twilio must still be the team's own
+        var b = Computer();
+        b.Mailbox("Twilio", Shared, null);
+        var (onB, _) = await Move(a, alpha, b, "There");
+        Assert.Equal((Own, OwnApi), (b.Leads(onB, "Twilio"), b.Leads(onB, "api:Twilio")));
     }
 
     [Theory]
