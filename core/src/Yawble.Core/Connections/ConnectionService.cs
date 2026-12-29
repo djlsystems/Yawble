@@ -412,8 +412,23 @@ public sealed class ConnectionService
         lock (_gate) return _broken.Contains(id);
     }
 
+    /// <summary>Whether the Connection's stored fields cannot be read (it could not be loaded at start, or they broke since). No secret is read.</summary>
+    public bool FieldsUnreadable(long id)
+    {
+        if (IsBroken(id)) return true;
+        return Rows(id).Cast<Row?>().FirstOrDefault() is { } r && TryFields(r.FieldsJson) is null;
+    }
+
+    /// <summary>Whether an MCP server uses this Connection for its sign-in (read from the server's row, never from the text of <see cref="ConnectionView.UsedBy"/>).</summary>
+    public bool UsedByMcpServer(long id)
+    {
+        using var c = Open();
+        return c.ScalarLong("SELECT count(*) FROM mcp_servers WHERE connection_id = $i;", ("$i", id)) > 0;
+    }
+
+    // Fields that cannot be read count as broken here too, so every reader agrees with the Connections list without a restart.
     private ConnectionBrief BriefOf(Row r) =>
-        IsBroken(r.Id) ? new ConnectionBrief(r.Id, r.Name, "needs_reconnect", BrokenReason) : new ConnectionBrief(r.Id, r.Name, r.Status, r.StatusReason);
+        IsBroken(r.Id) || TryFields(r.FieldsJson) is null ? new ConnectionBrief(r.Id, r.Name, "needs_reconnect", BrokenReason) : new ConnectionBrief(r.Id, r.Name, r.Status, r.StatusReason);
 
     /// <summary>
     /// The row's random store key (null: no such connection). A website login's browser session is kept under the partition
