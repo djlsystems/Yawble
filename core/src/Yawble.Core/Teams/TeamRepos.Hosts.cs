@@ -1,3 +1,4 @@
+using Yawble.Core.Integrations;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
@@ -82,18 +83,21 @@ public sealed partial class TeamRepos
     public async Task<RepoHostView> HostViewAsync(long teamId, string? repo, CancellationToken ct)
     {
         var path = HostRepoPath(teamId, repo, out var name);
-        return HostView(name, await OriginOfAsync(path, ct), HostSettingOf(teamId, name));
+        return HostView(name, await OriginOfAsync(path, ct), HostSettingOf(teamId, name), cli => PullRequestProviders.IsInstalled(cli, CliFiles));
     }
 
-    /// <summary>The view from an origin and an override; whether the CLI is on PATH is <paramref name="installed"/> (default: <see cref="PullRequestProviders.IsInstalled"/>).</summary>
-    public static RepoHostView HostView(string repo, string? origin, RepoHostSetting? setting, Func<string, bool>? installed = null)
+    /// <summary>The files of the person's CLIs: the ones stored in this database, else the lookup's.</summary>
+    public CliFiles CliFiles => new(_connectionString);
+
+    /// <summary>The view from an origin and an override; whether the provider's CLI is on this computer is <paramref name="installed"/>.</summary>
+    public static RepoHostView HostView(string repo, string? origin, RepoHostSetting? setting, Func<string, bool> installed)
     {
         var detected = RepoProviders.Detect(origin);
         var provider = setting?.Provider ?? detected;
         var why = RepoHost.PullRequestsUnavailable(repo, origin, provider);
-        if (why is null && PullRequestProviders.CliOf(provider) is { } cli && !(installed ?? PullRequestProviders.IsInstalled)(cli))
-            why = $"pull requests for {RepoProviders.Label(provider)} are made from here with {cli}, which Yawble did not find on this computer; " +
-                  $"install it and sign it in ({PullRequestProviders.SignInOf(cli)}), or open the pull request on {RepoProviders.Label(provider)}";
+        if (why is null && PullRequestProviders.CliOf(provider) is { } cli && !installed(cli))
+            why = $"pull requests for {RepoProviders.Label(provider)} are made from here with {cli}, which Yawble did not find on this computer. " +
+                  $"{CliLookup.ChooseOffer}, install it and sign it in ({PullRequestProviders.SignInOf(cli)}), or open the pull request on {RepoProviders.Label(provider)}";
         return new RepoHostView(repo, origin, provider, detected, setting?.Provider, setting?.LinkPattern, why is null, why);
     }
 

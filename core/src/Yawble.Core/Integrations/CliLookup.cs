@@ -108,21 +108,24 @@ public static class CliLookup
     /// Linux the PATH the app started with (its folders are not printed), /etc/paths, /etc/paths.d and the known folders by
     /// name; on Windows the folders on PATH. It says the file can be chosen in the Yawble window on this computer.
     /// </summary>
-    public static string NotFoundSentence(string name, CliLookupHost host, bool offerChoosing = true)
+    public static string NotFoundSentence(string name, CliLookupHost host)
     {
         string where;
         if (host.Os == CliLookupOs.Windows)
             where = Folders(host).Count == 0 ? "PATH, which lists no folders" : "the folders on PATH";
         else where = "the PATH Yawble started with, in /etc/paths and /etc/paths.d, and in " + string.Join(" and ", KnownFolders(host.Os));
-        return $"{NotFoundStart}{name}. It looked in {where}." + (offerChoosing ? " You can choose its file in the Yawble window on this computer." : "");
+        return $"{NotFoundStart}{name}. It looked in {where}. {ChooseOffer}.";
     }
 
-    public static string NotFoundSentence(string name, bool offerChoosing = true) => NotFoundSentence(name, CliLookupHost.ForThisComputer, offerChoosing);
+    public static string NotFoundSentence(string name) => NotFoundSentence(name, CliLookupHost.ForThisComputer);
 
-    /// <summary>How <see cref="NotFoundSentence(string, CliLookupHost, bool)"/> begins; <see cref="IsNotFoundSentence"/> recognises it.</summary>
+    /// <summary>What a person can do about a CLI that was not found, without the full stop: every such sentence says it in these words.</summary>
+    public const string ChooseOffer = "You can choose its file in the Yawble window on this computer";
+
+    /// <summary>How <see cref="NotFoundSentence(string, CliLookupHost)"/> begins; <see cref="IsNotFoundSentence"/> recognises it.</summary>
     public const string NotFoundStart = "Yawble did not find ";
 
-    /// <summary>Whether a text is the sentence for a CLI that was not found (with or without the offer to choose the file).</summary>
+    /// <summary>Whether a text is the sentence for a CLI that was not found.</summary>
     public static bool IsNotFoundSentence(string? text) => text is not null && text.StartsWith(NotFoundStart, StringComparison.Ordinal);
 
     /// <summary>
@@ -185,11 +188,16 @@ public static class CliLookup
         if (ChildPath(current, program, host) is { } path) environment["PATH"] = path;
     }
 
-    /// <summary>The name to start for a CLI: on macOS and Linux the file the lookup found, else the name; on Windows the name.</summary>
-    public static string StartName(string name) => StartName(name, CliLookupHost.ForThisComputer);
-
-    public static string StartName(string name, CliLookupHost host) =>
-        host.Os == CliLookupOs.Windows ? name : Find(name, host) ?? name;
+    /// <summary>
+    /// The name to start for a CLI: on macOS and Linux the file the lookup found, else the name; on Windows the name, but for
+    /// az the az.cmd the lookup found: Windows starts only an .exe by its name, and the Azure CLI installs an az.cmd.
+    /// </summary>
+    public static string StartName(string name, CliLookupHost host)
+    {
+        if (host.Os != CliLookupOs.Windows) return Find(name, host) ?? name;
+        return string.Equals(name, "az", StringComparison.OrdinalIgnoreCase) && Find(name, host) is { } found
+            && (found.EndsWith(".cmd", StringComparison.OrdinalIgnoreCase) || found.EndsWith(".bat", StringComparison.OrdinalIgnoreCase)) ? found : name;
+    }
 
     /// <summary>Whether a path is a full one on that OS (macOS and Linux: from /), whatever OS runs the code.</summary>
     private static bool IsFullPath(string path, CliLookupOs os) => os == CliLookupOs.Windows ? IsFullWindowsPath(path) : path.StartsWith('/');
