@@ -186,6 +186,35 @@ public class BacklogTimesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task AnOlderDeliverableGivenNewWorkAfterTheCompletingOneEnded_IsNewerOpenWork()
+    {
+        var ny = NewYork();
+        using var zone = ConciergeTime.Use(ny);
+        var item = Dispatch(NewItem(), 100, "2026-12-24T14:00:00Z");
+        item = Dispatch(item, 200, "2026-12-24T14:30:00Z");
+        Completed(100, "2026-12-24T15:00:00Z");
+        Completed(200, "2026-12-24T16:00:00Z");
+        NewWork(100, "2026-12-24T17:00:00Z");
+
+        var detail = await Item(item);
+        Assert.Contains("newer work is still open in deliverable 100 of alpha", detail);
+        Assert.Equal(100, (await Wire(item))["openWorkDeliverable"]!.GetValue<long>());
+    }
+
+    [Fact]
+    public async Task AnOlderDeliverableGivenNewWorkBeforeTheCompletingOneEnded_IsNotNewerOpenWork()
+    {
+        using var zone = ConciergeTime.Use(NewYork());
+        var item = Dispatch(NewItem(), 100, "2026-12-24T14:00:00Z");
+        item = Dispatch(item, 200, "2026-12-24T14:30:00Z");
+        Completed(100, "2026-12-24T15:00:00Z");
+        NewWork(100, "2026-12-24T15:30:00Z");
+        Completed(200, "2026-12-24T16:00:00Z");
+
+        Assert.Null((await Wire(item))["openWorkDeliverable"]);
+    }
+
+    [Fact]
     public async Task ADeliverableReopenedAfterItsEnd_IsNotCompleted()
     {
         var ny = NewYork();
