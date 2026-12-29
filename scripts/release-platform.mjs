@@ -42,8 +42,14 @@
 //      stops before uploading), and ELECTRON_RUN_AS_NODE=1 must not make it act as Node;
 //   6. uploads with gh release upload (never --clobber), ONE gh call per file, each with its own time limit (5 minutes
 //      and 1 more per 25 MB). Before each try it reads the release again and sends only the files the release does not
-//      list; the read after the last upload checks every file is listed as "uploaded" at its size. A file GitHub lists
-//      in another state (half-sent) is never counted as there and never deleted: it is waited for, and the others go on.
+//      list; the read after the last upload checks every file is listed as "uploaded" at its size and with its SHA-256.
+//      A file GitHub lists in another state (half-sent: the REST docs name the states "uploaded" and "open", and say a
+//      502 may leave an empty "starter" one) is never counted as there and never deleted: it is waited for, and the
+//      others go on. A second upload of its name is refused ("asset under the same name already exists" from gh, or
+//      HTTP 422 "ReleaseAsset.name already exists"): that is not sent again but waited for the same way. A file that is
+//      "uploaded" at the right size with no digest YET (the docs allow null) is waited for in the same budget, then exit
+//      3; a digest that differs is exit 3 at once, and so is a missing digest BEFORE anything is uploaded. A stop for a
+//      file with no state says "nothing was changed" only on the reads where that holds (before any upload).
 // A connection failure (no such host, connection refused or reset, a timeout, HTTP 5xx, also a proxy's 502; decided from
 // gh's output AFTER masking) of any gh call, and of git clone and git fetch, waits and tries again: 5 s, doubling up to
 // 5 minutes, about 15 minutes in all for the whole run (not per file). Sign-in trouble, not found, any other HTTP 4xx
@@ -145,9 +151,10 @@ export function releaseState(platform, version, assets) {
 /**
  * What differs between the release's files of this platform and the build in `files`: a name that is not one of the
  * build's, and for each complete ("uploaded") file another size or SHA-256, or no digest (then it cannot be checked).
- * A half-sent file is not judged here: it is waited for. Returns the problems.
+ * A half-sent file is not judged here: it is waited for. Returns the problems. With `late` (a Set), a complete file of
+ * the right size with no digest is not a problem: its name goes into `late` (GitHub may give the digest a little later).
  */
-export function githubProblems(assets, files, p) {
+export function githubProblems(assets, files, p, late = null) {
   const byName = new Map(files.map((f) => [path.basename(f), f]));
   const problems = [];
   for (const a of assets) {
@@ -157,7 +164,7 @@ export function githubProblems(assets, files, p) {
     if (a.state !== 'uploaded' || !existsSync(f)) continue;
     const bytes = readFileSync(f);
     if (a.size !== bytes.length) { problems.push(`${a.name}: GitHub has ${a.size} bytes, the build has ${bytes.length}`); continue; }
-    if (typeof a.digest !== 'string' || !a.digest) { problems.push(`${a.name}: GitHub gives no digest, so it cannot be checked`); continue; }
+    if (typeof a.digest !== 'string' || !a.digest) { if (late) late.add(a.name); else problems.push(`${a.name}: GitHub gives no digest, so it cannot be checked`); continue; }
     const sha = createHash('sha256').update(bytes).digest('hex');
     if (a.digest.toLowerCase() !== `sha256:${sha}`) problems.push(`${a.name}: GitHub's SHA-256 is ${a.digest}, the build's is sha256:${sha}`);
   }
@@ -509,14 +516,16 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
   }
   // The one reader of the release's files: state, size and digest of every asset come from the same answer. A platform
   // file with no state cannot be judged (it is not taken for half-sent): a person must look.
-  const assetsOf = async () => {
+  // `after` ends the stop message with what is true at that read ('; nothing was changed' only before anything is done).
+  const assetsOf = async (after = '') => {
     const assets = await retry(`reading ${target.tag}`, async () => JSON.parse(await ghOnce(['api', `repos/${Repo}/releases/tags/${target.tag}`], { timeoutMs: ReadLimitMs })).assets ?? []);
     const wantAll = p.files(target.version);
     const stateless = assets.filter((a) => (p.owns(a.name) || wantAll.includes(a.name)) && typeof a.state !== 'string').map((a) => a.name);
-    if (stateless.length) throw new Stop(3, `GitHub gives no state for ${stateless.join(', ')} on ${target.tag}, so it cannot be checked whether they are complete: a person must look; nothing was changed`);
+    if (stateless.length) throw new Stop(3, `GitHub gives no state for ${stateless.join(', ')} on ${target.tag}, so it cannot be checked whether they are complete: a person must look${after}`);
     return assets;
   };
-  const before = releaseState(o.platform, target.version, await assetsOf());
+  const Untouched = '; nothing was changed';
+  const before = releaseState(o.platform, target.version, await assetsOf(Untouched));
   if (before.state === 'done') return result(log, 0, `nothing to do: ${target.tag} already has its ${o.platform} files`);
   const partialText = `${target.tag} has only some ${o.platform} files (${before.present.join(', ')}; missing ${before.missing.join(', ') || 'none'}${before.half.length ? `; ${before.half.join(', ')} not complete on GitHub` : ''})`;
   if (before.state === 'partial') {
@@ -582,7 +591,7 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
     };
     // The files on GitHub against this build: every one expected and complete ones the same size and SHA-256.
     const finishWithDiskBuild = async (disk) => {
-      const problems = githubProblems(await assetsOf(), files, p);
+      const problems = githubProblems(await assetsOf(Untouched), files, p);
       if (problems.length) throw new Stop(3, `${partialText}; the build on disk does not match what GitHub has: ${problems.join('; ')}: a person must look; nothing was uploaded and nothing on disk was changed`);
       const sent = await uploadFiles({ files, out, keys: disk.keys, target, p, assetsOf, ghOnce, retry, pause, budget, log });
       return result(log, 0, before.state === 'partial'
@@ -683,7 +692,7 @@ async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retr
   // Names gh sent (it said so, or answered "already exists") that the release did not list yet: never sent again blindly.
   const awaiting = new Set();
   for (;;) {
-    const all = await assetsOf();
+    const all = await assetsOf(sent.length ? `; this run had already sent ${sent.join(', ')}` : '');
     const listed = new Map(all.map((a) => [a.name, a]));
     const pending = [];
     const half = new Set();
@@ -699,9 +708,15 @@ async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retr
       }
     }
     if (!pending.length && !half.size && !unlisted.size) {
-      const problems = githubProblems(all, files, p);
+      const late = new Set();
+      const problems = githubProblems(all, files, p, late);
       if (problems.length) throw new Stop(3, `after the upload ${target.tag} does not match this build: ${problems.join('; ')}: a person must look`);
-      return sent;
+      if (!late.size) return sent;
+      // Complete, at the right size, but no digest yet: it may come a little later, so it is waited for in the same budget.
+      if (budget.left <= 0) throw new Stop(3, `after the upload ${target.tag} does not match this build: ${githubProblems(all, files, p).join('; ')} after ${RetryBudgetMs / 60_000} minutes of waiting: a person must look`);
+      log(`> waiting for GitHub to give the digest of ${[...late].join(', ')}`);
+      await pause(failures++);
+      continue;
     }
     if (pending.length) {
       // Last, on the files as they are now: every one there, and the .sig a signature of the list by the pinned key.

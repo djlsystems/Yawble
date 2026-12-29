@@ -1740,3 +1740,96 @@ test('macOS: a partial release is finished from the build on disk without a nota
     assert.equal(snap(out), before);
   } finally { w.done(); }
 });
+// ---- the state and digest of a file GitHub lists, after our own upload ----
+
+/** A gh hook that answers every read after the run's first upload with the assets as `change` makes them. */
+const readsAfterUpload = (change) => (args, state) => (args[0] === 'api' && state.uploads.length > 0 ? { status: 0, stdout: JSON.stringify({ assets: change(state.assets.map((a) => ({ ...a })), state) }) } : undefined);
+
+test('a file with no state on a read AFTER an upload: exit 3, and no claim that nothing was changed', async () => {
+  const w = world({ ghHook: readsAfterUpload((assets) => assets.map((a) => { delete a.state; return a; })) });
+  try {
+    assert.equal((await linuxRun(w)).code, 3);
+    const last = w.lines.at(-1);
+    assert.match(last, /GitHub gives no state for .* cannot be checked/);
+    assert.ok(!/nothing was changed/.test(last), last);
+    assert.match(last, /this run had already sent /);
+    assert.equal(uploadCalls(w).length, 1, 'nothing more was sent');
+  } finally { w.done(); }
+});
+
+test('a file uploaded at the right size with no digest on the first read after our upload: the digest comes later, exit 0', async () => {
+  let late = 0;
+  const w = world({ ghHook: readsAfterUpload((assets, state) => (state.uploads.length === 3 && ++late <= 2 ? assets.map((a) => { delete a.digest; return a; }) : assets)) });
+  try {
+    assert.equal((await linuxRun(w)).code, 0);
+    assert.ok(w.state.waits.length >= 2, 'it waited for the digest');
+    assert.equal(uploadCalls(w).length, 3, 'nothing sent twice');
+    assert.match(w.lines.at(-1), /^RESULT: uploaded /);
+  } finally { w.done(); }
+});
+
+test('a digest that never comes after our upload: exit 3 after the whole budget, naming the file', async () => {
+  const w = world({ ghHook: readsAfterUpload((assets) => assets.map((a) => { delete a.digest; return a; })) });
+  try {
+    assert.equal((await linuxRun(w)).code, 3);
+    assert.equal(sum(w.state.waits), 15 * 60_000);
+    assert.match(w.lines.at(-1), /after the upload .* gives no digest, so it cannot be checked .*15 minutes of waiting: a person must look/);
+    assert.equal(uploadCalls(w).length, 3);
+  } finally { w.done(); }
+});
+
+test('a digest that differs after our upload is exit 3 at once, with no waiting', async () => {
+  const w = world({ ghHook: readsAfterUpload((assets, state) => (state.uploads.length === 3 ? assets.map((a) => ({ ...a, digest: `sha256:${'3'.repeat(64)}` })) : assets)) });
+  try {
+    assert.equal((await linuxRun(w)).code, 3);
+    assert.deepEqual(w.state.waits, []);
+    assert.match(w.lines.at(-1), /after the upload .* SHA-256 is sha256:3+/);
+  } finally { w.done(); }
+});
+
+test('GitHub\'s own 422 text and gh\'s check before sending both count as "already exists" after masking and the 400-character cut', async () => {
+  const token = b64(60);
+  const longUrl = `https://uploads.github.com/repos/djlsystems/Yawble/releases/123456789/assets?label=&name=${'x'.repeat(300)}`;
+  for (const said of [
+    `HTTP 422: Validation Failed (${longUrl})\nReleaseAsset.name already exists`,
+    `asset under the same name already exists: [yawble-2026.12.01.2-linux-x64.tar.gz]`,
+  ]) {
+    let seen = null;
+    const w = world({
+      env: { GH_TOKEN: token },
+      ghHook: (args) => {
+        if (args[1] === 'upload' && args[3].endsWith('.tar.gz') && !seen) { seen = args[3]; return { status: 1, stdout: '', stderr: `${'noise '.repeat(80)}token ${token}\n${said}` }; }
+        return undefined;
+      },
+    });
+    try {
+      const r = await linuxRun(w);
+      assert.equal(r.code, 6, r.error ?? said);
+      assert.equal(uploadCalls(w).filter((c) => c.includes('.tar.gz')).length, 1, 'not sent again');
+      assert.equal(sum(w.state.waits), 15 * 60_000);
+      assertNoSecretRun(w.lines.join('\n'), [token]);
+    } finally { w.done(); }
+  }
+});
+
+test('a first try that left a half-sent file, then a later try refused as "already exists": the file is waited for, not sent again, and completes', async () => {
+  let n = 0;
+  let reads = 0;
+  let name = null;
+  const w = world({
+    ghHook: (args, state) => {
+      if (args[1] === 'upload' && args[3].endsWith('.tar.gz')) {
+        name = args[3];
+        if (n++ === 0) { state.assets.push({ name: path.basename(name), size: 3, state: 'open' }); return down({ stderr: 'HTTP 502: Bad Gateway' }); }
+        return { status: 1, stdout: '', stderr: 'HTTP 422: Validation Failed (https://uploads.github.com/x)\nReleaseAsset.name already exists' };
+      }
+      if (args[0] === 'api' && name && ++reads === 6) { const a = state.assets.find((x) => x.name === path.basename(name)); Object.assign(a, { state: 'uploaded', size: readFileSync(name).length, digest: digestOf(name) }); }
+      return undefined;
+    },
+  });
+  try {
+    assert.equal((await linuxRun(w)).code, 0);
+    assert.ok(n <= 2, 'at most one more try after the refusal came, then it only waited');
+    assert.ok(!w.state.calls.some((c) => /delete|--clobber/.test(c)));
+  } finally { w.done(); }
+});
