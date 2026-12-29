@@ -179,6 +179,9 @@ public partial class GrokDetector : AgentCliDetector
         return null;
     }
 
+    /// <summary>$GROK_BIN_DIR can be a folder of the person's own, such as ~/bin.</summary>
+    protected override bool OwnsFolder(DetectionHost h, string folder) => h.IsWithin(folder, h.Combine(h.Home, ".grok"));
+
     protected override string? NotThisCli(DetectionHost h, ResolvedProgram p) =>
         h.Segments(p.Executable).Any(s => s.Equals("node_modules", StringComparison.OrdinalIgnoreCase))
             ? $"The 'grok' at {p.Launcher} is the community grok-cli from npm, not xAI's Grok Build CLI. The app does not run it."

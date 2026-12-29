@@ -61,8 +61,13 @@ Everything here is in **Settings > Integrations**, which has four tabs: **CLIs**
     Linux it must be executable. Otherwise the app says why and keeps nothing.
   - Choosing a file offers the CLI to no team: you still choose the teams, or press **Allow**.
   - The chosen file is used for the CLI integration: Discover, Allow and the calls of your teams' agents (their
-    `pr_open` and `pr_status` too). The pull requests that Yawble itself opens and lists, in the window or through the
-    Concierge, do not use it: they look up `gh`, `glab` and `az` themselves, in the folders above.
+    `pr_open` and `pr_status` too). For `gh`, `glab` and `az` it is also used for the pull requests that Yawble itself
+    opens, lists and merges, in the window or through the Concierge, and for the GitHub repositories suggested for a
+    new team. It counts from the next call, with no restart. When the file is no longer there, Yawble looks in the
+    folders above again.
+  - On Windows, prefer an `.exe` when there is one. A `.cmd` or `.bat` runs through the command shell, so a call with a
+    line break or one of `& | < > ^ % ! "` in an argument, such as a pull request's description, is refused with the
+    reason. The Azure CLI's own `az.cmd` does not have this limit: Yawble starts the Python that comes with it.
   - The button is only in the Yawble window on the computer itself. A view through the Cloud Link, on a phone too, says
     to do it there.
   - On macOS the file window hides folders such as `/opt`: press Cmd+Shift+G in it and type the folder.

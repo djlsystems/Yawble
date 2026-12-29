@@ -110,14 +110,14 @@ public class LoginShellPathTests
     }
 
     [Fact]
-    public async Task NoShellRunWhenTheLauncherIsOnTheCorePath()
+    public async Task TheShellIsAskedOnceWhenTheLauncherIsOnTheCorePathToo()
     {
         var f = DesktopLaunch(TargetOs.Linux, "/home/u").OnPath("/home/u/.local/bin");
 
         var c = await Claude(f);
 
         Assert.Empty(c.Problems);
-        Assert.Empty(f.ShellRuns);
+        Assert.Single(f.ShellRuns); // the terminal may have another copy first
     }
 
     [Fact]

@@ -692,8 +692,10 @@ public class ConciergeActionTests : IDisposable
         var refused = Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" });
         Assert.Contains("glab refused: 401 Unauthorized", refused);
         Assert.Contains("glab auth login", refused);
-        rig.CliAnswer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli, offerChoosing: false));
-        Assert.Contains("glab is not available on this computer", Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" }));
+        rig.CliAnswer = (cli, _) => new GitResult(-1, "", Yawble.Core.Integrations.CliLookup.NotFoundSentence(cli));
+        var missing = Call("git_pr_open", rig.Actions(), new() { ["team"] = "alpha", ["branch"] = "members/ines", ["title"] = "Add x" });
+        Assert.Contains("glab is not available on this computer", missing);
+        Assert.Contains("You can choose its file in the Yawble window on this computer", missing);
         Assert.Empty(rig.GhCalls);
     }
 
