@@ -82,7 +82,7 @@ public sealed class RpcDispatcher(
             // The names the call's ids stand for, read after the ids are numbers and before it runs: a delete removes what it names.
             names = audit?.Names(method, parameters);
             var result = await DispatchAsync(method, parameters, ct).ConfigureAwait(false);
-            audit?.Record(actor, method, parameters, "done", names);
+            audit?.Record(actor, method, parameters, Provenance.AuditLog.Done(method, result), names);
             return result;
         }
         catch (RpcException e)
