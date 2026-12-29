@@ -241,8 +241,8 @@ public class DeliverableRangeTests : IAsyncLifetime
     [Fact]
     public async Task OpenOnesAmongTheNewest20_TakeTheirPlaces_TheHeadingIsTrue_AndTheLeftOutCountIsExact()
     {
-        for (var i = 0; i < 30; i++) Done($"Work {i}", $"2026-12-02T{i / 60:00}:{i % 60:00}:00Z");
         var old = Seed("Very old open", "2026-10-01T15:00:00Z");
+        for (var i = 0; i < 30; i++) Done($"Work {i}", $"2026-12-02T{i / 60:00}:{i % 60:00}:00Z");
         for (var i = 0; i < 5; i++) Seed($"Open {i}", $"2026-12-10T10:0{i}:00Z");
 
         var plain = await Call("2026-12-24T22:14:00Z", []);
