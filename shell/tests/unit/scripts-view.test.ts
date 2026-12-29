@@ -169,6 +169,22 @@ describe('the Scripts page', () => {
     expect(row.text()).toContain('Failed');
   });
 
+  it('scripts that share a name, ignoring case and outer spaces, show their key, and the Delete question names it; the others look as before', async () => {
+    const f = fake();
+    const call = f.api.call;
+    Object.assign(f.api, { call: async (method: string, params: Record<string, any>) => (method === 'scripts.list'
+      ? [f.script, { ...f.script, id: 12, key: 'logger-2', name: ' logger ' }, { ...f.script, id: 13, key: 'other', name: 'Other' }]
+      : asLoose(call)(method, params)) });
+    const { w } = await page(f);
+    expect(w.findAll('[data-test^=script-key-]').map((k) => k.text())).toEqual(['logger', 'logger-2']);
+    expect(w.get('[data-test=script-other]').text()).not.toContain('other');
+    await w.get('[data-test=script-logger]').trigger('click');
+    await flushPromises();
+    await w.get('[data-test=script-more]').trigger('click');
+    await w.get('[data-test=script-delete]').trigger('click');
+    expect(await answer(false)).toMatch(/^Delete the script Logger \(logger\)\? Its files, versions and chat are removed\. It is used by Photos: /);
+  });
+
   it('a script no team uses is listed as Unassigned, and New script and Import offer Unassigned', async () => {
     const f = fake();
     f.script.teams = [];

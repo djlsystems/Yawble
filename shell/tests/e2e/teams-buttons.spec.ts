@@ -2,8 +2,8 @@
 // Chrome) against the FAKE core (tests/e2e/phone/fake-core.ts). Measured, not guessed:
 //  - 375 x 812 (iPhone): Backlog, Deliverables, Export, Settings, Pause, Archive and Delete as 44 x 44 icon buttons on
 //    TWO rows (six, then Delete), each aria-label starting with its label; the labels hidden; nothing off the card's edges.
-//  - the Delete confirm row (tap Delete): one row, "Cancel" and "Delete" shown as words, the question ellipsized,
-//    the buttons 44 px tall, nothing past the row's edge.
+//  - the Delete dialog (tap Delete): "Delete" and "Cancel" shown as words on one row, 44 px tall, nothing past the
+//    screen's edge, also for a long team name.
 //  - 1280 x 900 (desktop): the labels shown on one row.
 //   npx playwright test teams-buttons     (measurements: test-results/teams-buttons-measure-*.json)
 import { expect, test, type Browser, type Page } from './phone/fixtures';
@@ -93,41 +93,35 @@ test('375 px iPhone: the seven buttons are 44 px icons on two rows, none clipped
   });
   expect.soft(m.scrollWidth, 'the row does not overflow').toBeLessThanOrEqual(m.clientWidth);
 
-  await page.locator('[data-test=team-card]').first().locator('[data-test=card-delete]').click();
-  await expect(page.locator('[data-test=team-card]').first().locator('[data-test=card-delete-yes]')).toBeVisible();
-  await settled(page);
-  const c = await row(page);
-  measured['phone375.confirm'] = c;
-  const q = c.items.find((i) => i.cls.includes('confirm-q'))!;
-  const yes = c.items.find((i) => i.test === 'card-delete-yes')!;
-  const no = c.items.find((i) => i.test === 'card-delete-no')!;
-  expect.soft(no.text, 'Cancel as a word').toBe('Cancel');
-  expect.soft(yes.text, 'Delete as a word').toBe('Delete');
-  expect.soft(no.clipped, 'Cancel not cut').toBe(false);
-  expect.soft(yes.clipped, 'Delete not cut').toBe(false);
-  expect.soft(yes.h).toBe(44);
-  expect.soft(no.h).toBe(44);
-  expect.soft(no.y, 'Cancel on the Delete button row').toBe(yes.y);
-  expect.soft(q.y + q.h, 'the question on the same row (its bottom above the buttons\' bottom)').toBeLessThanOrEqual(yes.y + yes.h + 0.5);
-  expect.soft(q.y, 'the question on the same row (its top at or below the buttons\' top)').toBeGreaterThanOrEqual(yes.y - 0.5);
-  expect.soft(no.x + no.w, 'Cancel inside the row').toBeLessThanOrEqual(c.row.x + c.row.w + 0.5);
-  expect.soft(c.scrollWidth, 'the confirm row does not overflow').toBeLessThanOrEqual(c.clientWidth);
-  // The second team has a long name: its question must ellipsize, not push the buttons out.
-  const second = page.locator('[data-test=team-card]').nth(1);
-  await second.locator('[data-test=card-delete]').click();
-  await expect(second.locator('[data-test=card-delete-yes]')).toBeVisible();
-  await settled(page);
-  const long = await second.locator('[data-test=card-actions]').evaluate((r) => {
-    const q = r.querySelector('.confirm-q') as HTMLElement; const s = getComputedStyle(q);
-    const no = r.querySelector('[data-test=card-delete-no]')!.getBoundingClientRect(); const rb = r.getBoundingClientRect();
-    return { text: q.innerText, qScroll: q.scrollWidth, qClient: q.clientWidth, textOverflow: s.textOverflow, whiteSpace: s.whiteSpace, noRight: no.right, rowRight: rb.right, rowScroll: r.scrollWidth, rowClient: r.clientWidth };
-  });
-  measured['phone375.confirmLongName'] = long;
-  expect.soft(long.qScroll, 'the long question is cut (ellipsized)').toBeGreaterThan(long.qClient);
-  expect.soft(long.textOverflow).toBe('ellipsis');
-  expect.soft(long.whiteSpace).toBe('nowrap');
-  expect.soft(long.noRight, 'Cancel inside the row').toBeLessThanOrEqual(long.rowRight + 0.5);
-  expect.soft(long.rowScroll).toBeLessThanOrEqual(long.rowClient);
+  // Delete asks in a dialog, a full-screen sheet here: for a short team name, then for a long one, which must not push
+  // anything off the screen.
+  const sheet = page.locator('[role=dialog]:has([data-test=team-delete-dialog])');
+  for (const [nth, name] of [[0, 'phone375.delete'], [1, 'phone375.deleteLongName']] as const) {
+    await page.locator('[data-test=team-card]').nth(nth).locator('[data-test=card-delete]').click();
+    await expect(sheet.locator('[data-test=card-delete-yes]')).toBeVisible();
+    await settled(page);
+    const d = await sheet.evaluate((s) => {
+      const button = (t: string) => {
+        const el = s.querySelector<HTMLElement>(`[data-test=${t}]`)!; const b = el.getBoundingClientRect();
+        return { text: el.innerText.trim(), clipped: el.scrollWidth > el.clientWidth, x: b.x, y: b.y, right: b.right, h: b.height };
+      };
+      const body = s.querySelector('.body')!;
+      return { yes: button('card-delete-yes'), no: button('card-delete-no'), bodyScroll: body.scrollWidth, bodyClient: body.clientWidth };
+    });
+    measured[name] = d;
+    expect.soft(d.no.text, 'Cancel as a word').toBe('Cancel');
+    expect.soft(d.yes.text, 'Delete as a word').toBe('Delete');
+    expect.soft(d.no.clipped, 'Cancel not cut').toBe(false);
+    expect.soft(d.yes.clipped, 'Delete not cut').toBe(false);
+    expect.soft(d.yes.h).toBeGreaterThanOrEqual(44);
+    expect.soft(d.no.h).toBeGreaterThanOrEqual(44);
+    expect.soft(d.no.y, 'Cancel on the Delete button row').toBe(d.yes.y);
+    expect.soft(d.yes.x, 'Delete on the screen').toBeGreaterThanOrEqual(0);
+    expect.soft(d.no.right, 'Cancel on the screen').toBeLessThanOrEqual(375);
+    expect.soft(d.bodyScroll, 'the dialog does not scroll sideways').toBeLessThanOrEqual(d.bodyClient);
+    await sheet.locator('[data-test=card-delete-no]').click();
+    await expect(sheet).toHaveCount(0);
+  }
   await ctx.close();
 });
 

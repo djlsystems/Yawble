@@ -284,6 +284,7 @@ public sealed class McpBusServer : IBusEndpoint
                 hireList = offer.HireList,
                 rule = "Hire only these roles: hire with role (and name only to give a first name). The agent, model and job are the row's; " +
                        "a different cli or job is refused. Hire only rows whose agent is ready." +
+                       (offer.HireList.Any(r => r.RoleMissing) ? " A row whose description says its role is not on this computer has no job of its own: a hire of it needs job." : "") +
                        (offer.HireList.Any(r => r.Setting is not null)
                            ? " A row's setting is how many of it the person wants: \"count: N\" is N of that role; \"1 per N <Role>\" is one for every N busy members of that role."
                            : ""),
@@ -403,9 +404,9 @@ public sealed class McpBusServer : IBusEndpoint
             ("text", "string", "comment: what to say on the card.", false),
             ToolParam.Strings("hosts", "plan / edit: the hosts the card's work needs (e.g. api.nuget.org); those not already allowed are asked in one Needs you entry " +
                                        "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
-        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add a follow-up item for the person to review.",
+        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add an item: on your own only for a real bug or issue that was seen going wrong; anything else only when the person asked for it.",
             ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
-            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why.", false),
+            ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why; for a bug, where it was seen.", false),
             ("type", "string", "add (needed): what kind of work it is; pick the type that best fits the work. " +
                                string.Join(" ", Yawble.Core.Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")), false)),
         Tool("lease", "The computer's heavy-work lease: take it (acquire) before the repository's full test suite, a full build, an image build or anything else heavy, " +
@@ -439,7 +440,7 @@ public sealed class McpBusServer : IBusEndpoint
             ("name", "string", "The job word alone, one word: 'Developer', 'Tester' (default: the role). The app adds a first name from the person's list; the answer gives " +
                 "the id to address it by ('DeveloperPriya'). Only when a refusal asks for one: the job, a space, then a first name as the refusal says.", false),
             ("cli", "string", "Which agent CLI runs it (see hiring). Default: your own, or the hire list row's.", false),
-            ("job", "string", "Its standing job on the team, e.g. 'Developer: writes the code' or 'Tester: builds and tests'. With a hire list: leave it out.", false)),
+            ("job", "string", "Its standing job on the team, e.g. 'Developer: writes the code' or 'Tester: builds and tests'. With a hire list: leave it out, unless hiring says the row's role is not on this computer.", false)),
         Tool("skills_get", "Load a skill: your role text (manager or member) or any skill skills_list offers you.",
             ("name", "string", "The skill's name, e.g. manager, member, team-git.", true)),
         Tool("skills_list", "The skills offered to you: name and one line each. Load one with skills_get."),

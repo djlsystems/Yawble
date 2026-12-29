@@ -46,18 +46,25 @@ const globalRules = rules(globalCss);
 const matches = (el: Element, sel: string) => { try { return el.matches(sel); } catch { return false; } };
 
 /** The value of custom property `name` that `el` inherits: from the nearest ancestor (or itself) a styles.css rule sets it on. */
-function customProp(el: Element, name: string): string {
+function customProp(el: Element, name: string, fallback?: string): string {
   for (let at: Element | null = el; at; at = at.parentElement) {
     let v: string | undefined;
     for (const r of globalRules) if (r.decls[name] !== undefined && r.sels.some((s) => matches(at!, s))) v = r.decls[name];
+    // An inline style (App.vue sets --own-bar-h on .app) beats a stylesheet rule on the same element.
+    const inline = (at as HTMLElement).style?.getPropertyValue(name);
+    if (inline) v = inline;
     if (v !== undefined) return v;
   }
+  if (fallback !== undefined) return fallback;
   throw new Error(`${name} is not set for ${el.tagName}`);
 }
 /** A length in px: env() is 0, var() is looked up for `el`, then calc() and max() are worked out. */
 function px(el: Element, value: string): number {
   let v = value;
-  for (let i = 0; i < 10 && /var\(/.test(v); i++) v = v.replace(/var\((--[\w-]+)\)/g, (_, n: string) => customProp(el, n));
+  for (let i = 0; i < 10 && /var\(/.test(v); i++) {
+    v = v.replace(/var\((--[\w-]+)\)/g, (_, n: string) => customProp(el, n))
+      .replace(/var\((--[\w-]+),\s*([^()]*)\)/g, (_, n: string, f: string) => customProp(el, n, f));
+  }
   v = v.replace(/env\([^()]*\)/g, '0px').replace(/(-?[\d.]+)px/g, '$1').replace(/calc\(/g, '(').replace(/max\(/g, 'Math.max(');
   expect(v, `only numbers left in ${value}`).toMatch(/^(?:[\d.\s+\-*/(),]|Math\.max)*$/);
   return Function(`return (${v});`)() as number;
@@ -240,7 +247,7 @@ const pxOnScreen = (el: Element, value: string) => px(el, value.replace(/100dvh/
 describe('--own-bar-top: where full-screen surfaces start', () => {
   it('is 0 at the root and the drag strip\'s own --bar-h under the own bar (no second 52)', () => {
     expect(ruleValue(globalCss, ':root', '--own-bar-top')).toBe('0px');
-    expect(ruleValue(globalCss, '.app.own-bar', '--own-bar-top')).toBe('var(--bar-h)');
+    expect(ruleValue(globalCss, '.app.own-bar', '--own-bar-top')).toBe('var(--own-bar-h, var(--bar-h))');
     expect(px(probe(true, 'probe', true), 'var(--own-bar-top)')).toBe(52);
     expect(px(probe(false, 'probe', true), 'var(--own-bar-top)')).toBe(0);
   });
@@ -374,6 +381,84 @@ describe('the menu drawer over the app\'s own bar', () => {
     for (const width of [480, 600, 759]) expect(closeEnds(brand, width, width - 138).pad, `${width} px`).toBe(6);
     const mac = await openApp('darwin');
     for (const width of [193, 480, 759]) expect(closeEnds(mac.brand, width, null).pad, `Mac ${width} px`).toBe(6);
+  });
+});
+
+describe('sheets follow the own bar\'s real height (a narrow window wraps it to a second row)', () => {
+  const answers: Record<string, unknown> = {
+    'app.overview': { slots: { running: 0, limit: 4, queued: 0 }, teams: [], alerts: [], hostTasks: [] },
+    'link.status': { state: 'off', viewers: [] }, 'agents.detect': [], 'concierge.list': [], 'alerts.dismissed': [], 'teams.backgroundOps': { ops: [] },
+  };
+  type Watcher = { cb: () => void; observed: Element[]; disconnected: boolean };
+  let watchers: Watcher[] = [];
+  /** A bar of height `h` px: happy-dom does no layout, so the bar's size is the number a test sets. */
+  let barHeight = 52;
+  async function openApp(platform: string | undefined, hasObserver = true) {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query === PHONE_QUERY, media: query, addEventListener: () => {}, removeEventListener: () => {} })));
+    watchers = [];
+    if (hasObserver) {
+      vi.stubGlobal('ResizeObserver', class {
+        w: Watcher;
+        constructor(cb: () => void) { this.w = { cb, observed: [], disconnected: false }; watchers.push(this.w); }
+        observe(el: Element) { this.w.observed.push(el); }
+        disconnect() { this.w.disconnected = true; }
+      });
+    } else vi.stubGlobal('ResizeObserver', undefined);
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      const h = this.matches('.main > header.bar') ? barHeight : 0;
+      return { x: 0, y: 0, top: 0, left: 0, width: 0, height: h, right: 0, bottom: h, toJSON: () => ({}) } as DOMRect;
+    });
+    const own = { platform, onEvent: () => () => {}, getInfo: async () => ({}), call: async (m: string) => { if (m in answers) return answers[m]; throw new Error(`no ${m}`); } } as unknown as YawbleApi;
+    const w = mount(App, { props: { api: own, pollMs: 60_000 }, attachTo: document.body });
+    wrappers.push(w);
+    await flushPromises();
+    return w;
+  }
+  const resize = async (h: number) => { barHeight = h; for (const x of watchers) x.cb(); await flushPromises(); };
+  const tops = (w: VueWrapper) => { const app = w.get('.app').element; return { sheet: px(app, 'var(--own-bar-top)'), dialog: px(app, 'var(--dialog-top)') }; };
+  afterEach(() => { vi.restoreAllMocks(); barHeight = 52; });
+
+  it('one row: 52 px, --bar-h as before', async () => {
+    const w = await openApp('win32');
+    await resize(52);
+    expect(tops(w)).toEqual({ sheet: 52, dialog: 64 });
+  });
+
+  it('two rows: both start below the 98 px bar; back to one row: 52 px again', async () => {
+    const w = await openApp('win32');
+    await resize(98);
+    expect(tops(w)).toEqual({ sheet: 98, dialog: 110 });
+    expect(w.get('.app').attributes('style')).toContain('--own-bar-h: 98px');
+    await resize(52);
+    expect(tops(w)).toEqual({ sheet: 52, dialog: 64 });
+  });
+
+  it('the stylesheet falls back to --bar-h while nothing is measured, and --bar-h itself stays 52', async () => {
+    const w = await openApp('win32', false);
+    expect(w.get('.app').attributes('style') ?? '').not.toContain('--own-bar-h');
+    expect(tops(w)).toEqual({ sheet: 52, dialog: 64 });
+    expect(ruleValue(globalCss, ':root', '--bar-h')).toBe('52px');
+    expect(watchers).toHaveLength(0);
+  });
+
+  it('without the own bar (a remote or browser view) nothing is measured and --own-bar-top stays 0', async () => {
+    const w = await openApp(undefined);
+    await resize(98);
+    expect(watchers).toHaveLength(0);
+    expect(w.get('.app').classes()).not.toContain('own-bar');
+    expect(w.get('.app').attributes('style') ?? '').not.toContain('--own-bar-h');
+    expect(px(w.get('.app').element, 'var(--own-bar-top)')).toBe(0);
+  });
+
+  it('watches the bar, and lets go of it when the window closes', async () => {
+    const w = await openApp('win32');
+    const bar = w.get('.main > header.bar').element;
+    expect(watchers.filter((x) => x.observed.includes(bar))).toHaveLength(1);
+    const mine = watchers.find((x) => x.observed.includes(bar))!;
+    expect(mine.disconnected).toBe(false);
+    w.unmount();
+    wrappers.splice(wrappers.indexOf(w), 1);
+    expect(mine.disconnected).toBe(true);
   });
 });
 

@@ -103,6 +103,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     job, is refused with the reason; the refusal for a role names the roles on the list.
   - The Manager's `hiring` tool lists the rows (role, description, agent, model) and whether each agent can run on this
     computer now.
+  - A row of an imported or moved team can name a role that is not on this computer. `hiring` says so on that row, and
+    a hire from it takes the job the Manager gives, with the row's agent and model; with no job it is refused, and the
+    reason says to give one or to have you add the role under Settings > Teams > Roles. Once the role is added, the row
+    is like any other. See [The computer's roles](export-import-team.md#what-the-file-does-not-hold).
   - An empty hire list means any agent and free job text, as for teams made before hire lists.
   - A row may set how many of its role to hire (in the hire list editor, per row: **none**, **count** or **ratio**):
     - **Count** (1 to 40): hire this many of the role.
@@ -134,7 +138,10 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     code on both computers; afterwards you compare a package code, and for 14 days you can remove what the move made
     ([Move team](move-team.md)).
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
-    picked is never touched.
+    picked is never touched. Here and with **Delete** on a team's tile, the question names the scripts only this team
+    uses. They stay on the Scripts page as **Unassigned**, unless you tick the box to delete them too (it starts
+    unticked). A script another team also uses is not offered and stays. A script that could not be deleted is named
+    afterwards, with the reason. **Delete** on several teams selected in Details has no such box: every script stays.
   - **Reset** clears, per member, waiting instructions, the home folder (the CLI's own history), the clone, and the
     team's documents, as you choose.
   - **Repositories** shows each repository's detected provider, with a provider override and an optional link pattern
@@ -984,6 +991,9 @@ public https sites that are not on their allowlist, without a network request fo
     meant for no team, or for a team that is gone, makes it meant for the team it goes to; an item meant for another
     team keeps that team. The team filter shows the items meant for or dispatched to a team; its **No team** choice
     shows the items meant for none.
+  - A team's Manager adds an item on its own only for a real bug or issue that was seen going wrong. Other things it
+    notices (a suspected fault, an idea, an improvement) are listed in its report as suggestions, and become an item only
+    when you ask for it.
   - **+ Add item** opens the **New backlog item** dialog: a title, its type (required: it starts at "Choose a type…",
     with what each type means listed under the select), the team it is meant for (No team unless you pick one), the spec in Markdown and its attachments (attach, drop or
     paste them on the dialog). **Add** is enabled once there is a title and a type. **Upload document** opens the same
@@ -1656,11 +1666,14 @@ when none is found, or with the version it found when that is older. Where the a
   - **Disabling** asks once. It removes the team's member for the script with its triggers, its setting values, its
     saved values and its runs on that team. The member's data folder stays on disk. The script itself and the other
     teams that use it are not changed. While the script is running on the team it cannot be disabled there: stop the run first.
-  - A team that is deleted takes its use of each script with it; the scripts stay.
+  - A team that is deleted takes its use of each script with it. The scripts stay, unless you tick the box in the
+    team's Delete question to delete the ones only that team uses.
 - **Node.js** is your own install (version 22 or later), like git. A run without it fails with that reason; the
   Scripts page and the editor work without it.
 - **The Scripts page** (sidebar) lists every script with the teams that use it (or **Unassigned**) and how the last
   run went.
+  - Scripts with the same name (ignoring case) also show their key, such as `sorter-2`, so you can tell them apart. An
+    imported copy of a team brings such scripts.
   - **New script** and **Import…** each open a dialog. Cancel, Escape or the close button closes it without making
     anything; if making the script fails, the dialog stays open with the error.
   - **New script** asks for a name, what it does, the team and what to start from: **Describe it**, a blank script, or a starter
@@ -1782,7 +1795,7 @@ when none is found, or with the version it found when that is older. Where the a
     working files, not saved, and the page says what is missing. To use the same script on another team, enable it
     there instead.
   - **Delete** removes the script with its files, its versions and its chat, and every team's use of it. The
-    question names the teams that use it.
+    question names the teams that use it, and the script's key when another script has the same name.
   - **Export** saves the saved version as one `.yawble-script.json` file, without its history. Files that are not
     text are left out, and the page names them.
   - **Concierge**, the pane on the right, is the code concierge: a chat about the open script with an agent you pick. Ask it to build the script, fix

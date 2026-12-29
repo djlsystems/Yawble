@@ -1,6 +1,6 @@
 ---
 name: test-health-review
-description: Use for the routine item that reviews your team's test runs - find slow, repeated or flaky tests and file backlog items, changing no code.
+description: Use for the routine item that reviews your team's test runs - find slow, repeated or flaky tests and report them, changing no code.
 roles: [manager]
 ---
 # Test health review
@@ -22,9 +22,10 @@ A read-only review of how the team's tests are doing. Change no code. End withou
      `coveredBy`).
 2. Write a short report to the team's documents folder: `test-health-<date>.md` (the date as year-month-day), with
    the numbers above, three to five findings at most, and the run numbers (T numbers) behind each.
-3. File one backlog item per finding that needs work, each a concrete step: split a long suite, give a program
-   `inputs` so identical runs can be reused, quarantine or fix a flaky test (name it), lower a run cap.
-4. Say nothing to members; finish with the report path and the items filed.
+3. File a backlog item only for a real fault the runs show: a test that is flaky or wrong (name it, and the runs).
+   Everything else is a suggestion in the report, each a concrete step the person can say yes to: split a long suite,
+   give a program `inputs` so identical runs can be reused, quarantine a test, lower a run cap.
+4. Say nothing to members; finish with the report path, the items filed and the suggestions.
 
 ## Safeguards
 
