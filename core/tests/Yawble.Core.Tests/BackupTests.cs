@@ -25,9 +25,10 @@ public sealed class BackupTests : IDisposable
 
     private BackupService Service(Func<IReadOnlyList<BackupConnection>>? connections = null) => new(_dir, () => _now, connections);
 
+    /// <summary>A migrated database with a marker row: a copy of the template every test database starts from, so no migration runs here. The tests about migrating itself call the migrator.</summary>
     private void MigratedDb()
     {
-        SchemaMigrator.Migrate(Cs);
+        Yawble.Core.Tests.Bus.TemplateDb.CopyTo(Db);
         Exec("INSERT INTO app_meta (key, value) VALUES ('marker', 'one');");
     }
 

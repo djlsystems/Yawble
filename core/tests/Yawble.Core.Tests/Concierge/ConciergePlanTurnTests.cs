@@ -232,8 +232,13 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
     [Fact]
     public async Task APlanGoesFromItsDeliverableToItsLastStep_OneTurnForEachThingThatHappened()
     {
+        // The build goes on until the gate file is there, so the order of the steps' turns does not depend on how fast it is.
+        var gate = Path.Combine(_f.Db.Dir, "build.gate");
+        Script($"wait-for {gate} 60\nprint hello");
+        File.WriteAllText(gate, "open");
         await _f.SaveAsync(_f.Def("build"));
         await _f.Finish(await _f.Svc.ApproveAsync((await _f.Request("build")).AskId!.Value, always: true, Ct));
+        File.Delete(gate);
         var (id, plan) = await Recorded(TellStep(), Run(), Pause());
         AgentDoesTheStep();
         Assert.Empty(await Ticks());
@@ -253,6 +258,7 @@ public sealed class ConciergePlanTurnTests : IAsyncLifetime
         Finish(told.Deliverable!.Value, "The help page is written");
         Assert.True(IsPlans(Assert.Single(await Ticks())));
         var ran = _plans.Active(id)!.Steps[1];
+        File.WriteAllText(gate, "open"); // the build may end now
         await _f.Svc.WaitForRunAsync(ran.RunId!.Value);
         DeliverWakes();
         var last = Assert.Single(await Ticks());
