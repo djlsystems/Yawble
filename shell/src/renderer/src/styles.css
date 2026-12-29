@@ -17,8 +17,8 @@
    Dialogs and panes render inside .app, so this reaches all of them; without the own bar (a phone or a remote or
    browser view) --dialog-top and --own-bar-top stay as above. */
 .app.own-bar {
-  --dialog-top: max(calc(var(--bar-h) + 12px), calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px) + 12px));
-  --own-bar-top: var(--bar-h);
+  --dialog-top: max(calc(var(--own-bar-h, var(--bar-h)) + 12px), calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px) + 12px));
+  --own-bar-top: var(--own-bar-h, var(--bar-h));
 }
 :root[data-theme="light"], :root[data-theme="dark"] .monitor { color-scheme: light; }
 :root[data-theme="dark"] { color-scheme: dark; }
