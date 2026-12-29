@@ -100,12 +100,18 @@ public sealed class FakeHost : IHostFileSystem, ICliProcessRunner
 
     public List<CliProbeCommand> ShellRuns { get; } = [];
 
+    /// <summary>One reader for every <see cref="Host"/>, as in the real app; null: each has its own, so each reads the shell.</summary>
+    public LoginShellPath? SharedShell { get; set; }
+
+    /// <summary>The fake shell, for a reader the test makes itself.</summary>
+    public ICliProcessRunner ShellProcess => new ShellRunner(this);
+
     public DetectionHost Host()
     {
         var vars = new Dictionary<string, string>(Vars);
         if (Os != TargetOs.Windows && Shell is not null) vars.TryAdd("SHELL", Shell);
         var env = new HostEnvironment(Os, Home, PathDirs, Os == TargetOs.Windows ? [".COM", ".EXE", ".BAT", ".CMD"] : [], vars);
-        return new DetectionHost(env, this, this, new ShellRunner(this)) { CredentialStore = Keychain };
+        return new DetectionHost(env, this, this, SharedShell ?? new LoginShellPath(new ShellRunner(this))) { CredentialStore = Keychain };
     }
 
     private sealed class ShellRunner(FakeHost f) : ICliProcessRunner

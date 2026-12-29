@@ -1,5 +1,4 @@
 using Xunit;
-using Yawble.Core.Concierge;
 using Yawble.Core.Integrations;
 using Yawble.Core.Tasks;
 using Yawble.Core.Teams;
@@ -98,14 +97,11 @@ public sealed class ChildPathWiringTests
     }
 
     [Fact]
-    public void TheConciergesGhGetsTheFoldersOnMacAndNoneOnWindows()
+    public void AStoredFilesOwnFolderIsAppendedToo()
     {
         var env = Env();
-        HostGh.PrepareEnvironment(env, "/usr/bin/gh", Host(CliLookupOs.Mac));
-        Assert.Equal(Extended, env["PATH"]);
-        Assert.Equal("1", env["GH_PROMPT_DISABLED"]);
-        var windows = Env("C:\\bin");
-        HostGh.PrepareEnvironment(windows, "gh", Host(CliLookupOs.Windows));
-        Assert.Equal("C:\\bin", windows["PATH"]);
+        var host = Host(CliLookupOs.Mac) with { FolderExists = d => d is "/opt/homebrew/bin" or "/Users/pat/odd place" };
+        PullRequestProviders.PrepareHostEnvironment(env, "gh", "/Users/pat/odd place/gh", host);
+        Assert.Equal("/usr/bin:/Users/pat/odd place:/opt/homebrew/bin", env["PATH"]);
     }
 }

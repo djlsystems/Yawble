@@ -20,7 +20,7 @@ public abstract partial class AgentCliDetector
     /// <summary>The command the person types.</summary>
     protected abstract string Command { get; }
 
-    /// <summary>Where the official installers put the launcher, tried after PATH (a launcher found only here gets a problem).</summary>
+    /// <summary>Where the official installers put the launcher, tried after PATH (one that no PATH has gets a problem).</summary>
     protected abstract IEnumerable<string?> KnownLaunchers(DetectionHost h);
 
     /// <summary>The CLI's own config and credential folders/files. Reported (never opened) so the launcher keeps them blocked.</summary>
@@ -60,10 +60,71 @@ public abstract partial class AgentCliDetector
     /// </summary>
     protected virtual string? NodeGrant(DetectionHost h, string node) => h.Parent(node);
 
+    /// <summary>
+    /// Whether <paramref name="folder"/>, a folder <see cref="NativeLayout"/> named, holds this CLI only. One that other
+    /// programs share is granted only for a copy found without the login shell; any other copy there gets its program file.
+    /// </summary>
+    protected virtual bool OwnsFolder(DetectionHost h, string folder) => true;
+
+    /// <summary>
+    /// Looks on the login shell's PATH (macOS and Linux), then on the core's, then at the known places. The usual copy is
+    /// the first that exists on the core's PATH or at a known place: it is taken as it is when its turn comes. Any copy the
+    /// terminal has before it is taken only when it works, so it never displaces one that does; with no usual copy, the
+    /// first of them is reported with its problems. When the login shell cannot be read only the usual copy counts.
+    /// </summary>
     public async Task<DetectedCli> DetectAsync(DetectionHost h, CancellationToken ct)
     {
         var config = ConfigFolders(h);
+        var terminal = await h.LoginShellPathAsync(ct);
         var problems = new List<string>();
+        var (usual, usualOnPath) = FindUsual(h, terminal, problems);
+
+        DetectedCli? broken = null;
+        var alsoWrong = new List<string>();
+        var seen = new List<string>();
+        foreach (var path in h.FindAll(terminal ?? [], Command))
+        {
+            var program = h.Resolve(path, terminal);
+            if (usual is not null && h.Paths.Same(program.Executable, usual.Executable))
+            {
+                (usual, usualOnPath) = (program, true);
+                break;
+            }
+            if (seen.Any(s => h.Paths.Same(s, program.Executable))) continue;
+            seen.Add(program.Executable);
+            if (NotThisCli(h, program) is { } other)
+            {
+                alsoWrong.Add(other);
+                continue;
+            }
+            if (!program.Exists)
+            {
+                alsoWrong.AddRange(program.Problems);
+                continue;
+            }
+            var (cli, works) = await DescribeAsync(h, program, usual: false, onPath: true, [], config, ct);
+            if (works) return cli;
+            broken ??= cli;
+        }
+
+        if (usual is not null)
+        {
+            // A desktop launch's short PATH must not report ~/.local/bin as missing: on macOS/Linux the terminal's decides.
+            if (!usualOnPath && WarnsWhenOffPath(h, usual.Launcher) && !(h.Parent(usual.Launcher) is { } folder && await h.OnPersonsPathAsync(folder, ct)))
+                problems.Add($"Found at {usual.Launcher}, but its folder is not on your PATH. The app runs it from there; your own terminal will not find '{Command}' until you add {h.Parent(usual.Launcher)} to PATH.");
+            return (await DescribeAsync(h, usual, usual: true, usualOnPath, problems, config, ct)).Cli;
+        }
+        problems.AddRange(alsoWrong.Where(p => !problems.Contains(p)));
+        if (broken is not null) return broken with { Problems = [.. problems, .. broken.Problems] };
+        return new DetectedCli(CliId, false, null, null, null, "other", [], config, problems, InstallHelp(h.Os)) { SignIn = SignIn(h), NotOnThisSystem = NotOnThisSystem(h.Os) };
+    }
+
+    /// <summary>
+    /// The copy found without the login shell: the first that exists on the core's PATH or at a known place. Why the ones
+    /// before it were passed over goes to <paramref name="problems"/>.
+    /// </summary>
+    private (ResolvedProgram? Program, bool OnPath) FindUsual(DetectionHost h, IReadOnlyList<string>? terminal, List<string> problems)
+    {
         var candidates = new List<(string Path, bool OnPath)>();
         if (h.FindOnPath(Command) is { } onPath) candidates.Add((onPath, true));
         foreach (var known in KnownLaunchers(h))
@@ -71,59 +132,98 @@ public abstract partial class AgentCliDetector
             if (known is null || candidates.Any(c => h.Paths.Same(c.Path, known))) continue;
             if (h.Fs.FileExists(known) || h.Fs.LinkTarget(known) is not null) candidates.Add((known, false));
         }
-
-        ResolvedProgram? program = null;
-        string? launcher = null;
-        var launcherOnPath = false;
         foreach (var (path, isOnPath) in candidates)
         {
-            var resolved = h.Resolve(path);
-            if (NotThisCli(h, resolved) is { } other)
-            {
-                problems.Add(other);
-                continue;
-            }
-            if (!resolved.Exists)
-            {
-                problems.AddRange(resolved.Problems);
-                continue;
-            }
-            // Only the core's PATH was searched; on macOS/Linux the person's terminal PATH (login shell) decides the
-            // warning: a desktop launch's short PATH must not report ~/.local/bin as missing.
-            if (!isOnPath && WarnsWhenOffPath(h, path) && !(h.Parent(path) is { } folder && await h.OnPersonsPathAsync(folder, ct)))
-                problems.Add($"Found at {path}, but its folder is not on your PATH. The app runs it from there; your own terminal will not find '{Command}' until you add {h.Parent(path)} to PATH.");
-            program = resolved;
-            launcher = path;
-            launcherOnPath = isOnPath;
-            break;
+            var program = h.Resolve(path, terminal);
+            if (NotThisCli(h, program) is { } other) problems.Add(other);
+            else if (!program.Exists) problems.AddRange(program.Problems);
+            else return (program, isOnPath);
         }
+        return (null, false);
+    }
 
-        if (program is null)
-            return new DetectedCli(CliId, false, null, null, null, "other", [], config, problems, InstallHelp(h.Os)) { SignIn = SignIn(h), NotOnThisSystem = NotOnThisSystem(h.Os) };
+    /// <summary>
+    /// The CLI at <paramref name="program"/> with its grants and version, and whether all of it works. A script is tried on
+    /// each Node.js in turn, up to the usual one, which is taken as it is; when none works, the first is reported.
+    /// </summary>
+    private async Task<(DetectedCli Cli, bool Works)> DescribeAsync(DetectionHost h, ResolvedProgram program, bool usual, bool onPath,
+        IReadOnlyList<string> problems, IReadOnlyList<string> config, CancellationToken ct)
+    {
+        (DetectedCli Cli, bool Works)? first = null;
+        foreach (var node in program.Nodes)
+        {
+            var tried = await DescribeOnAsync(h, program, node, usual, onPath, problems, config, ct);
+            if (tried.Works || node.Fallback) return tried;
+            first ??= tried;
+        }
+        return first ?? await DescribeOnAsync(h, program, null, usual, onPath, problems, config, ct);
+    }
 
-        problems.AddRange(program.Problems);
-        var layout = SharedLayout(h, program) ?? NativeLayout(h, program) ?? OtherLayout(h, program);
+    private async Task<(DetectedCli Cli, bool Works)> DescribeOnAsync(DetectionHost h, ResolvedProgram program, NodeCandidate? node, bool usual, bool onPath,
+        IReadOnlyList<string> earlier, IReadOnlyList<string> config, CancellationToken ct)
+    {
+        program = program with { NodeExecutable = node?.Path };
+        List<string> problems = [.. earlier, .. program.Problems];
+        var shared = SharedLayout(h, program);
+        var native = shared is null ? NativeLayout(h, program) : null;
+        var layout = shared ?? native ?? OtherLayout(h, program);
         problems.AddRange(layout.Problems ?? []);
         problems.AddRange(LayoutWarnings(h, program));
         var folders = new List<string>();
-        foreach (var folder in layout.Folders)
+        var granted = true;
+        void Grant(string path, bool programFile)
         {
-            if (Unsafe(h, folder, config) is { } why) problems.Add(why);
-            else if (!folders.Any(f => h.Paths.Same(f, folder))) folders.Add(folder);
-        }
-        if (program.Kind == ProgramKind.NodeScript && program.NodeExecutable is { } node && NodeGrant(h, node) is { } nodeGrant)
-        {
-            if (Unsafe(h, nodeGrant, config) is { } why) problems.Add(why);
-            else if (!folders.Any(f => h.Paths.Same(f, nodeGrant))) folders.Add(nodeGrant);
+            // A single file is refused where its folder would be: a program directly in the home folder.
+            if ((Unsafe(h, path, config) ?? (programFile && h.Parent(path) is { } parent ? Unsafe(h, parent, config) : null)) is { } why)
+            {
+                problems.Add(why);
+                granted = false;
+            }
+            else if (!folders.Any(f => h.Paths.Same(f, path))) folders.Add(path);
         }
 
-        var (version, output) = await ProbeVersionAsync(h, launcher!, program, problems, ct);
-        return WithVersionOutput(h, WithLauncher(h, new DetectedCli(CliId, true, launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
+        DetectedCli Found(string? version) => new(CliId, true, program.Launcher, program.Executable, version, layout.Kind, folders, config, problems, InstallHelp(h.Os))
         {
             SignIn = SignIn(h),
             NotOnThisSystem = NotOnThisSystem(h.Os),
-        }, launcherOnPath), output);
+            NodeExecutable = program.NodeExecutable,
+        };
+
+        if (!usual && h.IsVersionManager(program.Executable))
+        {
+            problems.Add($"{program.Launcher} is started by {h.FileName(program.Executable)}, a version manager: the app could not follow it to the program.");
+            return (WithLauncher(h, Found(null), onPath), false);
+        }
+
+        // asdf's shim ends in exec asdf exec "claude": followed as a wrapper, it leads back to itself.
+        if (!usual && program.Kind == ProgramKind.Unknown && program.Problems.Count == 0)
+            problems.Add($"{program.Executable} is a script whose program could not be followed");
+
+        foreach (var folder in layout.Folders)
+        {
+            var whole = usual || shared is not null || (native is not null && OwnsFolder(h, folder));
+            var path = whole ? folder : program.Executable;
+            Grant(path, !usual && h.Paths.Same(path, program.Executable));
+        }
+        if (program.Kind == ProgramKind.NodeScript && node is not null && NodeGrant(h, node.Path) is { } nodeGrant)
+        {
+            var path = node.Fallback || HoldsOneNodeVersion(h, nodeGrant) ? nodeGrant : node.Path;
+            Grant(path, !node.Fallback && h.Paths.Same(path, node.Path));
+        }
+
+        var (version, output) = await ProbeVersionAsync(h, program.Launcher, program, problems, ct);
+        var cli = WithVersionOutput(h, WithLauncher(h, Found(version), onPath), output);
+        var works = granted && folders.Count > 0 && program.Kind != ProgramKind.Unknown && version is not null
+            && CheckVersionOutput(output ?? "") is null && cli.WrongAgent is null;
+        return (cli, works);
     }
+
+    /// <summary>The bin folder of one installed Node.js version: ~/.nvm/versions/node/v22.11.0/bin, .../Cellar/node/22.11.0_1/bin.</summary>
+    private static bool HoldsOneNodeVersion(DetectionHost h, string folder) =>
+        h.FileName(folder) == "bin" && h.Parent(folder) is { } version && VersionFolder().IsMatch(h.FileName(version));
+
+    [GeneratedRegex(@"^v?[0-9]+\.[0-9]+\.[0-9]+(?:_[0-9]+)?$")]
+    private static partial Regex VersionFolder();
 
     /// <summary>A found CLI, completed from where its launcher is (on the PATH or not). Unchanged by default.</summary>
     protected virtual DetectedCli WithLauncher(DetectionHost h, DetectedCli found, bool onPath) => found;

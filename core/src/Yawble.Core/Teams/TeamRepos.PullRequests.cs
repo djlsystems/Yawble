@@ -46,10 +46,15 @@ public sealed partial class TeamRepos
 {
     /// <summary>
     /// The pull requests of a provider (GitHub, GitLab, Azure DevOps), or null when it has none here. By default the
-    /// person's CLI on the host; tests pass a fake.
+    /// person's CLI on the host, from its file in <see cref="CliFiles"/>; tests pass a fake.
     /// </summary>
-    public Func<RepoProviderKind, IPullRequestProvider?> PullRequestsFor { get; init; } =
-        kind => PullRequestProviders.For(kind, PullRequestProviders.RunOnHostAsync);
+    public Func<RepoProviderKind, IPullRequestProvider?> PullRequestsFor
+    {
+        get => _pullRequestsFor ?? (kind => PullRequestProviders.For(kind, PullRequestProviders.HostRunner(CliFiles)));
+        init => _pullRequestsFor = value;
+    }
+
+    private readonly Func<RepoProviderKind, IPullRequestProvider?>? _pullRequestsFor;
 
     /// <summary>What became of a deliverable's pull requests, one per team repository (main first); empty before its declaring run ended.</summary>
     public IReadOnlyList<DeliverablePullRequest> PullRequestsOf(long deliverable)

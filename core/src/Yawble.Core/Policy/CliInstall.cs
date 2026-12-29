@@ -37,7 +37,7 @@ public sealed class DiskFolders : IHostFolders
 /// <see cref="DetectedCli"/>:
 /// <list type="bullet">
 /// <item><see cref="Command"/>: the real program (ExecutablePath), or <c>node &lt;script&gt;</c> when the CLI is a
-/// JavaScript entry point and one of its read-only folders holds node.</item>
+/// JavaScript entry point: the Node.js it was detected with, else the one a read-only folder holds.</item>
 /// <item><see cref="ReadOnlyFolders"/>: EXACTLY the detected install folders, read-only. Nothing else from the home. An
 /// entry may be a single program file, where its folder holds other programs too.</item>
 /// <item><see cref="ConfigDenied"/>: the CLI's own config/credential folders, denied. When an install folder lies
@@ -116,7 +116,7 @@ public sealed record CliInstall
         var exe = R(cli.ExecutablePath, "the executable");
         var readOnly = cli.ReadOnlyFolders.Select(f => R(f, "a read-only folder")).Distinct(p.Comparer).ToList();
         var config = cli.ConfigFolders.Select(f => R(f, "a config folder")).Distinct(p.Comparer).ToList();
-        if (readOnly.Count == 0) throw new ArgumentException($"{cli.CliId}: detection named no install folder to grant");
+        if (readOnly.Count == 0) throw new ArgumentException($"{cli.CliId}: detection named no install folder to grant" + (cli.Problems.Count > 0 ? $" ({string.Join("; ", cli.Problems)})" : ""));
 
         var root = os == TargetOs.Windows ? null : "/";
         foreach (var f in readOnly)
@@ -142,7 +142,12 @@ public sealed record CliInstall
         var signIn = SignInFor(p, cli, config, readOnly);
 
         var command = new List<string>();
-        if (ScriptExtensions.Contains(ext))
+        // The Node.js detection ran it with, when it is granted: another one may lie in a granted folder.
+        if (cli.NodeExecutable is { Length: > 0 } detectedNode && R(detectedNode, "Node.js") is var nodeProgram && readOnly.Any(f => p.IsWithin(nodeProgram, f)))
+        {
+            command.Add(nodeProgram);
+        }
+        else if (ScriptExtensions.Contains(ext))
         {
             var nodeName = os == TargetOs.Windows ? "node.exe" : "node";
             // In a granted folder, or granted as the single file.

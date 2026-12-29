@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Yawble.Core.Integrations;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Tasks;
 using Xunit;
@@ -58,7 +59,7 @@ public class HostProcessTests : IDisposable
         var (program, args) = Sleeper();
         var watch = Stopwatch.StartNew();
 
-        var call = PullRequestProviders.RunOnHostAsync(program, _dir, args, TimeSpan.FromSeconds(10), Ct);
+        var call = PullRequestProviders.RunOnHostAsync(CliFiles.LookupOnly, program, _dir, args, TimeSpan.FromSeconds(10), Ct);
         var pids = await PidsAsync();
         var result = await call;
 
@@ -74,7 +75,7 @@ public class HostProcessTests : IDisposable
         var (program, args) = Sleeper();
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Ct);
 
-        var call = PullRequestProviders.RunOnHostAsync(program, _dir, args, cancel.Token);
+        var call = PullRequestProviders.HostRunner(CliFiles.LookupOnly)(program, _dir, args, cancel.Token);
         var pids = await PidsAsync();
         Assert.All(pids, pid => Assert.True(IsAlive(pid)));
         await cancel.CancelAsync();

@@ -211,6 +211,9 @@ public sealed partial class YawbleAgentDetector : AgentCliDetector
     protected override InstallLayout? NativeLayout(DetectionHost h, ResolvedProgram p) =>
         h.Parent(p.Executable) is { } dir ? new InstallLayout("native", [dir]) : null;
 
+    /// <summary>~/.local/bin and the like hold other programs too.</summary>
+    protected override bool OwnsFolder(DetectionHost h, string folder) => h.FileName(folder) == "yawble-agent";
+
     /// <summary>
     /// The line of a --version output that is yawble-agent's own version line, trimmed: "yawble-agent", then the version
     /// and nothing after it. A leading byte order mark is dropped; blank lines, WARNING:/[INFO] lines and notices

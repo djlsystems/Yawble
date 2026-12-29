@@ -75,10 +75,8 @@ public static class PullRequestProviders
         _ => cli + " login",
     };
 
-    /// <summary>Whether the lookup finds a CLI on this computer (no process is started). Tests pass their own to <see cref="TeamRepos.HostView"/>.</summary>
-    public static Func<string, bool> IsInstalled { get; } = OnPath;
-
-    private static bool OnPath(string cli) => CliLookup.Find(cli) is not null;
+    /// <summary>Whether a CLI is on this computer: its stored file, or one the lookup finds (no process is started).</summary>
+    public static bool IsInstalled(string cli, CliFiles files) => files.Find(cli) is not null;
 
     /// <summary>The environment of a CLI started on the host: the lookup's folders appended to PATH, and the variables that keep it from prompting.</summary>
     internal static void PrepareHostEnvironment(IDictionary<string, string?> environment, string cli, string program, CliLookupHost host)
@@ -92,19 +90,27 @@ public static class PullRequestProviders
         }
     }
 
-    /// <summary>The person's CLIs on the host, with the variables that keep each from prompting, for at most <see cref="HostProcess.DefaultTimeout"/>.</summary>
-    public static Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, CancellationToken ct) =>
-        RunOnHostAsync(cli, workingDirectory, args, HostProcess.DefaultTimeout, ct);
+    /// <summary>The runner of the person's CLIs on the host, each started from its file in <paramref name="files"/>, for at most <see cref="HostProcess.DefaultTimeout"/>.</summary>
+    public static HostCliRunner HostRunner(CliFiles files) =>
+        (cli, workingDirectory, args, ct) => RunOnHostAsync(files, cli, workingDirectory, args, HostProcess.DefaultTimeout, ct);
 
     /// <summary>
-    /// As above, with its own time limit. A call that runs out of time is stopped (with the processes it started) and is
-    /// a failed result that says so; a cancelled one is stopped the same way before the cancellation goes on.
+    /// Runs a CLI on the host: its stored file, else the one the lookup finds, with the variables that keep it from
+    /// prompting. Never through a shell (<see cref="CliRunner.Prepare"/>): an argument a .cmd or .bat cannot be given safely is a
+    /// failed result with the reason, and nothing starts. A call that runs out of time is stopped (with the processes it
+    /// started) and is a failed result that says so; a cancelled one is stopped the same way before the cancellation goes on.
     /// </summary>
-    public static async Task<GitResult> RunOnHostAsync(string cli, string workingDirectory, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct)
+    /// <param name="service">What the CLI reaches, for the sentence of a call that ran out of time.</param>
+    public static async Task<GitResult> RunOnHostAsync(CliFiles files, string cli, string workingDirectory, IReadOnlyList<string> args, TimeSpan timeout, CancellationToken ct,
+        string service = "the service")
     {
-        var psi = new ProcessStartInfo(CliLookup.StartName(cli)) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true, WorkingDirectory = workingDirectory };
-        PrepareHostEnvironment(psi.Environment, cli, psi.FileName, CliLookupHost.ForThisComputer);
-        foreach (var a in args) psi.ArgumentList.Add(a);
+        var stored = files.Stored(cli);
+        var program = stored ?? CliLookup.StartName(cli, files.Host);
+        ProcessStartInfo psi;
+        try { psi = CliRunner.Prepare(program, args); }
+        catch (ArgumentException ex) { return new GitResult(-1, "", $"{cli} was not started: {ex.Message}"); }
+        psi.WorkingDirectory = workingDirectory;
+        PrepareHostEnvironment(psi.Environment, cli, program, files.Host);
         try
         {
             using var p = Process.Start(psi) ?? throw new GitException($"{cli} could not be started");
@@ -112,10 +118,15 @@ public static class PullRequestProviders
             var o = p.StandardOutput.ReadToEndAsync(ct);
             var e = p.StandardError.ReadToEndAsync(ct);
             if (!await HostProcess.WaitOrStopAsync(p, timeout, ct))
-                return new GitResult(-1, "", $"{cli} {string.Join(' ', args.Take(2))} did not finish within {timeout.TotalSeconds:0} s and was stopped; the service may be unreachable");
+                return new GitResult(-1, "", $"{cli} {string.Join(' ', args.Take(2))} did not finish within {timeout.TotalSeconds:0} s and was stopped; {service} may be unreachable");
             return new GitResult(p.ExitCode, (await o).Trim(), (await e).Trim());
         }
-        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli, offerChoosing: false)); }
+        // The stored file is there but does not start: the system's reason, without the file's path (this text can leave the computer).
+        catch (System.ComponentModel.Win32Exception ex) when (stored is not null)
+        {
+            return new GitResult(-1, "", $"{cli} could not be started from the file kept for it: {new System.ComponentModel.Win32Exception(ex.NativeErrorCode).Message}");
+        }
+        catch (System.ComponentModel.Win32Exception) { return new GitResult(-1, "", CliLookup.NotFoundSentence(cli, files.Host)); }
     }
 }
 
@@ -149,13 +160,13 @@ public abstract class CliPullRequests(HostCliRunner run) : IPullRequestProvider
         catch (JsonException) { return null; }
     }
 
-    /// <summary>Runs the CLI; its answer, redacted. A refusal says what to do (install, or sign in on this computer).</summary>
+    /// <summary>Runs the CLI; its answer, redacted. A refusal says what to do (choose the file, install, or sign in on this computer).</summary>
     protected async Task<string> RunAsync(string repoPath, IReadOnlyList<string> args, CancellationToken ct)
     {
         var r = await run(Cli, repoPath, args, ct);
         if (r.ExitCode == -1 && CliLookup.IsNotFoundSentence(r.Stderr))
-            throw new ArgumentException($"{Cli} is not available on this computer, so {RepoProviders.Label(Kind)} pull requests cannot be opened or merged from here; " +
-                                        $"install {Cli} and sign it in ({PullRequestProviders.SignInOf(Cli)}), or push the branch (git_push_branch) and the person opens it on {RepoProviders.Label(Kind)}");
+            throw new ArgumentException($"{Cli} is not available on this computer, so {RepoProviders.Label(Kind)} pull requests cannot be opened or merged from here. " +
+                                        $"{CliLookup.ChooseOffer}, install {Cli} and sign it in ({PullRequestProviders.SignInOf(Cli)}), or push the branch (git_push_branch) and the person opens it on {RepoProviders.Label(Kind)}");
         if (r.ExitCode != 0)
             throw new ArgumentException($"{Cli} refused: {PersonGitPush.Redact(string.Join(' ', r.Stderr, r.Stdout).Trim())}" +
                                         $" (if {Cli} is not signed in on this computer: {PullRequestProviders.SignInOf(Cli)})");
