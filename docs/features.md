@@ -156,7 +156,7 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     chevron); a tap opens that section alone under a Back and its title, and Back returns to the list.
 - **Deliverables** lists each piece of work with **Nudge** (tell the Manager to pick it up) and **Stop runs**. Every open
   deliverable is listed however old, with the newest completed, closed and expired ones; the cloud dashboard, the Concierge and the
-  companion list them the same way. Ask the Concierge to close the open ones whose work is done: it checks each one
+  companion list them the same way (the Concierge also takes a time range, and says how many ended ones it leaves out). Ask the Concierge to close the open ones whose work is done: it checks each one
   and closes only those with nothing left, saying why (on this computer: the remote view's Concierge cannot close
   deliverables).
 - Each team's tile on **Teams** lists its 50 newest deliverables and every open one, last updated first, scrolling inside
@@ -797,6 +797,16 @@ public https sites that are not on their allowlist, without a network request fo
 ## Concierge
 
 - The Concierge is a chat with an agent that knows every team on this computer and acts for you.
+- It sees only this computer's teams. Its team, deliverable and backlog lists say so first; when this computer is linked
+  to Yawble Cloud they also say that the Organization's Concierge there covers all of the organization's computers, and
+  when it is not linked they do not point there.
+- Its deliverable list for a team shows when each ended one was completed, closed or expired (an expired one: when it
+  expired and its last activity), in this computer's local time. Asked for a range (today, yesterday, or from and to as
+  local dates), it lists every deliverable that ended in it, up to 1000 (past that it says how many it left out), and
+  every open one, marked open. Without a range it lists the newest 20 deliverables and every older open one, and says how many ended ones it leaves out.
+- Its status shows the version this computer runs, the newest release the app has seen and when it checked, for this
+  app only. It starts no check of its own, and says that a "do this before the release" note may be out of date when
+  it cannot tell.
 - Conversations are kept. Each reply is one sandboxed run of the conversation's agent CLI.
 - Text typed but not sent stays in the message box while you look at another page, one draft per conversation,
   until the app closes. **Clear**, or Esc pressed twice, empties the box.

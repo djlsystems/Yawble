@@ -124,7 +124,19 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
     /// <summary>The list, from the store, the active runs and their quiet stretches given: the bus store and the state now under the gate, or a screen's reader and view.</summary>
     /// <remarks><paramref name="retros"/>: false leaves out the Managers' retrospectives (the person's lists hide them).</remarks>
     internal IReadOnlyList<DeliverableSummary> DeliverablesOf(BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf,
-        string team, int limit, DateTimeOffset now, bool time, bool retros = true)
+        string team, int limit, DateTimeOffset now, bool time, bool retros = true) =>
+        Listing(store, runs, activityOf, team, limit, now, time, retros).Items;
+
+    /// <summary>When a deliverable ended (an expired one: when the app expired it); null while it is open.</summary>
+    internal static DateTimeOffset? EndTimeOf(DeliverableSummary s) => s.State == "open" ? null : s.State == "expired" ? s.ExpiredAt ?? s.EndedAt : s.EndedAt;
+
+    /// <summary>
+    /// The list and how many ended ones it leaves out. Without a range: the newest <paramref name="limit"/> and every open one.
+    /// With one (from inclusive, to exclusive): every one that ended in it, up to <paramref name="rangeCap"/> (the newest first),
+    /// and every open one, however old; the ended ones beyond the cap are counted as left out.
+    /// </summary>
+    internal DeliverableListing Listing(BusStore store, IReadOnlyList<RunContext> runs, Func<RunContext, RunActivitySpans> activityOf,
+        string team, int limit, DateTimeOffset now, bool time, bool retros = true, (DateTimeOffset From, DateTimeOffset To)? range = null, int rangeCap = 1000)
     {
         var teamId = TeamId(store, team);
         var newest = Math.Clamp(limit, 1, 200);
@@ -132,8 +144,24 @@ internal sealed class BusReadModel(BusOptions options, Func<Board.BoardService?>
         var retroOf = store.RetroRoots([.. all.Select(w => w.Id)]);
         if (!retros) all = [.. all.Where(w => !retroOf.ContainsKey(w.Id))];
         var pending = store.Pending();
-        return all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id))
-            .Select(w => Summary(store, runs, activityOf, teamId, team, w, pending, now, time) with { RetroOf = retroOf.TryGetValue(w.Id, out var of) ? of : null }).ToArray();
+        DeliverableSummary Build((long Id, DateTimeOffset First, DateTimeOffset Last, int Count) w) =>
+            Summary(store, runs, activityOf, teamId, team, w, pending, now, time) with { RetroOf = retroOf.TryGetValue(w.Id, out var of) ? of : null };
+        if (range is not { } r)
+        {
+            var shown = all.Where((w, i) => i < newest || !store.DeliverableEnded(w.Id)).Select(Build).ToArray();
+            return new DeliverableListing(shown, all.Count - shown.Length);
+        }
+        // An end is never later than the deliverable's last message: older ones are not read at all.
+        var kept = new List<DeliverableSummary>();
+        var inRange = 0;
+        foreach (var w in all.Where(w => w.Last >= r.From || !store.DeliverableEnded(w.Id)))
+        {
+            var s = Build(w);
+            if (EndTimeOf(s) is { } end && (end < r.From || end >= r.To)) continue;
+            if (s.State != "open" && ++inRange > rangeCap) continue;
+            kept.Add(s);
+        }
+        return new DeliverableListing(kept, Math.Max(0, inRange - rangeCap));
     }
 
     /// <summary>

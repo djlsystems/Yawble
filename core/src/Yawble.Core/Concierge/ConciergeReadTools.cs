@@ -145,7 +145,7 @@ public sealed class ConciergeReadTools(
             var kind = S(a, "kind");
             var id = NeedsYouIds.Show(kind, S(a, "id"), S(a, "teamId") is { Length: > 0 } alertUid ? alertUid : null, keys);
             var guide = NeedsYouGuide.For(kind);
-            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {S(a, "at")} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.Append($"- [{kind}] {S(a, "title")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")}{(S(a, "teamId") is { Length: > 0 } tid ? $" (uid {tid})" : "")} | at {ConciergeTime.Text(S(a, "at"))} | id: {(id.Length > 0 ? id : "none")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             foreach (var (label, value) in NamedIds(kind, id, S(a, "fingerprint"))) sb.Append($" | {label}: {value}");
             sb.AppendLine();
             sb.AppendLine($"    why it needs the person: {guide.Why}");
@@ -160,7 +160,7 @@ public sealed class ConciergeReadTools(
         foreach (var a in notices)
         {
             var kind = S(a, "kind");
-            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {S(a, "at")} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
+            sb.AppendLine($"- [{kind}] {S(a, "title")} | outcome: {S(a, "outcome")} | team: {(S(a, "team") is { Length: > 0 } t ? t : "none")} | at {ConciergeTime.Text(S(a, "at"))} | id: {S(a, "id")} | fingerprint: {Clip(S(a, "fingerprint"), 160)} | dismissed: no");
             sb.AppendLine($"    {NeedsYouGuide.For(kind).Why}");
         }
         await SecretBranchesOfEveryTeamAsync(sb, ct);
@@ -333,7 +333,7 @@ public sealed class ConciergeReadTools(
         try
         {
             var b = await ui("ops.backupNow", null, ct) as JsonObject;
-            return b is null ? "The backup did not report anything (check not run)." : $"Backed up: {S(b, "name")} ({S(b, "size")} bytes, {S(b, "time")}). Restoring is only for the person, in Settings > General.";
+            return b is null ? "The backup did not report anything (check not run)." : $"Backed up: {S(b, "name")} ({S(b, "size")} bytes, {ConciergeTime.Text(S(b, "time"))}). Restoring is only for the person, in Settings > General.";
         }
         catch (Ipc.RpcException e) { throw new ArgumentException($"the backup was not made: {e.Message}"); }
     }
@@ -351,15 +351,17 @@ public sealed class ConciergeReadTools(
     private async Task<string> BacklogListAsync(bool archived, CancellationToken ct)
     {
         var items = (await BoardCall("backlog.list", new JsonObject { ["archived"] = archived }, ct) as JsonArray ?? []).OfType<JsonObject>().ToList();
-        if (items.Count == 0) return archived ? "The archive is empty." : "The backlog is empty.";
-        var sb = new StringBuilder(archived ? "Archived backlog items:\n" : "Backlog (live items):\n");
+        var scope = await ConciergeScope.LineAsync(ui, ct) + "\n";
+        if (items.Count == 0) return scope + (archived ? "The archive is empty." : "The backlog is empty.");
+        var sb = new StringBuilder(scope + (archived ? "Archived backlog items:\n" : "Backlog (live items):\n"));
         foreach (var i in items)
         {
             sb.Append($"- {S(i, "label")} [{S(i, "state")}] [{S(i, "type")}] {S(i, "title")}");
             if (S(i, "team") is { Length: > 0 } meant) sb.Append($" (meant for {meant})");
             if (S(i, "dispatchedTeam") is { Length: > 0 } sent)
-                sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
-            if (archived && S(i, "archivedAt") is { Length: > 0 } at) sb.Append($"; archived {at}");
+                sb.Append($"; dispatched to {sent} (deliverable {S(i, "dispatchedDeliverable")}){(S(i, "dispatchedAt") is { Length: > 0 } sentAt ? $" on {ConciergeTime.Text(sentAt)}" : "")}{(i["inFlight"]?.GetValue<bool>() == true ? ", in flight" : "")}, {S(i, "dispatchCount")} time(s)");
+            if (CompletionText(i) is { Length: > 0 } done) sb.Append("; " + done);
+            if (archived && S(i, "archivedAt") is { Length: > 0 } at) sb.Append($"; archived {ConciergeTime.Text(at)}");
             sb.AppendLine();
         }
         return sb.ToString().TrimEnd();
@@ -380,21 +382,42 @@ public sealed class ConciergeReadTools(
         var sb = new StringBuilder();
         sb.AppendLine($"{S(o, "label")} [{S(o, "state")}] [{S(o, "type")}] {S(o, "title")}");
         if (S(o, "team") is { Length: > 0 } meant) sb.AppendLine($"Meant for: {meant}");
-        if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {arch}");
-        sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
+        if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {ConciergeTime.Text(arch)}");
+        sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
+        if (S(o, "dispatchedAt") is { Length: > 0 } lastSent) sb.AppendLine($"Last dispatched {ConciergeTime.Text(lastSent)}");
+        sb.AppendLine(CompletionText(o) is { Length: > 0 } completion ? completion[..1].ToUpperInvariant() + completion[1..] : "No completed deliverable is recorded for it.");
         sb.AppendLine().AppendLine(S(o, "body"));
         var dispatches = (o["dispatches"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         sb.AppendLine().AppendLine(dispatches.Count == 0 ? "Never dispatched." : "Dispatch history (oldest first):");
         foreach (var d in dispatches)
         {
-            sb.Append($"- {S(d, "dispatchedAt")} to {S(d, "team")}{(d["teamGone"]?.GetValue<bool>() == true ? " (team removed)" : "")}, deliverable {S(d, "deliverable")}");
+            sb.Append($"- {ConciergeTime.Text(S(d, "dispatchedAt"))} to {S(d, "team")}{(d["teamGone"]?.GetValue<bool>() == true ? " (team removed)" : "")}, deliverable {S(d, "deliverable")}");
             if (S(d, "state") is { Length: > 0 } st) sb.Append($" [{st}]");
             sb.Append($"; cards {S(d, "cardsDone")}/{S(d, "cards")} done; {S(d, "runs")} run(s), {S(d, "inputTokens")} input / {S(d, "outputTokens")} output tokens");
-            if (S(d, "ending") is { Length: > 0 } end) sb.Append($"; ended: {end}");
+            if (S(d, "endedAt") is { Length: > 0 } endedAt)
+                sb.Append($"; {S(d, "endedHow")} {ConciergeTime.Text(endedAt)}{(d["reopened"]?.GetValue<bool>() == true ? " (new work since: open again)" : "")}");
+            else if (S(d, "ending") is { Length: > 0 } end) sb.Append($"; ended: {end}");
             if (S(d, "dispatchedBy") is { Length: > 0 } by) sb.Append($"; by {by}");
             sb.AppendLine();
         }
+        var others = (o["otherDeliverables"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (others.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Cards of this item under other deliverables:");
+            foreach (var d in others)
+                sb.AppendLine($"- deliverable {S(d, "deliverable")} of {S(d, "team")}, {S(d, "cards")} card(s); " +
+                              (S(d, "endedAt") is { Length: > 0 } at ? $"{S(d, "endedHow")} {ConciergeTime.Text(at)}{(d["reopened"]?.GetValue<bool>() == true ? " (new work since: open again)" : "")}" : "open"));
+        }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>When an item completed (and under which deliverable, when that is not one it was dispatched as); newer open work is said; "" for no completion.</summary>
+    private static string CompletionText(JsonObject item)
+    {
+        if (S(item, "completedAt") is not { Length: > 0 } at) return "";
+        var under = item["completedElsewhere"]?.GetValue<bool>() == true ? $" under deliverable {S(item, "completedDeliverable")} of {S(item, "completedTeam")}, not the one it was dispatched as" : $" (deliverable {S(item, "completedDeliverable")})";
+        var open = S(item, "openWorkDeliverable") is { Length: > 0 } w ? $"; newer work is still open in deliverable {w} of {S(item, "openWorkTeam")}" : "";
+        return $"completed {ConciergeTime.Text(at)}{under}{open}";
     }
 
     // ------------------------------------------------------------------------------------------------ board
@@ -462,7 +485,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Card {id}: {S(o, "title")}");
         sb.AppendLine($"Team {S(o, "team")}{(S(o, "member") is { Length: > 0 } m ? $", member {m}" : "")}; lane {S(o, "lane")}, {StatusText(o)}" +
                       $"{(S(o, "item") is { Length: > 0 } item ? $"; from backlog {item}" : "")}{(S(o, "deliverable") is { Length: > 0 } w ? $"; deliverable {w}" : "")}");
-        sb.AppendLine($"Created {S(o, "createdAt")}, updated {S(o, "updatedAt")}");
+        sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
         // Its overall time (created to its last Done) and where that time went, as the board shows it.
         if (o["time"] is JsonObject time)
         {
@@ -470,15 +493,15 @@ public sealed class ConciergeReadTools(
             var parts = (time["breakdown"] as JsonArray ?? []).OfType<JsonObject>()
                 .Select(b => $"{S(b, "category")} {Board.BoardTimeline.Duration(b["ms"] is JsonValue v && v.TryGetValue<long>(out var x) ? x : 0)}").ToList();
             var open = time["open"] is JsonValue ov && ov.TryGetValue<bool>(out var isOpen) && isOpen;
-            sb.AppendLine($"Time: {Board.BoardTimeline.Duration(overall)}{(open ? " so far, open" : $", ended {S(time, "endedHow")} {S(time, "endedAt")}")}" +
-                $"; planned {S(time, "createdAt")}{(S(time, "startedAt") is { Length: > 0 } st ? $", started {st}" : ", not started")}" +
+            sb.AppendLine($"Time: {Board.BoardTimeline.Duration(overall)}{(open ? " so far, open" : $", ended {S(time, "endedHow")} {ConciergeTime.Text(S(time, "endedAt"))}")}" +
+                $"; planned {ConciergeTime.Text(S(time, "createdAt"))}{(S(time, "startedAt") is { Length: > 0 } st ? $", started {ConciergeTime.Text(st)}" : ", not started")}" +
                 $"{(parts.Count > 0 ? $" ({string.Join(", ", parts)})" : "")}" +
                 $"{(time["rebuilt"] is JsonValue rb && rb.TryGetValue<bool>(out var r) && r ? " [rebuilt from history]" : "")}");
         }
         sb.AppendLine().AppendLine(S(o, "body"));
         sb.AppendLine().AppendLine("Trail:");
         foreach (var t in (o["trail"] as JsonArray ?? []).OfType<JsonObject>())
-            sb.AppendLine($"  {S(t, "at")} {S(t, "source")} {S(t, "kind")}: {S(t, "text")}");
+            sb.AppendLine($"  {ConciergeTime.Text(S(t, "at"))} {S(t, "source")} {S(t, "kind")}: {S(t, "text")}");
         return sb.ToString().TrimEnd();
     }
 
@@ -595,6 +618,7 @@ public sealed class ConciergeReadTools(
         sb.AppendLine($"Needs the person: {needsYou + asks + hostLines.Count + toolLines.Count + folderLines.Count + syncNotes.Count + blocked.Count + stalls.Count} item(s) " +
                       $"({needsYou} decision(s), {asks} approval(s), {hostLines.Count} network request(s), {toolLines.Count} tool request(s), " +
                       $"{folderLines.Count} folder request(s), {syncNotes.Count} branch sync(s), {blocked.Count} blocked deliverable(s), {stalls.Count} stalled deliverable(s)).");
+        sb.AppendLine(await ReleaseLineAsync(ct));
         if (remote && !companion)
         {
             sb.AppendLine("Cloud Link: only on the computer itself (its state is not shown over the Cloud Link).");
@@ -612,6 +636,33 @@ public sealed class ConciergeReadTools(
             sb.AppendLine($"Cloud Link: state not available from here ({e.Message}); check not run.");
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>What a note about a release is checked against, said when nothing can say it.</summary>
+    private const string ReleaseNoteCaveat = "A \"do this before the release\" note in an old hand-back may be out of date: say so instead of repeating it.";
+
+    /// <summary>
+    /// system_status's release line (updates.status, which starts no network check): the version this computer runs, the newest
+    /// release seen and when that was checked ("not checked yet" when never). It covers this app only; with no answer it says so.
+    /// </summary>
+    private async Task<string> ReleaseLineAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (await ui("updates.status", null, ct) is not JsonObject u || u["current"] is not JsonValue cur || !cur.TryGetValue<string>(out var current) || string.IsNullOrWhiteSpace(current))
+                return $"Release: not available from here (no answer from the update check). {ReleaseNoteCaveat}";
+            string? Text(string key) => u[key] is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s) ? Scrub(s) : null;
+            var latest = Text("latest");
+            var at = Text("checkedAt");
+            var seen = latest is null ? "no newer release seen" : $"newest release seen {latest}";
+            var newer = u["available"] is JsonValue a && a.TryGetValue<bool>(out var yes) && yes ? " (newer than this computer's)" : "";
+            return $"Release: this computer runs {Scrub(current)}; {seen}{newer}; {(at is null ? "not checked yet" : "last checked " + ConciergeTime.Text(at))}. " +
+                   $"This is this app only; for any other release, or an older hand-back's note, say it may be out of date.";
+        }
+        catch (Exception e) when (e is Ipc.RpcException or ArgumentException or InvalidOperationException)
+        {
+            return $"Release: not available from here ({e.Message}); check not run. {ReleaseNoteCaveat}";
+        }
     }
 
     /// <summary>
@@ -914,7 +965,7 @@ public sealed class ConciergeReadTools(
         var sb = new StringBuilder($"Backups of restarted branches of {t.Name}, newest first: {backups.Count}, {SizeText(backups.Sum(Bytes))} in all. Nothing deletes one by itself.\n");
         foreach (var b in backups)
         {
-            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {S(b, "at")}";
+            var whose = S(b, "member").Length == 0 ? "unknown (its journal cannot be read)" : $"{S(b, "member")}'s {S(b, "branch")} in {S(b, "repo")}, made {ConciergeTime.Text(S(b, "at"))}";
             sb.AppendLine($"- {S(b, "id")}: {whose}; {SizeText(Bytes(b))} in {S(b, "path")} [{S(b, "state")}]{(May(b, "orphan") ? " (its team no longer exists)" : "")}");
             sb.AppendLine($"    put it back ({ConciergeActions.RestoreTool}): {(May(b, "canRestore") ? "yes" : "no")}; delete it ({ConciergeActions.BackupDeleteTool}): {(May(b, "canDelete") ? "yes" : "no")}");
             if (S(b, "whyNot") is { Length: > 0 } why) sb.AppendLine($"    why not: {why}");
@@ -1302,7 +1353,7 @@ public sealed class ConciergeReadTools(
 
     public static IEnumerable<JsonObject> Definitions()
     {
-        yield return Tool("backlog_list", "The person's backlog: every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
+        yield return Tool("backlog_list", "The person's backlog on this computer (not other computers of the organization): every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
             ("archived", "boolean", "true for the archive instead of the live items.", false));
         yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
             ("item", "string", "The item's label, e.g. B006.", true));
@@ -1312,7 +1363,7 @@ public sealed class ConciergeReadTools(
         yield return Tool("system_status", "The whole system at a glance: run slots (in use, queued, limit), the heavy-work lease (holders, queue), each team's running and queued members, " +
                                            "the host runs (programs run on this computer for a team, running or queued) per team, " +
                                            "open decisions across teams, approvals waiting, deliverables blocked on the person and stalled ones (the bell's Blocked on you and Stalled deliverable), " +
-                                           "and the Cloud Link state.");
+                                           "the Cloud Link state, and the release line (the version this computer runs, the newest release seen and when it was checked; this app only).");
         yield return Tool(NeedsYou, "Every item the bell shows now (the same list as app.overview, newest first): kind, id, fingerprint, team, title, time, the deliverable, card and request it names, whether it is dismissed, " +
                                     "and for each kind a plain sentence on why it needs the person and one on what resolves it. Only asks count as needing the person; notifications that need no answer (a finished export or import) follow in their own section. Dismissed items are listed after. Reads only. " +
                                     "Call it first when asked about a notification; it is the state as of the call, so check the live state of what an item names before acting.");

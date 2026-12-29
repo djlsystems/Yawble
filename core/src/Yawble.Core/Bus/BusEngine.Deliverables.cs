@@ -22,6 +22,13 @@ public sealed record DeliverableSummary(
     DateTimeOffset? EndedAt = null, DateTimeOffset? ExpiredAt = null, DateTimeOffset? ExpiresAt = null, string? ExpiryWarning = null, long? Question = null,
     Board.TimeSummary? Time = null, long? RetroOf = null, bool WaitingOnYou = false);
 
+/// <summary>A team's deliverables as listed, and how many ended ones the list leaves out (outside its newest few, or past the safety limit of a range).</summary>
+public sealed record DeliverableListing(IReadOnlyList<DeliverableSummary> Items, int LeftOut)
+{
+    /// <summary>The most ended deliverables one range returns.</summary>
+    public const int RangeCap = 1000;
+}
+
 /// <summary>
 /// The person's hold on a deliverable: see each one's state, close one, stop what
 /// runs in it, nudge it back to life. And the two ways the app keeps a deliverable from being forgotten: a Manager whose
@@ -47,6 +54,17 @@ public sealed partial class BusEngine
         {
             var now = _store.Clock.GetUtcNow();
             return _reads.DeliverablesOf(_store, [.. LiveRuns], r => _lease.ActivityOf(r, now), team, limit, now, time);
+        }, ct);
+
+    /// <summary>
+    /// The same list with how many ended ones it leaves out, and a time range (from inclusive, to exclusive) to read instead of
+    /// the newest few: every one that ended in it, and every open one. <paramref name="rangeCap"/> is the safety limit on ended ones.
+    /// </summary>
+    public Task<DeliverableListing> DeliverableListingAsync(string team, int limit, (DateTimeOffset From, DateTimeOffset To)? range, CancellationToken ct = default, int rangeCap = DeliverableListing.RangeCap) =>
+        WithGate(() =>
+        {
+            var now = _store.Clock.GetUtcNow();
+            return _reads.Listing(_store, [.. LiveRuns], r => _lease.ActivityOf(r, now), team, limit, now, true, true, range, rangeCap);
         }, ct);
 
     /// <summary>The reason a run stopped by its deliverable's close records (and its member's card shows).</summary>
