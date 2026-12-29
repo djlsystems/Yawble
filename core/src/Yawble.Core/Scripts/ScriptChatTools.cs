@@ -357,7 +357,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
             sb.Append(s.SavedCommit is null ? " Not saved yet (working files only: nothing runs it but a Test run)." : $" Saved (version {Short(s.SavedCommit)}).");
             if (uses.Where(u => Services.Runner.IsRunning(u.Id)).ToList() is { Count: > 0 } going) sb.Append($" Running now on {TeamsText(going)}.");
             sb.Append(last is null ? " No runs yet." : string.Create(CultureInfo.InvariantCulture,
-                $" Last run {last.Id} ({last.Team}): {last.Status}{(last.Reason is { } r ? " (" + OneLine(r) + ")" : "")}, started {last.StartedAt}."));
+                $" Last run {last.Id} ({last.Team}): {last.Status}{(last.Reason is { } r ? " (" + OneLine(r) + ")" : "")}, started {Concierge.ConciergeTime.Text(last.StartedAt)}."));
             sb.Append('\n');
         }
         return sb.ToString().TrimEnd();
@@ -422,7 +422,7 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
         if (runs.Count == 0) return $"{t.Label} has no runs yet.";
         return string.Join('\n', runs.Select(r => string.Create(CultureInfo.InvariantCulture,
             $"- run {r.Id} as {r.Team}: {r.Status} ({(r.Test ? "a Test run of the working files" : r.Working ? "the working files" : "the saved version " + Short(r.Commit))}), " +
-            $"started by {r.StartedBy} at {r.StartedAt}{(r.EndedAt is { } end ? ", ended " + end : "")}{(r.Reason is { } why ? ": " + OneLine(why) : "")}")));
+            $"started by {r.StartedBy} at {Concierge.ConciergeTime.Text(r.StartedAt)}{(r.EndedAt is { } end ? ", ended " + Concierge.ConciergeTime.Text(end) : "")}{(r.Reason is { } why ? ": " + OneLine(why) : "")}")));
     }
 
     private string RunGet(RpcArgs args)
