@@ -51,6 +51,7 @@ export function hostTask(name) { return { run: (options) => run().hostTask(name,
 const Tag = 'v2026.12.05.1';
 const OldTag = 'v2026.12.01.1';
 const Settings = { platform: 'linux', task: 'Release Linux', maxAttempts: 3 };
+const LinuxFiles = ['yawble-2026.12.05.1-linux-x64.tar.gz', 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig'];
 let store; // name -> JSON text, as the app's table holds it
 let runNo = 0;
 let newest;
@@ -203,6 +204,37 @@ for (const key of ['cutShort', 'running', 'attempts']) {
   }
 }
 
+for (const key of ['connection', 'person', 'lastReason', 'partial']) {
+  test(`a saved ${key} of a wrong type: no crash, an outage that never ends still ends in gave-up`, async () => {
+    for (const v of Wrong) {
+      store = new Map();
+      put(`${key}:${Tag}`, v);
+      const n = await untilGaveUp(() => failed({ exitCode: 6, output: 'RESULT: no connection' }));
+      // Clean start: 6 free + 3 counted, gave-up on run 10.
+      assert.ok(n <= 10, `${JSON.stringify(v)}: gave up after ${n} runs`);
+      noMarkers();
+    }
+  });
+}
+
+test('a saved noAnswer of a wrong type: no crash, and the person is told once', async () => {
+  const answers = globalThis.fetch;
+  try {
+    globalThis.fetch = async () => ({ ok: false, status: 502, json: async () => ({}) });
+    for (const v of ['garbage', {}, [], -1, 1.5]) {
+      store = new Map();
+      put('noAnswer', v);
+      const reports = [];
+      for (let i = 0; i < 15; i++) {
+        const r = await watch(() => assert.fail('no host task'));
+        assert.equal(r.error, undefined);
+        reports.push(...r.reports);
+      }
+      assert.equal(reports.length, 1, JSON.stringify(v));
+    }
+  } finally { globalThis.fetch = answers; }
+});
+
 test('a saved cutShort of a wrong type gives at most one extra free try in a restart loop', async () => {
   for (const v of ['garbage', {}, [], 'NaN']) {
     store = new Map();
@@ -233,17 +265,28 @@ test('no marker after any normal end, also with a marker left from a cut-short r
       assert.equal(store.has(`running:${Tag}`), false, `${name} (leftover ${leftover}) left a marker`);
     }
   }
-  // Ends that never reach the host task: done, partial, gave-up, and a Test run.
+  // Ends that never reach the host task: done, gave-up, a person already asked, and a Test run.
   for (const [name, prep] of Object.entries({
-    done: () => { newest = release(Tag, ['yawble-2026.12.05.1-linux-x64.tar.gz', 'SHA256SUMS-linux', 'SHA256SUMS-linux.sig']); },
-    gaveUp: () => put(`attempts:${Tag}`, 3),
+    done: () => { newest = release(Tag, LinuxFiles); },
+    // The marker's try is given back, so gave-up needs one try more than the three allowed.
+    gaveUp: () => { put(`attempts:${Tag}`, 4); put(`running:${Tag}`, { try: 4, at: 'x' }); },
+    needsPerson: () => put(`person:${Tag}`, '[]'),
   })) {
     store = new Map(); newest = release(Tag);
     put(`running:${Tag}`, { try: 3, at: 'x' });
     prep();
     const r = await watch(() => outcome());
     assert.equal(r.error, undefined, `${name}: ${r.error?.stack}`);
+    assert.equal(r.hostTaskCalls, 0, `${name} runs nothing`);
     assert.equal(store.has(`running:${Tag}`), false, `${name} left a marker`);
+  }
+  // A partial release reaches the host task, and leaves no marker either.
+  for (const h of [() => outcome(), () => failed(), () => failed({ exitCode: 3 }), () => failed({ exitCode: 6 }), appExit, cutOff]) {
+    store = new Map(); newest = release(Tag, LinuxFiles.slice(0, 1));
+    put(`running:${Tag}`, { try: 1, at: 'x' }); put(`attempts:${Tag}`, 1);
+    const r = await watch(h);
+    assert.equal(r.hostTaskCalls, 1, 'a partial release runs the host task');
+    noMarkers();
   }
   store = new Map(); newest = release(Tag);
   const t = await watch(() => outcome(), { testRun: true });
