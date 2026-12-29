@@ -13,8 +13,19 @@
 // Yawble team's host task (the "MacOS Deploy" and "Linux Deploy" teams' release watcher script runs it when the newest
 // release lacks its files), or by hand. It:
 //   1. picks the newest published release (not a draft, not a prerelease) named v<yyyy.mm.dd.N>, or --tag;
-//   2. stops with "nothing to do" when the release already has this platform's files, and refuses when it has only
-//      some of them (that needs a person: nothing is overwritten);
+//   2. stops with "nothing to do" when the release already has this platform's files (each in state "uploaded"; every
+//      read of the release is `gh api repos/<repo>/releases/tags/<tag>`, so state, size and digest come from one
+//      answer; a platform file with no state cannot be judged: exit 3). When it has only some of them it takes the lock
+//      and, BEFORE any checkout or clean (they would wipe the only build that can finish it), checks all of: the build
+//      record beside the built files (written after the smoke checks passed: tag, commit, SHA-256 of the checksum list)
+//      names this tag and the commit the tag has on origin now; the checksum list's .sig verifies with the key pinned in
+//      ReleaseSignature.cs at that commit (git show); every platform file is on disk and matches the list; every
+//      platform file on GitHub is an expected name and, when complete, has the same size and SHA-256 as the local one
+//      (no digest: cannot be checked). All true: only the missing files are uploaded, with the .sig on disk (never signed
+//      again; no key, notary, codesign, npm or build is needed). Any difference or anything unchecked: exit 3, nothing
+//      uploaded, nothing on disk changed. A release with NONE of the files but a build on disk that passes the same
+//      checks gets that build uploaded instead of a new one (a new build has other hashes); no record or a failed check
+//      builds as below. --dry-run on a partial release says what it would do and changes nothing;
 //   3. builds at that tag in its own clone (--build-dir, default ~/yawble-release/<platform>-build), never in the
 //      checkout it was started from, after checking the tag is on origin/main;
 //   4. macOS: node packaging/build.mjs --rid osx-arm64 --sign, signed with the keychain's Developer ID identity and
@@ -115,6 +126,42 @@ export function assetState(platform, version, assetNames) {
   const missing = want.filter((n) => !assetNames.includes(n));
   const state = missing.length === 0 && present.every((n) => want.includes(n)) ? 'done' : present.length === 0 ? 'none' : 'partial';
   return { state, present, missing, want };
+}
+
+/** The build record, beside the built files: { tag, commit, sumsSha256 }. Written once the build has passed its checks. */
+export const RecordName = 'release-record.json';
+
+/**
+ * assetState on the release's assets ({ name, state, size, digest }): only a file in state "uploaded" counts as there for
+ * 'done'. Listed in any other state it is half-sent: it still makes the release 'partial' (never 'none', never 'done'),
+ * and `half` names it.
+ */
+export function releaseState(platform, version, assets) {
+  const s = assetState(platform, version, assets.map((a) => a.name));
+  const half = s.present.filter((n) => assets.find((a) => a.name === n)?.state !== 'uploaded');
+  return { ...s, state: s.state === 'done' && half.length ? 'partial' : s.state, half };
+}
+
+/**
+ * What differs between the release's files of this platform and the build in `files`: a name that is not one of the
+ * build's, and for each complete ("uploaded") file another size or SHA-256, or no digest (then it cannot be checked).
+ * A half-sent file is not judged here: it is waited for. Returns the problems.
+ */
+export function githubProblems(assets, files, p) {
+  const byName = new Map(files.map((f) => [path.basename(f), f]));
+  const problems = [];
+  for (const a of assets) {
+    if (!p.owns(a.name) && !byName.has(a.name)) continue;
+    const f = byName.get(a.name);
+    if (!f) { problems.push(`${a.name} is on the release but is not one of this build's files`); continue; }
+    if (a.state !== 'uploaded' || !existsSync(f)) continue;
+    const bytes = readFileSync(f);
+    if (a.size !== bytes.length) { problems.push(`${a.name}: GitHub has ${a.size} bytes, the build has ${bytes.length}`); continue; }
+    if (typeof a.digest !== 'string' || !a.digest) { problems.push(`${a.name}: GitHub gives no digest, so it cannot be checked`); continue; }
+    const sha = createHash('sha256').update(bytes).digest('hex');
+    if (a.digest.toLowerCase() !== `sha256:${sha}`) problems.push(`${a.name}: GitHub's SHA-256 is ${a.digest}, the build's is sha256:${sha}`);
+  }
+  return problems;
 }
 
 /** SHA256SUMS text for files (two spaces between hash and name, as sha256sum writes it). */
@@ -460,44 +507,111 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
     target = pickRelease(list);
     if (!target) return result(log, 0, `nothing to do: ${Repo} has no published release`);
   }
-  const assetsOf = () => retry(`reading ${target.tag}`, async () => JSON.parse(await ghOnce(['release', 'view', target.tag, '--repo', Repo, '--json', 'assets'], { timeoutMs: ReadLimitMs })).assets ?? []);
-  const before = assetState(o.platform, target.version, (await assetsOf()).map((a) => a.name));
+  // The one reader of the release's files: state, size and digest of every asset come from the same answer. A platform
+  // file with no state cannot be judged (it is not taken for half-sent): a person must look.
+  const assetsOf = async () => {
+    const assets = await retry(`reading ${target.tag}`, async () => JSON.parse(await ghOnce(['api', `repos/${Repo}/releases/tags/${target.tag}`], { timeoutMs: ReadLimitMs })).assets ?? []);
+    const wantAll = p.files(target.version);
+    const stateless = assets.filter((a) => (p.owns(a.name) || wantAll.includes(a.name)) && typeof a.state !== 'string').map((a) => a.name);
+    if (stateless.length) throw new Stop(3, `GitHub gives no state for ${stateless.join(', ')} on ${target.tag}, so it cannot be checked whether they are complete: a person must look; nothing was changed`);
+    return assets;
+  };
+  const before = releaseState(o.platform, target.version, await assetsOf());
   if (before.state === 'done') return result(log, 0, `nothing to do: ${target.tag} already has its ${o.platform} files`);
+  const partialText = `${target.tag} has only some ${o.platform} files (${before.present.join(', ')}; missing ${before.missing.join(', ') || 'none'}${before.half.length ? `; ${before.half.join(', ')} not complete on GitHub` : ''})`;
   if (before.state === 'partial') {
-    return result(log, 3, `${target.tag} has only some ${o.platform} files (${before.present.join(', ')}; missing ${before.missing.join(', ') || 'none'}): a person must look; nothing was changed`);
+    if (o.dryRun) return result(log, 0, `dry run: ${partialText}: would take the lock, check the build on disk (its record, the signature, every file's size and SHA-256 against GitHub) and upload only the missing files if all of it matches, else exit 3; nothing was changed`);
+  } else {
+    log(`> ${target.tag}: no ${o.platform} files yet; will build ${p.files(target.version).join(', ')}`);
+    if (o.dryRun) return result(log, 0, `dry run: would build and upload the ${o.platform} files of ${target.tag}`);
   }
-  log(`> ${target.tag}: no ${o.platform} files yet; will build ${p.files(target.version).join(', ')}`);
-  if (o.dryRun) return result(log, 0, `dry run: would build and upload the ${o.platform} files of ${target.tag}`);
 
-  // Settings this platform needs, checked before the long build.
-  const buildEnv = { ...childEnv };
-  if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(notaryFor(notarySecret(env, config), secrets)));
-  const releaseKeyFrom = releaseKeySecret(env, config, o.platform);
-  const releaseKey = releaseKeyFrom.pem;
-
-  // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
-  if (o.platform === 'mac') await checkCodesign(cmd, childEnv, masked);
-
-  // One run at a time per platform.
+  // One run at a time per platform. The lock comes first, before anything on disk is looked at or changed.
   mkdirSync(config, { recursive: true });
   const lock = path.join(config, `${o.platform}.lock`);
   const refused = takeLock(lock, o.platform, target.tag, owner, log);
   if (refused) return result(log, 4, refused);
   try {
-    // 3. Its own clone, at the tag, clean; the tag must be on origin/main.
     const dir = o.buildDir ?? path.join(home, 'yawble-release', `${o.platform}-build`);
+    const out = path.join(dir, 'artifacts', 'installers', p.rid);
+    const want = p.files(target.version);
+    const files = want.map((n) => path.join(out, n));
     const git = (args, opts = {}) => {
       const r = cmd('git', args, { cwd: dir, env: childEnv, ...opts });
       if (r.status !== 0) throw new Error(`git ${args[0]} failed (exit ${r.status})`);
       return r.stdout ?? '';
     };
-    // clone and fetch use the network: captured (and masked), and a connection failure waits like gh's (exit 6 at the end).
+    // clone, fetch and ls-remote use the network: captured (and masked), and a connection failure waits like gh's (exit 6 at the end).
     const gitNet = (args, opts = {}) => retry(`git ${args[0]}`, async () => {
       const r = await cmd('git', args, { cwd: dir, env: childEnv, ...opts, capture: true });
       const said = childOutput(r, masked, 400);
       if (r.status !== 0) throw new GhFailure(`git ${args[0]} failed (exit ${r.status})${said ? `: ${said}` : ''}`, ghFailureIsConnection(maskSecrets(`${r.stdout ?? ''}\n${r.stderr ?? ''}`, masked), r));
-      if (said) log(said);
+      if (said && args[0] !== 'ls-remote') log(said);
+      return r.stdout ?? '';
     });
+
+    // 2b. A build already on disk, judged BEFORE any checkout or clean (they would wipe the only build that can finish
+    // the release). Changes nothing: reads the record, the files, the tag's commit on origin, and the pinned keys at that commit.
+    const recordFile = path.join(out, RecordName);
+    const checkDisk = async () => {
+      const problems = [];
+      let keys = null;
+      if (!existsSync(path.join(dir, '.git')) || !existsSync(out)) return { problems: ['there is no build on disk'], keys };
+      let rec = null;
+      try { rec = JSON.parse(readFileSync(recordFile, 'utf8')); } catch { return { problems: ['there is no readable build record next to the built files (it is written when a build has passed its checks)'], keys }; }
+      if (rec?.tag !== target.tag) problems.push(`the build record is for ${rec?.tag ?? 'no tag'}, not ${target.tag}`);
+      const remote = await gitNet(['ls-remote', 'origin', `refs/tags/${target.tag}`, `refs/tags/${target.tag}^{}`]);
+      const refs = remote.split('\n').map((l) => l.trim().split(/\s+/)).filter((x) => x.length === 2);
+      const originCommit = (refs.find((x) => x[1].endsWith('^{}')) ?? refs[0])?.[0] ?? null;
+      if (!originCommit) problems.push(`origin has no tag ${target.tag}`);
+      else if (rec?.commit !== originCommit) problems.push(`the build record is for commit ${rec?.commit ?? 'none'}, the tag is at ${originCommit} on origin`);
+      try { keys = pinnedKeysFrom(git(['show', `${rec?.commit}:core/src/Yawble.Core/Updates/ReleaseSignature.cs`])); } catch (e) { problems.push(`the pinned keys at the build's commit cannot be read (${e.message})`); }
+      const sumsFile = path.join(out, p.sums);
+      const missingFiles = files.filter((f) => !existsSync(f)).map((f) => path.basename(f));
+      if (missingFiles.length) problems.push(`not on disk: ${missingFiles.join(', ')}`);
+      if (!missingFiles.length) {
+        const sumsBytes = readFileSync(sumsFile);
+        if (rec?.sumsSha256 !== createHash('sha256').update(sumsBytes).digest('hex')) problems.push(`${p.sums} is not the one the build record was written for`);
+        if (keys) { const bad = sumsSignatureProblem(out, p.sums, keys); if (bad) problems.push(bad); }
+        const listText = sumsBytes.toString('utf8');
+        problems.push(...checkSums(listText, out));
+        const unlisted = want.filter((n) => n !== p.sums && n !== `${p.sums}.sig` && !listText.split('\n').some((l) => l.trim().endsWith(` ${n}`)));
+        if (unlisted.length) problems.push(`${p.sums} does not list ${unlisted.join(', ')}`);
+      }
+      return { problems, keys };
+    };
+    // The files on GitHub against this build: every one expected and complete ones the same size and SHA-256.
+    const finishWithDiskBuild = async (disk) => {
+      const problems = githubProblems(await assetsOf(), files, p);
+      if (problems.length) throw new Stop(3, `${partialText}; the build on disk does not match what GitHub has: ${problems.join('; ')}: a person must look; nothing was uploaded and nothing on disk was changed`);
+      const sent = await uploadFiles({ files, out, keys: disk.keys, target, p, assetsOf, ghOnce, retry, pause, budget, log });
+      return result(log, 0, before.state === 'partial'
+        ? `finished ${target.tag}: ${sent.length ? `uploaded ${sent.join(', ')}` : 'nothing more was missing'}; every ${o.platform} file is listed as uploaded with the size and SHA-256 of the build on disk`
+        : `uploaded ${want.join(', ')} to ${target.tag}`);
+    };
+    const disk = await checkDisk();
+    if (before.state === 'partial') {
+      if (disk.problems.length) throw new Stop(3, `${partialText} and it cannot be finished from this computer: ${disk.problems.join('; ')}: a person must look; nothing was uploaded and nothing on disk was changed`);
+      return await finishWithDiskBuild(disk);
+    }
+    // None of the files on the release and a build on disk that passed its checks: upload that build, never build again
+    // (a new build would have other hashes than a file that may still arrive from this one).
+    if (!disk.problems.length) {
+      log(`> ${target.tag}: using the build on disk (its record and every check hold)`);
+      return await finishWithDiskBuild(disk);
+    }
+    if (existsSync(recordFile)) log(`> the build on disk is not used: ${disk.problems.join('; ')}`);
+
+    // Settings this platform needs, checked before the long build.
+    const buildEnv = { ...childEnv };
+    if (o.platform === 'mac') Object.assign(buildEnv, notaryEnv(notaryFor(notarySecret(env, config), secrets)));
+    const releaseKeyFrom = releaseKeySecret(env, config, o.platform);
+    const releaseKey = releaseKeyFrom.pem;
+
+    // macOS: the Developer ID key must sign without a prompt (nobody may be at the Mac).
+    if (o.platform === 'mac') await checkCodesign(cmd, childEnv, masked);
+
+    // 3. Its own clone, at the tag, clean; the tag must be on origin/main.
     if (!existsSync(path.join(dir, '.git'))) {
       mkdirSync(path.dirname(dir), { recursive: true });
       await gitNet(['clone', `https://github.com/${Repo}.git`, dir], { cwd: path.dirname(dir) });
@@ -515,8 +629,6 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
     }
     const buildArgs = ['packaging/build.mjs', '--rid', p.rid, ...(p.sign ? ['--sign'] : [])];
     if (cmd('node', buildArgs, { cwd: dir, env: buildEnv }).status !== 0) throw new Error(`node ${buildArgs.join(' ')} failed`);
-    const out = path.join(dir, 'artifacts', 'installers', p.rid);
-    const want = p.files(target.version);
     // The checksum list's signature (both platforms, the same release key): checked against the key the app pins at
     // this tag before it is written, and the written file read back and checked again before anything is uploaded.
     const sumsFile = path.join(out, p.sums);
@@ -528,7 +640,6 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
       throw new Error(`the signature of ${p.sums} does not verify with the key the app pins: wrong ${varOf(env, SecretVars.releaseKey) ? SecretVars.releaseKey : path.basename(releaseKeyFrom.source)}?`);
     }
     writeFileSync(path.join(out, `${p.sums}.sig`), sig + '\n');
-    const files = want.map((n) => path.join(out, n));
     const missing = files.filter((f) => !existsSync(f));
     if (missing.length) throw new Error(`the build did not make ${missing.map((f) => path.basename(f)).join(', ')} (it made ${readdirSync(out).join(', ')})`);
     const problems = checkSums(readFileSync(path.join(out, p.sums), 'utf8'), out);
@@ -537,11 +648,20 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
     // 5. The built app starts as a person would get it, and does not act as Node.
     await smokeChecks({ cmd, dir, out, o, target, childEnv, platform, exists, log, tmp, shortTmp });
 
-    // 6. Upload, once more only if nothing of this platform arrived meanwhile, and check what the release lists.
-    const now = assetState(o.platform, target.version, (await assetsOf()).map((a) => a.name));
-    if (now.state !== 'none') return result(log, now.state === 'done' ? 0 : 3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}): nothing uploaded`);
-    await uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retry, pause, budget, log });
-    return result(log, 0, `uploaded ${want.join(', ')} to ${target.tag}`);
+    // The build passed its checks: its record is written now (and only now), beside the files, so that `git clean` removes
+    // it together with them and a record never describes another build.
+    writeFileSync(recordFile, JSON.stringify({ tag: target.tag, commit: git(['rev-parse', 'HEAD']).trim(), sumsSha256: createHash('sha256').update(sums).digest('hex') }) + '\n');
+
+    // 6. Upload. Files that arrived meanwhile get the same check as a finishing run: complete ones that match this build
+    // are finished, anything else stops with exit 3. Then the upload, and the check of what the release lists.
+    const now = releaseState(o.platform, target.version, await assetsOf());
+    if (now.state !== 'none') {
+      const problems = githubProblems(await assetsOf(), files, p);
+      if (problems.length) throw new Stop(3, `${target.tag} got ${o.platform} files while this built (${now.present.join(', ')}) and they do not match this build: ${problems.join('; ')}: a person must look; nothing was uploaded`);
+      log(`> ${target.tag} got ${o.platform} files while this built: they match this build; finishing`);
+    }
+    const sent = await uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retry, pause, budget, log });
+    return result(log, 0, now.state === 'none' ? `uploaded ${want.join(', ')} to ${target.tag}` : `finished ${target.tag}: ${sent.length ? `uploaded ${sent.join(', ')}` : 'nothing more was missing'}`);
   } finally {
     releaseLock(lock, owner);
   }
@@ -559,18 +679,30 @@ async function releaseRun({ o, p, cmd, home, config, env, childEnv, platform, ex
  */
 async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retry, pause, budget, log }) {
   let failures = 0;
-  const half = new Set();
+  const sent = [];
+  // Names gh sent (it said so, or answered "already exists") that the release did not list yet: never sent again blindly.
+  const awaiting = new Set();
   for (;;) {
-    const listed = new Map((await assetsOf()).map((a) => [a.name, a]));
+    const all = await assetsOf();
+    const listed = new Map(all.map((a) => [a.name, a]));
     const pending = [];
-    half.clear();
+    const half = new Set();
+    const unlisted = new Set();
     for (const f of files) {
-      const a = listed.get(path.basename(f));
-      if (!a) pending.push(f);
-      else if (a.state !== 'uploaded') half.add(path.basename(f));
-      else if (a.size !== statSync(f).size) throw new Error(`after the upload the release does not list ${path.basename(f)} at its size`);
+      const name = path.basename(f);
+      const a = listed.get(name);
+      if (!a) { if (awaiting.has(name)) unlisted.add(name); else pending.push(f); }
+      else {
+        awaiting.delete(name);
+        if (a.state !== 'uploaded') half.add(name);
+        else if (a.size !== statSync(f).size) throw new Stop(3, `${target.tag} lists ${name} at ${a.size} bytes, the build's is ${statSync(f).size}: a person must look; nothing was replaced or deleted`);
+      }
     }
-    if (!pending.length && !half.size) return;
+    if (!pending.length && !half.size && !unlisted.size) {
+      const problems = githubProblems(all, files, p);
+      if (problems.length) throw new Stop(3, `after the upload ${target.tag} does not match this build: ${problems.join('; ')}: a person must look`);
+      return sent;
+    }
     if (pending.length) {
       // Last, on the files as they are now: every one there, and the .sig a signature of the list by the pinned key.
       const gone = files.filter((f) => !existsSync(f));
@@ -583,7 +715,16 @@ async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retr
         const uploaded = await ghOnce(['release', 'upload', target.tag, file, '--repo', Repo], { timeoutMs: uploadLimitMs(statSync(file).size) });
         if (uploaded.trim()) log(uploaded.trimEnd());
         failures = 0;
+        sent.push(path.basename(file));
+        awaiting.add(path.basename(file)); // until a read lists it
       } catch (e) {
+        if (e instanceof GhFailure && !e.connection && /already.?exists/i.test(e.message)) {
+          // The read just before did not list it, yet GitHub has it (a cut-off upload): not sent again; the next read
+          // judges what the release lists, and if it still does not, it is waited for in the same budget.
+          log(`> ${path.basename(file)}: GitHub says it already exists, but the release did not list it: not sending it again; reading the release again`);
+          awaiting.add(path.basename(file));
+          continue;
+        }
         if (!(e instanceof GhFailure) || !e.connection) throw e;
         if (budget.left <= 0) throw new Stop(6, `the connection failed until the ${RetryBudgetMs / 60_000} minutes of waiting were up while uploading ${path.basename(file)} to ${target.tag} (${e.message}); ${halfText(half)}trying again later may work`);
         log(`> ${path.basename(file)}: ${e.message}`);
@@ -591,12 +732,14 @@ async function uploadFiles({ files, out, keys, target, p, assetsOf, ghOnce, retr
       }
       continue;
     }
-    // Only half-sent files are left: wait for them to complete.
+    // Only half-sent files, or files sent but not listed yet, are left: wait for them (they may still complete or show up).
     if (budget.left <= 0) {
-      const names = [...half].join(', ');
-      throw new Stop(6, `${names} on ${target.tag} is still not complete (GitHub lists it as half-sent) after ${RetryBudgetMs / 60_000} minutes of waiting; trying again later may work, or a person can delete that one unfinished file on the release page`);
+      const parts = [];
+      if (half.size) parts.push(`${[...half].join(', ')} on ${target.tag} is still not complete (GitHub lists it as half-sent)`);
+      if (unlisted.size) parts.push(`${[...unlisted].join(', ')} was sent to ${target.tag} but the release still does not list it`);
+      throw new Stop(6, `${parts.join('; ')} after ${RetryBudgetMs / 60_000} minutes of waiting; trying again later may work${half.size ? ', or a person can delete that one unfinished file on the release page' : ''}`);
     }
-    log(`> waiting for ${[...half].join(', ')} to complete`);
+    log(`> waiting for ${[...half, ...unlisted].join(', ')} to complete or be listed`);
     await pause(failures++);
   }
 }
