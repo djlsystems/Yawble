@@ -431,8 +431,12 @@ public sealed partial class TeamRepos
                     if (run.ExitCode != 0)
                     {
                         var said = PersonGitPush.Redact(string.Join('\n', run.Stderr, run.Stdout).Trim());
-                        throw new TeamGitRefusal(PersonGitPush.IsRefused(said) ? "push_rejected" : "push_failed",
-                            $"origin's {branch} was not changed (it moved on origin since the last fetch, or the push failed); nothing changed. git said: {said}");
+                        if (!PersonGitPush.IsRefused(said))
+                            throw new TeamGitRefusal("push_failed", $"origin's {branch} was not changed ({PushRefusal.FailureLine(said)}); nothing changed.");
+                        var refusal = PushRefusal.WhyOf(said);
+                        throw new TeamGitRefusal("push_rejected", PushRefusal.IsStale(said) || refusal == PushRefusal.Rewritten
+                            ? $"origin's copy of {branch} moved since the last fetch, so it was not changed; nothing changed. Fetch and look at the plan again."
+                            : $"origin refused to change {branch}: {refusal.TrimEnd('.')}. Nothing changed.");
                     }
                 }
                 var stamp = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
