@@ -89,6 +89,28 @@ public class TestingSkillsTests
             Assert.Contains(point, body);
     }
 
+    /// <summary>The backlog is the person's: an agent files only a fault that was seen; anything else is a suggestion in its report.</summary>
+    [Fact]
+    public void OnlyARealFaultIsFiledUnasked_EverywhereTheTextsSpeakOfTheBacklog()
+    {
+        static string Flat(string s) => Regex.Replace(s, @"\s+", " ");
+        var manager = Flat(Yawble.Core.Teams.RoleTexts.Manager);
+        Assert.Contains("On your own, add one only for a real bug or issue", manager);
+        Assert.Contains("Anything else needs the person's yes first", manager);
+        Assert.Contains("Suggestions, not filed", manager);
+        Assert.Contains("Suggestions, not filed", Flat(Body("wrap-up")));
+        Assert.Contains("File a backlog item only for a real fault", Flat(Body("test-health-review")));
+        foreach (var text in new[] { manager, Flat(Body("wrap-up")), Flat(Body("testing-strategy")), Flat(Body("test-health-review")) })
+        {
+            Assert.DoesNotContain("file follow-up", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("files follow-up", text, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("file a backlog item for one", text);
+            Assert.DoesNotContain("one backlog item per finding", text, StringComparison.OrdinalIgnoreCase);
+        }
+        var tool = Yawble.Core.Gateway.McpBusServer.ToolList().Select(n => n!.AsObject()).Single(o => o["name"]!.GetValue<string>() == "backlog");
+        Assert.Contains("only for a real bug or issue that was seen going wrong", tool["description"]!.GetValue<string>());
+    }
+
     [Fact]
     public void TestHealthReview_CountsProcessesNotRows_AndSplitsReusedFromAttached()
     {
