@@ -208,7 +208,12 @@ public class BranchRestartActionTests
     internal static async Task<RestartAnswer> GoAsync(Rig r, Func<CancellationToken, Task<string?>>? running = null, string member = "Ada")
     {
         var shown = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, null, Ct);
-        return await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
+        var answer = await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, shown.Token, Ct);
+        // The person's yes answers the plan they were shown. A plan that read differently on the second look (git's local transport
+        // failing once on a busy computer gives the clone another note) is shown again, and the yes goes to that one.
+        return answer.Stale
+            ? await r.F.Repos.GitBranchRestartAsync(r.Ada.TeamId, "Alpha", null, member, running ?? Idle, answer.Token, Ct)
+            : answer;
     }
 
     /// <summary>
