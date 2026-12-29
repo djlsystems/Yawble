@@ -233,6 +233,49 @@ public partial class TeamMoveReadyTests
         foreach (var subject in StoreSubjects) Assert.NotNull(Json(again.First(i => i.Subject == subject))["what"]);
     }
 
+    /// <summary>A credential store with an existence check that throws as a locked store does while <see cref="Locked"/> is set.</summary>
+    private sealed class LockableStore : Yawble.Core.Credentials.ICredentialStore, Yawble.Core.Ops.ICredentialIndex
+    {
+        private readonly Dictionary<string, string> _values = new(StringComparer.Ordinal);
+        public Func<string, bool>? Locked { get; set; }
+        public string Kind => "lockable";
+        public string? Get(string key) => _values.GetValueOrDefault(key);
+        public void Set(string key, string value) => _values[key] = value;
+        public bool Delete(string key) => _values.Remove(key);
+        public bool Has(string key) => Locked?.Invoke(key) == true ? throw new Yawble.Core.Credentials.CredentialStoreException("the store is locked") : _values.ContainsKey(key);
+        public IReadOnlyList<string> KeysWithPrefix(string prefix) => [.. _values.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal))];
+    }
+
+    [Fact]
+    public async Task ALockedRealStore_DuringAMove_LosesNoItem_AndTheConnectionItemHasItsFieldsWhenTheStoreAnswers()
+    {
+        await using var r = await Package();
+        var store = new LockableStore();
+        var connections = new Yawble.Core.Connections.ConnectionService(store, r.TargetDb.ConnectionString);
+        var probe = new DependencyProbe(
+            connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)),
+            connectionState: (_, name, fields) => ConnectionReadiness.Of(connections, name, fields));
+        r.TargetEngine.ReadyChecklist.Probe = probe;
+        store.Locked = _ => true;
+
+        var (result, items) = await Move(r);
+        var team = result.Import.TeamId;
+
+        var connection = Assert.Single(items, i => i.Subject == TeamReadyChecklist.MadeConnection);
+        AssertNotChecked(connection);
+        Assert.Equal(result.Links!.Created.Single(m => m.Type == "connection").Id, Json(connection)["id"]!.GetValue<long>());
+        AssertNotChecked(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection));
+
+        store.Locked = null;
+        var open = Json(Assert.Single(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection));
+        Assert.Equal("token", Assert.Single(open["fields"]!.AsArray())!["key"]!.GetValue<string>());
+        Assert.False(open.ContainsKey("unchecked"));
+
+        connections.Save(result.Links.Created.Single(m => m.Type == "connection").Id, "Twilio", [new("region", "region", false, FieldValue), new("token", "token", true, null)],
+            new Dictionary<string, string> { ["token"] = "token-value-marker-63" });
+        Assert.DoesNotContain(await r.TargetEngine.ReadyChecklistAsync(team, Ct), i => i.Subject == TeamReadyChecklist.MadeConnection);
+    }
+
     [Fact]
     public async Task ADatabaseErrorOnOneItem_SaysThatItCouldNotBeChecked_AndTheOthersKeepTheirWords()
     {
