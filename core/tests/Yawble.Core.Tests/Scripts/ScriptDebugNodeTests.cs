@@ -109,7 +109,8 @@ public sealed class ScriptDebugNodeTests : IDisposable
                 var accept = listener.AcceptTcpClientAsync(Ct).AsTask();
                 var info = new ProcessStartInfo(node) { UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true };
                 info.ArgumentList.Add("-e");
-                info.ArgumentList.Add($"require('net').connect({port}, '127.0.0.1').on('connect', function () {{ this.end(); }}).on('error', (e) => {{ console.error(e.message); process.exitCode = 1; }});");
+                // destroy(), not end(): after end() Node.js stays until this side closes too, which it does only once the probe has ended.
+                info.ArgumentList.Add($"require('net').connect({port}, '127.0.0.1').on('connect', function () {{ this.destroy(); }}).on('error', (e) => {{ console.error(e.message); process.exitCode = 1; }});");
                 info.Environment.Remove("NODE_OPTIONS");
                 using var probe = Process.Start(info)!;
                 var error = probe.StandardError.ReadToEndAsync(Ct);
