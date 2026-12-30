@@ -338,11 +338,23 @@ public sealed partial class BusEngine
         await ForgetOlderMoveNotesAsync(result);
         var notes = await Task.Run(() => WriteArrivalChecklist(result, needs, asCopy, file, linking), CancellationToken.None);
         if (notes.Count > 0) result = result with { Needs = [.. result.Needs, .. notes] };
+        result = await AskOriginsAsync(result, ct);
         if (secrets is null || secrets.WithoutSecrets || result.Secrets.Restored.Count == 0 || SecretsService is not { } service) return result;
         // The integration tokens are test-called once the team is here (outside the gate: the call goes out over the network).
         var signIn = await service.TestTokens(result.TeamId, result.Secrets.Restored, ct);
         return signIn.Count == 0 ? result
             : result with { Needs = [.. signIn, .. result.Needs], Secrets = result.Secrets with { SignInAgain = signIn } };
+    }
+
+    /// <summary>
+    /// Asks each address the import set as an origin once, outside the engine's gate and after the import is written (<see cref="RepoOriginAsk"/>);
+    /// the lines of those that did not answer join the import's needs. Nothing here fails or undoes the import.
+    /// </summary>
+    private static async Task<ImportResult> AskOriginsAsync(ImportResult result, CancellationToken ct)
+    {
+        if (result.Origins.Count == 0) return result;
+        var lines = await RepoOriginAsk.LinesAsync(result.Origins, ct);
+        return lines.Count == 0 ? result : result with { Needs = [.. result.Needs, .. lines] };
     }
 
     /// <summary>The sentence of <c>secrets_not_tied</c>: shown to the person, so it says what to do.</summary>
@@ -408,6 +420,7 @@ public sealed partial class BusEngine
         await ForgetOlderMoveNotesAsync(imported);
         var notes = await Task.Run(() => WriteArrivalChecklist(imported, needs, asCopy, file, ImportLinking.None, creating: setup is not null), CancellationToken.None);
         if (notes.Count > 0) imported = imported with { Needs = [.. imported.Needs, .. notes] };
+        imported = await AskOriginsAsync(imported, ct);
         if (setup is null || creating is null) return new CreatingImportResult(imported, null, null);
 
         var creator = LinkCreator ?? new TeamLinkCreate(_store.ConnectionString, _linkConnections ?? throw new BusRefusal("secrets_unavailable", "This computer has no Connections to create."), _store.Clock, Integrations);

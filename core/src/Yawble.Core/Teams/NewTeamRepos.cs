@@ -125,7 +125,7 @@ public static class NewTeamRepos
     internal static readonly AsyncLocal<Func<string, CancellationToken, Task<NewTeamRepoCheck>>?> ReachSeam = new();
 
     /// <summary>An address answers <c>git ls-remote</c> with the person's own git and sign-in (no prompt).</summary>
-    private static async Task<NewTeamRepoCheck> ReachAsync(string url, PersonGitPush? git, CancellationToken ct)
+    internal static async Task<NewTeamRepoCheck> ReachAsync(string url, PersonGitPush? git, CancellationToken ct)
     {
         if (ReachSeam.Value is { } seam) return await seam(url, ct);
         var r =await (git ?? new PersonGitPush(ReachTimeout)).RunAsync(System.IO.Path.GetTempPath(), ["ls-remote", "--heads", "--", url], ct);

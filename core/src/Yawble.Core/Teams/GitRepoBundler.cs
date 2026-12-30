@@ -58,7 +58,8 @@ public sealed class GitRepoBundler : ITeamRepoBundler
         }
         string? url = null;
         try { url = Run(step, repoPath, null, "remote", "get-url", "origin").Trim(); } catch (InvalidOperationException e) when (e is not GitStalledException) { }
-        return new RepoBundleInfo(heads, string.IsNullOrEmpty(url) ? null : url);
+        // Only the cleaned address leaves the repository: a password in the remote's address never reaches the file.
+        return new RepoBundleInfo(heads, RepoAddress.Clean(url));
     }
 
     /// <inheritdoc />
@@ -82,6 +83,13 @@ public sealed class GitRepoBundler : ITeamRepoBundler
             if (Run(step, destPath, null, "branch", "--list", local).Trim().Length == 0) Run(step, destPath, null, "branch", local, "origin/" + name);
         }
         Run(step, destPath, null, "remote", "remove", "origin");
+    }
+
+    /// <inheritdoc />
+    public void SetOrigin(string repoPath, string url, string repoName, CancellationToken ct)
+    {
+        var step = new Step("import", repoName, ct);
+        Run(step, repoPath, null, "remote", "add", "origin", "--", url);
     }
 
     /// <summary>The branch name after a change of the team's branch part: team/&lt;from&gt; and members/&lt;from&gt;/... take &lt;to&gt;.</summary>
