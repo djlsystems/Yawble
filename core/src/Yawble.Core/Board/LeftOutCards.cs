@@ -47,6 +47,39 @@ public static class LeftOutCards
         return true;
     }
 
+    /// <summary>
+    /// Why the card is out of Done, in one plain sentence: what the Needs you entry and the card's left-out hint say.
+    /// </summary>
+    public static string Why(CardRow card, IReadOnlyList<TrailRow> trail, IReadOnlySet<string> testers)
+    {
+        if (card.Member is not { } member) return "Nobody started it.";
+        var from = TesterRule.LatestAssignment(trail) + 1;
+        switch (card.Status)
+        {
+            case "queued":
+                return trail.Skip(from).Any(t => RunKinds.Contains(t.Kind) && string.Equals(t.Source, member, StringComparison.OrdinalIgnoreCase))
+                    ? "It is still queued." : "Nobody started it.";
+            case "running": return $"{member}'s run has not finished.";
+            case Lanes.Stopped: return $"{member}'s run was stopped before it finished.";
+            case "failed": return $"{member}'s run failed.";
+            case "blocked": return $"{member} reported it blocked.";
+            case "needs-decision": return $"{member} asked a question about it.";
+            case "done": return "It was moved out of Done.";
+        }
+        var untested = TesterRule.UntestedTester(card, trail, testers);
+        var who = untested ?? member;
+        var end = TesterRule.LastRunEnd(trail, from, who);
+        if (end is not null && end != TesterRule.RanAndHandedBack && end != TesterRule.RanWithoutHandBack)
+            return end.Contains("exit -1)", StringComparison.Ordinal) ? $"{who}'s run was cut off before it finished."
+                : end.Contains("exit ", StringComparison.Ordinal) ? $"{who}'s run failed before it finished."
+                : $"{who}'s run ended without finishing it.";
+        if (untested is not null) return $"{untested} has not tested it since it was last assigned.";
+        return card.Placed ? "It was moved out of Done by hand." : "It was finished but not moved to Done.";
+    }
+
+    /// <summary>The trail kinds a member's run writes: a card with none since its latest assignment was not started.</summary>
+    private static readonly HashSet<string> RunKinds = ["progress", "run ended", "handed back", "blocked", "asked", "failed", "stopped", "rate limited"];
+
     /// <summary>The raise line on the card's trail.</summary>
     public static string TrailLine(long deliverable, CardRow card) =>
         $"Raised in Needs You: deliverable {deliverable} completed but this card is still {LaneLabel(card.Lane)}. " +

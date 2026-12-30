@@ -80,6 +80,8 @@ public sealed partial class BusEngine
                     throw new BusRefusal("not_drained", $"'{team.Name}' did not finish pausing, so it was not exported. Nothing was changed.");
             }
             var root = _store.AppDataRoot ?? throw new BusRefusal("no_app_root", "this computer has no app folder to export from");
+            // The file carries the cards, and the computer that reads it never applies the thread to them: they are current now.
+            if (Board is { } board) await board.ProjectAsync(ct);
             var source = await WithGate(() => ExportSourceOf(teamId, team.Name, root), ct);
             CheckHomeFiles(source, options);
             if (op is not null && secrets is not null) BackgroundOps.Update(op, e => { e.Step = "secrets"; e.StepDetail = null; });

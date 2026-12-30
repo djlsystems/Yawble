@@ -488,6 +488,23 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public void SetCursor(long seq) =>
         Exec("INSERT INTO board_cursor (id, seq) VALUES (1, $s) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq;", ("$s", seq));
 
+    private const string ImportedKey = "board.importedMessages";
+
+    /// <summary>
+    /// The messages numbered <paramref name="first"/> to <paramref name="last"/> came in with an imported team, whose cards
+    /// came with what they said: the board never applies them. Written in the import's own transaction.
+    /// </summary>
+    internal static void PassImported(SqliteConnection c, SqliteTransaction tx, long first, long last) =>
+        c.Exec(tx, """
+            INSERT INTO app_meta (key, value) VALUES ($k, json_array(json_array($f, $l)))
+            ON CONFLICT(key) DO UPDATE SET value = json_insert(value, '$[#]', json_array($f, $l));
+            """, ("$k", ImportedKey), ("$f", first), ("$l", last));
+
+    /// <summary>The ranges of message numbers imports brought in (<see cref="PassImported"/>).</summary>
+    public IReadOnlyList<(long First, long Last)> Imported() =>
+        Query("SELECT json_extract(j.value, '$[0]'), json_extract(j.value, '$[1]') FROM app_meta a, json_each(a.value) j WHERE a.key = $k;",
+            r => (r.GetInt64(0), r.GetInt64(1)), ("$k", ImportedKey));
+
     // ---------------------------------------------------------------- plumbing
 
     private static string Clip(string s, int max)

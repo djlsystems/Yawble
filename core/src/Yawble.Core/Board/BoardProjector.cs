@@ -446,7 +446,7 @@ public sealed class BoardProjector(BoardStore store)
 
     /// <summary>
     /// The deliverable ended. Completed: its cards go to Done, except members' cards waiting on a person (the Manager's
-    /// own card goes, failed or blocked too) and a tester's untested card.
+    /// own card goes, failed or blocked too) and a tester's untested card whose tester's run did not end by itself.
     /// Closed (by the person) or expired (by the app): every card of it goes to Done, a waiting one too: nobody works
     /// it any more. Either way every card not ended yet records the end: when, and how (completed, closed or
     /// expired); an expired deliverable's end is its last real activity, so the expiry adds no time to a card.
@@ -495,14 +495,22 @@ public sealed class BoardProjector(BoardStore store)
             // A member's card waiting on the person stays; the Manager's own card of the deliverable ends with it.
             if (Lanes.Loudness(card.Status) > 0 && !IsManager(card.Team, card.Member)) continue;
             // Declaring the deliverable complete leaves out a tester's card the tester has not tested, and says why.
+            // A tester whose run ended by itself without a verdict has finished with the card: it goes to Done, and says so.
+            string? noVerdictBy = null;
             if (m.Type == MessageTypes.DeliverableCompleted && card.Lane != Lanes.Done
-                && TesterRule.UntestedTester(card, store.Trail(card.Id), TestersOf(card.Team)) is { } untested)
+                && store.Trail(card.Id) is var trail && TesterRule.UntestedTester(card, trail, TestersOf(card.Team)) is { } untested)
             {
-                store.AddTrail(card.Id, BoardSource, "comment", $"Left out of Done when the deliverable was declared complete: {untested} has not " +
-                    $"tested it since it was last assigned. Give it to {untested} with tell (card: {card.Id}), or move it to done with the reason in note.", _at);
-                continue;
+                if (card.Status is "completed" or "handback") noVerdictBy = TesterRule.FinishedRunTester(card, trail, TestersOf(card.Team));
+                if (noVerdictBy is null)
+                {
+                    store.AddTrail(card.Id, BoardSource, "comment", $"Left out of Done when the deliverable was declared complete: {untested} has not " +
+                        $"tested it since it was last assigned. Give it to {untested} with tell (card: {card.Id}), or move it to done with the reason in note.", _at);
+                    continue;
+                }
             }
             store.Save(card with { Status = "done", Lane = Lanes.Done }, _at);
+            if (noVerdictBy is not null)
+                store.AddTrail(card.Id, BoardSource, "comment", $"Done with deliverable {m.CorrelationId}: {noVerdictBy} finished without a verdict on this card.", _at);
             if (m.Type == MessageTypes.DeliverableClosed)
                 store.AddTrail(card.Id, Who(m.Source), "deliverable closed", Text(Payload(m), "reason") ?? "closed without being declared complete", _at);
             else

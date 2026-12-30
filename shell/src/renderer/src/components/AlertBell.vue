@@ -3,6 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { TeamAlert } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText } from '../api';
+import { moveLeftOutToDone } from '../board/leftOutDone';
+import { readOnly } from '../remoteAccess';
 import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
@@ -14,9 +16,34 @@ import { alertSays, canDismiss, dismissAlerts, isInfo, notificationsSay, offersR
 // first, each with its team; choosing one opens that team's page (one with no team opens Needs you on the board, an info
 // item the Teams page). An info item has a Close, and Clear all closes every one listed. In the app's window the list has a Sound switch: whether something new that
 // waits makes a sound (sound: on, off, or null where there is no sound to switch, a remote view). The kernel memory
-// hold has Run anyway under it (ops.kernelMemoryOverride, when an api is given); it goes away with the next overview.
+// hold has Run anyway under it (ops.kernelMemoryOverride, when an api is given); it goes away with the next overview. A
+// card left out of Done says why, card by card, and has Move to Done (not in a read-only view); changed: cards were moved
+// or refused, so the overview is to be read again.
 const props = defineProps<{ alerts: TeamAlert[]; sound?: boolean | null; api?: YawbleApi | null }>();
-const emit = defineEmits<{ open: [alert: TeamAlert]; sound: [on: boolean] }>();
+const emit = defineEmits<{ open: [alert: TeamAlert]; sound: [on: boolean]; changed: [] }>();
+
+const leftOut = (a: TeamAlert) => (a.kind === 'card' ? a.cards ?? [] : []);
+// Kept here by alert, not by row: the list closes and the overview is read again while cards are still being moved.
+const moving = ref<Record<string, boolean>>({});
+const moveErrors = ref<Record<string, string[]>>({});
+const moveKey = (a: TeamAlert) => `${a.id ?? `${a.teamId}:${a.title}`}`;
+/** Moves every card the alert still names; one that is refused is said on the row and the others are still moved. */
+async function moveAll(a: TeamAlert) {
+  const api = props.api;
+  const key = moveKey(a);
+  if (!api || readOnly.value || moving.value[key]) return;
+  const cards = leftOut(a);
+  moving.value[key] = true;
+  delete moveErrors.value[key];
+  const refused: string[] = [];
+  for (const c of cards) {
+    try { await moveLeftOutToDone(api, c.id, 'Left out when its deliverable completed'); }
+    catch (e) { refused.push(cards.length > 1 ? `Card ${c.id}: ${errorText(e)}` : errorText(e)); }
+  }
+  if (refused.length) moveErrors.value[key] = refused;
+  delete moving.value[key];
+  emit('changed');
+}
 
 const overriding = ref(false);
 const overrideError = ref<string | null>(null);
@@ -105,9 +132,16 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
           <span class="bell-kind" data-test="alert-kind">{{ alertSays(a) }}<template v-if="ago(a.at)"> · {{ ago(a.at) }}</template></span>
           <span v-if="waitsOnYou(a)" class="bell-waiting" data-test="alert-waiting">{{ WaitingOnYouText }}</span>
           <span class="bell-title" data-test="alert-title">{{ a.title }}</span>
+          <span v-for="c in leftOut(a)" :key="c.id" class="bell-why" data-test="alert-card-why">{{ leftOut(a).length > 1 ? `Card ${c.id}: ${c.why}` : c.why }}</span>
         </button>
         <button class="bell-x" type="button" data-test="alert-discuss" title="Discuss with the Concierge" aria-label="Discuss with the Concierge" @click="discuss(a)"><Icon name="chat" :size="14" /></button>
         <button v-if="canDismiss(a)" class="bell-x" type="button" data-test="alert-dismiss" :title="closeSays(a)" :aria-label="closeSays(a)" @click="dismiss([a])"><Icon name="close" :size="14" /></button>
+        </div>
+        <div v-if="api && !readOnly && leftOut(a).length" class="bell-act">
+          <button type="button" class="bell-run bell-done" data-test="alert-card-done" :disabled="moving[moveKey(a)]" :aria-busy="!!moving[moveKey(a)]"
+            :title="leftOut(a).length > 1 ? 'Nobody works these cards any more: put them in Done' : 'Nobody works this card any more: put it in Done'"
+            @click="moveAll(a)"><BusyLabel :busy="!!moving[moveKey(a)]" text="Moving…">Move to Done</BusyLabel></button>
+          <span v-for="(m, j) in moveErrors[moveKey(a)]" :key="j" class="bell-error" data-test="alert-card-error" role="alert">{{ m }}</span>
         </div>
         <div v-if="api && offersRunAnyway(a)" class="bell-act">
           <button type="button" class="bell-run" data-test="alert-run-anyway" :disabled="overriding" :aria-busy="overriding"
@@ -154,5 +188,7 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 .bell-run:hover:not(:disabled) { background: var(--hover); }
 .bell-run:disabled { cursor: default; opacity: 0.7; }
 .bell-error { font-size: 12px; color: var(--bad); overflow-wrap: anywhere; }
+.bell-why { grid-column: 1 / -1; font-size: 12px; color: var(--ink); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .bell-row { padding: 12px 8px; } }
+@media (max-width: 759.98px) { .bell-done { min-height: 44px; padding: 0 12px; } }
 </style>

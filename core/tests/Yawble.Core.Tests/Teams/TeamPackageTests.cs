@@ -12,7 +12,7 @@ using Xunit;
 namespace Yawble.Core.Tests.Teams;
 
 /// <summary>Export team and Import team: the package, the preview's blocking issues, the name-clash step and the staging merge. Fakes only: no git, no program.</summary>
-public class TeamPackageTests : IDisposable
+public partial class TeamPackageTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -852,11 +852,20 @@ public class TeamPackageTests : IDisposable
         Assert.Equal(target.Scalar("SELECT max(seq) FROM messages;"), target.Scalar("SELECT seq FROM board_cursor;"));
         Assert.True(target.Scalar("SELECT count(*) FROM messages WHERE team_id = $t;", ("$t", second.TeamId)) >= 1);
 
-        // With no cursor row at all the import makes none.
+        // With no cursor row at all the import makes none: the imported range alone keeps the board off what came in.
         target.Exec("DELETE FROM board_cursor;");
         var (source3, id3) = await SourceWithAlpha2("Delta");
-        await target.Engine.ImportTeamAsync(Export(source3, id3, "delta.yawble-team"), null, Ct);
+        var third = await target.Engine.ImportTeamAsync(Export(source3, id3, "delta.yawble-team"), null, Ct);
         Assert.Equal(0, target.Scalar("SELECT count(*) FROM board_cursor;"));
+
+        // Every imported message is in a range, and none of the target's own is.
+        var ranges = new Yawble.Core.Board.BoardStore(target.Db.ConnectionString).Imported();
+        Assert.Equal(3, ranges.Count);
+        bool Passed(long seq) => ranges.Any(r => seq >= r.First && seq <= r.Last);
+        foreach (var team in new[] { first.TeamId, second.TeamId, third.TeamId })
+            Assert.True(Passed(target.Scalar("SELECT min(seq) FROM messages WHERE team_id = $t;", ("$t", team)))
+                && Passed(target.Scalar("SELECT max(seq) FROM messages WHERE team_id = $t;", ("$t", team))));
+        Assert.False(Passed(head));
     }
 
     private async Task<(Computer Source, long TeamId)> SourceWithAlpha2(string name = "Gamma")

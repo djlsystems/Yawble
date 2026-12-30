@@ -148,12 +148,14 @@ public class BoardTesterRuleTests
     }
 
     /// <summary>A tester's run that ended without handing back (stopped, or cut off after its final answer:
-    /// completed with exit -1) is not a test; deliverable_complete leaves the card out. One that handed back is.</summary>
+    /// completed with exit -1) is not a test. deliverable_complete leaves the card out, unless the run ended by itself
+    /// (exit code 0): then the tester has finished with it.</summary>
     [Theory]
-    [InlineData("""{"reason":"ok","handedBack":false}""")]
-    [InlineData("""{"reason":"stopped","handedBack":false,"run":{"end":"stopped","exitCode":-1}}""")]
-    [InlineData("""{"reason":"ok","run":{"exitCode":-1}}""")] // no handedBack at all: not a hand-back
-    public void ATestersRunThatDidNotHandBack_DoesNotCount(string completed)
+    [InlineData("""{"reason":"ok","handedBack":false}""", false)]
+    [InlineData("""{"reason":"stopped","handedBack":false,"run":{"end":"stopped","exitCode":-1}}""", true)]
+    [InlineData("""{"reason":"ok","run":{"exitCode":-1}}""", true)] // no handedBack at all: not a hand-back
+    [InlineData("""{"reason":"ok","handedBack":false,"run":{"exitCode":1}}""", true)]
+    public void ATestersRunThatDidNotHandBack_DoesNotCount(string completed, bool leftOut)
     {
         var (db, store, p) = Board("TesterWren");
         using var _ = db;
@@ -167,8 +169,87 @@ public class BoardTesterRuleTests
         Assert.NotEqual(Lanes.Done, store.Card(card.Id)!.Lane);
 
         p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "done" }, "payments/Manager", 44));
-        Assert.NotEqual(Lanes.Done, store.Card(card.Id)!.Lane);
-        Assert.Contains(store.Trail(card.Id), t => t.Kind == "comment" && t.Text.StartsWith("Left out of Done") && t.Text.Contains("TesterWren has not tested it"));
+        if (leftOut)
+        {
+            Assert.NotEqual(Lanes.Done, store.Card(card.Id)!.Lane);
+            Assert.Contains(store.Trail(card.Id), t => t.Kind == "comment" && t.Text.StartsWith("Left out of Done") && t.Text.Contains("TesterWren has not tested it"));
+        }
+        else
+        {
+            Assert.Equal(Lanes.Done, store.Card(card.Id)!.Lane);
+            var line = Assert.Single(store.Trail(card.Id), t => t.Kind == "comment" && t.Text.StartsWith("Done with"));
+            Assert.Equal((BoardProjector.BoardSource, "Done with deliverable 44: TesterWren finished without a verdict on this card."), (line.Source, line.Text));
+            Assert.Empty(LeftOutCards.Entries(store));
+        }
+    }
+
+    // ---------------------------------------------------------------- any tester of the card is enough
+
+    [Fact]
+    public void ACardMovedFromOneTesterToAnother_IsTestedByTheSecondsPass()
+    {
+        var (db, store, p) = Board("TesterBetty", "TesterWren");
+        using var _ = db;
+        var card = store.AddCard("payments", null, null, "Verify", "spec", "queued", Lanes.Todo, 70);
+        p.Apply(Claim("TesterBetty", card.Id, 70));
+        p.Apply(Claim("TesterWren", card.Id, 70));
+        p.Apply(M(MessageTypes.Handback, new { delivered = "PASS: 12 passed" }, "payments/TesterWren", 70));
+
+        Assert.Equal(Lanes.Done, store.Card(card.Id)!.Lane);
+        Assert.Null(Untested(store, card.Id, "TesterBetty", "TesterWren"));
+
+        p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "done" }, "payments/Manager", 70));
+        Assert.DoesNotContain(store.Trail(card.Id), t => t.Kind == "comment");
+    }
+
+    // ---------------------------------------------------------------- why a card was left out
+
+    /// <summary>Card 70 is told to a tester, the given messages follow, and the deliverable is declared complete.</summary>
+    [Theory]
+    [InlineData("none", "Nobody started it.")]
+    [InlineData("progress", "TesterWren's run has not finished.")]
+    [InlineData("cutOff", "TesterWren's run was cut off before it finished.")]
+    [InlineData("failedRun", "TesterWren's run failed before it finished.")]
+    [InlineData("developerOnly", "TesterWren has not tested it since it was last assigned.")]
+    public void ACardStillLeftOut_SaysWhy(string what, string why)
+    {
+        var (db, store, p) = Board("TesterWren");
+        using var _ = db;
+        var card = store.AddCard("payments", null, null, "Verify", "spec", "queued", Lanes.Todo, 70);
+        p.Apply(Claim("TesterWren", card.Id, 70));
+        switch (what)
+        {
+            case "progress": p.Apply(M(MessageTypes.Progress, new { status = "testing" }, "payments/TesterWren", 70)); break;
+            case "cutOff": p.Apply(Raw(MessageTypes.Completed, """{"handedBack":false,"run":{"exitCode":-1}}""", "payments/TesterWren", 70)); break;
+            case "failedRun": p.Apply(Raw(MessageTypes.Completed, """{"handedBack":false,"run":{"exitCode":1}}""", "payments/TesterWren", 70)); break;
+            case "developerOnly":
+                p.Apply(Claim("DeveloperPriya", card.Id, 70));
+                p.Apply(M(MessageTypes.Handback, new { delivered = "fixed" }, "payments/DeveloperPriya", 70));
+                p.Apply(Raw(MessageTypes.Completed, """{"handedBack":true,"run":{"exitCode":0}}""", "payments/DeveloperPriya", 70));
+                break;
+        }
+
+        p.Apply(M(MessageTypes.DeliverableCompleted, new { delivered = "done" }, "payments/Manager", 70));
+
+        var left = store.Card(card.Id)!;
+        Assert.NotEqual(Lanes.Done, left.Lane);
+        Assert.Equal(card.Id, Assert.Single(Assert.Single(LeftOutCards.Entries(store)).Cards).Id);
+        Assert.Equal(why, LeftOutCards.Why(left, store.Trail(card.Id), Set("TesterWren")));
+    }
+
+    [Fact]
+    public void AnUnassignedCard_AndATesterThatFinishedWithoutAVerdict_SayWhy()
+    {
+        var (db, store, _) = Board();
+        using var __ = db;
+        var planned = store.AddCard("payments", null, null, "Verify", "spec", "queued", Lanes.Todo, null);
+        Assert.Equal("Nobody started it.", LeftOutCards.Why(planned, [], Set("TesterWren")));
+
+        // A card left out before this rule: the tester's run ended by itself, and still nobody has tested it.
+        var old = store.AddCard("payments", "TesterWren", null, "Verify", "spec", "completed", Lanes.InProgress, null);
+        store.AddTrail(old.Id, "Manager", "assigned", "Assigned to TesterWren: verify");
+        store.AddTrail(old.Id, "TesterWren", "run ended", TesterRule.RanWithoutHandBack);
+        Assert.Equal("TesterWren has not tested it since it was last assigned.", LeftOutCards.Why(old, store.Trail(old.Id), Set("TesterWren")));
     }
 
     [Fact]

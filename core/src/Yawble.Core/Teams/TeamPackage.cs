@@ -414,6 +414,7 @@ public static class TeamPackage
                     ["notCarried"] = skippedList,
                 };
                 if (setup is not null) manifest["setup"] = new JsonObject { ["entries"] = setup.Entries, ["bytes"] = setup.Bytes.Length };
+                if (TeamAlertDismissals.Collect(c, teamId, team.Name) is { Count: > 0 } dismissed) manifest[TeamAlertDismissals.ManifestField] = dismissed;
                 var manifestBytes = Encoding.UTF8.GetBytes(manifest.ToJsonString(new JsonSerializerOptions { WriteIndented = true }));
                 var entry = zip.CreateEntry(ManifestEntry, CompressionLevel.Optimal);
                 using (var es = entry.Open()) es.Write(manifestBytes);

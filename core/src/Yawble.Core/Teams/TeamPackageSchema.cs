@@ -1,5 +1,6 @@
 using System.Globalization;
 using Microsoft.Data.Sqlite;
+using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 
 namespace Yawble.Core.Teams;
@@ -249,6 +250,16 @@ internal static class TeamPackageSchema
         return null;
     }
 
+    /// <summary>
+    /// The team's messages, and the stall raises of its deliverables: the app publishes a raise, so it names no team, and
+    /// without it the imported deliverable is raised anew and a dismissed "stalled" alert shows again. A raise goes only
+    /// with its cause, which a row may not point past.
+    /// </summary>
+    private const string TeamMessages =
+        "(\"team_id\" = $t OR (\"team_id\" IS NULL AND \"type\" = '" + DeliverableStallRules.StalledType + "'"
+        + " AND \"correlation_id\" IN (SELECT \"id\" FROM \"deliverable_heads\" WHERE \"team_id\" = $t)"
+        + " AND (\"causation_seq\" IS NULL OR \"causation_seq\" IN (SELECT \"seq\" FROM \"messages\" WHERE \"team_id\" = $t))))";
+
     private static string WhereOf(TeamTable t, Func<string, HashSet<string>> columnsOf)
     {
         if (CarriedShared.TryGetValue(t.Name, out var shared)) return shared;
@@ -260,7 +271,7 @@ internal static class TeamPackageSchema
             case TeamDataGroup.Member: return "\"member_id\" IN (SELECT id FROM members WHERE team_id = $t)";
             case TeamDataGroup.TeamName: return columns.Contains("team_id") ? "\"team_id\" = $t" : "\"team\" = $name COLLATE NOCASE";
             case TeamDataGroup.Bus:
-                return t.Name == "messages" ? "\"team_id\" = $t" : "\"subscriber\" LIKE $prefix ESCAPE '\\'";
+                return t.Name == "messages" ? TeamMessages : "\"subscriber\" LIKE $prefix ESCAPE '\\'";
             default:
                 if (columns.Contains("team_id")) return "\"team_id\" = $t";
                 var parent = TeamDataRegistry.Find(t.Parent) ?? throw new InvalidOperationException($"{t.Name} has no parent in the registry");
