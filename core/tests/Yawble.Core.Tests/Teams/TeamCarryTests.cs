@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 using Yawble.Core.Tasks;
 using Yawble.Core.Teams;
@@ -125,6 +126,71 @@ public class TeamCarryTests : IDisposable
         Assert.Equal(Pin.ToJson(), approval.Carried!.ToJson());
         Assert.Equal("person", approval.ApprovedBy);
         Assert.Null(target.Approval(target.Task(result.TeamId, "lint")!.Id));
+    }
+
+    [Fact]
+    public void AMembersPolicy_Arrives_WhenThisComputersPolicyTableHasTheColumnNoMigrationAdds()
+    {
+        long ada;
+        using (var s = _source.OpenStore()) ada = s.AddMember(_alpha, "Ada", MemberRole.Member).Id;
+        // Reading through the store is what adds policy_refused_start, on both computers.
+        Assert.Null(new Yawble.Core.Policy.PolicyStore(_source.ConnectionString).PolicyRefusedStart(ada));
+        Assert.Null(new Yawble.Core.Policy.PolicyStore(_target.ConnectionString).PolicyRefusedStart(1));
+        Exec(_source, "INSERT INTO member_policy (member_id, override_json, policy_refused_start, updated_at) VALUES ($m, '{}', 'refused there', 't');", ("$m", ada));
+
+        var result = Import(Export());
+
+        Assert.Equal(1, Scalar(_target, "SELECT count(*) FROM member_policy p JOIN members m ON m.id = p.member_id WHERE m.team_id = $t AND p.override_json = '{}' AND p.policy_refused_start = 'refused there';", ("$t", result.TeamId)));
+    }
+
+    /// <summary>A chat about any team that names Alpha in a message and a watch, and one opened on Alpha.</summary>
+    private void SourceChats()
+    {
+        Exec(_source, "INSERT INTO concierge_conversations (id, title, cli, team_id, created_at, updated_at) VALUES ('general', 'chat', 'claude', NULL, 't', 't'), ('of-alpha', 'chat', 'claude', $t, 't', 't');", ("$t", _alpha));
+        Exec(_source, "INSERT INTO concierge_messages (conversation_id, role, text, at, team, team_id) VALUES ('general', 'update', 'Alpha finished', 't', 'Alpha', $t), ('of-alpha', 'user', 'hi', 't', 'Alpha', $t);", ("$t", _alpha));
+        Exec(_source, "INSERT INTO concierge_watches (conversation_id, team, team_id, what, since_seq, created_at, expires_at, state) VALUES ('general', 'Alpha', $t, 'the release', 0, 't', 't', 'active');", ("$t", _alpha));
+    }
+
+    private const string ChatRows = "SELECT (SELECT count(*) FROM concierge_conversations) + (SELECT count(*) FROM concierge_messages) + (SELECT count(*) FROM concierge_watches);";
+
+    [Fact]
+    public void ConciergeChats_AreNeverInTheFile_AndDoNotStopTheImport()
+    {
+        SourceChats();
+
+        var file = Export();
+        using (var zip = ZipFile.OpenRead(file)) Assert.DoesNotContain(zip.Entries, e => e.FullName.Contains("concierge", StringComparison.OrdinalIgnoreCase));
+        Assert.DoesNotContain(Manifest(file)["tables"]!.AsArray(), t => t!["name"]!.GetValue<string>().StartsWith("concierge_", StringComparison.Ordinal));
+        Import(file);
+
+        Assert.Equal(0, Scalar(_target, ChatRows));
+        Assert.Equal(5, Scalar(_source, ChatRows)); // the person's own are untouched
+    }
+
+    [Fact]
+    public void AFileThatStillHoldsConciergeChats_IsImportedWithoutThem()
+    {
+        var file = Export();
+        // As a file made before: a message of a chat the file does not hold.
+        var row = $$"""{"id":1,"conversation_id":"general","role":"update","text":"x","at":"t","tools":"[]","team":"Alpha","team_id":{{_alpha}}}""" + "\n";
+        using (var zip = ZipFile.Open(file, ZipArchiveMode.Update))
+        {
+            var entry = zip.GetEntry("manifest.json")!;
+            JsonObject manifest;
+            using (var r = new StreamReader(entry.Open())) manifest = JsonNode.Parse(r.ReadToEnd())!.AsObject();
+            var table = manifest["tables"]!.AsArray().First(t => t!["name"]!.GetValue<string>() == "teams")!.DeepClone().AsObject();
+            table["name"] = "concierge_messages";
+            table["sha256"] = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(row))).ToLowerInvariant();
+            manifest["tables"]!.AsArray().Add(table);
+            entry.Delete();
+            using (var w = new StreamWriter(zip.CreateEntry("manifest.json").Open())) w.Write(manifest.ToJsonString());
+            using (var w = new StreamWriter(zip.CreateEntry("db/concierge_messages.jsonl").Open())) w.Write(row);
+        }
+
+        var result = Import(file);
+
+        Assert.True(result.TeamId > 0);
+        Assert.Equal(0, Scalar(_target, ChatRows));
     }
 
     [Fact]

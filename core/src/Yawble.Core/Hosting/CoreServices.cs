@@ -608,7 +608,7 @@ public sealed class CoreServices : IAsyncDisposable
                 {
                     var id = Yawble.Core.Policy.AgentClis.Id(cli);
                     var d = found.FirstOrDefault(c => string.Equals(c.CliId, id, StringComparison.OrdinalIgnoreCase));
-                    var models = d is { Found: true } ? Yawble.Core.Agents.ModelCatalog.Known(cli).Select(m => new Yawble.Core.Link.ReportedModel(m, "known")).ToList() : [];
+                    var models = d is { Found: true } ? Yawble.Core.Agents.ModelCatalog.Known(cli, PublishedModels.Current().Document).Select(m => new Yawble.Core.Link.ReportedModel(m, "known")).ToList() : [];
                     return new Yawble.Core.Link.ReportedAgent(id, d is { Found: true }, d?.Version, models);
                 }).ToList();
             },
@@ -879,17 +879,23 @@ public sealed class CoreServices : IAsyncDisposable
         BindNeedsYouToWindow();
     }
 
+    /// <summary>The public model catalog: fetched daily (Program runs it), read from disk or the built-in copy by the pickers.</summary>
+    public Yawble.Core.Agents.CatalogRefresher PublishedModels => _publishedModels ??= new(
+        new Yawble.Core.Agents.CatalogStore(Path.Combine(_dataDir, "catalog")), new Yawble.Core.Agents.CatalogClient(log: line => _log(line)), log: line => _log(line));
+    private Yawble.Core.Agents.CatalogRefresher? _publishedModels;
+
     /// <summary>The window's dispatcher and the last services it answers with.</summary>
     private void MakeDispatcher()
     {
-        // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the built-in list.
+        // The pickers' lists: the CLI's own listing, the person's CLI settings, the models runs used, the public model catalog.
         var catalog = new Yawble.Core.Agents.ModelCatalog(
             new Yawble.Core.Agents.CliModelListing(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), _env,
                 new Yawble.Core.Agents.RealCliProcessRunner(), cli => HostCliPath(Yawble.Core.Policy.AgentClis.Id(cli)), Launch.GrokModelsOutput,
                 seen: Launch.ModelsSeen),
             _cliModelSettings, new Yawble.Core.Agents.SqliteModelsUsed(_database),
             // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
-            cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)));
+            cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)),
+            published: () => PublishedModels.Current().Document);
         Concierge.ModelOffered = async (cli, model, ct) => Yawble.Core.Agents.ModelCatalog.IsOffered(await catalog.ListAsync(cli, false, ct), model, cli);
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
