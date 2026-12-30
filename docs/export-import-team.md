@@ -255,6 +255,14 @@ still needs you (the Team page lists it, see [Ready on this computer](#ready-on-
 
 The imported team is **paused** until you resume it, so nothing runs before you have checked it.
 
+**Cards arrive as they stood** on the other computer: the same lane, status and history. The export brings the Board up
+to date with the team's messages before it writes the file, and the import never applies those messages to the cards
+again. So a card that you or the Manager moved stays where it was put.
+
+An earlier version could apply them again after an import: a moved card went back to its old lane, and its history held
+lines twice. When Yawble is updated, it puts this right once. A card that you or the Manager had moved to Done goes back
+to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once.
+
 On this computer:
 - The team gets its own folder in the app's data, named after its key.
 - Its members' clones are rebuilt from the repositories in the file.

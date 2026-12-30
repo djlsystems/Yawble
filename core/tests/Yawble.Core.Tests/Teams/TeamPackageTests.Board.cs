@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Yawble.Core.Board;
 using Yawble.Core.Bus;
+using Yawble.Core.Storage;
 using Xunit;
 
 namespace Yawble.Core.Tests.Teams;
@@ -36,6 +37,8 @@ public partial class TeamPackageTests
         Told(pc, "Alpha", "Bea", work);
         Told(pc, "Alpha", "TesterTess", work);
         Say(pc, MessageTypes.Blocked, "Alpha/Ada", work, """{"reason":"a host is not allowed"}""");
+        // A hand-back makes a marker on the timeline.
+        Say(pc, MessageTypes.Handback, "Alpha/Bea", work, """{"delivered":"half of it"}""");
         Say(pc, MessageTypes.Blocked, "Alpha/Bea", work, """{"reason":"a tool is missing"}""");
         Say(pc, MessageTypes.Progress, "Alpha/TesterTess", work, """{"status":"reading"}""");
         var board = BoardOf(pc);
@@ -90,6 +93,102 @@ public partial class TeamPackageTests
         Assert.Equal(left.Id, Assert.Single(Assert.Single(board.LeftOutEntries()).Cards).Id);
         if (cursor != "no row")
             Assert.Equal(["told", "progress"], TrailOf(target, CardFor(target, "Beta", "Bob").Id).Select(t => t.Kind));
+    }
+
+    private const string Repair = "0132_replayed_board_history";
+
+    private static void RunRepair(Computer pc)
+    {
+        pc.Exec("DELETE FROM schema_migrations WHERE name = $n;", ("$n", Repair));
+        SchemaMigrator.Migrate(pc.Db.ConnectionString);
+    }
+
+    /// <summary>A team imported before the fix: nothing held the board off the imported messages, so it applied them all again.</summary>
+    private async Task<(Computer Source, Computer Target)> ImportedAndReplayed()
+    {
+        var (source, id) = await SourceWithMovedCards();
+        var target = await NewComputer("target");
+        await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        target.Exec("DELETE FROM app_meta WHERE key = 'board.importedMessages';");
+        await BoardOf(target).ProjectAsync(Ct);
+        return (source, target);
+    }
+
+    private const string TimelineTwins =
+        "SELECT count(*) FROM (SELECT 1 FROM board_timeline WHERE kind <> 'state' " +
+        "GROUP BY card_id, deliverable, member, kind, at, until, category, done, marker HAVING count(*) > 1);";
+
+    private static string Everything(Computer pc) => pc.Text(
+        """
+        SELECT (SELECT group_concat(concat_ws('|', id, status, lane, placed, updated_at), char(10)) FROM (SELECT * FROM board_cards ORDER BY id))
+            || (SELECT group_concat(concat_ws('|', id, card_id, at, source, kind, text), char(10)) FROM (SELECT * FROM board_trail ORDER BY id))
+            || (SELECT group_concat(concat_ws('|', id, card_id, kind, at, until, category, marker), char(10)) FROM (SELECT * FROM board_timeline ORDER BY id));
+        """)!;
+
+    [Fact]
+    public async Task TheRepair_MovesAnUndoneCardBackToDone_KeepsEachReplayedLineOnce_AndChangesNothingTheSecondTime()
+    {
+        var (source, target) = await ImportedAndReplayed();
+        var ada = CardFor(target, "Alpha", "Ada");
+        Assert.NotEqual(Lanes.Done, ada.Lane);
+        Assert.True(TrailOf(target, ada.Id).Count > TrailOf(source, CardFor(source, "Alpha", "Ada").Id).Count);
+        Assert.NotEqual(0, target.Scalar(TimelineTwins));
+
+        RunRepair(target);
+
+        foreach (var member in new[] { "Ada", "Bea" })
+        {
+            var now = CardFor(target, "Alpha", member);
+            Assert.Equal(("done", Lanes.Done, true), (now.Status, now.Lane, now.Placed));
+            var trail = TrailOf(target, now.Id);
+            Assert.Equal(TrailOf(source, CardFor(source, "Alpha", member).Id), trail.SkipLast(1));
+            Assert.Equal((BoardProjector.BoardSource, "done"), (trail[^1].Source, trail[^1].Kind));
+        }
+        // Never moved: its doubled lines go, and it stays where it is.
+        var tess = CardFor(target, "Alpha", "TesterTess");
+        Assert.NotEqual(Lanes.Done, tess.Lane);
+        Assert.Equal(TrailOf(source, CardFor(source, "Alpha", "TesterTess").Id), TrailOf(target, tess.Id));
+        Assert.Equal(0, target.Scalar(TimelineTwins));
+
+        var after = Everything(target);
+        RunRepair(target);
+        Assert.Equal(after, Everything(target));
+    }
+
+    [Fact]
+    public async Task TheRepair_LeavesACardThatHadNewWorkAfterTheMove()
+    {
+        var (_, target) = await ImportedAndReplayed();
+        var work = target.Scalar("SELECT deliverable FROM board_cards WHERE member = 'Ada';");
+        Told(target, "Alpha", "Ada", work);
+        Say(target, MessageTypes.Blocked, "Alpha/Bea", work, """{"reason":"still missing"}""");
+        await BoardOf(target).ProjectAsync(Ct);
+        var before = new[] { CardFor(target, "Alpha", "Ada"), CardFor(target, "Alpha", "Bea") };
+
+        RunRepair(target);
+
+        foreach (var was in before)
+        {
+            var now = CardFor(target, "Alpha", was.Member!);
+            Assert.Equal((was.Status, was.Lane), (now.Status, now.Lane));
+            Assert.NotEqual(Lanes.Done, now.Lane);
+        }
+    }
+
+    [Fact]
+    public async Task TheRepair_DoesNotTouchCardsThatWereNeverReplayed()
+    {
+        var (source, _) = await SourceWithMovedCards();
+        var board = BoardOf(source);
+        // Moved to Done and then told new work, and moved back out of Done by hand.
+        Told(source, "Alpha", "Ada", source.Scalar("SELECT deliverable FROM board_cards WHERE member = 'Ada';"));
+        await board.ProjectAsync(Ct);
+        await board.DispatchAsync("board.move", new JsonObject { ["id"] = CardFor(source, "Alpha", "Bea").Id, ["lane"] = Lanes.Todo }, Ct);
+        var before = Everything(source);
+
+        RunRepair(source);
+
+        Assert.Equal(before, Everything(source));
     }
 
     [Fact]
