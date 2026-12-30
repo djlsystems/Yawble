@@ -52,13 +52,16 @@ internal static class DismissedAlerts
     }
 
     /// <summary>
-    /// The stall watcher reads a team only while it is not paused. The messages seeded here are first counted as read:
-    /// a member's run on one of them would be movement in its deliverable.
+    /// The stall watcher reads a team only while it is not paused, and a member's run on a message seeded here would be
+    /// movement in its deliverable. So, while the team is still paused, a pass of the pump delivers every message (it
+    /// holds the engine's gate, and leaves every subscriber's cursor at the end of the log) and the deliveries are then
+    /// dropped: no later pass finds one of those messages again.
     /// </summary>
     public static async Task ShowStalls(BusEngine engine, string cs, string team)
     {
+        await engine.PumpPassAsync(Ct);
         using (var c = Db.Open(cs))
-            c.Exec("BEGIN IMMEDIATE; DELETE FROM pending_deliveries; DELETE FROM run_queue; UPDATE cursors SET position = (SELECT coalesce(max(seq), 0) FROM messages); COMMIT;");
+            c.Exec("DELETE FROM pending_deliveries;");
         await engine.ResumeTeamAsync(team, Ct);
         await engine.CheckStallsAsync(DateTimeOffset.UtcNow, Ct);
     }
