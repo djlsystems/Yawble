@@ -447,21 +447,15 @@ public class TeamImportCopyTests : IDisposable
 
         var result = await ImportCopy(pc);
 
-        var conversations = pc.Column("SELECT id FROM concierge_conversations ORDER BY rowid;");
-        Assert.Equal(2, conversations.Count);
-        Assert.Equal("conv-original", conversations[0]);
-        var copyConversation = pc.Text("SELECT id FROM concierge_conversations WHERE team_id = $id;", ("$id", result.TeamId))!;
-        Assert.NotEqual("conv-original", copyConversation);
-        // The copy's message and watch belong to the copy's conversation; the original's to the original's.
-        Assert.Equal(copyConversation, pc.Text("SELECT conversation_id FROM concierge_messages WHERE team_id = $id;", ("$id", result.TeamId)));
-        Assert.Equal(copyConversation, pc.Text("SELECT conversation_id FROM concierge_watches WHERE team_id = $id;", ("$id", result.TeamId)));
+        // The person's chat stays the original's alone: the copy has no conversation, message or watch.
+        Assert.Equal(["conv-original"], pc.Column("SELECT id FROM concierge_conversations;"));
+        Assert.Equal(0, pc.Scalar("SELECT (SELECT count(*) FROM concierge_messages WHERE team_id = $id) + (SELECT count(*) FROM concierge_watches WHERE team_id = $id);", ("$id", result.TeamId)));
         Assert.Equal("conv-original", pc.Text("SELECT conversation_id FROM concierge_messages WHERE team_id = $id;", ("$id", pc.TeamId)));
         Assert.Equal("conv-original", pc.Text("SELECT conversation_id FROM concierge_watches WHERE team_id = $id;", ("$id", pc.TeamId)));
 
         var copyRun = pc.Text("SELECT run_key FROM run_records WHERE team_id = $id;", ("$id", result.TeamId))!;
         Assert.NotEqual("r-original", copyRun);
         Assert.Equal("r-original", pc.Text("SELECT run_key FROM run_records WHERE team_id = $id;", ("$id", pc.TeamId)));
-        Assert.Equal(copyRun, pc.Text("SELECT run_key FROM concierge_messages WHERE team_id = $id;", ("$id", result.TeamId)));
         Assert.Equal(1, pc.Scalar("SELECT count(*) FROM usage_events WHERE run_key = $k AND member LIKE 'Alpha copy/%';", ("$k", copyRun)));
         Assert.Equal(1, pc.Scalar("SELECT count(*) FROM usage_events WHERE run_key = 'r-original' AND member LIKE 'Alpha/%';"));
         Assert.Equal(0, pc.Scalar("SELECT count(*) FROM pragma_foreign_key_check;"));
