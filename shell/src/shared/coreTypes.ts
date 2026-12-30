@@ -1164,7 +1164,9 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
  * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; info?: boolean; outcome?: 'done' | 'failed' | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; cards?: LeftOutAlertCard[] | null; info?: boolean; outcome?: 'done' | 'failed' | null }
+/** One card a "card" alert still names, and why it is out of Done. Lowest id first; null for every other kind, absent from an older core. */
+export interface LeftOutAlertCard { id: Ident; why: string }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
 export type AlertRef = { kind: string; id: string | number; fingerprint: string };
 /**

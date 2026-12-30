@@ -942,6 +942,9 @@ public https sites that are not on their allowlist, without a network request fo
     (`app.overview` alerts of kind `card`: `cards: [{ id, why }]`) and the card's own left-out hint say why, for
     example "Nobody started it.", "TesterWren has not tested it since it was last assigned." or "TesterWren's run was
     cut off before it finished."
+    Under the bell the entry shows those reasons (with several cards, each with its card) and a **Move to Done** button
+    that moves every card the entry still names. A card that cannot be moved is said on the entry, and the cards that
+    were moved stay moved. A read-only remote view has no button.
   - How a tester is recognised: a member other than the Manager whose name starts with "Tester" (Tester Wren), or
     whose job title contains the word test, tester, testers, testing or QA, in any case. The job title is the job
     text before its first colon ("Tester: builds and tests"), or its first line if it has no colon. Only whole words

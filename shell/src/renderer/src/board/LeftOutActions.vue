@@ -5,6 +5,7 @@ import type { Ident } from '../../../shared/coreTypes';
 import { callByName, errorText, resolveApi } from '../api';
 import { readOnly } from '../remoteAccess';
 import { displayName } from '../faces/faces';
+import { moveLeftOutToDone } from './leftOutDone';
 
 // The two things the person can do with a card left out of Done when its deliverable ended: move it to Done, or give it
 // back to a member to work again (the Manager is told and acts on it). The card is itself a button, so these are
@@ -20,7 +21,7 @@ async function run(which: 'done' | 'back') {
   error.value = null;
   const api = resolveApi(props.api);
   try {
-    if (which === 'done') await callByName(api, 'board.move', { id: props.id, lane: 'done', note: props.label });
+    if (which === 'done') await moveLeftOutToDone(api, props.id, props.label);
     else {
       const to = props.member ? displayName(props.member) : 'a member';
       await callByName(api, 'board.comment', { id: props.id, text: `${props.label}. Give this card back to ${to} to work on it again.` });
