@@ -275,6 +275,86 @@ public class CompletedDeliverableLeftoverCardsTests
         Assert.DoesNotContain(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "card");
     }
 
+    [Fact]
+    public async Task APersonsMove_AndTheManagersMove_TellTheScreensAtOnce_AndTheAlertNamesWhatIsLeft()
+    {
+        using var db = new TempDb();
+        var runner = new ScriptedRunner();
+        var store = new BoardStore(db.ConnectionString);
+        BoardService board = null!;
+        var moved = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        long managerCard = 0;
+        var told = 0;
+        var toldByTheMove = 0;
+        runner.On("payments/Manager", async (run, ct) =>
+        {
+            if (managerCard == 0 || moved.Task.IsCompleted) return RunResult.Ok;
+            try
+            {
+                await board.ProjectAsync(ct);
+                var before = told;
+                var said = await board.BoardToolAsync(run, new JsonObject { ["action"] = "move", ["card"] = managerCard, ["lane"] = "done", ["note"] = "no test needed" }, ct);
+                toldByTheMove = told - before;
+                moved.TrySetResult(said);
+            }
+            catch (Exception e) { moved.TrySetException(e); }
+            return RunResult.Ok;
+        });
+        await using var engine = new BusEngine(db.OpenStore(), runner, new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false });
+        board = new BoardService(store, engine);
+        engine.Board = board;
+        var teamId = await engine.CreateTeamAsync("payments", "Manager", "claude", null, Ct);
+        await engine.AddMemberAsync(teamId, "TesterWren", "claude", Ct);
+        board.LeftOutChanged = () => Interlocked.Increment(ref told);
+
+        // Three cards of a completed deliverable raised as left out.
+        CardRow Raised(string member, string status)
+        {
+            var card = store.AddCard("payments", member, null, "Verify", "spec", status, Lanes.Todo, 60);
+            store.AddTrail(card.Id, "Manager", "assigned", $"Assigned to {member}: verify");
+            store.AddTrail(card.Id, BoardProjector.BoardSource, LeftOutCards.TrailKind, "raised");
+            return card;
+        }
+        var first = Raised("TesterWren", "queued");
+        var second = Raised("TesterWren", "completed");
+        var third = Raised("TesterWren", "queued");
+        store.AddTrail(second.Id, "TesterWren", "run ended", "run ended (no hand-back, exit -1)");
+        store.EndCardsOf(60, "completed", DateTimeOffset.UtcNow.ToString("O"));
+
+        var alert = await CardAlertAsync(engine, db);
+        Assert.Equal(
+            [(first.Id, "Nobody started it."), (second.Id, "TesterWren's run was cut off before it finished."), (third.Id, "Nobody started it.")],
+            CardsOf(alert));
+        var hint = (await board.DispatchAsync("board.card", new JsonObject { ["id"] = second.Id }, Ct))!["waiting"]!["hint"]!.GetValue<string>();
+        Assert.Equal("TesterWren's run was cut off before it finished. Move it to Done, or give it back to a member to work it again.", hint);
+
+        var was = told;
+        await board.DispatchAsync("board.move", new JsonObject { ["id"] = first.Id, ["lane"] = "done" }, Ct);
+        Assert.True(told > was, "board.move did not tell the screens");
+        alert = await CardAlertAsync(engine, db);
+        Assert.Equal([second.Id, third.Id], CardsOf(alert).Select(c => c.Id));
+
+        was = told;
+        await board.DispatchAsync("board.edit", new JsonObject { ["id"] = third.Id, ["status"] = "done" }, Ct);
+        Assert.True(told > was, "board.edit did not tell the screens");
+        alert = await CardAlertAsync(engine, db);
+        Assert.Equal([second.Id], CardsOf(alert).Select(c => c.Id));
+        Assert.Equal(second.Id, WireId.Number(alert["cardId"]));
+
+        managerCard = second.Id;
+        await engine.StartAsync(Ct);
+        await engine.PersonTellAsync("payments", "Manager", "close it", ct: Ct);
+        Assert.StartsWith("ok:", await moved.Task.WaitAsync(TimeSpan.FromSeconds(30), Ct));
+        Assert.Equal(1, toldByTheMove);
+        Assert.Empty(board.LeftOutEntries());
+    }
+
+    private static async Task<JsonNode> CardAlertAsync(BusEngine engine, TempDb db) =>
+        Assert.Single((await OverviewAsync(engine, db))!["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "card")!;
+
+    private static List<(long Id, string Why)> CardsOf(JsonNode alert) =>
+        [.. alert["cards"]!.AsArray().Select(c => (WireId.Number(c!["id"]), c!["why"]!.GetValue<string>()))];
+
     private static async Task<JsonNode?> OverviewAsync(BusEngine engine, TempDb db)
     {
         var terminals = new TerminalHub(new AppEvents());

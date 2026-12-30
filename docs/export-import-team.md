@@ -255,6 +255,26 @@ still needs you (the Team page lists it, see [Ready on this computer](#ready-on-
 
 The imported team is **paused** until you resume it, so nothing runs before you have checked it.
 
+**Cards arrive as they stood** on the other computer: the same lane, status and history. The export brings the Board up
+to date with the team's messages before it writes the file, and the import never applies those messages to the cards
+again. So a card that you or the Manager moved stays where it was put.
+
+An earlier version could apply them again after an import: a moved card went back to its old lane, and its history held
+lines twice. When Yawble is updated, it puts this right once. A card that you or the Manager had moved to Done goes back
+to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once.
+
+**Alerts you dismissed stay dismissed.** The file holds the bell alerts you dismissed for this team, and no other
+team's. The import keeps them under the team's new name and numbers, beside the ones already dismissed on this computer:
+
+- A card left out of Done, and a stalled deliverable. A card alert shows again when a further card is left out.
+- A request still waiting for you (an approval, a program, a host, a tool or a folder), and the team's sync note. A sync
+  note shows again if its text has changed, for example when it names a branch that the new name renamed.
+
+An alert that belongs to this computer is not carried: a kernel memory warning, a release setup check, a Concierge
+action and a finished export or import. A card of a completed deliverable is in the file only with the closed
+deliverables, so without them neither the card nor its alert arrives. A file made by an earlier version holds no
+dismissed alerts, and an earlier version imports a newer file and leaves them out.
+
 On this computer:
 - The team gets its own folder in the app's data, named after its key.
 - Its members' clones are rebuilt from the repositories in the file.

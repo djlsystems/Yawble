@@ -928,11 +928,23 @@ public https sites that are not on their allowlist, without a network request fo
     need a reason.
   - If someone else's hand-back or finished run would put a tester's card in Done (for example after it was given
     back to a developer), the card stays In Progress. A comment says it is waiting for the tester.
-  - When the deliverable is declared complete, a tester's card the tester has not tested stays out of Done. A comment
-    says why.
-  - The tester has tested a card only when it hands back, or one of its runs finishes having handed back, after the
-    card was last assigned or given new work. A run that failed, a run that ended without a hand-back (for example one
-    that was stopped or cut off), a run from before that assignment, and its progress notes or comments do not count.
+  - When the deliverable is declared complete, a tester's card whose tester finished a run on it (exit code 0) since
+    it was last assigned goes to Done, also without a verdict. A comment says so: "Done with deliverable 12:
+    TesterWren finished without a verdict on this card." A card nobody started, one still queued or running, one
+    whose tester's run was cut off or failed, and one only someone else handed back stay out of Done. A comment says
+    why. This never passes over a tester's FAIL.
+  - A card has been tested when one tester it was ever assigned to hands back on it, or one of that tester's runs
+    finishes having handed back, after the card was last assigned or given new work. A run that failed, a run that
+    ended without a hand-back (for example one that was stopped or cut off), a run from before that assignment, and
+    progress notes or comments do not count.
+  - A card left out of Done when its deliverable was declared complete is listed under the bell and in Needs you, one
+    entry per deliverable, until every card it names is in Done, whoever moved it. For each card the entry
+    (`app.overview` alerts of kind `card`: `cards: [{ id, why }]`) and the card's own left-out hint say why, for
+    example "Nobody started it.", "TesterWren has not tested it since it was last assigned." or "TesterWren's run was
+    cut off before it finished."
+    Under the bell the entry shows those reasons (with several cards, each with its card) and a **Move to Done** button
+    that moves every card the entry still names. A card that cannot be moved is said on the entry, and the cards that
+    were moved stay moved. A read-only remote view has no button.
   - How a tester is recognised: a member other than the Manager whose name starts with "Tester" (Tester Wren), or
     whose job title contains the word test, tester, testers, testing or QA, in any case. The job title is the job
     text before its first colon ("Tester: builds and tests"), or its first line if it has no colon. Only whole words
@@ -1384,6 +1396,11 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - When the team repository has an origin, branches are pushed with your own git setup at each run's end. Pushes are
   never forced. The origin can be on any git host, or there can be none: a team repository with no origin keeps
   every branch on this computer.
+- **Team settings > Repositories** says when the main repository or a writable one has no address: the team can commit in
+  it, but cannot fetch, push or open pull requests. That is not a fault: a repository the app made has none. To give it
+  one, type it under **Address** (already filled in when the app has one to suggest) and press **Set address**; nothing
+  is sent before that. The repository's block then says whether the address answered, with the reason when it did not
+  (the address stays set). A refused address shows why, and what you typed stays.
 - When origin refuses a branch, the Manager's message about the ended run says why, for each refused branch: it was
   rewritten after it was pushed, GitHub's push protection found something shaped like a secret in a commit (with the
   commit and the file and line GitHub names, never the value or the link that allows it), or another rule of the

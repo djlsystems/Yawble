@@ -717,7 +717,8 @@ public static class TeamPackageImport
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
-                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null);
+                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null,
+                (main, tx, teamId, moved) => TeamAlertDismissals.Restore(main, tx, manifest[TeamAlertDismissals.ManifestField], sourceId, sourceName, finalName, teamId, moved));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
@@ -1338,7 +1339,8 @@ public static class TeamPackageImport
     /// the team's new id and what was not restored.
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
-        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null)
+        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null,
+        Action<SqliteConnection, SqliteTransaction, long, Func<string, long, long>>? dismissals = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1381,9 +1383,14 @@ public static class TeamPackageImport
                 main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
             }
             if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
-            // The board reads the bus from its cursor on: the imported messages are already told, so the cursor passes them.
-            if (previousMax >= 0 && tables.Any(t => t.Name == TeamPackageSchema.Messages))
-                main.Exec(tx, "UPDATE main.board_cursor SET seq = (SELECT coalesce(max(seq), 0) FROM main.messages) WHERE seq >= $p;", ("$p", previousMax));
+            // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
+            // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
+            var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
+            if (newest > previousMax)
+            {
+                Board.BoardStore.PassImported(main, tx, previousMax + 1, newest);
+                main.Exec(tx, "UPDATE main.board_cursor SET seq = $n WHERE seq >= $p;", ("$n", newest), ("$p", previousMax));
+            }
             var newTeamId = sourceTeamId + offsets["teams"];
             // A Connection's row number in the file is another Connection here, or none: the programs' bindings arrive open (see TeamProgramBindings).
             var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid, keepKeys: ctx.Creating);
@@ -1391,6 +1398,7 @@ public static class TeamPackageImport
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            dismissals?.Invoke(main, tx, newTeamId, (table, number) => number + offsets[tables.First(t => t.Name == table).Spaces["id"]]);
             beforeCommit?.Invoke(offsets);
             tx.Commit();
             return (newTeamId, restore);
