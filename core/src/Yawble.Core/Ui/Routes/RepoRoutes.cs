@@ -246,7 +246,7 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         return new JsonObject { ["repo"] = entry, ["reached"] = reached, ["reason"] = reason };
     }
 
-    private async Task<JsonNode?> AddRepoAsync(    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
+    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
     {
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         var team = await TeamNameOf(teamId, ct);

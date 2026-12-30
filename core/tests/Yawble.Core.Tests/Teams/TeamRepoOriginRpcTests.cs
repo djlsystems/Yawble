@@ -6,6 +6,7 @@ using Yawble.Core.Launch;
 using Yawble.Core.Link;
 using Yawble.Core.Policy;
 using Yawble.Core.Provenance;
+using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
 using Yawble.Core.Ui;
@@ -83,7 +84,7 @@ public sealed class TeamRepoOriginRpcTests : IAsyncLifetime
 
     private void SetSource(string name, string? source)
     {
-        using var c = Yawble.Core.Storage.Db.Open(_db.ConnectionString);
+        using var c = Db.Open(_db.ConnectionString);
         c.Exec("UPDATE team_extra_repos SET source = $s WHERE name = $n;", ("$s", source), ("$n", name));
     }
 
