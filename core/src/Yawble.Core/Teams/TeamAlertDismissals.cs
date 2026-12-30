@@ -56,9 +56,18 @@ internal static class TeamAlertDismissals
         long newTeamId, Func<string, long, long> moved)
     {
         if (list is not JsonArray rows) return;
-        bool Holds(string table, long id, string and = "", params (string, object?)[] args) =>
-            main.ScalarLong(tx, $"SELECT count(*) FROM stg.{table} WHERE id = $id AND team_id = $team{and};", [("$id", id), ("$team", sourceTeamId), .. args]) > 0;
+        bool Holds(string table, long id) =>
+            main.ScalarLong(tx, $"SELECT count(*) FROM stg.{table} WHERE id = $id AND team_id = $team;", ("$id", id), ("$team", sourceTeamId)) > 0;
         string Text(long n) => n.ToString(CultureInfo.InvariantCulture);
+        // A deliverable's staged cards, read once: a fingerprint can name thousands of numbers.
+        var staged = new Dictionary<long, HashSet<long>>();
+        HashSet<long> CardsOf(long deliverable)
+        {
+            if (!staged.TryGetValue(deliverable, out var cards))
+                staged[deliverable] = cards = [.. main.Query(tx, "SELECT id FROM stg.board_cards WHERE deliverable = $d AND team = $n COLLATE NOCASE;",
+                    r => r.GetInt64(0), ("$d", deliverable), ("$n", teamName))];
+            return cards;
+        }
 
         var carried = new List<AlertDismissal>();
         foreach (var row in rows.Take(MaxEntries))
@@ -69,11 +78,12 @@ internal static class TeamAlertDismissals
             {
                 if (Split(d.Id) is not (var name, var deliverableText) || !string.Equals(name, sourceName, StringComparison.OrdinalIgnoreCase)
                     || Number(deliverableText) is not { } deliverable || !Holds("deliverable_heads", deliverable)) continue;
-                var cards = d.Fingerprint.Split(',').Select(Number).ToList();
-                if (cards.Any(n => n is not { } card || main.ScalarLong(tx, "SELECT count(*) FROM stg.board_cards WHERE id = $c AND deliverable = $d AND team = $n COLLATE NOCASE;",
-                        ("$c", card), ("$d", deliverable), ("$n", teamName)) == 0)) continue;
+                var cards = new HashSet<long>();
+                var onDeliverable = CardsOf(deliverable);
+                // A card named twice drops the entry: the app never writes one.
+                if (!d.Fingerprint.Split(',').All(text => Number(text) is { } card && onDeliverable.Contains(card) && cards.Add(card))) continue;
                 here = new("card", $"{teamName}/{Text(moved("deliverable_heads", deliverable))}",
-                    string.Join(",", cards.Select(n => moved("board_cards", n!.Value)).Order().Select(Text)));
+                    string.Join(",", cards.Select(n => moved("board_cards", n)).Order().Select(Text)));
             }
             else if (d.Kind == "stalled")
             {

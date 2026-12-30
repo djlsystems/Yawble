@@ -171,6 +171,28 @@ public partial class TeamPackageTests
         return changed;
     }
 
+    [Fact]
+    public async Task AnEntryThatRepeatsACardNumber_IsDropped_AndTheOneBesideItIsKept()
+    {
+        var (source, id) = await PausedTeam("repeat-source");
+        await LeftOut(source, "Alpha");
+        await LeftOut(source, "Alpha");
+        var alerts = await Shown(source);
+        Assert.Equal(2, alerts.Count);
+        var (good, repeated) = (alerts[0], alerts[1]);
+        var list = new JsonArray(
+            new JsonObject { ["kind"] = "card", ["id"] = good.Id, ["fingerprint"] = good.Fingerprint },
+            new JsonObject { ["kind"] = "card", ["id"] = repeated.Id, ["fingerprint"] = $"{repeated.Fingerprint},{repeated.Fingerprint}" });
+        var file = WithList(Export(source, id), list.ToJsonString());
+
+        var target = await NewComputer("repeat-target");
+        await target.Engine.ImportTeamAsync(file, null, Ct);
+
+        // The target was empty, so every row keeps its number.
+        Assert.Equal([new AlertDismissal("card", good.Id, good.Fingerprint)], Kept(target));
+        Assert.Equal(repeated.Id, Assert.Single(await Shown(target), a => a.Kind == "card").Id);
+    }
+
     [Theory]
     [InlineData("none")]
     [InlineData("not a list")]
