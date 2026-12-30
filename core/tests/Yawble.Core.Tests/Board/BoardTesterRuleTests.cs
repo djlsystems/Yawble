@@ -204,7 +204,7 @@ public class BoardTesterRuleTests
 
     // ---------------------------------------------------------------- why a card was left out
 
-    /// <summary>Card 70 is told to TesterWren, the given messages follow, and the deliverable is declared complete.</summary>
+    /// <summary>Card 70 is told to a tester, the given messages follow, and the deliverable is declared complete.</summary>
     [Theory]
     [InlineData("none", "Nobody started it.")]
     [InlineData("progress", "TesterWren's run has not finished.")]
