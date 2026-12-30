@@ -1,4 +1,4 @@
-﻿using Yawble.Core.Bus;
+using Yawble.Core.Bus;
 using Yawble.Core.Storage;
 using Yawble.Core.Teams;
 using Yawble.Core.Tests.Bus;
@@ -67,7 +67,13 @@ public class TeamImportCopyPreviewTests : IDisposable
         }
     }
 
-    private async Task<Computer> NewComputer(string name)
+    private Task<Computer> NewComputer(string name)
+    {
+        NoNetworkReach.Answer();
+        return NewComputerCore(name);
+    }
+
+    private async Task<Computer> NewComputerCore(string name)
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);

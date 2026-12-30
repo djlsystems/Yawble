@@ -48,6 +48,12 @@ public interface ITeamRepoBundler
     /// writing the bundle (0 to 100) as it prints it. A bundler that has no such percent never calls it.
     /// </summary>
     RepoBundleInfo Bundle(string repoPath, string bundleFile, string repoName, CancellationToken ct, Action<int>? percent) => Bundle(repoPath, bundleFile, repoName, ct);
+
+    /// <summary>
+    /// Sets the restored repository's <c>origin</c> to <paramref name="url"/> (already cleaned by <see cref="RepoAddress.Clean"/>); nothing is
+    /// fetched or sent. A bundler that makes no real repository does nothing.
+    /// </summary>
+    void SetOrigin(string repoPath, string url, string repoName, CancellationToken ct) { }
 }
 
 /// <summary>What the package carries from this computer: the folders to read and the repositories to bundle.</summary>
@@ -338,7 +344,7 @@ public static class TeamPackage
                     repoList.Add(new JsonObject
                     {
                         ["name"] = repo.Name, ["role"] = repo.Role, ["bundle"] = "git/" + repo.Name + ".bundle", ["sha256"] = sha,
-                        ["heads"] = heads, ["remoteUrl"] = info.RemoteUrl,
+                        ["heads"] = heads, ["remoteUrl"] = RepoAddress.Clean(info.RemoteUrl),
                     });
                 }
 

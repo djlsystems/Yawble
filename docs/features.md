@@ -1442,6 +1442,24 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - **Team settings > Repositories > Pull requests** (the main repository and each writable one, saved as soon as you
   change it): **Open automatically after a finished deliverable** (the default) or **Never (the team merges into
   the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it. For the main repository, **Never** also makes the app push the base branch at each run's end (see the push paragraph above).
+- **A repository's address (`teams.repos`, `teams.setRepoOrigin`).** `teams.repos` gives each repository's `origin` (the
+  address with any login hidden, or null) and `suggestedOrigin`: for an added repository that has no origin and was
+  added from an address, that address with any user name, password or token cut; always null for the main one.
+  `teams.setRepoOrigin { teamId, name?, url }` sets the address of a repository that has none (`name` absent, null or
+  `main`: the main one) and answers `{ repo, reached, reason }`: `repo` is the entry as `teams.repos` shows it,
+  `reached` whether the person's own git answered `ls-remote` for it (no prompt, no fetch or push, 20 seconds at
+  most), `reason` why not, in plain words. Rules:
+  - The address follows the one for a team's repository: https, http, ssh, `file:` or `git@host:path`; never an
+    option, white space, a control character or a backslash; an address without `://` is only accepted as `git@host:path`.
+  - An http(s) address with a user name, password or token (in the address, a query or a fragment) is refused, not
+    cut; so is an ssh or `git@host:path` address with a query or fragment, an ssh address whose login holds anything
+    but letters, digits, `.`, `_`, `+` and `-`, and a `file://` address with a user part. An ssh login name is
+    allowed. The refusal, the audit and the
+    log never hold the address.
+  - Refusals: `invalid` (not an address, one with a credential, or no such repository), `has_origin` (the repository
+    has an address already; it is never replaced), `git_failed`.
+  - The address is written under the team's lock; the question to it comes after the lock is released. An address that
+    does not answer stays set, with `reached` false.
 - **Open on GitHub** (or GitLab, Bitbucket, Azure DevOps, Gitea; **Open in the browser** for a link pattern): the Git
   dialog links the base and team branches, the member branches, their commits (the short commit is the link), the
   conflicting files at the team branch's commit, and **Compare with** the base. A link shows only when the provider

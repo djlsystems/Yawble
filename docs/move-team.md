@@ -263,7 +263,9 @@ and never saves it.
   secrets** you type these values yourself.
 - The secret of a Connection that the move **reused** is never written. The Connection keeps what it has.
 - A sign-in through a provider is never carried: sign in again on the new computer.
-- The move does not test what it made: it calls no address that came in the package, and starts no program. The
+- The move does not test what it made: its only call to an address that came in the package is this: after the move is written it asks each repository's
+  address once with your own git (`ls-remote`: nothing is fetched or pushed, at most 20 seconds in all), and a repository
+  that does not answer gives a note while the move still finishes. It starts no program. The
   Connections stay "untested" until you press **Test** on them. For a mailbox, **Ready on this computer** says so with a
   **Not tested** item. Reading that list opens no mailbox either.
 - Every move with secrets, whatever its kind, seals the secrets with a hash of the settings (`setup.json`; a package

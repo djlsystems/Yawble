@@ -165,9 +165,15 @@ public sealed record PackageNeeds(TeamNeeds Needs, IReadOnlyList<PackageRepoInfo
     public Guid? TeamUid { get; init; }
 }
 
+/// <summary>A repository of an import whose origin was set from the package: its label for the person and the cleaned address.</summary>
+public sealed record ImportedOrigin(string Label, string Url);
+
 /// <summary>What an import made.</summary>
 public sealed record ImportResult(long TeamId, string Name, string Key, string Folder, string TeamRoot, string? BranchPart, IReadOnlyList<string> Needs)
 {
+    /// <summary>The repositories whose origin the import set, to be asked once after the import is written (<see cref="RepoOriginAsk"/>).</summary>
+    public IReadOnlyList<ImportedOrigin> Origins { get; init; } = [];
+
     /// <summary>What happened to the package's secrets, by name: restored, to set again, to sign in again.</summary>
     public ImportedSecrets Secrets { get; init; } = ImportedSecrets.None;
 }
@@ -383,7 +389,7 @@ public static class TeamPackageImport
                 ["messages"] = Rows(m, "messages"), ["members"] = Rows(m, "members"),
                 ["documents"] = (m["files"] as JsonArray ?? []).Count(f => f?["path"]?.GetValue<string>() is { } p && p.StartsWith("team/documents/", StringComparison.Ordinal)),
             };
-            var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>())).ToList();
+            var repos = (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", RepoAddress.Clean(r?["remoteUrl"]?.GetValue<string>()))).ToList();
             var links = TeamLinkMatch.Parse(m["links"], out var linksOld);
             var needsOf = NeedsOf(m);
             if (linksOld) links = TeamLinkMatch.FromNeeds(needsOf);
@@ -434,7 +440,7 @@ public static class TeamPackageImport
         using var package = PackageFile.Open(file);
         var m = package.Manifest;
         return new PackageNeeds(NeedsOf(m),
-            [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", r?["remoteUrl"]?.GetValue<string>()))],
+            [.. (m["repos"] as JsonArray ?? []).Select(r => new PackageRepoInfo(r?["name"]?.GetValue<string>() ?? "", r?["role"]?.GetValue<string>() ?? "", RepoAddress.Clean(r?["remoteUrl"]?.GetValue<string>())))],
             [.. (m["secrets"] as JsonArray ?? []).Select(s => s?["name"]?.GetValue<string>() ?? "").Where(s => s.Length > 0)])
         {
             TeamUid = Guid.TryParse(Str(m, "team", "uid"), out var uid) ? uid : null,
@@ -695,8 +701,10 @@ public static class TeamPackageImport
             Extract(package, teamRoot, transcriptsRoot, created, (n, total) => Step("files", 45 + 20 * n / Math.Max(1, total)), ctx.Bytes, homeFiles);
             RestoreScripts(package, stagingCs, connectionString, ctx, created);
             Step("repositories", 65);
+            var origins = new List<ImportedOrigin>();
+            var originNotes = new List<string>();
             RestoreRepos(package, teamRoot, ctx.Bundler, freshPart ? (sourcePart, branchPart) : (null, null),
-                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes);
+                (n, total) => Step("repositories", 65 + 15 * n / Math.Max(1, total)), ctx.RepoStarted, ctx.Cancel, ctx.Bytes, origins, originNotes);
             if (essentials)
             {
                 var maker = ctx.CloneMaker ?? ctx.Bundler as IMemberCloneMaker ?? new GitMemberCloneMaker(ctx.AppRoot);
@@ -728,10 +736,11 @@ public static class TeamPackageImport
                 needs.Add($"The hire list role '{TeamLinkClean.Cut(TeamLinkClean.Text(role, new HashSet<string>(StringComparer.Ordinal), "label"), 100)}' is not on this computer: add it under Settings > Teams > Roles");
             needs.AddRange(restore.NotRestored);
             needs.AddRange(attachmentNotes);
+            needs.AddRange(originNotes);
             // What the original has with the organization, email and integrations is not carried: the copy is a new team there.
             if (asCopy) needs.Add("Connect this copy to your organization, email and integrations again: it does not share the original's links");
             needs.Add("Sign in to the agent CLIs this team uses, if they are not signed in here");
-            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone };
+            return new ImportResult(newId, finalName, key, folder, teamRoot, branchPart, needs) { Secrets = secretsDone, Origins = origins };
         }
         catch
         {
@@ -1292,8 +1301,9 @@ public static class TeamPackageImport
         return full;
     }
 
-    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct, Action<long>? bytes)
+    private static void RestoreRepos(PackageFile package, string teamRoot, ITeamRepoBundler bundler, (string? From, string? To) rename, Action<int, int> progress, Action<string>? repoStarted, CancellationToken ct, Action<long>? bytes, List<ImportedOrigin> origins, List<string> originNotes)
     {
+        var hidden = new HashSet<string>(StringComparer.Ordinal);
         var all = package.Manifest["repos"] as JsonArray ?? [];
         var n = 0;
         foreach (var r in all)
@@ -1313,9 +1323,34 @@ public static class TeamPackageImport
                 var dest = role == "team" ? Path.Combine(teamRoot, "repo") : SafeJoin(Path.Combine(teamRoot, "repos"), name);
                 bundler.Restore(temp, dest, rename.From, rename.To, name, ct);
                 bytes?.Invoke(new FileInfo(temp).Length);
+                SetOrigin(r, role, name, dest, bundler, origins, originNotes, hidden, ct);
             }
             finally { try { File.Delete(temp); } catch (IOException) { } }
         }
+    }
+
+    /// <summary>
+    /// Sets the restored repository's origin from the package's address, cleaned. It never fails the import: an address that is not used,
+    /// or that git refused, gives a line in the import's needs (the address itself is never quoted). No address: no origin and no line.
+    /// </summary>
+    private static void SetOrigin(JsonNode? entry, string role, string name, string dest, ITeamRepoBundler bundler, List<ImportedOrigin> origins, List<string> notes, ISet<string> hidden, CancellationToken ct)
+    {
+        var raw = entry?["remoteUrl"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+        if (!RepoAddress.Given(raw)) return;
+        var label = role == "team" ? "the main repository" : "repository " + TeamLinkClean.Cut(TeamLinkClean.Text(name, hidden, "label"), 100);
+        var url = RepoAddress.Clean(raw);
+        if (url is not null)
+        {
+            try
+            {
+                bundler.SetOrigin(dest, url, name, ct);
+                origins.Add(new ImportedOrigin(label, url));
+                return;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception e) when (e is not OutOfMemoryException) { /* told below, like an address that is not used */ }
+        }
+        notes.Add($"The address of {label} could not be used: the team cannot fetch, push or open pull requests there until you set it under Settings > Repositories");
     }
 
     /// <summary>

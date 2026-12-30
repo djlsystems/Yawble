@@ -45,7 +45,13 @@ public class TeamImportConfirmationTests : IDisposable
     }
 
     /// <summary>One computer with the team Alpha, a confirmed Connection and a program that reads it; and the team's exported file.</summary>
-    private async Task<(BusEngine Engine, string File, long Connection, ConnectionService Svc)> Setup()
+    private Task<(BusEngine Engine, string File, long Connection, ConnectionService Svc)> Setup()
+    {
+        NoNetworkReach.Answer();
+        return SetupCore();
+    }
+
+    private async Task<(BusEngine Engine, string File, long Connection, ConnectionService Svc)> SetupCore()
     {
         var engine = new BusEngine(new BusStore(_db.ConnectionString) { AppDataRoot = _dir }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
