@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import type { AgentCard, TeamDeleteResult, TeamKeyInfo, TeamQuiet, TeamSummary } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
+import { TEAM_DELIVERABLE_EXPIRY, TEAMS_SET_REPO, TEAMS_SET_REPO_ORIGIN,DeliverableExpiryDefaultDays, TEAM_RETROS, TEAMS_LESSONS, PERSON_WRITER } from '../../../shared/coreTypes';
 import { TEAM_LOCALHOST, type TeamLocalhost } from '../../../shared/coreTypes';
 import { TEAM_LOCALHOST_LABEL, TEAM_LOCALHOST_MAC_ONLY, TEAM_LOCALHOST_WARNING } from '../../../shared/uiText';
 import type { HireRow, RoleRow, TeamHireRow, TeamLessons } from '../../../shared/coreTypes';
@@ -17,6 +17,7 @@ import { useAgentOptions } from '../agentOptions';
 import { openSkill } from '../skillLink';
 import RepoProviderFields from './RepoProviderFields.vue';
 import RepoPullRequestsField from './RepoPullRequestsField.vue';
+import RepoOriginField from './RepoOriginField.vue';
 import { callByName, errorText, resolveApi } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import Modal from './Modal.vue';
@@ -107,8 +108,8 @@ function deleteTeam() {
 }
 
 // The Repositories and Integrations tabs' state (teamManage.ts), on the dialog's one action runner and error line.
-const manage = { api, teamId: () => props.team.id, work, error, ready, act };
-const { repos, hasProvider, saveProvider, savePullRequests, newRepo, repoNote, loadRepos, addRepo, removeRepo, makingMain, askMakeMain, makeMain } = useTeamRepos(manage);
+const manage = { api, teamId: () => props.team.id, work, error, ready, act, changed: () => emit('changed') };
+const { repos, hasProvider, saveProvider, savePullRequests, newRepo, repoNote, loadRepos, addRepo, removeRepo, makingMain, askMakeMain, makeMain, originResults, setOrigin } = useTeamRepos(manage);
 const { offeredInts, editingInt, loadIntegrations, intClosed } = useTeamIntegrations(manage);
 
 // ---- Who the Manager may hire (teams.hireList, teams.setHireList): rows of a role, its agent and model, from the
@@ -409,7 +410,9 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
         <template v-else-if="repos?.main">
           <p class="mono small">{{ repos.main.path }} <span class="muted">({{ repos.main.baseBranch }})</span></p>
           <p v-if="repos.main.origin" class="muted small" data-test="repo-main-origin">Cloned from {{ repos.main.origin }}</p>
-          <p v-else-if="repos.main.managed" class="muted small">A repository the app made for the team (no origin).</p>
+          <p v-else-if="repos.main.managed && repos.main.suggestedOrigin === undefined" class="muted small">A repository the app made for the team (no origin).</p>
+          <RepoOriginField :info="repos.main" test-id="repo-main" :busy="busy" :saving="doing(TEAMS_SET_REPO_ORIGIN)" :result="originResults['']"
+            @save="setOrigin(null, $event)" />
           <RepoProviderFields v-if="hasProvider(repos.main)" :info="repos.main" test-id="repo-main" :busy="busy" :saving="doing(TEAMS_SET_REPO)"
             @save="saveProvider(null, $event)" />
           <RepoPullRequestsField :info="repos.main" :base-branch="repos.main.baseBranch" test-id="repo-main" :busy="busy"
@@ -429,7 +432,9 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
         <div class="grow">
           <h4>{{ r.name }} <span class="tag">{{ r.writable ? 'writable' : 'read-only' }}</span></h4>
           <p class="mono small">{{ r.path }} <span class="muted">({{ r.baseBranch }})</span></p>
-          <p v-if="r.source" class="muted small">Cloned from {{ r.source }}</p>
+          <p v-if="r.source" class="muted small" :data-test="`repo-${r.name}-source`">{{ r.origin === null ? 'Added from' : 'Cloned from' }} {{ r.source }}</p>
+          <RepoOriginField v-if="r.writable" :info="r" :test-id="`repo-${r.name}`" :busy="busy" :saving="doing(TEAMS_SET_REPO_ORIGIN)" :result="originResults[r.name]"
+            @save="setOrigin(r.name, $event)" />
           <RepoProviderFields v-if="hasProvider(r)" :info="r" :test-id="`repo-${r.name}`" :busy="busy" :saving="doing(TEAMS_SET_REPO)"
             @save="saveProvider(r.name, $event)" />
           <RepoPullRequestsField v-if="r.writable" :info="r" :base-branch="r.baseBranch" :test-id="`repo-${r.name}`" :busy="busy"
