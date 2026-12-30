@@ -11,7 +11,7 @@ namespace Yawble.Core.Board;
 ///   first line when it has no colon. Whole words only, so "latest", "contest" or "attestation" are not hits; and
 ///   "tests" / "tested" are not tester words, so "Writes the code and its unit tests" is not a tester.</item>
 /// <item>Whose card it is: the card's member now, or any member it was assigned to ("Assigned to X:" on the trail).</item>
-/// <item>Has the tester tested it (<see cref="UntestedTester"/>): only the tester's own hand-back or finished run
+/// <item>Has it been tested (<see cref="UntestedTester"/>): one tester of the card is enough, and only its own hand-back or finished run
 ///   ("handed back" / "run ended" under its name) after the card's latest assignment counts, and a finished run only
 ///   when that run handed back (a run cut off after its final answer still ends "completed", exit -1). A
 ///   failed (crashed) run, a run that ended without a hand-back, a run before the card was last assigned or told new work, its progress, questions and board comments do not.
@@ -41,6 +41,9 @@ public static class TesterRule
             ? $", exit {code}" : "";
         return $"run ended (no hand-back{exit})";
     }
+
+    /// <summary>The trail text of a run that ended by itself (exit code 0) without a hand-back.</summary>
+    public const string RanWithoutHandBack = "run ended (no hand-back)";
 
     /// <summary>Whether a trail entry means the tester's work on the card is finished: its hand-back, or its run's end
     /// when that run handed back. A "run ended" with any other text (no hand-back, cut off, or from before this rule)
@@ -94,18 +97,38 @@ public static class TesterRule
         return map;
     }
 
-    /// <summary>The tester the card is for that has not tested it since its latest assignment; null when none.</summary>
+    /// <summary>
+    /// The tester the card waits for: null when it is no tester's card, or when any tester it was ever assigned to has
+    /// tested it since its latest assignment; else its member when that is a tester, or the first tester it was assigned to.
+    /// </summary>
     public static string? UntestedTester(CardRow card, IReadOnlyList<TrailRow> trail, IReadOnlySet<string> testers)
     {
-        if (testers.Count == 0) return null;
-        var forWhom = trail.Where(t => t.Kind == "assigned" && t.Text.StartsWith("Assigned to ", StringComparison.Ordinal))
+        var forWhom = TestersFor(card, trail, testers);
+        if (forWhom.Count == 0) return null;
+        var from = LatestAssignment(trail) + 1;
+        return forWhom.Any(tester => Tested(trail, from, tester)) ? null : forWhom[0];
+    }
+
+    /// <summary>
+    /// A tester of the card whose newest run on it since the latest assignment ended by itself (handed back, or not, with
+    /// exit code 0); null when none. A run that was cut off or failed carries its exit code in the trail text.
+    /// </summary>
+    public static string? FinishedRunTester(CardRow card, IReadOnlyList<TrailRow> trail, IReadOnlySet<string> testers)
+    {
+        var from = LatestAssignment(trail) + 1;
+        return TestersFor(card, trail, testers).FirstOrDefault(tester => LastRunEnd(trail, from, tester) is RanAndHandedBack or RanWithoutHandBack);
+    }
+
+    /// <summary>The text of the member's newest "run ended" line from trail line <paramref name="from"/> on; null when none.</summary>
+    public static string? LastRunEnd(IReadOnlyList<TrailRow> trail, int from, string member) =>
+        trail.Skip(Math.Max(0, from))
+            .LastOrDefault(t => t.Kind == "run ended" && string.Equals(t.Source, member, StringComparison.OrdinalIgnoreCase))?.Text;
+
+    private static List<string> TestersFor(CardRow card, IReadOnlyList<TrailRow> trail, IReadOnlySet<string> testers) =>
+        testers.Count == 0 ? [] : [.. trail.Where(t => t.Kind == "assigned" && t.Text.StartsWith("Assigned to ", StringComparison.Ordinal))
             .Select(t => t.Text["Assigned to ".Length..].Split(':')[0].Trim())
             .Prepend(card.Member ?? "")
-            .Where(testers.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (forWhom.Count == 0) return null;
-        var latest = LatestAssignment(trail);
-        return forWhom.FirstOrDefault(tester => !Tested(trail, latest + 1, tester));
-    }
+            .Where(testers.Contains).Distinct(StringComparer.OrdinalIgnoreCase)];
 
     /// <summary>The kind of a trail line that records a tester's verdict named for this card in a hand-back on another card.</summary>
     public const string VerdictKind = "verdict";
@@ -146,7 +169,7 @@ public static class TesterRule
     /// ("told" from anyone but the person, the schedule or a wake-up - those are answers, notices and reminders, not new
     /// work, so a reminder run that ends without a hand-back keeps the tester's earlier verdict). -1 when none.
     /// </summary>
-    private static int LatestAssignment(IReadOnlyList<TrailRow> trail)
+    public static int LatestAssignment(IReadOnlyList<TrailRow> trail)
     {
         for (var i = trail.Count - 1; i >= 0; i--)
         {

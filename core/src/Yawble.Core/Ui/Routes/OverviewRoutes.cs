@@ -210,8 +210,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
         try { leftOut = bus.Board?.LeftOutEntries() ?? []; }
         catch (Microsoft.Data.Sqlite.SqliteException) { leftOut = []; }
         needsYou += leftOut.Count;
+        var why = leftOut.Count > 0 ? await bus.Board!.LeftOutWhyAsync(ct) : null;
         foreach (var l in leftOut)
-            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order()), l.Cards.Count > 0 ? l.Cards.Min(c => c.Id) : null));
+            newest.Add(new(l.At, LeftOutKind, l.Title, l.Team, $"{l.Team}/{l.Deliverable}", string.Join(",", l.Cards.Select(c => c.Id).Order()), l.Cards.Count > 0 ? l.Cards.Min(c => c.Id) : null,
+                Cards: [.. l.Cards.OrderBy(c => c.Id).Select(c => (c.Id, why!(c)))]));
         // Failing health checks (Settings > Health). The doctor's Connections check reports needs_reconnect as a WARN,
         // so it is not counted twice with the line above.
         needsYou += ExtraNeedsYou?.Invoke() ?? 0;
@@ -267,6 +269,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["team"] = n.Team,
                 // The card a "card" alert is about (the lowest when several are left out); null for every other kind.
                 ["cardId"] = n.CardId,
+                // A "card" alert's cards still left out, lowest first: { id, why }; null for every other kind.
+                ["cards"] = n.Cards is null ? null : new JsonArray([.. n.Cards.Select(c => (JsonNode)new JsonObject { ["id"] = c.Id, ["why"] = c.Why })]),
                 ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Uid,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
             })]),
@@ -411,7 +415,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal const string PackageKind = "package";
 
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null);
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null, IReadOnlyList<(long Id, string Why)>? Cards = null);
 
     /// <summary>
     /// The kinds that are notifications, not asks: something happened and nothing waits on the person. They are listed in

@@ -131,22 +131,42 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     }
 
     /// <summary>
-    /// Called once after a page of messages that raised a card in Needs you as left out of Done, or settled one (moved to
-    /// Done, told again) (<see cref="LeftOutCards"/>): the core tells the screens that Needs you changed.
+    /// Called after a page of messages, a move or an edit that raised a card in Needs you as left out of Done, changed a
+    /// raised one or settled it (moved to Done, told again) (<see cref="LeftOutCards"/>): the core tells the screens that
+    /// Needs you changed.
     /// </summary>
     public Action? LeftOutChanged { get; set; }
 
     /// <summary>The cards raised as left out of Done and still standing (the Needs you entries), oldest first.</summary>
     public IReadOnlyList<LeftOutEntry> LeftOutEntries() => LeftOutCards.Entries(store);
 
-    /// <summary>The standing raised cards after the last page, by id; null before the first page.</summary>
-    private string? _leftOutStanding;
+    /// <summary>
+    /// Why a card is out of Done (<see cref="LeftOutCards.Why"/>), with each team's testers as they are now. A screen's
+    /// read: it does not wait for the bus.
+    /// </summary>
+    public async Task<Func<CardRow, string>> LeftOutWhyAsync(CancellationToken ct = default)
+    {
+        var testers = TesterRule.ByTeam(await bus.AllMemberRowsForScreenAsync(ct));
+        return card => LeftOutCards.Why(card, store.Trail(card.Id), testers.TryGetValue(card.Team, out var s) ? s : NoTesters);
+    }
+
+    /// <summary>The standing raised cards as the screens were last told them; null when they could not be read yet.</summary>
+    private string? _leftOutStanding = StandingAtStart(store);
+
+    private static string Standing(BoardStore store) =>
+        string.Join(",", LeftOutCards.Entries(store).SelectMany(e => e.Cards).OrderBy(c => c.Id).Select(c => $"{c.Id}:{c.Lane}:{c.Status}"));
+
+    private static string? StandingAtStart(BoardStore store)
+    {
+        try { return Standing(store); }
+        catch (Microsoft.Data.Sqlite.SqliteException) { return null; }
+    }
 
     private void TellIfLeftOutChanged(bool raised)
     {
         try
         {
-            var standing = string.Join(",", LeftOutEntries().SelectMany(e => e.Cards).Select(c => c.Id).Order());
+            var standing = Standing(store);
             var changed = raised || (_leftOutStanding is not null && standing != _leftOutStanding);
             _leftOutStanding = standing;
             if (changed) LeftOutChanged?.Invoke();
@@ -411,6 +431,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var extras = store.ExtrasOf([.. cards.Select(c => c.Id)]);
         if (extras.Rebuilt.Count > 0) cards = [.. cards.Select(c => extras.Rebuilt.Contains(c.Id) ? store.Card(c.Id) ?? c : c)];
         var runs = store.RunsOfDeliverables([.. cards.Select(c => c.Deliverable).OfType<long>().Distinct()]);
+        var why = cards.Any(IsLeftOut) ? await LeftOutWhyAsync(ct) : null;
         // Each member's newest open card (not in Done; never cleared). Every list holds all of them for its team filter (a
         // page of cleared cards holds none, and none of its cards can be one), so they are found here, not by a read per card.
         var openOf = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
@@ -426,7 +447,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             var shown = card;
             if (card.Member is not null && running.TryGetValue(key, out var state) && state.State == "running" && card.Status == "queued" && isOpen)
                 shown = card with { Status = "running", Lane = card.Placed ? card.Lane : Lanes.InProgress };
-            var node = CardJson(shown, teams, extras);
+            var node = CardJson(shown, teams, extras, why);
             node["time"] = BoardTimeline.OfCardRead(card, extras.Lines.GetValueOrDefault(card.Id) ?? [], live, now,
                 card.Deliverable is { } w ? runs.GetValueOrDefault(w) ?? [] : []).Time.ToJson();
             if (card.Member is not null && running.TryGetValue(key, out var s))
@@ -471,7 +492,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     private async Task<JsonNode> CardAsync(long id, CancellationToken ct)
     {
         var card = CardOr(id);
-        var node = CardJson(card, await bus.TeamsAsync(ct));
+        var node = CardJson(card, await bus.TeamsAsync(ct), why: IsLeftOut(card) ? await LeftOutWhyAsync(ct) : null);
         node["time"] = TimeOf(card, await bus.LiveActivityAsync(ct), store.UtcNow(), new());
         node["trail"] = new JsonArray(store.Trail(id).Select(t => (JsonNode)new JsonObject
         {
@@ -513,6 +534,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var label = Lanes.All.First(l => l.Id == lane).Label;
         store.Save(card with { Lane = lane, Placed = true, AwaitingManager = true });
         store.AddTrail(id, "you", "moved", $"Moved to {label}{Note(note)}");
+        TellIfLeftOutChanged(raised: false); // before the Manager is told: the screens do not wait for that
         await WakeManagerAsync(card, $"The person moved card {id} \"{card.Title}\" to {label}{Note(note)}", ct);
         return await CardAsync(id, ct);
     }
@@ -533,6 +555,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         if (changes.Count == 0) throw new RpcException("bad_params", "nothing to change");
         store.Save(next with { AwaitingManager = true });
         store.AddTrail(id, "you", "edited", $"Edited: {string.Join(", ", changes)}{Note(note)}");
+        TellIfLeftOutChanged(raised: false);
         await WakeManagerAsync(card, $"The person edited card {id} \"{card.Title}\": {string.Join(", ", changes)}{Note(note)}", ct);
         return await CardAsync(id, ct);
     }
@@ -878,6 +901,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 store.Save(card with { Lane = lane, Placed = true });
                 store.AddTrail(card.Id, run.Member.Name, "moved", $"Moved to {Lanes.All.First(x => x.Id == lane).Label}{Note(note)}");
                 if (untested is not null) store.AddTrail(card.Id, run.Member.Name, "comment", $"Done without {untested}'s test: {note!.Trim()}");
+                TellIfLeftOutChanged(raised: false);
                 return $"ok: card {C(card.Id)} is in {lane}.";
             }
             case "comment":
@@ -1018,7 +1042,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     }
 
     /// <summary>A card as the wire has it. <paramref name="extras"/>: its trail count, retries and hosts as read for a whole list; null: read for this card.</summary>
-    private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams, CardExtras? extras = null) => new()
+    private JsonObject CardJson(CardRow c, IReadOnlyList<TeamSummary> teams, CardExtras? extras = null, Func<CardRow, string>? why = null) => new()
     {
         ["id"] = c.Id, ["team"] = c.Team, ["teamId"] = teams.FirstOrDefault(t => string.Equals(t.Name, c.Team, StringComparison.OrdinalIgnoreCase))?.Id,
         ["member"] = c.Member, ["item"] = c.Item, ["title"] = c.Title, ["body"] = c.Body, ["status"] = c.Status, ["lane"] = c.Lane,
@@ -1032,12 +1056,19 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         // The hosts the Manager named on the card (0080), asked in one Needs you entry when a member is told it; none: [].
         ["hosts"] = new JsonArray([.. (extras is null ? store.Hosts(c.Id) : extras.Hosts.GetValueOrDefault(c.Id) ?? []).Select(h => (JsonNode)h)]),
         // What a finished card not yet in Done waits on: the Manager's review, or the team's resume first; null otherwise.
-        ["waiting"] = Waiting(c, teams),
+        ["waiting"] = Waiting(c, teams, why),
     };
 
+    /// <summary>Whether the card says it was left out of Done when its deliverable ended (<see cref="LeftOut"/>).</summary>
+    private static bool IsLeftOut(CardRow c) => LeftOut(c.Lane, c.Deliverable, c.EndedHow) is not null;
+
     /// <summary>A card's <c>waiting</c> as every card on the wire carries it, with its team's hold read from <paramref name="teams"/>.</summary>
-    public static JsonObject? Waiting(CardRow c, IReadOnlyList<TeamSummary> teams) =>
-        LeftOut(c.Lane, c.Deliverable, c.EndedHow) ?? Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team));
+    public static JsonObject? Waiting(CardRow c, IReadOnlyList<TeamSummary> teams, Func<CardRow, string>? why = null)
+    {
+        if (LeftOut(c.Lane, c.Deliverable, c.EndedHow) is not { } left) return Waiting(c.Status, c.Lane, TeamHeld(teams, c.Team));
+        if (why is not null) left["hint"] = $"{why(c)} Move it to Done, or give it back to a member to work it again.";
+        return left;
+    }
 
     /// <summary>
     /// A card still out of Done whose deliverable has ended (completed, closed or expired): { kind "left-out", label, hint,
