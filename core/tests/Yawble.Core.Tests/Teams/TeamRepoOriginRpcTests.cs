@@ -238,6 +238,8 @@ public sealed class TeamRepoOriginRpcTests : IAsyncLifetime
     [InlineData("git@git.example.test:o/r.git?x={pw}")]
     [InlineData("git@git.example.test:o/r.git#{pw}")]
     [InlineData("file://bob:{pw}@git.example.test/o/r.git")]
+    [InlineData("ssh:///git:{pw}@git.example.test/o/r.git")]
+    [InlineData("https:///bob:{pw}@git.example.test/o/r.git")]
     public async Task SetRepoOrigin_AnAddressWithACredential_IsRefusedInvalid_NotCut_AndNothingHoldsIt(string template)
     {
         var teamId = await TeamWithTwoRepos();

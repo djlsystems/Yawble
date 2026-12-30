@@ -37,6 +37,7 @@ public sealed partial class TeamRepos
         }
         var scheme = m.Groups["scheme"].Value.ToLowerInvariant();
         var authority = m.Groups["authority"].Value;
+        if (authority.Length == 0 && scheme is "http" or "https" or "ssh") return NotAnAddress;
         if (scheme is "http" or "https")
         {
             if (authority.Contains('@') || u.Contains('?') || u.Contains('#')) return credential;
