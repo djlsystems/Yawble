@@ -518,7 +518,7 @@ public class TeamExportProfileTests : IDisposable
             return held[space] = [.. Ids(file, table, column)];
         }
         // A place in the log is not a link to a row.
-        (string, string)[] marks = [("cursors", "position"), ("concierge_watches", "since_seq")];
+        (string, string)[] marks = [("cursors", "position")];
         var dangling = new List<string>();
         var walked = 0;
         foreach (var t in plan)

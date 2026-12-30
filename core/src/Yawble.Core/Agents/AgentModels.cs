@@ -109,10 +109,6 @@ public static class AgentModels
 
     /// <summary>A model name is passed as one argv item; refuse what is not a plain model id (also what the compiler accepts).</summary>
     public static bool IsValidModel(string model) => model.Length is > 0 and <= 128 && Regex.IsMatch(model, "^[A-Za-z0-9._:/@-]+$");
-
-    /// <summary>The models the app itself knows for Claude Code (its CLI cannot list them): the aliases, then full ids.</summary>
-    public static IReadOnlyList<string> ClaudeModels { get; } =
-        ["opus", "sonnet", "haiku", "claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"];
 }
 
 /// <summary>The default model per built-in agent (agent_defaults, 0033). Empty or absent: the CLI's own default.</summary>
@@ -171,7 +167,7 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// Yawble Cloud's model list instead (<see cref="IYawbleCloudModels"/>, with the Cloud Link's access), which counts as its listing;</item>
 /// <item>the model the person's own CLI settings name (<see cref="ICliModelSettings"/>, read only);</item>
 /// <item>the models this CLI's runs used over the last 90 days (<see cref="IModelsUsed"/>, usage_events);</item>
-/// <item>the built-in list (<see cref="Known"/>).</item>
+/// <item>the public model catalog (<see cref="Known"/>): the copy fetched daily, else the one built into the app.</item>
 /// </list>
 /// A source that fails or is not given adds nothing. The result is kept per CLI for <see cref="CacheFor"/>; a refresh asks
 /// again. The person can still type any other model name (custom text), which is passed exactly as typed.
@@ -184,7 +180,8 @@ public sealed class ModelCatalog(
     ICliModelSettings? settings = null,
     IModelsUsed? used = null,
     TimeProvider? clock = null,
-    IYawbleCloudModels? cloud = null)
+    IYawbleCloudModels? cloud = null,
+    Func<CatalogDocument>? published = null)
 {
     public static readonly TimeSpan CacheFor = TimeSpan.FromMinutes(5);
     public static readonly TimeSpan RunsWithin = TimeSpan.FromDays(90);
@@ -236,7 +233,7 @@ public sealed class ModelCatalog(
         {
             Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(settings?.DefaultModel(cli) is { } s ? [s] : null)), ModelListFrom.Settings);
             Add(await Safe(() => Task.FromResult<IReadOnlyList<string>?>(used?.Used(cli, RunsWithin))), ModelListFrom.Runs);
-            Add(Known(cli), ModelListFrom.Builtin);
+            Add(Known(cli, published?.Invoke()), ModelListFrom.Builtin);
         }
         var result = new Listing([.. items.Select(i => i.Model)], items.Count > 0 ? items[0].From : ModelListFrom.Builtin, items, listed);
         lock (_lock) _cache[cli] = (now, result);
@@ -253,17 +250,19 @@ public sealed class ModelCatalog(
         }
     }
 
-    /// <summary>The built-in list: the current names, last in the merge (the other sources come first).</summary>
-    public static IReadOnlyList<string> Known(AgentCli cli) => cli switch
+    /// <summary>
+    /// The models <paramref name="catalog"/> names for the agent, the names its CLI resolves itself (opus) first. Older versions
+    /// stay; only retired ones are left out. Last in the merge (the other sources come first). A catalog that names none for the agent, or none given: the one built into
+    /// the app, so an incomplete answer never empties a picker.
+    /// </summary>
+    public static IReadOnlyList<string> Known(AgentCli cli, CatalogDocument? catalog = null)
     {
-        AgentCli.Claude => AgentModels.ClaudeModels,
-        AgentCli.Codex => CodexModels,
-        AgentCli.Grok => GrokModels,
-        AgentCli.GrokUnified => GrokUnifiedModels,
-        AgentCli.Copilot => CopilotModels,
-        AgentCli.YawbleAgent => YawbleAgentModels,
-        _ => [],
-    };
+        var id = cli.Id();
+        List<string> Of(CatalogDocument d) => [.. d.Models
+            .Where(m => m.State != "retired" && string.Equals(m.Agent, id, StringComparison.Ordinal))
+            .OrderByDescending(m => m.Alias).Select(m => m.Id)];
+        return catalog is not null && Of(catalog) is { Count: > 0 } named ? named : Of(CatalogSnapshot.Document);
+    }
 
     /// <summary>
     /// Names a CLI is known to have dropped: never offered, and a run whose stored model is one of them runs on the
@@ -302,11 +301,8 @@ public sealed class ModelCatalog(
         return model => IsOffered(list, model, cli);
     }
 
-    public static IReadOnlyList<string> CodexModels { get; } = ["gpt-6.1-sol", "gpt-6.1-terra"];
-    public static IReadOnlyList<string> GrokModels { get; } = ["grok-4.7", "grok-4.7-build-fast"];
     public static IReadOnlyList<string> GrokUnifiedModels => Sandboxing.AgentPresets.GrokUnifiedModels;
     public static IReadOnlyList<string> GrokRetired { get; } = ["grok-4-fast"];
-    public static IReadOnlyList<string> CopilotModels { get; } = ["mai-code-2-flash"];
     /// <summary>Yawble Agent's own default deployment (what it runs with when nothing names one).</summary>
     public static IReadOnlyList<string> YawbleAgentModels { get; } = ["gpt-5.4-mini"];}
 

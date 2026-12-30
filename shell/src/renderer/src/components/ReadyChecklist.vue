@@ -8,6 +8,7 @@ import { errorText, resolveApi } from '../api';
 import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
 import { loadNotOffered } from '../notOffered';
 import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords, toCheck } from '../readiness';
+import { closeReady, readyClosed, reopenReady } from '../readyClosed';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
 import type { ImportLink, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
@@ -19,6 +20,7 @@ import type { YawbleApi } from '../../../shared/ipc';
  * An item about a Connection or integration of the file has the import's link row with a Link button (teams.readyLink);
  * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row. While the entry is
  * `missing`, the core's `fails` and `fix` say that it is not on this computer and what to do: the row does not repeat it.
+ * The X closes the box to one small line that opens it again; it comes back by itself when it lists something new (readyClosed.ts).
  */
 const props = defineProps<{ items: ReadyItem[]; teamId?: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ linked: [] }>();
@@ -82,8 +84,9 @@ async function keepValue(it: ReadyItem) {
 </script>
 
 <template>
-  <section v-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
-    <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span></p>
+  <button v-if="items.length && teamId && readyClosed(teamId, items)" type="button" class="reopen small muted" data-test="ready-reopen" @click="reopenReady(teamId)">Ready on this computer: {{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</button>
+  <section v-else-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
+    <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span><button v-if="teamId" type="button" class="close" aria-label="Close Ready on this computer" title="Close" data-test="ready-close" @click="closeReady(teamId, items)">✕</button></p>
     <p class="small muted" data-test="ready-intro">This team was imported or moved here. It can work now; <template v-if="items.some(i => i.unchecked)">what is listed here needs your attention, and what could be checked{{ items.some(toCheck) ? ' and is not marked "To check"' : '' }} fails until you fix it.</template><template v-else-if="items.some(toCheck)">what is listed here needs your attention, and what is not marked "To check" fails until you fix it.</template><template v-else>what is listed here fails until you fix it.</template></p>
     <ul>
       <li v-for="(it, i) in items" :key="readyKey(it, i)" data-test="ready-item" :data-kind="it.kind" :data-what="it.what">
@@ -109,7 +112,10 @@ async function keepValue(it: ReadyItem) {
 
 <style scoped>
 .ready { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 6px 12px; margin: 8px 0; background: var(--surface); }
-.title { margin: 2px 0; font-size: 13px; }
+.title { display: flex; align-items: baseline; gap: 6px; margin: 2px 0; font-size: 13px; }
+.close { margin-left: auto; border: 0; background: none; color: var(--muted); padding: 2px 6px; cursor: pointer; }
+.close:hover { color: inherit; }
+.reopen { border: 0; background: none; padding: 2px 0; margin: 4px 0; cursor: pointer; text-decoration: underline; }
 ul { margin: 4px 0; padding-left: 18px; font-size: 12.5px; }
 li { margin: 4px 0; overflow-wrap: anywhere; }
 .small { font-size: 12px; margin: 1px 0; }

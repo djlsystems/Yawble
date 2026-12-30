@@ -44,12 +44,19 @@ internal static class TeamPackageSchema
         ["wakes"] = "wakes are made again by the target",
         ["script_tells"] = "the tells of a script run are run history",
         ["script_reports"] = "what a script reported in its runs is run history",
+        // A chat is the person's, whichever teams it talks about: its messages and watches name a team, its conversation often does not.
+        ["concierge_conversations"] = "the person's Concierge chats stay on this computer",
+        ["concierge_messages"] = "the messages of a Concierge chat stay with it",
+        ["concierge_watches"] = "what a Concierge chat watches for stays with it",
         ["concierge_plans"] = "the person agreed to a plan at this computer; it never runs on another one",
         ["concierge_plan_steps"] = "the steps of a plan stay with it",
         ["team_ready_items"] = "the checklist is of this computer; the target writes its own",
         ["host_task_approvals"] = "approvals go in the manifest's approvals as pins, checked again on the target before any run",
         ["team_folders"] = "folder allows go in the manifest's approvals by binding and are mapped again on the target",
     };
+
+    /// <summary>Whether a table is never carried; a file made when it still was has its rows, and an import leaves them in the file.</summary>
+    public static bool NeverCarried(string table) => Excluded.ContainsKey(table);
 
     private static readonly HashSet<TeamDataGroup> CarriedGroups =
         [TeamDataGroup.Team, TeamDataGroup.TeamId, TeamDataGroup.Member, TeamDataGroup.TeamName, TeamDataGroup.Parent, TeamDataGroup.Bus];
@@ -83,7 +90,6 @@ internal static class TeamPackageSchema
     /// </summary>
     public static readonly IReadOnlyList<CopyRekey> CopyRekeys =
     [
-        new("concierge_conversations", "id", "conversation_id", () => Guid.NewGuid().ToString("N")),
         new("run_records", "run_key", "run_key", () => "r-" + Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(12)).ToLowerInvariant()),
     ];
 
@@ -234,7 +240,6 @@ internal static class TeamPackageSchema
         if (column == "script_id") return "scripts";
         if (t.Name == Messages && column == "seq") return Messages;
         if (t.Name == "deliverable_heads" && column == "id") return Messages;
-        if (t.Name == "concierge_messages" && column == "seq") return Messages; // what an update was about
         if (column == "id" && soleKey) return t.Name;
         if (column == "member_id") return "members";
         if (MessageColumns.Contains(column)) return Messages;
@@ -264,20 +269,20 @@ internal static class TeamPackageSchema
     }
 
     /// <summary>
-    /// Columns a row is not left out for: a place in the log (a subscriber's cursor, where a watch starts matching), or a
+    /// Columns a row is not left out for: a place in the log (a subscriber's cursor), or a
     /// message the row only names (a deliverable's row goes by its own id).
     /// </summary>
     private static readonly HashSet<(string Table, string Column)> LogMarks =
-        [("cursors", "position"), ("concierge_watches", "since_seq"), ("backlog_items", "dispatched_deliverable"), ("script_proposals", "script_id"),
+        [("cursors", "position"), ("backlog_items", "dispatched_deliverable"), ("script_proposals", "script_id"),
          ("deliverable_heads", "max_seq"), ("deliverable_heads", "last_end"), ("deliverable_heads", "last_instr"), ("deliverable_heads", "first_member"),
          ("messages", "origin_seq"), ("wakes", "fired_seq")];
 
     /// <summary>
     /// Columns that only say which deliverable a row of essentials was written in (a skill version), or which message a row
-    /// last had to do with (a trigger's last fire, a script's open decision, a Concierge update): when that deliverable is
+    /// last had to do with (a trigger's last fire, a script's open decision): when that deliverable is
     /// left out the row stays and the column is cleared.
     /// </summary>
-    private static readonly HashSet<(string Table, string Column)> Provenance = [("skill_versions", "deliverable_id"), ("triggers", "last_seq"), ("script_uses", "failure_decision_seq"), ("concierge_messages", "seq")];
+    private static readonly HashSet<(string Table, string Column)> Provenance = [("skill_versions", "deliverable_id"), ("triggers", "last_seq"), ("script_uses", "failure_decision_seq")];
 
     /// <summary>
     /// The rows an export leaves out with the deliverables <paramref name="deliverables"/> (a query of their ids): their
