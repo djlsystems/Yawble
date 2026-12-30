@@ -22,6 +22,8 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         routes.Change("teams.setRepo", async (p, ct) => await SetRepoAsync(p.Long("teamId"), p, ct));
         // Whether the app opens pull requests for a repository after a finished deliverable (auto) or never.
         routes.Change("teams.setRepoPullRequests", async (p, ct) => await SetRepoPullRequestsAsync(p.Long("teamId"), p, ct));
+        // A repository that has no address gets one (an imported or moved team keeps them; an older one did not).
+        routes.Change("teams.setRepoOrigin", async (p, ct) => await SetRepoOriginAsync(p.Long("teamId"), p, ct));
         // Make main: what it would change (read-only), and the switch itself.
         routes.Read("teams.makeMainPreview", async (p, ct) => await MakeMainPreviewAsync(p.Long("teamId"), p.Str("name"), ct));
         routes.Change("teams.makeMain", async (p, ct) => await MakeMainAsync(p.Long("teamId"), p.Str("name"), ct));
@@ -127,7 +129,7 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         var origin = host.Origin is null ? null : Teams.PersonGitPush.Redact(host.Origin);
         var o = new JsonObject
         {
-            ["path"] = main.Path, ["baseBranch"] = main.BaseBranch, ["managed"] = main.Managed, ["origin"] = origin,
+            ["path"] = main.Path, ["baseBranch"] = main.BaseBranch, ["managed"] = main.Managed, ["origin"] = origin, ["suggestedOrigin"] = null,
             ["name"] = origin is null ? null : Teams.TeamRepos.SuggestRepoName(origin),
         };
         AddHost(o, host);
@@ -142,7 +144,11 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
     private static async Task<JsonObject> ExtraRepoJsonAsync(Teams.TeamRepos repos, long teamId, Teams.ExtraRepo e, CancellationToken ct)
     {
         var o = new JsonObject { ["name"] = e.Name, ["path"] = e.Path, ["writable"] = e.Writable, ["baseBranch"] = e.BaseBranch, ["source"] = e.Source };
-        AddHost(o, await repos.HostViewAsync(teamId, e.Name, ct));
+        var host = await repos.HostViewAsync(teamId, e.Name, ct);
+        var origin = host.Origin is null ? null : Teams.PersonGitPush.Redact(host.Origin);
+        o["origin"] = origin;
+        o["suggestedOrigin"] = origin is null ? Teams.TeamRepos.SuggestedOrigin(e.Source) : null;
+        AddHost(o, host);
         o["pullRequests"] = PullRequestMode(repos, teamId, e.Name);
         return o;
     }
@@ -202,7 +208,45 @@ internal sealed class RepoRoutes(BusEngine engine) : BusRoutes(engine)
         return await MainRepoJsonAsync(repos, teamId, ct) ?? new JsonObject();
     }
 
-    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
+    /// <summary>
+    /// teams.setRepoOrigin { teamId, name (an extra's name; absent, null or "main": the main repository), url } ->
+    /// { repo: the repository's entry as in teams.repos, reached: bool, reason: string|null }. Refused with <c>invalid</c> (not an
+    /// address, one with a user name, password or token, or no such repository), <c>has_origin</c> (it has one; never replaced)
+    /// and <c>git_failed</c>; no refusal holds the address. The address is set under the team's lock; then git asks it once
+    /// (<c>ls-remote</c>, no prompt, at most 20 seconds): no answer still answers with the address set, reached false and the reason.
+    /// </summary>
+    private async Task<JsonNode?> SetRepoOriginAsync(long teamId, RpcArgs p, CancellationToken ct)
+    {
+        var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
+        await TeamNameOf(teamId, ct);
+        var name = p.OptStr("name");
+        Teams.RepoOriginSet set;
+        try { set = await repos.SetOriginAsync(teamId, name, p.OptStr("url") ?? "", ct); }
+        catch (ArgumentException e) { throw new RpcException("invalid", e.Message); }
+        catch (Teams.TeamGitRefusal e) { throw new RpcException(e.Code, e.Message); }
+        catch (Teams.GitException e) { throw new RpcException("git_failed", e.Message); }
+
+        // The lock is released: the question may take as long as the network does.
+        var reached = false;
+        string? reason = null;
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            cts.CancelAfter(Teams.RepoOriginAsk.Limit);
+            var r = await Teams.NewTeamRepos.ReachAsync(set.Url, null, cts.Token);
+            reached = r.Ok;
+            reason = r.Ok ? null : r.Reason;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { reason = "the address did not answer in time"; }
+        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException) { reason = "the address could not be asked"; }
+
+        var entry = repos.ExtrasOf(teamId).FirstOrDefault(e => string.Equals(e.Name, set.Name, StringComparison.OrdinalIgnoreCase)) is { } extra
+            ? await ExtraRepoJsonAsync(repos, teamId, extra, ct)
+            : await MainRepoJsonAsync(repos, teamId, ct) ?? new JsonObject();
+        return new JsonObject { ["repo"] = entry, ["reached"] = reached, ["reason"] = reason };
+    }
+
+    private async Task<JsonNode?> AddRepoAsync(    private async Task<JsonNode?> AddRepoAsync(long teamId, RpcArgs p, CancellationToken ct)
     {
         var repos = bus.Repos ?? throw new RpcException("unavailable", "team repositories need the app's data folder");
         var team = await TeamNameOf(teamId, ct);

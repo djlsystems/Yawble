@@ -211,6 +211,7 @@ public class UiRouteTests
         teams.setHireList: change
         teams.setKey: change
         teams.setRepo: change
+        teams.setRepoOrigin: change
         teams.setRepoPullRequests: change
         teams.stopDrainWork: change
         teams.suggestKey: read

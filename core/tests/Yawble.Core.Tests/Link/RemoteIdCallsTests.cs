@@ -206,7 +206,7 @@ public class RemoteIdCallsTests
         "members.add", "bus.replyBlocked",
         "policy.teamHosts", "policy.removeTeamHost", "policy.addTeamHost", "policy.teamFolders", "policy.addTeamFolder", "policy.removeTeamFolder",
         "teams.releaseChecklists", "teams.releaseCheckAgain", "teams.releaseUpdateCheckout",
-        "teams.syncToBase", "teams.push", "teams.repos", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
+        "teams.syncToBase", "teams.push", "teams.repos", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoOrigin", "teams.setRepoPullRequests",
         "teams.makeMainPreview", "teams.makeMain", "skills.versions", "teams.lessons", "triggers.list",
         "scripts.list", "scripts.duplicate", "scripts.enable", "scripts.disable", "scripts.runs",
         "teams.agents", "teams.bottleneck", "teams.get", "teams.resume", "teams.quiet", "teams.drainStatus", "teams.readWebSites", "teams.env",

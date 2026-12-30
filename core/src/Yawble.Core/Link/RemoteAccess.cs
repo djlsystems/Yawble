@@ -228,7 +228,7 @@ public static class RemoteAccess
             // The Kill Switch: pauses every team and stops every run. A change, so never a Visitor's; the cloud lets only an Org Admin send it.
             "computer.killSwitch", "computer.killSwitchOn",
             "teams.create", "teams.pause", "teams.resume", "teams.drain", "teams.cancelDrain", "teams.stopDrainWork", "teams.archive", "teams.unarchive", "teams.delete", "teams.reset", "teams.setEnv",
-            "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoPullRequests",
+            "teams.addApproval", "teams.removeApproval", "teams.addRepo", "teams.removeRepo", "teams.setRepo", "teams.setRepoOrigin", "teams.setRepoPullRequests",
             "teams.makeMain",
             // A team's key, and the one-time notice of the keys the update gave.
             "teams.setKey", "teams.releaseKey", "teams.dismissKeyNotice", "teams.keyClashes.recheck",
