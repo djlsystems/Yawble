@@ -128,7 +128,13 @@ public class TeamImportCopyTests : IDisposable
         }
     }
 
-    private async Task<Pc> NewPc(string name)
+    private Task<Pc> NewPc(string name)
+    {
+        NoNetworkReach.Answer();
+        return NewPcCore(name);
+    }
+
+    private async Task<Pc> NewPcCore(string name)
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);
