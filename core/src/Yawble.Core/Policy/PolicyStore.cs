@@ -569,8 +569,8 @@ public sealed class PolicyStore(string connectionString, PolicyDryRun? dryRun = 
         return c;
     }
 
-    /// <summary>member_policy gains the refused-start text when this store is first used, so a save can clear it.</summary>
-    private static void EnsureRefusedStartColumn(SqliteConnection c)
+    /// <summary>member_policy gains the refused-start text when this store is first used, so a save can clear it; an import's staging database gains it too.</summary>
+    internal static void EnsureRefusedStartColumn(SqliteConnection c)
     {
         if (c.Scalar("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'member_policy';") is null) return;
         if (c.Scalar("SELECT 1 FROM pragma_table_info('member_policy') WHERE name = 'policy_refused_start';") is not null) return;

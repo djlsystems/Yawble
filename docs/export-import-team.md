@@ -200,6 +200,8 @@ has no field of its own: its description uses the note of its Connection.
   - **Old team keys**: an old key belongs to the organization's reservations;
   - **The setup checklist**: the computer it lands on writes its own;
   - **Which deliverable each backlog item started**: the items come, but what they started stays on this computer;
+  - **Concierge chats**: your chats with the Concierge, and what they watch for, are yours and not the team's, so they
+    stay on this computer. Those in a file made before they were left out are not imported;
   - **Concierge plans and their steps**: the person agreed to them at this computer, so they never run on another one;
   - **The computer's roles**: roles are shared by the whole computer and stay on it. The team's hire list is not in this
     group: it is in the file (see *What the file holds*) and arrives with each row's role, agent, model, position, count
@@ -456,7 +458,7 @@ Connections are the same before and after, and deleting the copy leaves it whole
 - A new name (the same name rules as in the name step), its own folder under the app's data, its own copy of each
   repository with its branches renamed to the new name's branch part, and its own transcripts folder. A folder that
   already holds files is never written into.
-- A new value for every text key the original holds here (a Concierge conversation, a run's record), and everything that
+- A new value for every text key the original holds here (a run's record), and everything that
   refers to one follows, so the copy's rows never point at the original's.
 - Its own scripts: a script is never shared between teams, so each script of the copy gets a key that is free here
   (`sorter` becomes `sorter-2` when `sorter` is taken) and a folder of its own. Editing or deleting it never touches

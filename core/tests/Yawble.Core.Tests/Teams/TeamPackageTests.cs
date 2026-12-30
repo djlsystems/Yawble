@@ -575,6 +575,8 @@ public class TeamPackageTests : IDisposable
         Assert.Contains("goals", names);
         Assert.DoesNotContain(skipped, s => s.Table is "scripts" or "goals" or "backlog_items");
         Assert.Contains(skipped, s => s.Table == "backlog_dispatches");
+        // Nothing of the Concierge travels.
+        Assert.DoesNotContain(names, n => n.StartsWith("concierge_", StringComparison.Ordinal));
         // Every id column of a carried table is in a space the owner of which is carried, or has no space.
         foreach (var t in carried) foreach (var space in t.Spaces.Values) Assert.Contains(carried, x => x.Name == TeamPackageSchema.Owner(space).Table);
     }
