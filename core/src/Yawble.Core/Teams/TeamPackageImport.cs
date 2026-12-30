@@ -654,6 +654,8 @@ public static class TeamPackageImport
 
             var stagingCs = $"Data Source={Path.Combine(stagingDir, "staging.db")};Pooling=False";
             SchemaMigrator.Migrate(stagingCs);
+            // The one column no migration adds: the merge copies every column this computer's tables have, so staging has it as well.
+            using (var staged = Db.OpenBare(stagingCs)) Policy.PolicyStore.EnsureRefusedStartColumn(staged);
             Step("rows", 15);
             LoadRows(package, stagingCs, ctx.Cancel);
             Step("preparing", 35);
@@ -1042,6 +1044,7 @@ public static class TeamPackageImport
         {
             ct.ThrowIfCancellationRequested();
             var name = table?["name"]?.GetValue<string>() ?? "";
+            if (TeamPackageSchema.NeverCarried(name)) continue; // a file made before the table was left out
             var entry = package.Zip.GetEntry("db/" + name + ".jsonl") ?? throw new PackageRefusal("bad_file", $"the file lacks the rows of {name}");
             var have = new HashSet<string>(StringComparer.Ordinal);
             using (var cmd = c.Command(tx, "SELECT name FROM pragma_table_info($t);", ("$t", name)))
