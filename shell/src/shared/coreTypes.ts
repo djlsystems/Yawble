@@ -2735,12 +2735,24 @@ export interface TeamRepoHost {
  */
 export interface TeamRepoMain extends TeamRepoHost {
   path: string; baseBranch: string; managed: boolean; origin: string | null; name: string | null; hidden: boolean;
+  /** Always null for the main repository (absent from an older core). */
+  suggestedOrigin?: string | null;
 }
 
-/** teams.repos' added repository. source: the address or folder it was added from (null: unknown). */
+/**
+ * teams.repos' added repository. source: the address or folder it was added from (null: unknown). origin: as for the
+ * main one; suggestedOrigin: an address to offer, only when origin is null. Both are absent from an older core.
+ */
 export interface TeamRepoExtra extends TeamRepoHost {
   name: string; path: string; writable: boolean; baseBranch: string; source: string | null;
+  origin?: string | null; suggestedOrigin?: string | null;
 }
+
+/** teams.setRepoOrigin {teamId, name? (an extra's; absent: the main one), url}: gives a repository without an address
+ * one. Refused with code 'invalid' (not usable, or it holds a user name, password or token), 'has_origin' or
+ * 'git_failed'. reached: whether the address answered (false: it is set all the same; reason says why). */
+export const TEAMS_SET_REPO_ORIGIN = 'teams.setRepoOrigin';
+export interface TeamRepoOriginSet { repo: TeamRepoMain | TeamRepoExtra; reached: boolean; reason: string | null }
 
 /** teams.repos: the main repository (null before it is made) and the added ones. */
 export interface TeamRepoList { main: TeamRepoMain | null; extras: TeamRepoExtra[] }

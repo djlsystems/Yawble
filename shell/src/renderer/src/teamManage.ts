@@ -1,6 +1,6 @@
 import { ref, type Ref } from 'vue';
 import type { GitProvider, IntegrationInfo, RepoProviderInfo, RepoPullRequests, TeamUid } from '../../shared/coreTypes';
-import { TEAMS_SET_REPO, TEAMS_SET_REPO_PULL_REQUESTS } from '../../shared/coreTypes';
+import { TEAMS_SET_REPO, TEAMS_SET_REPO_ORIGIN, TEAMS_SET_REPO_PULL_REQUESTS } from '../../shared/coreTypes';
 import { TEAMS_MAKE_MAIN, TEAMS_MAKE_MAIN_PREVIEW, type MakeMainResult } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 import type { CoreMethod } from '../../shared/methods';
@@ -19,11 +19,16 @@ export interface TeamManageContext {
   error: Ref<string | null>;
   ready: { repos: boolean; ints: boolean };
   act(method: CoreMethod, params?: Record<string, unknown>, done?: (r: any) => void): Promise<void>;
+  /** For an action that says its own refusal (not on the dialog's error line): tells the owner something changed. */
+  changed: () => void;
 }
 
+/** What "Set address" says in its repository's own block. */
+export interface RepoOriginResult { kind: 'ok' | 'warn' | 'error'; text: string }
+
 // ---- repositories: the main one (every member's working directory) and the others, writable or read-only
-export interface ExtraRepo extends RepoProviderInfo { name: string; path: string; writable: boolean; baseBranch: string; source: string | null }
-export interface TeamRepos { main: ({ path: string; baseBranch: string; managed: boolean; origin: string | null; name: string | null } & RepoProviderInfo) | null; extras: ExtraRepo[] }
+export interface ExtraRepo extends RepoProviderInfo { name: string; path: string; writable: boolean; baseBranch: string; source: string | null; origin?: string | null; suggestedOrigin?: string | null }
+export interface TeamRepos { main: ({ path: string; baseBranch: string; managed: boolean; origin: string | null; suggestedOrigin?: string | null; name: string | null } & RepoProviderInfo) | null; extras: ExtraRepo[] }
 
 export function useTeamRepos(ctx: TeamManageContext) {
   const { api, act, work, error, ready } = ctx;
@@ -43,6 +48,23 @@ export function useTeamRepos(ctx: TeamManageContext) {
     });
     await loadRepos();
   };
+  // "Set address", per repository ('' is the main one; a name is never empty). teams.repos is read again only when it
+  // was set: a refusal leaves the field as typed.
+  const originResults = ref<Record<string, RepoOriginResult>>({});
+  const setOrigin = (name: string | null, url: string) => work.run('act', async () => {
+    const key = name ?? '';
+    error.value = null;
+    repoNote.value = null;
+    delete originResults.value[key];
+    try {
+      const r = await api.call(TEAMS_SET_REPO_ORIGIN, { teamId: ctx.teamId(), ...(name ? { name } : {}), url });
+      originResults.value[key] = r.reached
+        ? { kind: 'ok', text: 'The address is set, and it answered.' }
+        : { kind: 'warn', text: `The address is set, but it did not answer${r.reason ? `: ${r.reason}` : '.'}` };
+    } catch (e) { originResults.value[key] = { kind: 'error', text: errorText(e) }; return; }
+    await loadRepos();
+    ctx.changed();
+  }, TEAMS_SET_REPO_ORIGIN);
   const newRepo = ref({ where: '', name: '', readOnly: false });
   const repoNote = ref<string | null>(null);
   async function loadRepos() { try { repos.value = await api.call('teams.repos', { teamId: ctx.teamId() }); } catch (e) { error.value = errorText(e); } finally { ready.repos = true; } }
@@ -60,7 +82,7 @@ export function useTeamRepos(ctx: TeamManageContext) {
       void loadRepos();
     });
   };
-  const removeRepo = (name: string) => act('teams.removeRepo', { name }, () => { repoNote.value = `Removed ${name}; its folder on this computer is kept.`; void loadRepos(); });
+  const removeRepo = (name: string) => act('teams.removeRepo', { name }, () => { delete originResults.value[name]; repoNote.value =`Removed ${name}; its folder on this computer is kept.`; void loadRepos(); });
   // Make main: an added writable repository becomes the main one. Asked first, with what it changes (teams.makeMainPreview).
   const makingMain = ref<{ name: string; lines: string[] } | null>(null);
   const askMakeMain = (name: string) => work.run('act', async () => {
@@ -71,12 +93,13 @@ export function useTeamRepos(ctx: TeamManageContext) {
   }, TEAMS_MAKE_MAIN_PREVIEW);
   const makeMain = (name: string) => act(TEAMS_MAKE_MAIN, { name }, (r: MakeMainResult) => {
     makingMain.value = null;
+    originResults.value = {};
     repoNote.value = `${r.main} is the main repository now. ` + (r.oldRemoved
       ? 'The empty repository the app made is removed.'
       : `The old main repository is the added repository ${r.oldName}.`) + ' Members work in it from their next run.';
     void loadRepos();
   });
-  return { repos, hasProvider, saveProvider, savePullRequests, newRepo, repoNote, loadRepos, addRepo, removeRepo, makingMain, askMakeMain, makeMain };
+  return { repos, hasProvider, saveProvider, savePullRequests, newRepo, repoNote, loadRepos, addRepo, removeRepo, makingMain, askMakeMain, makeMain, originResults, setOrigin };
 }
 
 // ---- integrations offered to this team (CLIs and MCP servers), each opening the shared dialog scoped to the team

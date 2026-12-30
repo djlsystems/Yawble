@@ -1384,6 +1384,11 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
 - When the team repository has an origin, branches are pushed with your own git setup at each run's end. Pushes are
   never forced. The origin can be on any git host, or there can be none: a team repository with no origin keeps
   every branch on this computer.
+- **Team settings > Repositories** says when the main repository or a writable one has no address: the team can commit in
+  it, but cannot fetch, push or open pull requests. That is not a fault: a repository the app made has none. To give it
+  one, type it under **Address** (already filled in when the app has one to suggest) and press **Set address**; nothing
+  is sent before that. The repository's block then says whether the address answered, with the reason when it did not
+  (the address stays set). A refused address shows why, and what you typed stays.
 - When origin refuses a branch, the Manager's message about the ended run says why, for each refused branch: it was
   rewritten after it was pushed, GitHub's push protection found something shaped like a secret in a commit (with the
   commit and the file and line GitHub names, never the value or the link that allows it), or another rule of the

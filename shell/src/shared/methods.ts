@@ -88,7 +88,7 @@ import type {
   TriggerPreviewParams, TriggerSaveParams,
   AgentCard, GitProvider, HireRow, RepoPullRequests, TeamApproval, TeamCreateParams, TeamCreateResult, TeamDeleteResult,
   TeamEnvEntry, TeamGitHubRepos, TeamHireListTeam, TeamNewRepo, TeamPushState, TeamRepoAdded,
-  TeamRepoChanged, TeamRepoCheck, TeamRepoList, TeamResetParams, TeamResetResult, TeamSetDefaultsParams,
+  TeamRepoChanged, TeamRepoCheck, TeamRepoList, TeamRepoOriginSet, TeamResetParams, TeamResetResult, TeamSetDefaultsParams,
   ScriptAppSettings, ScriptBreakpoint, ScriptCodeChat, ScriptCodeMessage, ScriptDebugEvaluation, ScriptDebugMove,
   ScriptDebugProperties, ScriptDebugState, ScriptDetail, ScriptDuplicateResult, ScriptExplainAnswer, ScriptExport, ScriptFileContent,
   ScriptIntegration, ScriptOk, ScriptProposal, ScriptProposalAnswer, ScriptReadResult, ScriptRun, ScriptRunDetail,
@@ -755,6 +755,7 @@ export const CORE_METHODS = {
   'teams.setHireList': m<TeamHireListTeam & { rows: HireRow[] }, TeamHireRow[]>(),
   // name: an added repository (absent or null: the main one); provider 'auto', '' or null: detected.
   'teams.setRepo': m<{ teamId: TeamUid; name?: string | null; provider?: GitProvider | 'auto' | '' | null; linkPattern?: string | null }, TeamRepoChanged>(),
+  'teams.setRepoOrigin': m<{ teamId: TeamUid; name?: string; url: string }, TeamRepoOriginSet>(),
   'teams.setRepoPullRequests': m<{ teamId: TeamUid; name?: string | null; pullRequests: RepoPullRequests }, TeamRepoChanged>(),
   'teams.makeMainPreview': m<{ teamId: TeamUid; name: string }, import('./coreTypes').MakeMainPreview>(),
   'teams.makeMain': m<{ teamId: TeamUid; name: string }, import('./coreTypes').MakeMainResult>(),
