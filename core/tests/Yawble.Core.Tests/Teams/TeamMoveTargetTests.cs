@@ -89,7 +89,8 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     /// <summary>A source computer's team "Alpha", exported and sealed as the cloud would hold it; and a target computer.</summary>
-    private async Task<Setup> NewTarget(int extraMegabytes = 0, Action<string, long>? seedSource = null, Action<string>? seedTarget = null)
+    private async Task<Setup> NewTarget(int extraMegabytes = 0, Action<string, long>? seedSource = null, Action<string>? seedTarget = null,
+        Func<BusEngine, string, Task>? useSource = null, ExportOptions? options = null)
     {
         var (source, sroot, sdb) = await NewEngine("source");
         var id = await source.CreateTeamAsync("Alpha", ct: Ct);
@@ -108,7 +109,8 @@ public class TeamMoveTargetTests : IDisposable
         }
         seedSource?.Invoke(sdb, id);
         var file = Path.Combine(_dir, "package.zip");
-        await source.ExportTeamAsync(id, file, Ct);
+        if (useSource is not null) await useSource(source, sdb);
+        await source.ExportTeamAsync(id, file, Ct, options);
 
         var plain = new FileInfo(file).Length;
         var parts = TeamMoveParts.PartCount(plain);
@@ -173,6 +175,33 @@ public class TeamMoveTargetTests : IDisposable
 
         // A cloud that relays no needs gets no check.
         Assert.Null((await s.Move.PreviewAsync(s.Uid, null, Ct, MoveId))["dependencies"]);
+    }
+
+    [Fact]
+    public async Task Import_OfAMove_KeepsDismissedCardAndStalledAlertsDismissed()
+    {
+        string targetDb = "";
+        var s = await NewTarget(options: ExportOptions.Everything, seedTarget: db => targetDb = db, useSource: async (source, db) =>
+        {
+            await source.AddMemberAsync("Alpha", DismissedAlerts.Tester, ct: Ct);
+            await source.DrainTeamAsync("Alpha", Ct);
+            await DismissedAlerts.LeftOut(source, db, "Alpha");
+            DismissedAlerts.Stalled(db, "Alpha");
+            await DismissedAlerts.ShowStalls(source, db, "Alpha");
+            var alerts = await DismissedAlerts.Shown(source, db);
+            Assert.Equal(["card", "stalled"], alerts.Select(a => a.Kind).Order());
+            foreach (var a in alerts) await DismissedAlerts.Dismiss(source, db, a);
+        });
+        s.Target.DependencyProbe = new FakeDependencyProbe();
+
+        await Start(s, goAheadAnyway: true);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        await DismissedAlerts.ShowStalls(s.Target, targetDb, "Alpha");
+
+        Assert.Empty(await DismissedAlerts.Shown(s.Target, targetDb));
+        using (var c = Db.Open(targetDb)) c.Exec("DELETE FROM app_meta WHERE key = 'ui.alertsDismissed';");
+        Assert.Equal(["card", "stalled"], (await DismissedAlerts.Shown(s.Target, targetDb)).Select(a => a.Kind).Order());
     }
 
     [Fact]

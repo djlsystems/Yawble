@@ -717,7 +717,8 @@ public static class TeamPackageImport
             var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
-                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null);
+                ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null,
+                (main, tx, teamId, moved) => TeamAlertDismissals.Restore(main, tx, manifest[TeamAlertDismissals.ManifestField], sourceId, sourceName, finalName, teamId, moved));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
@@ -1338,7 +1339,8 @@ public static class TeamPackageImport
     /// the team's new id and what was not restored.
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
-        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null)
+        Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null,
+        Action<SqliteConnection, SqliteTransaction, long, Func<string, long, long>>? dismissals = null)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1396,6 +1398,7 @@ public static class TeamPackageImport
             using (var check = main.Command(tx, "PRAGMA foreign_key_check;"))
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
+            dismissals?.Invoke(main, tx, newTeamId, (table, number) => number + offsets[tables.First(t => t.Name == table).Spaces["id"]]);
             beforeCommit?.Invoke(offsets);
             tx.Commit();
             return (newTeamId, restore);

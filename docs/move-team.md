@@ -140,6 +140,8 @@ When the move is done:
 ## What a move brings
 
 The team's cards arrive as they stood on the old computer, so a card that you or the Manager moved to Done stays there.
+Alerts that you dismissed for this team on the old computer stay dismissed on the new one. A card of a completed
+deliverable moves only when you include closed deliverables.
 See [Import a team](export-import-team.md#import-a-team).
 
 When both computers have confirmed the Team moves words, the move brings the team's **Connections**, **integrations**
