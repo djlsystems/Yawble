@@ -38,7 +38,7 @@ public class TeamRepoOriginTests : IDisposable
     }
 
     /// <summary>Gives each repository folder the address its folder name is mapped to, and records what the import sets.</summary>
-    private sealed class FakeGit(Dictionary<string, string?> addresses) : ITeamRepoBundler
+    private sealed class FakeGit(Dictionary<string, string?> addresses) : ITeamRepoBundler, IMemberCloneMaker
     {
         public List<(string Dest, string Url)> Origins { get; } = [];
         public bool FailSetOrigin { get; set; }
@@ -54,6 +54,8 @@ public class TeamRepoOriginTests : IDisposable
             Directory.CreateDirectory(destPath);
             File.WriteAllText(Path.Combine(destPath, "restored.txt"), "x");
         }
+
+        public void CloneMember(MemberClonePlan plan, CancellationToken ct) => Directory.CreateDirectory(plan.ClonePath);
 
         public void SetOrigin(string repoPath, string url, string repoName, CancellationToken ct)
         {
@@ -333,7 +335,7 @@ public class TeamRepoOriginTests : IDisposable
         var (pc, file, _) = await Exported(new() { ["repo"] = "https://git.example.test/o/main.git", ["one"] = "https://git.example.test/o/one.git" });
         NewTeamRepos.ReachSeam.Value = (_, _) => Task.FromResult(new NewTeamRepoCheck(true, null));
 
-        var result = await pc.Engine.ImportTeamAsync(file, null, Ct, asCopy: true);
+        var result = await pc.Engine.ImportTeamAsync(file, "Beta", Ct, asCopy: true, newKey: "BET");
 
         Assert.Equal(2, pc.Git.Origins.Count);
         Assert.DoesNotContain(result.Needs, n => n.Contains("did not answer", StringComparison.Ordinal));
@@ -395,6 +397,7 @@ public class TeamRepoOriginTests : IDisposable
     [Fact]
     public void RealGit_ExportCleansThePassword_AndRestoreSetsOnlyTheCleanedOrigin_AndMemberClonesKeepNoRemote()
     {
+        SandboxGit.RequireLocalTransport();
         var source = Path.Combine(_dir, "src");
         Directory.CreateDirectory(source);
         Git(source, "init", "-b", "main");

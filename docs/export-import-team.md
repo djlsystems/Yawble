@@ -123,7 +123,17 @@ can leave the page, or even close the window's page, while the work goes on.
 - The team's documents, and each member's home folder.
 - The transcripts of the team's runs.
 - The team's main repository and each writable extra repository. Each one is a git bundle with all its branches, so the
-  members' committed work is in the file. The address of a repository's remote is kept as well.
+  members' committed work is in the file. The address of a repository's remote is kept as well, but only a clean one:
+  for an http or https address the user name, password and token are cut off; an ssh address with a password or another
+  login than `git`, an address with a query or a fragment, a local or network path and a `file:` address are not kept.
+  The file never holds a password, and an older file that does is cleaned when you preview or import it.
+  - On import each repository gets that address as its remote (`origin`) again. An address that cannot be used is listed
+    in the import's notes: "The address of <repository> could not be used: the team cannot fetch, push or open pull
+    requests there until you set it under Settings > Repositories". Setting it never fails the import.
+  - After the import is written, the app asks each address once with your own git (`ls-remote`: nothing is fetched or
+    pushed), all together, for at most 20 seconds. An address that does not answer gives a note ("did not answer: sign in
+    to it with git on this computer, or check the address"); the import still finishes and the address stays set.
+  - The members' own copies keep no remote.
 - The **names** of the team's environment variables.
 - A **description of each Connection and integration** the team uses, so the import can link it to one on the other
   computer (see [Descriptions of Connections and integrations](#descriptions-of-connections-and-integrations)).
