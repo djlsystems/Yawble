@@ -408,6 +408,7 @@ public class CopilotOnEachSystemTests
         await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false });
         await bus.StartAsync(Ct);
         var team = await bus.CreateTeamAsync("Alpha", ct: Ct);
+        await bus.AddMemberAsync(team, "Ada", "copilot", Ct);
         CliSignIn signIn = new(SignInStatus.Pending, OffText, [], new Dictionary<string, string>());
         var probe = new DependencyProbe(detectedCli: _ => TestClis.Found("copilot", "/c/copilot", [], []) with { SignIn = signIn });
         bus.ReadyChecklist.Probe = probe;
@@ -435,6 +436,7 @@ public class CopilotOnEachSystemTests
         await using var bus = new BusEngine(db.OpenStore(), new UnavailableRunner(), new BusOptions { IdleOffer = false });
         await bus.StartAsync(Ct);
         var team = await bus.CreateTeamAsync("Alpha", ct: Ct);
+        await bus.AddMemberAsync(team, "Ada", "copilot", Ct);
         var (keyring, why) = KeyringProblem(problem);
         (string, string)? Now(FakeSecretService on)
         {

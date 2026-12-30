@@ -1,3 +1,4 @@
+using Yawble.Core.Storage;
 using Yawble.Core.Agents;
 using Yawble.Core.Agents.Profiles;
 using Yawble.Core.Bus;
@@ -100,6 +101,7 @@ public class NotOfferedImportChecklistTests
         var team = await bus.CreateTeamAsync("Alpha", ct: Ct);
         var manager = (await bus.AllMemberRowsAsync(Ct)).Single(m => m.Team == "Alpha" && m.Role == "manager");
         await bus.UpdateMemberAsync(manager.Id, "grok-unified", "", "", "default", Ct);
+        await bus.AddMemberAsync(team, "Ada", "claude", Ct);
         var probe = new FakeDependencyProbe();
         bus.ReadyChecklist.Probe = probe;
         bus.ReadyChecklist.Write(team, [
@@ -224,6 +226,8 @@ public class NotOfferedImportChecklistTests
         var probe = new FakeDependencyProbe { Agents = CustomAgents(db).Store };
         var list = new TeamReadyChecklist(db.ConnectionString) { Probe = probe };
         var team = db.OpenStore().CreateTeam("Alpha");
+        using (var c = Db.Open(db.ConnectionString))
+            c.Exec("INSERT INTO members (team_id, name, role, cli, created_at) VALUES ($t, 'Ada', 'member', 'My Claude', '2026-12-30T00:00:00Z');", ("$t", team));
         list.Write(team, [new ReadyItem(TeamReadyChecklist.CliMissing, "My Claude", "Ada cannot run: the My Claude CLI is not installed", "install the My Claude CLI")]);
         var item = Assert.Single(list.Read(team));
         Assert.Equal(("claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI"), (item.Name, item.Fails, item.Fix));

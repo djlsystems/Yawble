@@ -3,6 +3,7 @@
 // so a first run and an offline run show what the release shipped with.
 //
 //   node scripts/catalog-snapshot.mjs [--url <endpoint>] [--out <file>] [--best-effort]
+//   node scripts/catalog-snapshot.mjs --check [--url <endpoint>]   # fetches and checks it, writes nothing; exits 1 with the reason
 //
 // packaging/build.mjs runs it with --best-effort for a release build (YAWBLE_BUILD_VERSION set): when the endpoint is
 // unreachable or its answer fails a check, the snapshot already in the tree stays and the build says so. Without
@@ -62,15 +63,20 @@ export function snapshotOf(catalog) {
 
 export const snapshotText = (snapshot) => `${JSON.stringify(snapshot, null, 2)}\n`;
 
-/** Fetches the catalog and writes the snapshot. Returns 'written', 'unchanged'. Throws on any failure (nothing is written). */
-export async function generate({ url = DEFAULT_URL, out = DEFAULT_OUT, fetchImpl = fetch } = {}) {
+/** Fetches the catalog and returns its snapshot. Throws on any failure. */
+export async function fetchSnapshot({ url = DEFAULT_URL, fetchImpl = fetch } = {}) {
   const response = await fetchImpl(url, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(15000), redirect: 'error' });
   if (!response.ok) throw new Error(`the catalog answered ${response.status}`);
   const body = await response.text();
   if (body.length > MAX_BYTES) throw new Error('the catalog is too large');
   let catalog;
   try { catalog = JSON.parse(body); } catch { throw new Error('the catalog is not valid JSON'); }
-  const next = snapshotText(snapshotOf(catalog));
+  return snapshotOf(catalog);
+}
+
+/** Fetches the catalog and writes the snapshot. Returns 'written', 'unchanged'. Throws on any failure (nothing is written). */
+export async function generate({ url = DEFAULT_URL, out = DEFAULT_OUT, fetchImpl = fetch } = {}) {
+  const next = snapshotText(await fetchSnapshot({ url, fetchImpl }));
   if (existsSync(out) && readFileSync(out, 'utf8').replace(/\r\n/g, '\n') === next) return 'unchanged';
   mkdirSync(path.dirname(out), { recursive: true });
   const temp = `${out}.tmp`;
@@ -84,6 +90,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const arg = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : undefined; };
   const bestEffort = args.includes('--best-effort');
   try {
+    if (args.includes('--check')) {
+      const { models } = await fetchSnapshot({ url: arg('--url') });
+      console.log(`model catalog: ${models.length} models`);
+      process.exit(0);
+    }
     const result = await generate({ url: arg('--url'), out: arg('--out') });
     console.log(`model catalog snapshot: ${result}`);
   } catch (e) {

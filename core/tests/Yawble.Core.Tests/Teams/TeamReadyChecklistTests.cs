@@ -60,6 +60,18 @@ public class TeamReadyChecklistTests
         public async Task<JsonArray> Items(long teamId, Actor? actor = null) =>
             (await Rpc.DispatchAsAsync(actor ?? Actor.Window, "teams.readyChecklist", new JsonObject { ["teamId"] = teamId }, Ct))!["items"]!.AsArray();
 
+        /// <summary>A member of Alpha on this agent: added, or switched to it.</summary>
+        public void Member(string name, string cli)
+        {
+            using var c = new SqliteConnection(Db.ConnectionString);
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = $"UPDATE members SET cli = '{cli}' WHERE team_id = {Alpha} AND name = '{name}';";
+            if (cmd.ExecuteNonQuery() > 0) return;
+            cmd.CommandText = $"INSERT INTO members (team_id, name, role, cli, created_at) VALUES ({Alpha}, '{name}', 'member', '{cli}', '2026-12-30T00:00:00Z');";
+            cmd.ExecuteNonQuery();
+        }
+
         public long Rows(long teamId)
         {
             using var c = new SqliteConnection(Db.ConnectionString);
@@ -189,11 +201,12 @@ public class TeamReadyChecklistTests
     public async Task EachItem_HasKindNameFailsAndFix()
     {
         await using var rig = await Rig.StartAsync();
-        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI")]);
+        rig.Member("Ada", "codex");
+        rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "codex", "Ada cannot run: the codex CLI is not installed", "install the codex CLI")]);
         var item = Assert.Single(await rig.Items(rig.Alpha))!.AsObject();
         Assert.Equal(["kind", "name", "fails", "fix"], item.Select(p => p.Key));
-        Assert.Equal("Ada cannot run: the claude CLI is not installed", item["fails"]!.GetValue<string>());
-        Assert.Equal("install the claude CLI", item["fix"]!.GetValue<string>());
+        Assert.Equal("Ada cannot run: the codex CLI is not installed", item["fails"]!.GetValue<string>());
+        Assert.Equal("install the codex CLI", item["fix"]!.GetValue<string>());
         Assert.Empty(await rig.Items(rig.Beta)); // another team's checklist is its own
     }
 
@@ -364,6 +377,7 @@ public class TeamReadyChecklistTests
     public async Task OneItemThatFails_ForAnySortOfItem_SaysItCouldNotBeChecked_AndTheOthersAreStillListed(string how)
     {
         await using var rig = await Rig.StartAsync();
+        rig.Member("Ada", "codex");
         const string entry = """{"key":"k1","type":"cli","name":"Shared tool"}""";
         rig.List.Write(rig.Alpha,
         [
@@ -372,7 +386,7 @@ public class TeamReadyChecklistTests
             new ReadyItem(TeamReadyChecklist.NotLinked, "files", "the old words", "the old fix", TeamReadyChecklist.McpSort, ["7"]),
             new ReadyItem(TeamReadyChecklist.NotLinked, "k1", "", "", TeamReadyChecklist.LinkSubject, null, entry),
             new ReadyItem(TeamReadyChecklist.Secret, "API_TOKEN", "no value", "set API_TOKEN", TeamReadyChecklist.EnvSubject),
-            new ReadyItem(TeamReadyChecklist.CliMissing, "claude", "Ada cannot run: the claude CLI is not installed", "install the claude CLI"),
+            new ReadyItem(TeamReadyChecklist.CliMissing, "codex", "Ada cannot run: the codex CLI is not installed", "install the codex CLI"),
         ]);
         Sql(rig, "ALTER TABLE mcp_servers RENAME TO mcp_away");
         Sql(rig, "ALTER TABLE connections RENAME COLUMN setup_note TO note_away");
@@ -393,7 +407,7 @@ public class TeamReadyChecklistTests
         Assert.Equal((NotChecked, OpenLater), (Item("Shared tool")["fails"]!.GetValue<string>(), Item("Shared tool")["fix"]!.GetValue<string>()));
         foreach (var name in new[] { "Billing", "Twilio", "files", "Shared tool" }) Assert.True(Item(name)["unchecked"]!.GetValue<bool>());
         Assert.Equal("no value", Item("API_TOKEN")["fails"]!.GetValue<string>());
-        Assert.Equal("Ada cannot run: the claude CLI is not installed", Item("claude")["fails"]!.GetValue<string>());
+        Assert.Equal("Ada cannot run: the codex CLI is not installed", Item("codex")["fails"]!.GetValue<string>());
         // Nothing of the sentence is stored.
         Assert.Equal("the old words", rig.List.Stored(rig.Alpha).Single(i => i.Name == "files").Fails);
         Assert.Equal("", rig.List.Stored(rig.Alpha).Single(i => i.Name == "k1").Fails);
@@ -430,17 +444,39 @@ public class TeamReadyChecklistTests
     public async Task ACliMissing_ThenASignIn_ThenNothing_AsThePersonInstallsAndSignsIn()
     {
         await using var rig = await Rig.StartAsync();
-        var needs = new TeamNeeds { Agents = [new() { Member = "Ada", Cli = "claude" }, new() { Member = "Bo", Cli = "grok" }] };
+        rig.Member("Ada", "codex");
+        rig.Member("Bo", "grok");
+        var needs = new TeamNeeds { Agents = [new() { Member = "Ada", Cli = "codex" }, new() { Member = "Bo", Cli = "grok" }] };
         rig.Probe.InstalledClis.Add("grok");
         rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
-        Assert.Equal([("cliMissing", "claude"), ("signIn", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
-        Assert.Equal("Ada cannot run: the claude CLI is not installed", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
+        Assert.Equal([("cliMissing", "codex"), ("signIn", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
+        Assert.Equal("Ada cannot run: the codex CLI is not installed", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
 
-        rig.Probe.InstalledClis.Add("claude");
+        rig.Probe.InstalledClis.Add("codex");
         Assert.Equal([("signIn", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));
         rig.Probe.SignedInClis.Add("grok");
         Assert.Empty(await rig.Items(rig.Alpha));
         Assert.Equal(2, rig.Rows(rig.Alpha)); // done items are not shown; the rows stay until the next import writes the list again
+    }
+
+    [Fact]
+    public async Task ACliNobodyUsesAnyMore_IsNotListed_AndOneStillUsedNamesWhoUsesItNow()
+    {
+        await using var rig = await Rig.StartAsync();
+        rig.Member("Ada", "codex");
+        rig.Member("Bo", "codex");
+        var needs = new TeamNeeds { Agents = [new() { Member = "Ada", Cli = "codex" }, new() { Member = "Bo", Cli = "codex" }] };
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        Assert.Equal("Ada, Bo cannot run: the codex CLI is not installed", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
+
+        rig.Member("Ada", "claude");
+        Assert.Equal("Bo cannot run: the codex CLI is not installed", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
+        rig.Member("Bo", "claude");
+        Assert.Empty(await rig.Items(rig.Alpha));
+        rig.Member("Bo", "codex"); // switched back: it is needed again
+        rig.Probe.InstalledClis.Add("codex");
+        rig.List.Write(rig.Alpha, TeamReadyChecklist.Items(needs, rig.Probe, rig.Alpha));
+        Assert.Equal("Bo cannot run: the codex CLI is not signed in", (await rig.Items(rig.Alpha))[0]!["fails"]!.GetValue<string>());
     }
 
     [Fact]
@@ -527,6 +563,7 @@ public class TeamReadyChecklistTests
     public async Task WritingAgain_ReplacesTheChecklist()
     {
         await using var rig = await Rig.StartAsync();
+        rig.Member("Bo", "grok");
         rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.PathToMap, "a", "f", "x"), new ReadyItem(TeamReadyChecklist.PathToMap, "b", "f", "x")]);
         rig.List.Write(rig.Alpha, [new ReadyItem(TeamReadyChecklist.CliMissing, "grok", "f", "x")]);
         Assert.Equal([("cliMissing", "grok")], KindsAndNames(await rig.Items(rig.Alpha)));

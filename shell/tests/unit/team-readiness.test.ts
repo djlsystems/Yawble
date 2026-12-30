@@ -219,6 +219,23 @@ describe('the Ready on this computer checklist', () => {
     });
   });
 
+  it('closes with its X to a small line, stays closed when the page is opened again, and is back when something new is listed', async () => {
+    const props = { items: items.slice(0, 2), teamId: 'tm-close' };
+    const w = mount(ReadyChecklist, { props });
+    await w.get('[data-test=ready-close]').trigger('click');
+    expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+    expect(w.get('[data-test=ready-reopen]').text()).toBe('Ready on this computer: 2 things to do');
+    const again = mount(ReadyChecklist, { props });
+    expect(again.find('[data-test=ready-checklist]').exists()).toBe(false);
+    expect(mount(ReadyChecklist, { props: { ...props, teamId: 'tm-other' } }).find('[data-test=ready-checklist]').exists()).toBe(true);
+    await again.setProps({ items: items.slice(0, 1) }); // one was fixed
+    expect(again.find('[data-test=ready-checklist]').exists()).toBe(false);
+    await again.setProps({ items });
+    expect(again.find('[data-test=ready-checklist]').exists()).toBe(true);
+    await w.get('[data-test=ready-reopen]').trigger('click');
+    expect(mount(ReadyChecklist, { props }).find('[data-test=ready-checklist]').exists()).toBe(true);
+  });
+
   it('is hidden when empty', () => {
     const w = mount(ReadyChecklist, { props: { items: [] } });
     expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);

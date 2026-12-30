@@ -212,9 +212,9 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
             case CliMissing when Policy.AgentClis.NotOfferedAgents.Any(a => item.Fails.Contains(a.Notice, StringComparison.Ordinal)):
                 return null;
             case SignIn:
-                return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : SignInNow(OfBaseCli(item));
+                return Probe.CliSignedIn(Probe.Agents.CliIdOf(item.Name)) ? null : ForUsers(teamId, item) is { } signIn ? SignInNow(OfBaseCli(signIn)) : null;
             case CliMissing:
-                return Probe.CliInstalled(Probe.Agents.CliIdOf(item.Name)) ? null : OfBaseCli(item);
+                return Probe.CliInstalled(Probe.Agents.CliIdOf(item.Name)) ? null : ForUsers(teamId, item) is { } missing ? OfBaseCli(missing) : null;
             case PathToMap:
                 return Probe.FolderMappable(teamId, item.Name) ? null : item;
             case ProgramWaitingKind:
@@ -254,6 +254,23 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         if (cli == item.Name.Trim()) return item;
         string Told(string text) => text.Replace($"the {item.Name} CLI", $"the {cli} CLI", StringComparison.Ordinal);
         return item with { Name = cli, Fails = Told(item.Fails), Fix = Told(item.Fix) };
+    }
+
+    private const string CannotRun = " cannot run: ";
+
+    /// <summary>
+    /// An agent CLI's item with the members who use that CLI now, or null when none does: they were switched to another agent,
+    /// so its CLI is not needed. The stored row stays, and the item is back if a member is switched to that agent again.
+    /// </summary>
+    private ReadyItem? ForUsers(long teamId, ReadyItem item)
+    {
+        var cli = Probe.Agents.CliIdOf(item.Name);
+        using var c = Db.Open(connectionString);
+        string[] users = [.. c.Query("SELECT name, cli FROM members WHERE team_id = $t ORDER BY id;", r => (Name: r.GetString(0), Cli: r.GetString(1)), ("$t", teamId))
+            .Where(m => string.Equals(Probe.Agents.CliIdOf(m.Cli), cli, StringComparison.OrdinalIgnoreCase)).Select(m => m.Name)];
+        if (users.Length == 0) return null;
+        var at = item.Fails.IndexOf(CannotRun, StringComparison.Ordinal);
+        return at < 0 ? item : item with { Fails = string.Join(", ", users) + item.Fails[at..] };
     }
 
     /// <summary>The names of the team's members (its Manager too) whose agent is <paramref name="cli"/>.</summary>

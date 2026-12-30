@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { generate, snapshotOf } from '../catalog-snapshot.mjs';
+import { fetchSnapshot, generate, snapshotOf } from '../catalog-snapshot.mjs';
 
 const row = (extra = {}) => ({ agent: 'claude', id: 'claude-opus-5-5', name: 'Opus', maker: 'Anthropic', tier: 'premium', state: 'active', price: { input: 15, cachedInput: 1.5, output: 75 }, blended: 30, description: 'd', ...extra });
 const agentRow = { agent: 'yawble-agent', id: 'gpt-5.4-mini', state: 'active' };
@@ -50,6 +50,11 @@ test('a redirect is not followed: the script fails and writes nothing', async ()
     first.close();
     second.close();
   }
+});
+
+test('a check gives the models, or the reason it cannot', async () => {
+  assert.equal((await fetchSnapshot({ fetchImpl: fake(catalog()) })).models.length, 2);
+  await assert.rejects(fetchSnapshot({ fetchImpl: fake('', 404) }), /answered 404/);
 });
 
 test('a failure writes nothing and keeps the file', async () => {

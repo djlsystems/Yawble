@@ -92,6 +92,15 @@ if ($RefreshMap) { $suiteArgs.RefreshMap = $true }
 if ($NoMapRefresh) { $suiteArgs.NoMapRefresh = $true }
 Invoke-ReleaseSuites @suiteArgs
 
+# The live model catalog, which the build puts in the app. Unreachable or unusable does not stop a release (the committed
+# copy ships), but it is said here and again at the end, where it is seen.
+$catalogNote = ''
+$catalog = @(& { $ErrorActionPreference = 'Continue'; node (Join-Path $root 'scripts\catalog-snapshot.mjs') --check 2>&1 }) -join ' '
+if ($LASTEXITCODE -ne 0) {
+    $catalogNote = "The app's model list is the committed one, not today's ($catalog)."
+    Write-Warning $catalogNote
+} else { Write-Host $catalog }
+
 # 3. The next number, from origin's tags.
 Write-Host (Format-YawbleLine 'step' 'version')
 $lines = @(git ls-remote --tags origin 'refs/tags/v*')
@@ -109,7 +118,7 @@ if ($DryRun) {
     Write-Host "Would push     refs/tags/$tag to origin (only that tag)"
     if (-not $TagOnly) { Write-Host "Would publish  the GitHub release $tag with Yawble-Setup-$version-x64.exe and SHA256SUMS, signed" }
     Write-Host "The app built from that commit shows $version (scripts/build-version.mjs)."
-    Write-Host (Format-YawbleLine 'summary' "Dry run: the suites passed on $head; next version $version, nothing tagged or published.")
+    Write-Host (Format-YawbleLine 'summary' "Dry run: the suites passed on $head; next version $version, nothing tagged or published. $catalogNote".Trim())
     Write-Host (Format-YawbleLine 'result' 'passed')
     return
 }
@@ -151,5 +160,6 @@ Write-Host '== GitHub release =='
 Invoke-Checked 'gh release create' { gh release create $tag $installer $sums --verify-tag --title "Yawble $version" --generate-notes }
 Write-Host ''
 Write-Host "Released ${version}: https://github.com/djlsystems/Yawble/releases/tag/$tag"
-Write-Host (Format-YawbleLine 'summary' "Released $version ($tag on $head): https://github.com/djlsystems/Yawble/releases/tag/$tag")
+Write-Host (Format-YawbleLine 'summary' "Released $version ($tag on $head): https://github.com/djlsystems/Yawble/releases/tag/$tag $catalogNote".Trim())
+if ($catalogNote) { Write-Warning $catalogNote }
 Write-Host (Format-YawbleLine 'result' 'passed')

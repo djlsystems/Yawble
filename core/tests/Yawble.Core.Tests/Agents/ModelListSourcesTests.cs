@@ -175,6 +175,29 @@ public sealed class ModelListSourcesTests : IDisposable
         Assert.Contains("mai-code-2-flash", (await catalog.ListAsync(AgentCli.Copilot, false, Ct)).Models);
     }
 
+    private static CatalogDocument Published(params (string Agent, string Id, string State, bool Alias)[] models) =>
+        new(1, 7, "", [], [.. models.Select(m => new CatalogEntry(m.Agent, m.Id, m.Id, "", null, m.State, null, null, "", m.Alias))]);
+
+    [Fact]
+    public async Task The_fetched_catalog_replaces_the_built_in_list_without_a_new_release()
+    {
+        Assert.Contains("claude-opus-5-6", ModelCatalog.Known(AgentCli.Claude));
+        Assert.Contains("claude-opus-5-5", ModelCatalog.Known(AgentCli.Claude)); // an older version its vendor still offers
+        var now = Published(("claude", "claude-opus-9", "active", false), ("claude", "opus", "active", true),
+            ("claude", "claude-opus-5-6", "deprecated", false), ("claude", "claude-old", "retired", false));
+        var clock = new Clock(DateTimeOffset.Parse("2026-12-30T10:00:00Z"));
+        var catalog = new ModelCatalog(clock: clock, published: () => now);
+        Assert.Equal(["opus", "claude-opus-9", "claude-opus-5-6"], (await catalog.ListAsync(AgentCli.Claude, false, Ct)).Models);
+        // A later fetch shows once the kept list is a few minutes old.
+        now = Published(("claude", "claude-opus-10", "active", false));
+        clock.Now += ModelCatalog.CacheFor;
+        Assert.Equal(["claude-opus-10"], (await catalog.ListAsync(AgentCli.Claude, false, Ct)).Models);
+        // An agent the catalog names no model for keeps the built-in ones.
+        Assert.Equal(ModelCatalog.Known(AgentCli.Codex), (await catalog.ListAsync(AgentCli.Codex, false, Ct)).Models);
+        // A model it no longer offers still runs for a member that has it.
+        Assert.True((await catalog.OfferedAsync(AgentCli.Claude, Ct))("claude-opus-5-6"));
+    }
+
     [Fact]
     public async Task The_list_is_kept_for_a_few_minutes_and_a_refresh_asks_again()
     {

@@ -334,6 +334,10 @@ After an import or a move, the Team page shows a **Ready on this computer** box.
 here, each with what fails until then and how to fix it. A secret that was restored, or that this computer already had,
 is not listed. The team can work while items are open.
 
+- An agent's command-line tool is listed while a member uses that agent. Switch those members to another agent and the
+  item goes.
+- **✕** closes the box to one small line, which opens it again. It fixes nothing. The box is back by itself when something
+  new is listed.
 - Set a team variable in **Team settings > Environment**.
 - Fix a Connection or a sign-in in **Settings > Integrations > Connections**.
 - **This could not be checked now** means that Yawble could not read what it needs to check the item, for example because
