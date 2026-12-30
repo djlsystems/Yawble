@@ -36,7 +36,7 @@ public static partial class RepoAddress
         {
             var host = scp.Groups[2].Value;
             if (scp.Groups[1].Value != SshLogin || host.StartsWith('-') || host.Length == 0) return null;
-            return u;
+            return u.Contains('?') || u.Contains('#') ? null : u;
         }
 
         var m = Hierarchical().Match(u);

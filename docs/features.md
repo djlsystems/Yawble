@@ -1433,9 +1433,11 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   `reached` whether the person's own git answered `ls-remote` for it (no prompt, no fetch or push, 20 seconds at
   most), `reason` why not, in plain words. Rules:
   - The address follows the one for a team's repository: https, http, ssh, `file:` or `git@host:path`; never an
-    option, white space or a control character.
+    option, white space, a control character or a backslash; an address without `://` is only accepted as `git@host:path`.
   - An http(s) address with a user name, password or token (in the address, a query or a fragment) is refused, not
-    cut, and an ssh address with a password is refused; an ssh login name is allowed. The refusal, the audit and the
+    cut; so is an ssh or `git@host:path` address with a query or fragment, an ssh address whose login holds anything
+    but letters, digits, `.`, `_`, `+` and `-`, and a `file://` address with a user part. An ssh login name is
+    allowed. The refusal, the audit and the
     log never hold the address.
   - Refusals: `invalid` (not an address, one with a credential, or no such repository), `has_origin` (the repository
     has an address already; it is never replaced), `git_failed`.

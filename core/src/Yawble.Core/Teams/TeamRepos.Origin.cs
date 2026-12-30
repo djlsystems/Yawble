@@ -10,6 +10,12 @@ public sealed partial class TeamRepos
     [GeneratedRegex(@"^(?<scheme>[A-Za-z][A-Za-z0-9+.-]*)://(?<authority>[^/?#]*)", RegexOptions.Singleline)]
     private static partial Regex AuthorityOf();
 
+    [GeneratedRegex(@"^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:[^\s]+$")]
+    private static partial Regex ScpAddress();
+
+    [GeneratedRegex(@"^[A-Za-z0-9._+-]+$")]
+    private static partial Regex SshLoginOnly();
+
     /// <summary>
     /// Why a typed address may not be set as a repository's origin, or null when it may. The refusal never repeats the address.
     /// It follows <see cref="IsAddress"/>; an http(s) address with a user name, password or token (in the address or in its query)
@@ -19,22 +25,32 @@ public sealed partial class TeamRepos
     public static string? TypedOriginRefusal(string? url)
     {
         var u = (url ?? "").Trim();
-        if (u.Length == 0 || !IsAddress(u) || u.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
+        if (u.Length == 0 || !IsAddress(u) || u.Contains('\\') || u.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)))
             return NotAnAddress;
+        const string credential = "an address with a user name, password or token in it is not kept: give the address without it and sign in to it with git on this computer";
         var m = AuthorityOf().Match(u);
-        if (!m.Success) return null; // git@host:path
+        if (!m.Success)
+        {
+            // Only git@host:path is known without "://"; anything else Uri happens to accept is refused.
+            if (u.Contains("://", StringComparison.Ordinal) || !ScpAddress().IsMatch(u)) return NotAnAddress;
+            return u.Contains('?') || u.Contains('#') ? credential : null;
+        }
         var scheme = m.Groups["scheme"].Value.ToLowerInvariant();
         var authority = m.Groups["authority"].Value;
         if (scheme is "http" or "https")
         {
-            if (authority.Contains('@') || u.Contains('?') || u.Contains('#'))
-                return "an address with a user name, password or token in it is not kept: give the address without it and sign in to it with git on this computer";
+            if (authority.Contains('@') || u.Contains('?') || u.Contains('#')) return credential;
         }
         else if (scheme == "ssh")
         {
+            if (u.Contains('?') || u.Contains('#')) return credential;
             var at = authority.LastIndexOf('@');
-            if (at >= 0 && authority[..at].Contains(':'))
+            if (at >= 0 && !SshLoginOnly().IsMatch(authority[..at]))
                 return "an ssh address with a password in it is not kept: give the address without it and use an ssh key";
+        }
+        else if (scheme == "file")
+        {
+            if (authority.Contains('@')) return credential;
         }
         return null;
     }

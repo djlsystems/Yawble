@@ -145,6 +145,8 @@ public class TeamRepoOriginTests : IDisposable
     [InlineData("ssh://bob@git.example.test/o/r.git", null)]
     [InlineData("git@git.example.test:o/r.git", "git@git.example.test:o/r.git")]
     [InlineData("bob@git.example.test:o/r.git", null)]
+    [InlineData("git@git.example.test:o/r.git?x=1", null)]
+    [InlineData("git@git.example.test:o/r.git#frag", null)]
     [InlineData("git@-evil.test:o/r.git", null)]
     [InlineData("https://-evil.test/o/r.git", null)]
     [InlineData("file:///srv/repo", null)]
