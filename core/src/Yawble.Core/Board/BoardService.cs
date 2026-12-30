@@ -77,7 +77,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         catch (OperationCanceledException) { }
     }
 
-    /// <summary>Applies every message not read yet. Returns how many were read.</summary>
+    /// <summary>Applies every message not read yet, but those an import brought in. Returns how many were read.</summary>
     public async Task<int> ProjectAsync(CancellationToken ct = default)
     {
         await _gate.WaitAsync(ct);
@@ -89,6 +89,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var after = Math.Max(0, store.Cursor());
                 var page = await bus.MessagesFromAsync(after, 500, ct);
                 if (page.Count == 0) return read;
+                // Read after the page: an import commits its messages and their range together.
+                var imported = store.Imported();
                 var members = await bus.AllMemberRowsAsync(ct);
                 var testers = TesterRule.ByTeam(members);
                 _projector.TestersOf = team => testers.TryGetValue(team, out var s) ? s : NoTesters;
@@ -105,7 +107,8 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
                 var raisedBefore = _projector.LeftOutRaised;
                 store.InBatch(() =>
                 {
-                    foreach (var m in page) ApplyOrSkip(m);
+                    foreach (var m in page)
+                        if (!imported.Any(r => m.Seq >= r.First && m.Seq <= r.Last)) ApplyOrSkip(m);
                     store.SetCursor(page[^1].Seq);
                 });
                 read += page.Count;
