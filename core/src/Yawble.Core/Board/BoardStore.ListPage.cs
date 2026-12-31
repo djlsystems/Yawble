@@ -80,26 +80,41 @@ public sealed partial class BoardStore
     {
         var sql = $"""
             SELECT (SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)}),
-                   max(coalesce((SELECT max(id) FROM board_timeline), 0), coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'board_timeline'), 0));
+                   max(coalesce((SELECT max(id) FROM board_timeline), 0), coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'board_timeline'), 0)),
+                   max(coalesce((SELECT max(id) FROM board_cards), 0), coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'board_cards'), 0));
             """;
-        var row = Query(sql, r => (r.GetInt64(0), r.GetInt64(1)), [.. TeamArg(team), .. DoneArgs(filter)]).Single();
-        return ((int)row.Item1, new DoneMark(row.Item2));
+        var row = Query(sql, r => (r.GetInt64(0), r.GetInt64(1), r.GetInt64(2)), [.. TeamArg(team), .. DoneArgs(filter)]).Single();
+        return ((int)row.Item1, new DoneMark(row.Item2, row.Item3));
+    }
+
+    /// <summary>
+    /// Fills in the timeline of every uncleared Done card the filter matches that still waits for it (made before 0047, or
+    /// imported so), one statement finding them. Done before the mark is taken, so the Done lines the rebuild writes are
+    /// numbered below it and the clear at that mark takes those cards, shown or not.
+    /// </summary>
+    public void RebuildPendingDone(string? team, DoneFilter? filter)
+    {
+        var pending = Query($"SELECT id FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL AND timeline_rebuild = 1 {TeamFilter(team)} {DoneFilterSql(filter)};",
+            r => r.GetInt64(0), [.. TeamArg(team), .. DoneArgs(filter)]);
+        foreach (var id in pending) EnsureTimeline(id);
     }
 
     /// <summary>
     /// Hides in one statement every uncleared Done card the team, member and search match that was in Done at the mark:
     /// it has no Done state line (a Scheduled line does not count) numbered after the mark. A card that reached Done
     /// later, or left it and came back, has one, and stays; a card with no timeline lines yet (made before 0047) has had
-    /// no change since, as every change fills them in first. Returns how many were hidden.
+    /// no change since, as every change fills them in first (the list that gave the mark filled in the matching ones). A
+    /// card numbered above the mark's card number arrived after it (a team import numbers past the highest given out),
+    /// whatever lines it carries, and stays too. Returns how many were hidden.
     /// </summary>
     public int ClearDone(string? team, DoneFilter? filter, DoneMark upTo) =>
         Exec($"""
             UPDATE board_cards SET cleared_at = $now
-             WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)}
+             WHERE lane = 'done' AND cleared_at IS NULL AND id <= $cardMark {TeamFilter(team)} {DoneFilterSql(filter)}
                AND NOT EXISTS (SELECT 1 FROM board_timeline l WHERE l.card_id = board_cards.id AND l.kind = 'state' AND l.done = 1
                                   AND coalesce(l.category, '') <> $sch AND l.id > $mark);
             """,
-            [.. TeamArg(team), .. DoneArgs(filter), ("$now", Now()), ("$sch", TimeCategories.Scheduled), ("$mark", upTo.TimelineId)]);
+            [.. TeamArg(team), .. DoneArgs(filter), ("$now", Now()), ("$sch", TimeCategories.Scheduled), ("$mark", upTo.TimelineId), ("$cardMark", upTo.CardId)]);
 
     internal static string ClearedCountSql(string? team) =>
         $"SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NOT NULL {TeamFilter(team)};";
@@ -164,13 +179,13 @@ public sealed partial class BoardStore
 public sealed record DoneFilter(string? Member, string? Q);
 
 /// <summary>
-/// A moment in the order the board's time lines arrived (the number of its newest line). Callers see only an opaque text
-/// (<see cref="ToText"/>), handed back as the filter's upTo.
+/// A moment in the order the board's time lines arrived (the number of its newest line) and the highest card number given
+/// out then. Callers see only an opaque text (<see cref="ToText"/>), handed back as the filter's upTo.
 /// </summary>
-public sealed record DoneMark(long TimelineId)
+public sealed record DoneMark(long TimelineId, long CardId)
 {
     public string ToText() =>
-        Convert.ToBase64String(Encoding.UTF8.GetBytes($"done|{TimelineId.ToString(CultureInfo.InvariantCulture)}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"done|{TimelineId.ToString(CultureInfo.InvariantCulture)}|{CardId.ToString(CultureInfo.InvariantCulture)}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
 
     /// <summary>The mark a <see cref="ToText"/> made; null when the text is not one.</summary>
     public static DoneMark? Parse(string text)
@@ -180,8 +195,11 @@ public sealed record DoneMark(long TimelineId)
         string plain;
         try { plain = Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
         catch (FormatException) { return null; }
-        return plain.StartsWith("done|", StringComparison.Ordinal)
-            && long.TryParse(plain[5..], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? new DoneMark(id) : null;
+        if (!plain.StartsWith("done|", StringComparison.Ordinal)) return null;
+        var parts = plain[5..].Split('|');
+        return parts.Length == 2
+            && long.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out var timeline)
+            && long.TryParse(parts[1], NumberStyles.None, CultureInfo.InvariantCulture, out var card) ? new DoneMark(timeline, card) : null;
     }
 }
 

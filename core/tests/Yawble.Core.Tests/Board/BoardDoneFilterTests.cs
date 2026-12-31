@@ -351,5 +351,74 @@ public class BoardDoneFilterTests
 
         Assert.False(Cleared(rig, a));
         Assert.Equal(0, rig.Changes);
+        // A mark of the older one-number form is no mark.
+        Assert.Equal("bad_params", await rig.Refused("board.clearDone", new { filter = new { upTo = Convert.ToBase64String("done|5"u8.ToArray()) } }));
+    }
+
+    // ------------------------------------------------------------------ cards still to be rebuilt
+
+    /// <summary>Makes a card look as if it was made before 0047 or imported so: its trail is kept, its time lines are gone, its rebuild is pending.</summary>
+    private static void MakeOld(Rig rig, CardRow card)
+    {
+        using var c = new Microsoft.Data.Sqlite.SqliteConnection(rig.Db.ConnectionString);
+        c.Open();
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = "DELETE FROM board_timeline WHERE card_id = $c; UPDATE board_cards SET timeline_rebuild = 1, timeline_rebuilt = 0, started_at = NULL WHERE id = $c;";
+        cmd.Parameters.AddWithValue("$c", card.Id);
+        cmd.ExecuteNonQuery();
+    }
+
+    private static CardRow OldDone(Rig rig, string team, string member, string title)
+    {
+        var card = rig.Done(team, member, title);
+        rig.Store.AddTrail(card.Id, member, "handback", "finished");
+        MakeOld(rig, card);
+        return card;
+    }
+
+    [Fact]
+    public async Task Clear_AtTheMarkOfAList_TakesTheCardsThatList_RebuiltToo_ShownOrBeyondTheCap()
+    {
+        await using var rig = await Rig.StartAsync();
+        var olds = Enumerable.Range(0, 5).Select(i => OldDone(rig, "payments", "Ada", $"old {i}")).ToList();
+
+        var list = await rig.List(new { team = "payments", doneLimit = 2 });
+        Assert.Equal(5, Int(list, "doneTotal"));
+        Assert.Equal(2, Ids(list).Count);
+
+        Assert.Equal(5, await rig.Clear(new { team = "payments", upTo = Mark(list) }));
+        Assert.All(olds, c => Assert.True(Cleared(rig, c)));
+    }
+
+    [Fact]
+    public async Task Clear_AtTheMarkOfAList_WithAFilter_TakesTheMatchingCardsStillToBeRebuilt()
+    {
+        await using var rig = await Rig.StartAsync();
+        var hit1 = OldDone(rig, "payments", "Ada", "Alpha needle");
+        var hit2 = OldDone(rig, "payments", "Ada", "Beta needle");
+        var miss = OldDone(rig, "payments", "Bob", "Gamma");
+
+        var list = await rig.List(new { team = "payments", doneQ = "needle", doneLimit = 1 });
+        Assert.Equal(2, Int(list, "doneTotal"));
+        Assert.Equal(2, await rig.Clear(new { team = "payments", q = "needle", upTo = Mark(list) }));
+        Assert.True(Cleared(rig, hit1));
+        Assert.True(Cleared(rig, hit2));
+        Assert.False(Cleared(rig, miss));
+    }
+
+    [Fact]
+    public async Task Clear_LeavesACardThatArrivedAfterTheMark_EvenWithNoTimeLinesYet()
+    {
+        await using var rig = await Rig.StartAsync();
+        var before = OldDone(rig, "payments", "Ada", "before");
+        var mark = Mark(await rig.List(new { team = "payments" }));
+
+        // A team import numbers its cards past the highest given out; a card from an older file has no lines and a pending rebuild.
+        var after = OldDone(rig, "payments", "Ada", "after");
+        Assert.True(after.Id > before.Id);
+
+        Assert.Equal(1, await rig.Clear(new { team = "payments", upTo = mark }));
+        Assert.True(Cleared(rig, before));
+        Assert.False(Cleared(rig, after));
     }
 }
