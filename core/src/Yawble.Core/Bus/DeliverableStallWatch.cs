@@ -207,7 +207,11 @@ internal sealed class DeliverableStallWatch
     /// </summary>
     public BlockedOnPerson? BlockedEntryOf(long teamId, string team, long deliverable, string? managerName, DateTimeOffset at) =>
         NeedsYouRules.BlockedEntry(teamId, team, deliverable, _store.Deliverable(deliverable), managerName, at, RequestPendingFor(teamId),
-            ActiveOf(teamId, deliverable), _blockedNow.FirstOrDefault(b => b.Deliverable == deliverable)?.Seq, CardIsDone);
+            ActiveOf(teamId, deliverable), _blockedNow.FirstOrDefault(b => b.Deliverable == deliverable)?.Seq, CardIsDone, CloseStateOf);
+
+    /// <summary>Whether a deliverable a blocked report asks the person to close has ended, and its title (the live read of the store).</summary>
+    private NeedsYouRules.ClosableState CloseStateOf(long deliverable) =>
+        new(_store.DeliverableEnded(deliverable), MessageFields.TitleOf(_store.Find(deliverable)));
 
     private void ScanBlocked(DateTimeOffset at)
     {

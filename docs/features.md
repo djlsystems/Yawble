@@ -242,7 +242,14 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   the team does. Once listed it stays, and Reply works, until the person answers, the
   deliverable moves again or ends, or the card the report was made on is moved to Done; the bell, the Board's lane,
   system_status, the window's Reply and blocked_reply all read that one rule. A reply given while the Manager is busy is
-  queued for that deliverable.
+  queued for that deliverable. A Manager's `blocked` through the tool must carry `sentence`: one line of at most 160
+  characters (trimmed; missing, blank, longer or with a line break is refused, never cut) saying what the person must
+  do; a member may leave it out, and one it gives follows the same rules. The Manager may add `closes`, up to 10 open
+  deliverables of its own team (the run's own included; repeats are dropped; a member's `closes` is refused). Both are
+  kept in the report. When `closes` was given and every deliverable in it has ended, the ask ends for the bell, the
+  lane, system_status and Reply alike, also when it was already listed. The `app.needsYou` and `app.overview` blocked
+  entry carries `sentence` (text, or null for an older report) and `closes` (`[{deliverable, title}]`, the still open
+  ones, `[]` when none) next to `ask`, which keeps the full text.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and

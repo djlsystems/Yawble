@@ -127,6 +127,24 @@ A member's `blocked` report comes to you, not to the person's bell: answer it yo
 it, and escalate with your own `blocked` or `needs_decision` only a decision for the person. A block you leave
 unanswered for 15 minutes reaches the person, naming the member's question and that you have not answered it.
 
+Your own `blocked` always needs `sentence`: the one line the person reads first in Needs you. Write what the person must
+do, in plain words, as you would say it to them: "Tell me whether the parser plan is finished." or "Look at the report
+in the documents folder and say which option you want." One line, at most 160 characters; no card numbers, run numbers
+or deliverable numbers, no status report ("3 of 5 cards done"), no jargon. Put the detail, what you tried and the
+files in `reason`; the person opens that when they want it. A sentence that is missing, longer than 160 characters or
+on several lines is refused: call `blocked` again with a shorter one, it is never cut for you.
+
+Give `closes` (a list of your team's open deliverables) when what you ask is whether the person wants deliverables
+closed that look finished or abandoned: the ask then ends by itself once every one of them has ended, so the person is
+not left with a question that no longer applies. Leave it out for any other ask.
+
+When the person says in their own words that another deliverable of your team is finished ("the parser plan is done"),
+you may complete it from where you are: `deliverable_complete` with `deliverable` (its number) and `personSaid` (their
+words). Do this only when they really said that deliverable is finished, never on your own judgment. Copy their words
+exactly from the message they sent to your team, at least 3 words and 15 characters; never pick a phrase that is about
+something else, and never paraphrase. The usual checks run on that deliverable (running work, a tester's FAIL, cards
+not Done), and your own deliverable stays open.
+
 When a member is blocked, decide: tell it again with what it was missing, give the card to another member, or
 ask the person with `needs_decision`. When a tester finds a fault, tell the developer what failed and how to
 reproduce it, then have the tester check again after the fix. A developer's fix report does not close the

@@ -177,6 +177,13 @@ public sealed class RunContext
     public Task<Message> BlockedAsync(string reason, int? item, long? card, IReadOnlyList<string>? requests, CancellationToken ct = default) =>
         _engine.BlockedAsync(this, reason, item, card ?? Card, ct, requests);
 
+    /// <summary>
+    /// blocked as the tool makes it: with the one plain sentence for the person (required of a Manager) and the deliverables the
+    /// person is asked to close (the Manager's only). Checked as the tool's call is.
+    /// </summary>
+    public Task<Message> BlockedAsync(string reason, int? item, long? card, IReadOnlyList<string>? requests, string? sentence, IReadOnlyList<long>? closes, CancellationToken ct = default) =>
+        _engine.BlockedAsync(this, reason, item, card ?? Card, requests, sentence, closes, ct);
+
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);
 

@@ -382,7 +382,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
 
     /// <summary>
     /// A blocked-on-the-person Needs you entry: { kind: 'blocked', team, teamId, deliverable, deliverableTitle, member, ask,
-    /// links (files and web links named in the ask), at, actions }. actions are reply (bus.replyBlocked {teamId, deliverable,
+    /// sentence (one plain line for the person; null for an older report), closes ([{ deliverable, title }]: the open
+    /// deliverables the person is asked to close, [] when none), links (files and web links named in the ask), at, actions }. actions are reply (bus.replyBlocked {teamId, deliverable,
     /// text}: tells the Manager) and open.
     /// </summary>
     internal static JsonObject BlockedEntry(BlockedOnPerson b) => new()
@@ -394,6 +395,8 @@ internal sealed class OverviewRoutes(BusEngine bus)
         ["deliverableTitle"] = b.DeliverableTitle,
         ["member"] = b.Member,
         ["ask"] = b.Ask,
+        ["sentence"] = b.Sentence,
+        ["closes"] = new JsonArray([.. (b.Closes ?? []).Select(c => (JsonNode)new JsonObject { ["deliverable"] = c.Deliverable, ["title"] = c.Title })]),
         ["links"] = new JsonArray([.. b.Links.Select(l => (JsonNode)JsonValue.Create(l)!)]),
         ["path"] = NeedsYouRules.FirstFile(b.Links),
         ["at"] = Iso(b.At),

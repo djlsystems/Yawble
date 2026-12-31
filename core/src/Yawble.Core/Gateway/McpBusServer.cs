@@ -113,7 +113,8 @@ public sealed class McpBusServer : IBusEndpoint
                 "backlog" => (run.Engine.Board ?? throw new BusRefusal("unavailable", "the board is not running")).BacklogTool(run, args),
                 "progress" => Sent(await run.ProgressAsync(a.Text("status", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
                 "handback" => Sent(await run.HandbackAsync(a.Text("delivered", trim: false), OptionalNumber(a, "card", IdentKind.Card), ct)),
-                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalNumber(a, "card", IdentKind.Card), RequestIdsArg(args), ct)),
+                "blocked" => Sent(await run.BlockedAsync(a.Text("reason", trim: false), OptionalInt(a, "item"), OptionalNumber(a, "card", IdentKind.Card), RequestIdsArg(args),
+                    a.OptText("sentence", trim: false), ClosesArg(args), ct)),
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalNumber(a, "card", IdentKind.Card), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
@@ -177,6 +178,23 @@ public sealed class McpBusServer : IBusEndpoint
         {
             return $"{text}{Environment.NewLine}Card {id}'s hosts were not asked: {e.Message}";
         }
+    }
+
+    /// <summary>blocked's optional closes: a list of deliverable numbers ("ENG-D12", "12" or 12); null when none are given.</summary>
+    private List<long>? ClosesArg(JsonObject args)
+    {
+        if (args["closes"] is null) return null;
+        const string Shape = "closes is a list of deliverable numbers, e.g. [\"ENG-D12\", \"ENG-D15\"]";
+        if (args["closes"] is not JsonArray arr) throw new BusRefusal("bad_param", Shape);
+        var list = new List<long>();
+        foreach (var n in arr)
+        {
+            if (n is not JsonValue v) throw new BusRefusal("bad_param", Shape);
+            if (v.TryGetValue<long>(out var l)) list.Add(l);
+            else if (v.TryGetValue<string>(out var s) && Ident.NumberOf(s, IdentKind.Deliverable, run.Engine.KeysOfTeam(run.Member.TeamId)) is { } d) list.Add(d);
+            else throw new BusRefusal("bad_param", $"closes has {v.ToJsonString()}, which is not a deliverable number: {Ident.Expected(IdentKind.Deliverable)}");
+        }
+        return list.Count == 0 ? null : list;
     }
 
     /// <summary>blocked's optional requests: a list of request ids (strings such as "host:97"); null when none are given.</summary>
@@ -421,8 +439,17 @@ public sealed class McpBusServer : IBusEndpoint
         Tool("handback", "Hand finished work back to your Manager; wakes it in the same deliverable.",
             ("delivered", "string", ReportText("What you finished: the summary names the branch and commit; then what changed, the tests " +
                 "(what ran and passed, what could not run and why) and anything left open"), true), CardParam),
-        Tool("blocked", "Stop without finishing, and say why. With item, blocks only that numbered item of your batch.",
-            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true), ("item", "integer", "Optional: the batch item number.", false),
+        Tool("blocked", "Stop without finishing, and say why. With item, blocks only that numbered item of your batch. " +
+                        "The Manager's blocked reaches the person, and needs sentence: ONE plain line, at most " + Bus.BusEngine.BlockedSentenceMaxChars +
+                        " characters, saying what the person must do (\"Tell me whether the parser plan is finished.\"); no card or run numbers, no status report. " +
+                        "Give closes when the person is asked to close deliverables: the ask ends when they all have ended. " +
+                        "To complete another deliverable the person said is finished, use deliverable_complete with deliverable and personSaid instead.",
+            ("reason", "string", ReportText("Why you stopped: the summary says what is in the way; then what you tried and what would unblock it"), true),
+            ("sentence", "string", "The Manager: required. What the person must do, in one plain line of at most " + Bus.BusEngine.BlockedSentenceMaxChars +
+                " characters, no line break, no card or run numbers; the detail stays in reason. A member may leave it out. Refused (never cut) when missing, longer or on several lines.", false),
+            ToolParam.Strings("closes", "The Manager only: the open deliverables of your team (at most " + Bus.BusEngine.BlockedClosesMax +
+                ") the person is asked to close. When every one has ended, the ask ends too.", false),
+            ("item", "integer", "Optional: the batch item number.", false),
             ToolParam.Strings("requests", "Optional: the requests the person must approve for you to go on, as ids with their kind (host:97 for network request 97, tool:3, folder:2, ask:12 for an integration, host task or program ask). " +
                 "The entry in Needs you clears on its own when none of them is pending.", false), CardParam),
         NeedsDecisionTool(),

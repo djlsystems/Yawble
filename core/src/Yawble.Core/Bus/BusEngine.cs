@@ -561,6 +561,12 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             EnsureActive(run);
+            return BlockedUnderGate(run, reason, item, card, requests, null, null);
+        }, ct);
+
+    /// <summary>blocked under the gate, the run checked active: the checks of the report, then the report with its sentence and closes (already checked).</summary>
+    private Message BlockedUnderGate(RunContext run, string reason, int? item, long? card, IReadOnlyList<string>? requests, string? sentence, IReadOnlyList<long>? closes)
+        {
             CheckCard(run, card);
             if (string.IsNullOrWhiteSpace(reason)) throw new BusRefusal("empty", "say why you are blocked");
             if (item is { } n && (n < 1 || n > run.Items.Count))
@@ -572,8 +578,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             string? instruction = item is { } i ? BatchText.TextOf(run.Items[i - 1]) : null;
             run.Blocked.Add(new BlockedItem(item, instruction, reason));
             _statusLines[run.Member.Id] = "blocked: " + reason;
-            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card, requests = requests is { Count: > 0 } ? requests : null }), run.Member.Qualified, run.Causation));
-        }, ct);
+            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card, requests = requests is { Count: > 0 } ? requests : null, sentence, closes }), run.Member.Qualified, run.Causation));
+        }
 
     internal Task<Message> ReportAsync(RunContext run, string type, object payload, CancellationToken ct, string statusLine, long? card = null) =>
         WithGate(() =>
