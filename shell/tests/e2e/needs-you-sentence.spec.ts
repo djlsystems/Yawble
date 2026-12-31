@@ -57,6 +57,29 @@ async function open(browser: Browser, w: number, h: number, theme: 'light' | 'da
 }
 const noSideScroll = async (page: import('./phone/fixtures').Page) => page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
 
+test('at 390px: the bell row shows the Needs You lane again after a swipe to another lane', async ({ browser }) => {
+  const { page, ctx, errors } = await open(browser, 390, 2600, 'light');
+  const rows = page.locator('[data-test=alert-list] [data-test=alert-row]');
+  const tab = page.locator('[data-test=lane-tab-blocked]');
+  const swipe = async (dx: number) => page.locator('[data-test=board-lanes]').evaluate((el, dx) => {
+    const ev = (type: string, x: number) => new PointerEvent(type, { clientX: x, clientY: 300, pointerId: 5, isPrimary: true, pointerType: 'touch', bubbles: true });
+    el.dispatchEvent(ev('pointerdown', 180)); el.dispatchEvent(ev('pointermove', 180 + dx / 2)); el.dispatchEvent(ev('pointerup', 180 + dx));
+  }, dx);
+  await page.locator('[data-test=alert-bell-button]').click();
+  await rows.nth(0).click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-test=lane-blocked] [data-test=needs-you-blocked]').first()).toBeVisible();
+  await swipe(-120);
+  await expect(tab).toHaveAttribute('aria-selected', 'false');
+  await expect(page.locator('[data-test=lane-blocked] [data-test=needs-you-blocked]').first()).toBeHidden();
+  await page.locator('[data-test=alert-bell-button]').click();
+  await rows.nth(0).click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('[data-test=lane-blocked] [data-test=needs-you-blocked]').first()).toBeVisible();
+  expect(errors).toEqual([]);
+  await ctx.close();
+});
+
 for (const [w, h, theme] of [[1280, 2200, 'light'], [1280, 2200, 'dark'], [390, 2600, 'light'], [390, 2600, 'dark']] as const) {
   test(`at ${w}px (${theme}): the bell reads the sentence whole; the lane shows four cards`, async ({ browser }) => {
     const { page, ctx, errors } = await open(browser, w, h, theme);
