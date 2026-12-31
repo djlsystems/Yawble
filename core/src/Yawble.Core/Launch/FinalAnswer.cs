@@ -29,7 +29,7 @@ public sealed class FinalAnswer
     private readonly StringBuilder _line = new();
     private StringBuilder? _object; // Grok: the summary object being collected
     private readonly Decoder _utf8 = Encoding.UTF8.GetDecoder();
-    private DateTimeOffset? _at;
+    private long? _at;
 
     public FinalAnswer(AgentCli cli, TimeProvider? clock = null)
     {
@@ -40,8 +40,11 @@ public sealed class FinalAnswer
     /// <summary>Whether this CLI's headless output has a final-answer marker this class knows.</summary>
     public static bool Detects(AgentCli cli) => cli is AgentCli.Claude or AgentCli.Grok or AgentCli.GrokUnified or AgentCli.YawbleAgent;
 
-    /// <summary>When the final answer was seen; null until then.</summary>
-    public DateTimeOffset? At
+    /// <summary>
+    /// When the final answer was seen, as a timestamp of the clock (<see cref="TimeProvider.GetTimestamp"/>, to measure from;
+    /// not a time of day); null until then.
+    /// </summary>
+    public long? At
     {
         get { lock (_lock) return _at; }
     }
@@ -74,7 +77,7 @@ public sealed class FinalAnswer
         if (_cli is AgentCli.Claude or AgentCli.YawbleAgent)
         {
             if (line.StartsWith('{') && IsObjectWith(line, root => root.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String && t.GetString() == "result"))
-                _at = _clock.GetUtcNow();
+                _at = _clock.GetTimestamp();
             return;
         }
         if (!_cli.IsGrok()) return;
@@ -83,7 +86,7 @@ public sealed class FinalAnswer
             if (_cli == AgentCli.GrokUnified && line.Length > 1 && line[0] == '{' && line[^1] == '}'
                 && IsObjectWith(line, root => root.TryGetProperty("usage", out _) || root.TryGetProperty("stopReason", out _)))
             {
-                _at = _clock.GetUtcNow();
+                _at = _clock.GetTimestamp();
                 return;
             }
             if (line == "{") _object = new StringBuilder("{\n");
@@ -95,7 +98,7 @@ public sealed class FinalAnswer
         _object = null;
         if (IsObjectWith(text, root => root.TryGetProperty("num_turns", out _) || root.TryGetProperty("usage", out _)
             || _cli == AgentCli.GrokUnified && root.TryGetProperty("stopReason", out _)))
-            _at = _clock.GetUtcNow();
+            _at = _clock.GetTimestamp();
     }
 
     private static bool IsObjectWith(string json, Func<JsonElement, bool> test)

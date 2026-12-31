@@ -83,7 +83,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     private readonly Dictionary<string, MarkedRun> _runs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _measuredMb = new(StringComparer.Ordinal); // by run key, at its last refresh
     private readonly CancellationTokenSource _stop = new();
-    private DateTimeOffset _nextSweep;
+    private long _sweptAt; // the clock's timestamp at the last sweep (at first, at the start)
     private int _disposed;
 
     public RunProcessKeeper(RunRegistry registry, string markerPath, IRunProcessOs os, TimeProvider? clock = null, Action<string>? log = null)
@@ -93,7 +93,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         _os = os;
         _clock = clock ?? TimeProvider.System;
         _log = log;
-        _nextSweep = _clock.GetUtcNow() + SweepEvery;
+        _sweptAt = _clock.GetTimestamp();
         _registry.Added += OnAdded;
         _registry.Removed += OnRemoved;
     }
@@ -145,12 +145,12 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     {
         RefreshAll();
         Measured?.Invoke();
-        var now = _clock.GetUtcNow();
+        var now = _clock.GetTimestamp();
         bool sweep;
         lock (_lock)
         {
-            sweep = now >= _nextSweep;
-            if (sweep) _nextSweep = now + SweepEvery;
+            sweep = _clock.GetElapsedTime(_sweptAt, now) >= SweepEvery;
+            if (sweep) _sweptAt = now;
         }
         if (sweep) Sweep();
     }

@@ -76,7 +76,7 @@ public sealed class DiskQuota
     private readonly TimeProvider _clock;
     private readonly TimeSpan _every;
     private Task<long>? _measuring;
-    private DateTimeOffset _next;
+    private long? _measuredAt; // the clock's timestamp when the last measure's result was read; null: the first is due
     private long? _last;
 
     public DiskQuota(IReadOnlyList<string> roots, int diskMb, IDiskMeasurer? measurer = null, TimeProvider? clock = null, TimeSpan? every = null)
@@ -87,7 +87,6 @@ public sealed class DiskQuota
         _measurer = measurer ?? FileTreeMeasurer.Instance;
         _clock = clock ?? TimeProvider.System;
         _every = every ?? DefaultEvery;
-        _next = _clock.GetUtcNow();
     }
 
     public int DiskMb { get; }
@@ -109,10 +108,10 @@ public sealed class DiskQuota
         {
             _measuring = null;
             if (done.IsCompletedSuccessfully) _last = done.Result;
-            _next = _clock.GetUtcNow() + _every;
+            _measuredAt = _clock.GetTimestamp();
         }
         if (_last > LimitBytes) return Hit;
-        if (_measuring is null && _clock.GetUtcNow() >= _next)
+        if (_measuring is null && (_measuredAt is not { } at || _clock.GetElapsedTime(at) >= _every))
             _measuring = Task.Run(() => _measurer.Bytes(_roots));
         return null;
     }

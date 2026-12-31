@@ -2,8 +2,11 @@ using System.Globalization;
 
 namespace Yawble.Core.Bus;
 
-/// <summary>A run that holds the lease or waits for it: what for, since when, and its use in the history.</summary>
-internal sealed record LeaseHold(RunContext Run, string What, DateTimeOffset Since, LeaseUse Use);
+/// <summary>
+/// A run that holds the lease or waits for it: what for, since when, and its use in the history. Since is the clock time
+/// people read; SinceStamp is the same moment as the clock's timestamp, which the time held is measured from.
+/// </summary>
+internal sealed record LeaseHold(RunContext Run, string What, DateTimeOffset Since, long SinceStamp, LeaseUse Use);
 
 /// <summary>
 /// One use of the lease, for deliverable_digest: asked, given, given back. Kept in memory like the lease itself
