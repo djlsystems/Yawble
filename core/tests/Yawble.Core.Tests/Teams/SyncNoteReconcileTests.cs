@@ -117,6 +117,82 @@ public class SyncNoteReconcileTests
         Assert.Equal(adaLine, Assert.Single(await f.Repos.SyncNotesAsync(Ct)).Note);
     }
 
+    // ------------------------------------------------------------------ an extra repository with the same base name
+
+    /// <summary>
+    /// <see cref="DivergedAsync"/> with a writable extra "cloud" set to never, its main also parked and diverged, and the
+    /// main repository set to never too. Returns the extra's folder, its parked tip and its main's.
+    /// </summary>
+    private static async Task<(TeamsFixture F, MemberRef Ada, string Repo, string Parked, string Main, string Extra, string ExtraParked, string ExtraMain)> BothDivergedAsync()
+    {
+        var (f, ada, repo, parked, main) = await DivergedAsync();
+        var extra = Path.Combine(f.Db.Dir, "cloud");
+        Directory.CreateDirectory(extra);
+        AgentGit.Host(extra, "init", "-q", "-b", "main");
+        TeamSyncTests.Commit(extra, "a.txt", "a\n", "base");
+        var extraParked = TeamSyncTests.BranchWithWork(extra, "park/tmp", "m.txt", "cloud manager's\n");
+        AgentGit.Host(extra, "update-ref", Staging("main"), extraParked);
+        AgentGit.Host(extra, "update-ref", "-d", "refs/heads/park/tmp");
+        var extraMain = TeamSyncTests.Commit(extra, "p.txt", "cloud person's\n", "the person's own");
+        AgentGit.Host(extra, "checkout", "-q", "--detach");
+        await f.Repos.AddExtraAsync(ada.TeamId, "Alpha", "cloud", extra, null, writable: true, Ct);
+        using (var c = Db.Open(f.Db.ConnectionString))
+            c.Exec("UPDATE team_extra_repos SET base_branch = 'main' WHERE team_id = $t;", ("$t", ada.TeamId));
+        f.Repos.SetPullRequestMode(ada.TeamId, null, RepoPullRequests.Never);
+        f.Repos.SetPullRequestMode(ada.TeamId, "cloud", RepoPullRequests.Never);
+        return (f, ada, repo, parked, main, extra, extraParked, extraMain);
+    }
+
+    private static string Both(string main, string extraMain) =>
+        TeamRepos.BaseNotLandedText("main", main) + "\ncloud: " + TeamRepos.BaseNotLandedText("main", extraMain);
+
+    [Fact]
+    public async Task ASync_WritesEachRepositorysNotLandedLine_AndEachGoesOnItsOwn()
+    {
+        var (f, ada, repo, parked, main, extra, extraParked, extraMain) = await BothDivergedAsync();
+        using var _f = f;
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+        Assert.Equal(Both(main, extraMain), f.Repos.SyncNote(ada.TeamId));
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+        Assert.Equal(Both(main, extraMain), f.Repos.SyncNote(ada.TeamId));
+
+        // The main repository's main takes the parked tip: its line goes, the extra's stays.
+        AgentGit.Host(repo, "update-ref", "refs/heads/main", parked);
+        Assert.Equal("cloud: " + TeamRepos.BaseNotLandedText("main", extraMain), (await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Note);
+
+        AgentGit.Host(extra, "update-ref", "refs/heads/main", extraParked);
+        Assert.Null((await f.Repos.SyncStateAsync(ada.TeamId, Ct)).Note);
+    }
+
+    [Fact]
+    public async Task AnExtrasParkedTip_DoesNotKeepTheMainRepositorysLines()
+    {
+        var (f, ada, repo, parked, main, _, _, extraMain) = await BothDivergedAsync();
+        using var _f = f;
+        SeedNote(f, ada.TeamId, TeamRepos.BaseNotLandedText("main", main) + "\n" + CheckedOut("main", repo)
+            + "\ncloud: " + TeamRepos.BaseNotLandedText("main", "0123456789abcdef0123456789abcdef01234567"));
+        AgentGit.Host(repo, "update-ref", "refs/heads/main", parked);
+
+        await f.Repos.ReconcileSyncNoteAsync(ada.TeamId, repo, Ct);
+
+        // The extra's line takes its own base's sha.
+        Assert.Equal("cloud: " + TeamRepos.BaseNotLandedText("main", extraMain), f.Repos.SyncNote(ada.TeamId));
+    }
+
+    [Fact]
+    public async Task ASync_LeavesNoLine_ForAnExtraOnAuto_AndTheMainOnesLineStays()
+    {
+        var (f, ada, _, _, main, _, _, extraMain) = await BothDivergedAsync();
+        using var _f = f;
+        SeedNote(f, ada.TeamId, Both(main, extraMain));
+        f.Repos.SetPullRequestMode(ada.TeamId, "cloud", RepoPullRequests.Auto);
+
+        await f.Repos.SyncNowAsync(ada.TeamId, "Alpha", Ct);
+
+        Assert.Equal(TeamRepos.BaseNotLandedText("main", main), f.Repos.SyncNote(ada.TeamId));
+    }
+
     // ------------------------------------------------------------------ through a real fetch-back (git's local transport)
 
     private static async Task<(TeamsFixture F, MemberRef Manager, MemberRef Ada, string Picked)> NeverPullRequestsTeamAsync()
