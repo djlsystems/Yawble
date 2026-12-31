@@ -286,6 +286,7 @@ public class SchemaMigratorTests
         "0131_imported_message_numbers",
         "0132_replayed_board_history",
         "0133_imported_card_items",
+        "0134_replayed_deliverable_end",
     ];
 
     [Fact]
