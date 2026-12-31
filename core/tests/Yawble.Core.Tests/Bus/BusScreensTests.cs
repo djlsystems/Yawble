@@ -149,7 +149,7 @@ public sealed class BusScreensTests
         using var rig = new Rig();
         var since = new DateTimeOffset(2026, 3, 1, 10, 0, 0, TimeSpan.Zero);
         LeaseHold Hold(long runId, MemberRef member, string what) =>
-            new(rig.Run(runId, member), what, since, new LeaseUse(runId, rig.Root.CorrelationId, member.Name, what, since));
+            new(rig.Run(runId, member), what, since, 0, new LeaseUse(runId, rig.Root.CorrelationId, member.Name, what, since));
         rig.Source.View = EngineView.Empty with { LeaseHolders = [Hold(7, rig.Dev, "build")], LeaseQueue = [Hold(8, rig.Manager, "tests")], HeavyAtOnce = 2 };
 
         var lease = await rig.Screens.LeaseSnapshotAsync(Ct);

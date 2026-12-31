@@ -334,6 +334,8 @@ public class TimelineCalculatorTests
     {
         private DateTimeOffset _now = now;
         public override DateTimeOffset GetUtcNow() => _now;
+        public override long GetTimestamp() => _now.UtcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public void Advance(TimeSpan by) => _now += by;
         public void Set(DateTimeOffset to) => _now = to;
     }

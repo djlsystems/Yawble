@@ -12,7 +12,8 @@ internal sealed class SteppedTimeProvider : TimeProvider
 {
     private readonly object _lock = new();
     private readonly List<StepTimer> _timers = [];
-    private DateTimeOffset _now;
+    private DateTimeOffset _now; // the elapsed time, as the start plus every Advance; the timers run on it
+    private TimeSpan _wallOffset; // how far the wall time was set away from it
     private long _reads;
 
     public SteppedTimeProvider(DateTimeOffset? start = null) => _now = start ?? new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
@@ -22,19 +23,32 @@ internal sealed class SteppedTimeProvider : TimeProvider
         lock (_lock)
         {
             _reads++;
-            return _now;
+            return _now + _wallOffset;
         }
     }
 
-    /// <summary>The time, without counting as a read by the code under test.</summary>
+    /// <summary>The wall time, without counting as a read by the code under test.</summary>
     public DateTimeOffset Now
     {
-        get { lock (_lock) return _now; }
+        get { lock (_lock) return _now + _wallOffset; }
     }
 
     public override long GetTimestamp()
     {
-        lock (_lock) return _now.UtcTicks;
+        lock (_lock)
+        {
+            _reads++;
+            return _now.UtcTicks;
+        }
+    }
+
+    /// <summary>
+    /// The computer's clock is set forward (or back, when negative): only the wall time moves. No time passes, so
+    /// <see cref="GetTimestamp"/> stays where it is and no timer fires.
+    /// </summary>
+    public void JumpWall(TimeSpan by)
+    {
+        lock (_lock) _wallOffset += by;
     }
 
     public override long TimestampFrequency => TimeSpan.TicksPerSecond;
@@ -82,8 +96,9 @@ internal sealed class SteppedTimeProvider : TimeProvider
     /// </summary>
     public async Task RunForAsync(TimeSpan total)
     {
-        var end = Now + total;
-        while (Now < end)
+        DateTimeOffset Elapsed() { lock (_lock) return _now; }
+        var end = Elapsed() + total;
+        while (Elapsed() < end)
         {
             DateTimeOffset next = default;
             await Wait.UntilAsync(() =>
@@ -95,13 +110,16 @@ internal sealed class SteppedTimeProvider : TimeProvider
                     return true;
                 }
             }, "the code under test to arm its next timer");
-            var step = (next > end ? end : next) - Now;
+            var step = (next > end ? end : next) - Elapsed();
             Advance(step < TimeSpan.Zero ? TimeSpan.Zero : step);
         }
     }
 
-    /// <summary>Waits until the code under test has read the clock <paramref name="reads"/> more times than it has now.</summary>
-    public async Task PolledAfterAsync(int reads = 3)
+    /// <summary>
+    /// Waits until the code under test has read the clock (either time) <paramref name="reads"/> more times than it has
+    /// now. One poll of the run supervisor reads it up to five times, so the default covers two whole polls.
+    /// </summary>
+    public async Task PolledAfterAsync(int reads = 12)
     {
         long target;
         lock (_lock) target = _reads + reads;
