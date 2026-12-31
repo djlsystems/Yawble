@@ -705,6 +705,22 @@ public class TeamMoveTargetTests : IDisposable
     }
 
     [Fact]
+    public async Task Notes_OfAMoveThatGivesItemsNewNumbers_SaySoFirst()
+    {
+        var s = await NewTarget(seedSource: (db, _) => new Yawble.Core.Board.BoardStore(db).AddItem("moved item", "", "Alpha"),
+            seedTarget: db => new Yawble.Core.Board.BoardStore(db).AddItem("own item", "", null));
+        await Start(s);
+        await s.Move.WaitAsync(MoveId);
+        s.Move.Activate(MoveId);
+        s.Target.MovesIn = s.Move;
+        var team = Assert.Single(await s.Target.TeamsAsync(Ct));
+
+        var lines = (await s.Target.MoveNotesAsync(team.Id, Ct))!.Lines;
+
+        Assert.StartsWith("Backlog number changed: 1 item of this team has a new number. It is 1 higher: B001 is now B002.", lines[0], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Notes_WithNoSourceName_AreFromAnotherComputer_AndDismissedForGood()
     {
         var s = await NewTarget();
