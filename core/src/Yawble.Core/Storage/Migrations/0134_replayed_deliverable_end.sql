@@ -8,8 +8,8 @@
 
 -- A card is put back when it is not in Done, its newest end line (by time; the first of equal times) is one of the kinds
 -- below, and: the replay shows, by a trail line written after the end line (by id) but dated before it (by time), or, for a
--- card whose timeline is read (not still to be rebuilt) and an end that is not an expiry, by a state line written after the
--- timeline's Done line of that moment but dated before it; no move by hand came after the end line (by id or time);
+-- card whose timeline is read (not still to be rebuilt), by a state line written after the timeline's Done line of that very
+-- moment (within two seconds of the end line) but dated before it; no move by hand came after the end line (by id or time);
 -- and nothing new came since: no assignment, told work or retry, and no report by a member. A card the completion left out
 -- of Done on purpose has no end line, and a card nobody ended has none either, so neither is touched.
 CREATE TEMP TABLE ended_0134 AS
@@ -20,7 +20,7 @@ SELECT c.id AS id, e.at AS at
                                  ORDER BY julianday(n.at) DESC, n.id ASC LIMIT 1)
  WHERE c.lane <> 'done'
    AND (EXISTS (SELECT 1 FROM board_trail r WHERE r.card_id = c.id AND r.id > e.id AND julianday(r.at) < julianday(e.at))
-        OR (c.timeline_rebuild = 0 AND e.kind <> 'deliverable expired'
+        OR (c.timeline_rebuild = 0
             AND EXISTS (SELECT 1 FROM board_timeline d
                           JOIN board_timeline s ON s.card_id = d.card_id AND s.kind = 'state' AND s.id > d.id AND julianday(s.at) < julianday(d.at)
                          WHERE d.card_id = c.id AND d.kind = 'state' AND d.done = 1

@@ -118,7 +118,9 @@ public partial class TeamPackageTests
         foreach (var member in new[] { "Ada", "Bea" })
         {
             var now = CardFor(target, "Alpha", member);
-            Assert.Equal(("done", Lanes.Done, true), (now.Status, now.Lane, now.Placed));
+            Assert.True(now.Lane == Lanes.Done && now.Placed && now.Status == "done",
+                member + ": " + string.Join("\n", TrailOf(target, now.Id).Select(t => $"{t.At}|{t.Source}|{t.Kind}|{t.Text}")) + "\n" +
+                target.Text($"SELECT group_concat(concat_ws('|', id, kind, at, category, done), char(10)) FROM board_timeline WHERE card_id = {now.Id};"));
             var last = TrailOf(target, now.Id)[^1];
             Assert.Equal((BoardProjector.BoardSource, "done"), (last.Source, last.Kind));
             Assert.Contains("deliverable", last.Text);
@@ -222,9 +224,14 @@ public partial class TeamPackageTests
         var (_, target) = await EndedAndReplayed("closed");
         var ada = CardFor(target, "Alpha", "Ada");
         target.Exec($"DELETE FROM board_trail WHERE card_id = {ada.Id} AND kind = 'deliverable closed';");
-        var kept = Everything(target);
+        var kept = TrailOf(target, ada.Id);
+        var lane = CardFor(target, "Alpha", "Ada").Lane;
         RunMigrations(target, EndRepair);
-        Assert.Equal(kept, Everything(target));
+        Assert.Equal(kept, TrailOf(target, ada.Id));
+        Assert.Equal(lane, CardFor(target, "Alpha", "Ada").Lane);
+        Assert.NotEqual(Lanes.Done, lane);
+        // The other card, with its end line, is put back.
+        Assert.Equal(Lanes.Done, CardFor(target, "Alpha", "Bea").Lane);
     }
 
     /// <summary>A card the deliverable's completion left out of Done on purpose has no end line: it stays, replayed or not.</summary>
