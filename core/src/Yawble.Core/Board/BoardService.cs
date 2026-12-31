@@ -774,6 +774,10 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         var item = ItemOr(id);
         var work = store.WorkOfItems([item])[id];
         var node = ItemJson(item, work);
+        node["oldNumbers"] = new JsonArray([.. OldNumbersOf(item).Select(n => (JsonNode)new JsonObject
+        {
+            ["label"] = BoardStore.Label(n.Was), ["id"] = n.Now?.Id, ["now"] = n.Now?.Label, ["title"] = n.Now?.Title, ["self"] = n.Now?.Id == item.Id,
+        })]);
         var ends = work.Involved.ToDictionary(d => d.Deliverable, d => d.End);
         // A screen's read (an open item is polled): the teams and their deliverables are read without the bus gate.
         var teams = await bus.TeamsForScreenAsync(ct);
@@ -1129,12 +1133,14 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     {
         var rows = items.ToList();
         var work = store.WorkOfItems(rows);
-        return new JsonArray(rows.Select(i => (JsonNode)ItemJson(i, work[i.Id])).ToArray());
+        var was = store.WasOfItems([.. rows.Select(i => i.Id)]);
+        return new JsonArray(rows.Select(i => (JsonNode)ItemJson(i, work[i.Id], was)).ToArray());
     }
 
-    private JsonObject ItemJson(ItemRow i, BoardStore.ItemWork? work = null)
+    private JsonObject ItemJson(ItemRow i, BoardStore.ItemWork? work = null, ILookup<long, BoardStore.WasNumber>? was = null)
     {
         work ??= store.WorkOfItems([i])[i.Id];
+        was ??= store.WasOfItems([i.Id]);
         var inFlight = i.DispatchedDeliverable is { } w && store.CardsOfDeliverable(w).Any(c => c.Lane != Lanes.Done);
         return new JsonObject
         {
@@ -1148,7 +1154,22 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             {
                 ["name"] = f.Name, ["size"] = f.Size, ["image"] = f.Image,
             })]),
+            ["was"] = new JsonArray([.. was[i.Id].Select(w => (JsonNode)new JsonObject
+            {
+                ["label"] = BoardStore.Label(w.Number), ["importedAt"] = w.ImportedAt,
+            })]),
         };
+    }
+
+    /// <summary>
+    /// The old numbers the item's text names and what each is now (those of one team's imports when <paramref name="teamId"/>
+    /// is given). One whose item still has that number needs no note and is left out; Now is null for a deleted item.
+    /// </summary>
+    private IReadOnlyList<(long Was, ItemRow? Now)> OldNumbersOf(ItemRow item, long? teamId = null)
+    {
+        var marks = store.NumbersInText(item.Id, teamId);
+        var items = store.ItemsById([.. marks.Select(m => m.ItemId).OfType<long>()]);
+        return [.. marks.Where(m => m.ItemId != m.Number).Select(m => (m.Number, m.ItemId is { } id ? items.GetValueOrDefault(id) : null))];
     }
 
     private ItemRow Save(ItemRow i)
