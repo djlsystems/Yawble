@@ -81,6 +81,8 @@ public partial class TeamPackageTests
         var hidden = all.Single(a => a.Kind == "card" && a.Id != card.Id);
         var deliverable = long.Parse(hidden.Id[(hidden.Id.LastIndexOf('/') + 1)..]);
         Assert.Equal(imported.TeamId, target.Scalar("SELECT team_id FROM deliverable_heads WHERE id = $d;", ("$d", deliverable)));
+        // ShowStalls resumed the team: a message seeded now on a running team would start a member's run in its deliverable.
+        await target.Engine.PauseTeamAsync(name, Ct);
         await LeftOut(target, name, deliverable);
         var again = Assert.Single(await Shown(target), a => a.Team == name && a.Id == hidden.Id);
         Assert.NotEqual(hidden.Fingerprint, again.Fingerprint);

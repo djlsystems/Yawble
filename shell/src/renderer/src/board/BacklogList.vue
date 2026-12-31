@@ -23,6 +23,8 @@ const props = defineProps<{
   picked: Set<number>;
   pickedCount: number;
   allPicked: boolean;
+  /** The search text, trimmed and lower-case: a row it finds by an old number says so. */
+  query?: string;
   canDrag: boolean;
   busy: boolean;
   loaded: boolean;
@@ -41,6 +43,12 @@ const emit = defineEmits<{
   move: [id: number, target: BacklogItem];
 }>();
 
+/** The old number the search found in this row, shown as "was B77" (none when the search is empty or finds none). */
+function wasHit(i: BacklogItem): string | null {
+  const q = props.query;
+  if (!q) return null;
+  return (i.was ?? []).find((w) => typeof w?.label === 'string' && w.label.toLowerCase().includes(q))?.label ?? null;
+}
 const arrow = (key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' ▾' : ' ▴') : '');
 /** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
 const columns = computed(() => (readOnly.value ? 8 : 9));
@@ -95,7 +103,7 @@ function drop(target: BacklogItem) {
         @click="emit('select', i)">
         <td v-if="!readOnly" class="pk" @click.stop><label class="pkhit"><input type="checkbox" :checked="picked.has(i.id)" :aria-label="`Select ${i.label}`" data-test="backlog-pick" @click="emit('pick', i, $event)" /></label></td>
         <td class="muted pos">{{ position.get(i.id) }}</td>
-        <td class="mono lbl">{{ i.label }}</td>
+        <td class="mono lbl">{{ i.label }}<span v-if="wasHit(i)" class="muted small was" data-test="backlog-row-was">was {{ wasHit(i) }}</span></td>
         <td class="ttl">{{ i.title }}</td>
         <td class="ty" @click.stop>
           <BacklogTypeSelect :value="i.type" small :save="(t) => saveType(i, t)" :disabled="readOnly || busy || !!i.archivedAt" data-test="backlog-type"
@@ -148,6 +156,7 @@ function drop(target: BacklogItem) {
 .small { font-size: 12px; }
 .empty { padding: 18px 6px; }
 .sent { display: block; }
+.was { display: block; font-family: inherit; }
 .acts { white-space: nowrap; }
 .list td.ty { padding-top: 4px; padding-bottom: 4px; white-space: nowrap; cursor: default; }
 .mini { padding: 0 6px; font-size: 12px; }
