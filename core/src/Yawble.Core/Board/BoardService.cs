@@ -387,7 +387,9 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         }
         var doneLimit = (int)Math.Min(WholeArg(p, "doneLimit", min: 0) ?? BoardStore.DefaultDoneLimit, int.MaxValue);
         var filter = new DoneFilter(FilterText(p, "doneMember"), FilterText(p, "doneQ"));
-        // The total and the mark are read first, in one statement: a card that reaches Done after it is not one the person counted.
+        // The Done cards still to be rebuilt from their trail are rebuilt first (the lines they get must lie below the mark), then
+        // the total and the mark are read in one statement: a card that reaches Done after it is not one the person counted.
+        store.RebuildPendingDone(team, filter);
         var (doneTotal, mark) = store.DoneTotalAndMark(team, filter);
         var shown = await DecorateAsync(team, store.ShownCards(team, doneLimit, filter), ct);
         var json = ListJson(shown.Cards, shown.Teams, team);
