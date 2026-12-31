@@ -248,11 +248,13 @@ function openAlert(a: TeamAlert) {
     // A team sync opens the team's Git dialog on its page (the team page alone changes nothing when it is already open).
     const name = teams.value.find((t) => t.id === a.teamId)?.name;
     if (opensGit(a) && name) gitRequest.value = { team: name, focus: 'compare', branch: null, sha: '' };
-  } else { focusTeamId.value = known ? a.teamId! : null; go('board'); }
+  } else { focusTeamId.value = known ? a.teamId! : null; focusLane.value = 'blocked'; go('board'); }
 }
 const focusCardId = ref<string | null>(null);
+/** The Board's lane to show first on a phone, which shows one lane at a time: Needs You when the bell sent the person there. */
+const focusLane = ref<string | null>(null);
 bindAlertOpener(openAlert);
-watch(view, (v) => { if (v !== 'board') focusCardId.value = null; });
+watch(view, (v) => { if (v !== 'board') { focusCardId.value = null; focusLane.value = null; } });
 /** The Teams list's card: the team, or (its deliverables) the Deliverables page at the team, at a deliverable when it names one. */
 function openFromTeams(id: string, panel?: 'deliverables', deliverable?: string) {
   if (panel === 'deliverables') openDeliverablesPage(deliverable !== undefined ? { teamId: id, deliverable } : { teamId: id });
@@ -554,8 +556,8 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <LogsPage v-else-if="view === 'logs'" page :api="api" :retention="logsRetentionRequest" />
         <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
-          @open-needs-you="focusTeamId = null; go('board')" />
-        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" @card-shown="focusCardId = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
+          @open-needs-you="focusTeamId = null; focusLane = 'blocked'; go('board')" />
+        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" :lane="focusLane" @card-shown="focusCardId = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
         <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :teams-loading="!overview" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
