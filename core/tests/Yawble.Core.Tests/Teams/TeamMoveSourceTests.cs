@@ -774,6 +774,34 @@ public class TeamMoveSourceTests : IDisposable
         Assert.True(await PausedAsync(s));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cancel_Expired_AfterTheAppWasClosedForMoreThanTwoDays_PutsTheTeamBackAsItWas_AndDeletesThePackage(bool pausedBefore)
+    {
+        var s = await NewSource();
+        if (pausedBefore) await s.Engine.PauseTeamAsync("Alpha", Ct);
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+        // A package a stopped process left behind (the upload deletes its own when it ends).
+        File.WriteAllText(Path.Combine(s.StateDir, MoveId + ".package"), "left over");
+
+        // The app was closed for 3 days: its files are that old, and a new process starts with no key in memory.
+        foreach (var f in Directory.GetFiles(s.StateDir)) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddDays(-3));
+        var again = new TeamMoveSource(s.Engine, s.Cloud, s.StateDir);
+        await again.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Single(s.Cloud.ToldAll);
+        Assert.Equal("uploaded", again.StateOf(MoveId));
+
+        Assert.Equal("restored", await again.CancelAsync(MoveId, "expired", Ct));
+
+        Assert.Equal("restored", again.StateOf(MoveId));
+        Assert.Equal(pausedBefore, await PausedAsync(s));
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+    }
+
     [Fact]
     public async Task Link_AnswersEachStep_AndRefusesWhenTeamMovesIsOffOrTheStepIsNotLegal()
     {
