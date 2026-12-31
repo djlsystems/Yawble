@@ -236,6 +236,12 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  **A Manager blocked on the person.** A Manager's own blocked report that names no request reaches Needs you after 15
+  minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and open cards
+  count, never what the rest of the team does. Once listed it stays, and Reply works, until the person answers, the
+  deliverable moves again or ends, or the card the report was made on is moved to Done; the bell, the Board's lane,
+  system_status, the window's Reply and blocked_reply all read that one rule. A reply given while the Manager is busy is
+  queued for that deliverable.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and

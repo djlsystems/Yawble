@@ -166,7 +166,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded) { Expired = RetroAfterEndUnderGate };
-        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds };
+        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds, DeliverableWorked = DeliverableWorked };
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
         _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld)

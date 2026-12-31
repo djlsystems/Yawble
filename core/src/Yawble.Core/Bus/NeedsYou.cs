@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Yawble.Core.Bus.MessageFields;
@@ -79,6 +79,8 @@ internal static partial class NeedsYouRules
         var named = RequestIdsOf(blocked);
         var stillPending = named.Where(id => requestPending?.Invoke(id) == true).ToList();
         if (named.Count > 0 && stillPending.Count == 0) return null;
+        // The card the report was made on is Done: the ask is settled, whoever else is working.
+        if (named.Count == 0 && cardDone is not null && CardOf(blocked) is { } card && cardDone(card)) return null;
         // A member's block is a question for its Manager: it reaches the person only once the Manager has let it stand for the
         // grace period. The Manager's own block (and a caller that names no Manager) rings at once.
         if (managerName is not null && !string.Equals(member, managerName, StringComparison.OrdinalIgnoreCase))
@@ -95,13 +97,28 @@ internal static partial class NeedsYouRules
         {
             // The Manager's own block, naming no request: while a member runs, is queued or holds an open card the Manager
             // is likely to pick it up itself, so it rings only once it has stood for the grace period with none of that.
-            if (now is not { } at || at < blocked.OccurredAt + ManagerAnswerGrace || deliverableActive()) return null;
+            // Once shown (shownSeq is this report) it stays until answered, moved again or settled: nothing here hides it.
+            if (shownSeq != blocked.Seq && (now is not { } at || at < blocked.OccurredAt + ManagerAnswerGrace || deliverableActive())) return null;
         }
         var hint = stillPending.Count > 0
             ? $"Approve or decline {string.Join(", ", stillPending)} in Needs you; this entry clears when they are answered."
             : "Reply to tell the Manager, or open what it names.";
         return new BlockedOnPerson(teamId, team, deliverable, TitleOf(thread[0]), member, ask, LinksIn(ask), blocked.OccurredAt, blocked.Seq,
             stillPending, hint);
+    }
+
+    /// <summary>The card a blocked report was made on (payload <c>card</c>), null when it names none.</summary>
+    public static long? CardOf(Message blocked)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(blocked.Payload);
+            return doc.RootElement.TryGetProperty("card", out var c) && c.ValueKind == System.Text.Json.JsonValueKind.Number && c.TryGetInt64(out var id) ? id : null;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The request ids a blocked report names (payload <c>requests</c>, e.g. "host:97", "tool:3", "folder:2", "ask:12"), trimmed, without repeats.</summary>

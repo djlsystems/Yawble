@@ -1,4 +1,4 @@
-﻿using System.Text.Json.Nodes;
+using System.Text.Json.Nodes;
 
 namespace Yawble.Core.Bus;
 
@@ -53,6 +53,10 @@ public sealed partial class BusEngine
         foreach (var a in Integrations?.Asks(teamId, pendingOnly: true) ?? []) ids.Add($"ask:{a.Id}");
         return ids;
     }
+
+    /// <summary>Whether a run of this deliverable is going, or an instruction in it waits to be delivered or runs (under the gate). Other deliverables' work does not count.</summary>
+    private bool DeliverableWorked(long deliverable) =>
+        _active.Values.Any(a => a.Context.Correlation == deliverable) || _store.Pending().Any(p => p.Correlation == deliverable);
 
     private StallFacts TeamStallFacts(long teamId)
     {
@@ -129,7 +133,7 @@ public sealed partial class BusEngine
             var teamId = TeamId(team);
             EnsureTeamDeliverable(teamId, correlation);
             managerName = _store.TeamMembers(teamId).Single(m => m.Role == MemberRole.Manager).Name;
-            entry = NeedsYouRules.BlockedEntry(teamId, team, correlation, _store.Deliverable(correlation), managerName, _store.Clock.GetUtcNow(), _stall.RequestPendingFor(teamId), _stall.ActiveOf(teamId, correlation))
+            entry = _stall.BlockedEntryOf(teamId, team, correlation, managerName, _store.Clock.GetUtcNow())
                 ?? throw new BusRefusal("not_blocked", "this deliverable is not waiting on your reply");
         }
         finally

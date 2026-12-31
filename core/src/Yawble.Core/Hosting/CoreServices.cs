@@ -971,6 +971,7 @@ public sealed class CoreServices : IAsyncDisposable
         var scriptStore = ScriptStore;
         var cardStore = new Yawble.Core.Board.BoardStore(_database);
         Bus.HasOpenCard = d => cardStore.CardsOfDeliverable(d).Any(c => c.Lane != Yawble.Core.Board.Lanes.Done);
+        Bus.CardIsDone = card => cardStore.Card(card) is { } c && c.Lane == Yawble.Core.Board.Lanes.Done;
         Bus.ScriptRunGoing = teamId => scriptStore.RunningRuns().Any(r => r.TeamId == teamId);
         // A team's drain waits for its going script runs, and the person may stop them.
         Bus.ScriptRunsOf = teamId => [.. scriptStore.RunningRuns().Where(r => r.TeamId == teamId)
