@@ -1241,9 +1241,11 @@ public sealed class CoreServices : IAsyncDisposable
         Link.TeamKeysConnected += async () => await Bus.ConfirmTeamKeysAsync();
         teamKeys.ClashTold += (uid, clash) => _ = Bus.RecordToldKeyClashAsync(uid, clash);
         // Team moves, source side: the cloud's teams.move* messages; the transfer goes over HTTPS with the link's bearer.
-        var moveCloud = new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m));
-        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
         void MoveLog(string line) => _log?.Invoke("team moves: " + line);
+        // A site that restarts or is busy is waited for: the one retry rule of the four transfer calls, with its waits in the log.
+        var moveCloud = new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m),
+            new Yawble.Core.Teams.MoveRetry { Log = MoveLog });
+        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
         var moveCreated = new Yawble.Core.Teams.TeamMoveCreated(_database, Connections, cleanup: Integrations, log: MoveLog);
         var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"), moveCreated, MoveLog);
         Bus.MovedAway = moveSource.MovedAway;

@@ -389,7 +389,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             SetState(rec, Uploaded);
             cloud.Uploaded(told);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
             // Cancel put the team back and recorded it; nothing is told: the cloud asked for it.
         }
@@ -415,7 +415,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         for (var attempt = 1; ; attempt++)
         {
             try { await cloud.PutPartAsync(moveId, n, data, ct).ConfigureAwait(false); return; }
-            catch (Exception e) when (e is not OperationCanceledException and not MoveRefusal && attempt < PartAttempts) { }
+            // A timeout of the HTTP client is a cancel exception too, but only this move's own token is a cancel.
+            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested) && e is not MoveRefusal && attempt < PartAttempts) { }
         }
     }
 

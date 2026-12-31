@@ -63,6 +63,7 @@ public class TeamMoveSourceTests : IDisposable
         public HashSet<int> AlreadyHeld { get; } = [];
         public string? FailBegin { get; set; }
         public int PutFailures { get; set; }
+        public int PutTimeouts { get; set; }
         public bool PutAlwaysFails { get; set; }
         public int SealIncomplete { get; set; }
         public TaskCompletionSource? PutGate { get; set; }
@@ -86,6 +87,8 @@ public class TeamMoveSourceTests : IDisposable
             if (PutGate is { } gate) await gate.Task.WaitAsync(ct);
             if (PutAlwaysFails) throw new HttpRequestException("network");
             if (PutFailures > 0) { PutFailures--; throw new HttpRequestException("network"); }
+            // The HTTP client's timeout: a cancel exception that nobody asked for.
+            if (PutTimeouts > 0) { PutTimeouts--; throw new TaskCanceledException("timed out", new TimeoutException()); }
             Parts[n] = stored;
         }
 
@@ -630,6 +633,78 @@ public class TeamMoveSourceTests : IDisposable
         await AssertRolledBack(s, "network");
         Assert.Equal(3, s.Cloud.Calls.Count(c => c == "put1"));
         Assert.DoesNotContain("seal", s.Cloud.Calls);
+    }
+
+    [Fact]
+    public async Task ATimeoutOfTheHttpClient_IsNotACancel_ItIsRepeated()
+    {
+        var s = await NewSource();
+        s.Cloud.PutTimeouts = 2;
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        Assert.Equal("uploaded", s.Source.StateOf(MoveId));
+        Assert.Equal(3, s.Cloud.Calls.Count(c => c == "put1"));
+        Assert.NotNull(s.Cloud.Told);
+    }
+
+    [Fact]
+    public async Task AMoveThatKeepsTimingOut_IsNotTakenForACancel_ItFailsAndResumesTheTeam()
+    {
+        var s = await NewSource();
+        s.Cloud.PutTimeouts = 100;
+        await Frozen(s);
+        await s.Source.ExportAsync(MoveId, Ct);
+        await s.Source.WaitAsync(MoveId);
+        // Not taken for a cancel: the team is back, the move failed and the cloud was told.
+        await AssertRolledBack(s, "timed out");
+    }
+
+    [Fact]
+    public async Task ASiteThatStaysBusy_FailsTheMoveAfterThirtyMinutes_PutsTheTeamBack_AndSaysSoPlainly()
+    {
+        var s = await NewSource();
+        var clock = new StepClock();
+        var told = new List<JsonObject>();
+        var retry = new MoveRetry { Clock = clock, Random = () => 0.5, Delay = (span, _) => { clock.Advance(span); return Task.CompletedTask; } };
+        var busy = new FakeHandler(_ => new HttpResponseMessage((HttpStatusCode)503)
+        {
+            Content = new StringContent("{\"error\":\"busy\",\"message\":\"The site is busy.\"}", Encoding.UTF8, "application/json"),
+        });
+        var cloud = new HttpTeamMoveCloud(new HttpClient(busy), () => (new Uri("https://site.test/"), "inst.secret"), told.Add, retry);
+        var source = new TeamMoveSource(s.Engine, cloud, s.StateDir) { ProgressInterval = TimeSpan.Zero };
+        await Frozen(s);
+        await source.ExportAsync(MoveId, Ct);
+        await source.WaitAsync(MoveId);
+
+        Assert.Equal("failed", source.StateOf(MoveId));
+        Assert.False(await PausedAsync(s));
+        Assert.Empty(Directory.GetFiles(s.StateDir, "*.package"));
+        var last = told.Last(m => m["type"]!.GetValue<string>() == "move.progress");
+        Assert.Equal("failed", last["state"]!.GetValue<string>());
+        Assert.Contains("too busy for 30 minutes", last["note"]!.GetValue<string>());
+        Assert.All(busy.Seen, r => Assert.EndsWith("/transfer", r.Path));
+    }
+
+    [Fact]
+    public async Task ACancelWhileTheMoveWaitsForTheSite_EndsTheWaitAtOnce_AndPutsTheTeamBack()
+    {
+        var s = await NewSource();
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retry = new MoveRetry { Delay = async (_, ct) => { waiting.TrySetResult(); await Task.Delay(Timeout.Infinite, ct); } };
+        var busy = new FakeHandler(_ => new HttpResponseMessage((HttpStatusCode)503));
+        var told = new List<JsonObject>();
+        var cloud = new HttpTeamMoveCloud(new HttpClient(busy), () => (new Uri("https://site.test/"), "inst.secret"), told.Add, retry);
+        var source = new TeamMoveSource(s.Engine, cloud, s.StateDir) { ProgressInterval = TimeSpan.Zero };
+        await Frozen(s);
+        await source.ExportAsync(MoveId, Ct);
+        await waiting.Task.WaitAsync(TimeSpan.FromSeconds(60), Ct);
+
+        Assert.Equal("restored", await source.CancelAsync(MoveId, "person", Ct));
+        await source.WaitAsync(MoveId);
+        Assert.Equal("restored", source.StateOf(MoveId));
+        Assert.False(await PausedAsync(s));
+        Assert.DoesNotContain(told, m => m["state"]?.GetValue<string>() == "failed");
     }
 
     [Fact]
