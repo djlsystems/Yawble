@@ -27,11 +27,12 @@ public partial class TeamPackageTests
     {
         var (source, id) = await SourceWithNumbers();
         source.Exec("DELETE FROM backlog_items WHERE title = 'Alpha first';");
+        // The one item left is B002; its text names its own number, so it has a note.
+        source.Exec("UPDATE backlog_items SET body = 'This is B002';");
         var target = await TargetWithItems(5);
 
         var imported = await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
 
-        // The item's title names its own number, so it has a note.
         Assert.Equal("Backlog number changed: 1 item of this team has a new number. It is 5 higher: B002 is now B007. "
             + "Texts, messages, documents and Git still use the old number; the app shows the new number under imported texts.", imported.Needs[0]);
     }

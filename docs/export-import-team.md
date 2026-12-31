@@ -105,7 +105,11 @@ can leave the page, or even close the window's page, while the work goes on.
   deliverables that name it follow; a card whose item is not in the file names no item there. Titles and texts that
   mention a number are not rewritten. The import writes down the old number of each item (the one it had in the file)
   and which old numbers stand in an item's title or spec, and the file carries these lists again: an item keeps the
-  numbers of earlier imports beside the new one. The file says which app made it
+  numbers of earlier imports beside the new one. When the items get new numbers, the import's list of things to do
+  starts with a line that says so (only the "sign in again" lines, and what a move says it could not make, stand above
+  it): how many items, how much higher the numbers are, one of them as the example, that texts, messages, documents and
+  Git still use the old numbers and, when a note stands under an imported text, that the app shows the new number there.
+  A move shows the same line. No items, or numbers that did not move: no line. The file says which app made it
   (the migrations in its manifest): with the step that renumbers imported cards (`0133_imported_card_items`) in that list,
   the cards and the list are already in the file's own numbers and it is read as an ordinary file. A file without it, of a
   team that had itself been imported there, is read by proof, one deliverable at a time (an item pointing at the deliverable
