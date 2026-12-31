@@ -1574,13 +1574,12 @@ public static class TeamPackageImport
     /// </summary>
     private sealed record OldNumbering(Dictionary<long, (long Number, long? Item)> Carried, long MovedBy, long Top)
     {
-        /// <summary>Null for a file that shows none of this: every dispatch has its history row, or none names an item the file holds by that number.</summary>
+        /// <summary>Null for a file with no proof, or whose proofs show the numbers are its own.</summary>
         public static OldNumbering? Read(SqliteConnection main, SqliteTransaction tx)
         {
             var carried = main.Query(tx,
                 "SELECT h.id, trim(json_extract(m.payload, '$.item')) FROM stg.deliverable_heads h JOIN stg.messages m ON m.seq = h.id " +
-                "WHERE CASE WHEN json_valid(m.payload) THEN json_type(m.payload, '$.item') END = 'text' " +
-                "AND NOT EXISTS (SELECT 1 FROM stg.backlog_dispatches d WHERE d.deliverable = h.id);",
+                "WHERE CASE WHEN json_valid(m.payload) THEN json_type(m.payload, '$.item') END = 'text';",
                 r => (Deliverable: r.GetInt64(0), Text: r.GetString(1))).ToList();
             var numbers = new Dictionary<long, (long Number, long? Item)>();
             foreach (var (deliverable, text) in carried)
@@ -1590,13 +1589,15 @@ public static class TeamPackageImport
             }
             if (numbers.Count == 0) return null;
             var items = main.Query(tx, "SELECT id, dispatched_deliverable FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Deliverable: r.IsDBNull(1) ? (long?)null : r.GetInt64(1))).ToList();
-            var ids = items.Select(i => i.Id).ToHashSet();
             var proofs = items.Where(i => i.Deliverable is { } d && numbers.ContainsKey(d)).ToList();
             foreach (var p in proofs) numbers[p.Deliverable!.Value] = (numbers[p.Deliverable!.Value].Number, p.Id);
             var moved = proofs.Select(p => p.Id - numbers[p.Deliverable!.Value].Number).Distinct().ToList();
-            var movedBy = moved.Count == 1 && moved[0] > 0 ? moved[0] : 0;
-            // Nothing of it unless a proof gives the offset, or a number of such a deliverable is an id the file holds (which is where a card would land wrongly).
-            if (movedBy == 0 && !numbers.Values.Any(v => ids.Contains(v.Number))) return null;
+            // No file holds the dispatch history, so a deliverable that began here looks like one that began elsewhere. Only the proofs tell
+            // them apart: items whose number is their id (a file never imported) say nothing is wrong; items that all sit the same
+            // distance above the number say the team was imported, and where; proofs that disagree say it was but not where. Without
+            // any proof the file cannot be told from an ordinary one.
+            if (moved.Count == 0 || moved is [0]) return null;
+            var movedBy = moved is [> 0] ? moved[0] : 0;
             return new OldNumbering(numbers, movedBy, movedBy > 0 ? proofs.Max(p => p.Id) : 0);
         }
     }
