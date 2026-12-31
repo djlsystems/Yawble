@@ -229,7 +229,7 @@ public class TeamMoveRetryTests
         Assert.False(task.IsCompleted);
         await cts.CancelAsync();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => task.WaitAsync(TimeSpan.FromSeconds(30), Ct));
-        Assert.Equal(1, rig.Requests.Count);
+        Assert.Single(rig.Requests);
 
         // A cancel that comes while the call is on the wire is a cancel, not a timeout to repeat.
         using var cts2 = new CancellationTokenSource();
