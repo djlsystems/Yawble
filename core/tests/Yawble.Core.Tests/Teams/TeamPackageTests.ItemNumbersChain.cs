@@ -147,7 +147,7 @@ public partial class TeamPackageTests
     /// The team imported into a computer with one item of its own (its items are 2 and 3 there, 1 and 2 on the first computer), by an app
     /// that did not renumber its cards: the cards still say the first computer's numbers. Its file is returned.
     /// </summary>
-    private async Task<(string File, Computer Third)> FileOfAnOldImport(bool proof, bool besideZero = false)
+    private async Task<(string File, Computer Third)> FileOfAnOldImport(bool proof, bool besideZero = false, bool madeLater = false)
     {
         var (source, id) = await SourceWithItems();
         var middle = await TargetWithItems(1, "middle");
@@ -161,6 +161,15 @@ public partial class TeamPackageTests
         {
             middle.Exec("UPDATE messages SET payload = json_set(payload, '$.item', 'B003') WHERE seq = $d;", ("$d", WorkOf(middle, "Alpha gone")));
             middle.Exec("UPDATE board_cards SET item = 'B003' WHERE title = 'Alpha gone';");
+        }
+        // An item made here after the import (id 4) and dispatched, a card naming it, the item deleted since; another item has the next id (5).
+        if (madeLater)
+        {
+            var later = ItemsOn(middle).AddItem("Alpha made later", "", "Alpha", BacklogTypes.Other);
+            ItemsOn(middle).AddItem("Alpha bystander", "", "Alpha", BacklogTypes.Other);
+            CardNaming(middle, "Alpha", "Alpha later", BoardStore.Label(later.Id), Dispatch(middle, "Alpha", later.Id));
+            ItemsOn(middle).SaveItem(ItemsOn(middle).Item(later.Id)! with { ArchivedAt = ItemsOn(middle).Now() });
+            Assert.True(ItemsOn(middle).DeleteItem(later.Id));
         }
         // What the app before the list left: no rows of it, and the items' texts name the first computer's numbers.
         middle.Exec("DELETE FROM backlog_item_origins;");
@@ -277,7 +286,9 @@ public partial class TeamPackageTests
 
         var live = BoardStore.Label(ItemId(third, "Alpha live"));
         var archived = BoardStore.Label(ItemId(third, "Alpha archived"));
-        Assert.Equal((live, live, archived), (ItemOfCard(third, "Alpha first"), ItemOfCard(third, "Alpha again"), ItemOfCard(third, "Alpha gone")));
+        // "first" has no proof of its own: it names no item, which is better than a wrong one.
+        Assert.Null(ItemOfCard(third, "Alpha first"));
+        Assert.Equal((live, archived), (ItemOfCard(third, "Alpha again"), ItemOfCard(third, "Alpha gone")));
         // A card of such a deliverable that names another number: where it was made is not known.
         Assert.Null(ItemOfCard(third, "Alpha not carried"));
         Assert.Null(ItemOfCard(third, "Alpha unknown"));
@@ -286,6 +297,17 @@ public partial class TeamPackageTests
         // No new mark (the text names the first computer's numbers); the first computer's number of each item is saved as worked out.
         Assert.Equal("", Marks(third));
         Assert.Equal("Alpha live=1:derived Alpha live=2:import Alpha archived=2:derived Alpha archived=3:import", Origins(third));
+    }
+
+    [Fact]
+    public async Task ACardOfADeliverableBegunOnTheMiddleComputerWithItsItemDeleted_NamesNoItem_NotTheOneAtNumberPlusOffset()
+    {
+        var (file, third) = await FileOfAnOldImport(proof: true, madeLater: true);
+
+        await third.Engine.ImportTeamAsync(file, null, Ct);
+
+        Assert.Null(ItemOfCard(third, "Alpha later"));
+        Assert.Equal(1, third.Scalar("SELECT count(*) FROM backlog_items WHERE title = 'Alpha bystander';"));
     }
 
     [Fact]
