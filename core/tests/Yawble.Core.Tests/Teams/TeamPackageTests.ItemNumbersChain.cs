@@ -147,20 +147,125 @@ public partial class TeamPackageTests
     /// The team imported into a computer with one item of its own (its items are 2 and 3 there, 1 and 2 on the first computer), by an app
     /// that did not renumber its cards: the cards still say the first computer's numbers. Its file is returned.
     /// </summary>
-    private async Task<(string File, Computer Third)> FileOfAnOldImport(bool proof)
+    private async Task<(string File, Computer Third)> FileOfAnOldImport(bool proof, bool besideZero = false)
     {
         var (source, id) = await SourceWithItems();
         var middle = await TargetWithItems(1, "middle");
         var imported = await middle.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        // Made on the middle computer after the import: it names the item by its id there.
+        CardNaming(middle, "Alpha", "Alpha since", BoardStore.Label(ItemId(middle, "Alpha live")), WorkOf(middle, "Alpha again"));
         foreach (var (title, item) in new[] { ("first", "B001"), ("again", "b0001"), ("not carried", "B003"), ("unknown", "B050"), ("gone", "B002") })
             middle.Exec("UPDATE board_cards SET item = $i WHERE title = $t;", ("$i", item), ("$t", "Alpha " + title));
+        // A dispatch that began on the file's computer: its number is its item's id (the item archived is 3 there, 2 here).
+        if (besideZero)
+        {
+            middle.Exec("UPDATE messages SET payload = json_set(payload, '$.item', 'B003') WHERE seq = $d;", ("$d", WorkOf(middle, "Alpha gone")));
+            middle.Exec("UPDATE board_cards SET item = 'B003' WHERE title = 'Alpha gone';");
+        }
         // What the app before the list left: no rows of it, and the items' texts name the first computer's numbers.
         middle.Exec("DELETE FROM backlog_item_origins;");
         middle.Exec("DELETE FROM backlog_text_numbers;");
         middle.Exec("UPDATE backlog_items SET body = 'see B001 and B002' WHERE title = 'Alpha live';");
         // Proofs that disagree: one dispatch's message names an item that puts the offset somewhere else.
         if (!proof) middle.Exec("UPDATE messages SET payload = json_set(payload, '$.item', 'B001') WHERE seq = $d;", ("$d", WorkOf(middle, "Alpha gone")));
-        return (Export(middle, imported.TeamId, "old-import.yawble-team"), await TargetWithItems(3, "third"));
+        // The file of the app before the list: 0133 is not in its migrations.
+        return (WithoutMigration(Export(middle, imported.TeamId, "old-import.yawble-team"), ItemRepair), await TargetWithItems(3, "third"));
+    }
+
+    private static string WithoutMigration(string file, string name)
+    {
+        var changed = file + "." + Guid.NewGuid().ToString("N");
+        File.Copy(file, changed);
+        using var zip = System.IO.Compression.ZipFile.Open(changed, System.IO.Compression.ZipArchiveMode.Update);
+        var entry = zip.GetEntry("manifest.json")!;
+        string text;
+        using (var r = new StreamReader(entry.Open())) text = r.ReadToEnd();
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(text)!.AsObject();
+        var list = (System.Text.Json.Nodes.JsonArray)manifest["schema"]!["migrations"]!;
+        foreach (var n in list.Where(n => n!.GetValue<string>() == name).ToList()) list.Remove(n);
+        entry.Delete();
+        using var w = new StreamWriter(zip.CreateEntry("manifest.json").Open(), new System.Text.UTF8Encoding(false));
+        w.Write(manifest.ToJsonString());
+        return changed;
+    }
+
+    /// <summary>The cards of the team Alpha that name an item on the computer: each names the item it was dispatched for.</summary>
+    private static void AssertCardsNameTheirItems(Computer pc, params string[] more)
+    {
+        var live = BoardStore.Label(ItemId(pc, "Alpha live"));
+        var archived = BoardStore.Label(ItemId(pc, "Alpha archived"));
+        Assert.Equal((live, live, archived), (ItemOfCard(pc, "Alpha first"), ItemOfCard(pc, "Alpha again"), ItemOfCard(pc, "Alpha gone")));
+        foreach (var card in more) Assert.Equal(live, ItemOfCard(pc, card));
+    }
+
+    /// <summary>The team imported (by this app), exported and imported again: the file's messages keep the first computer's number for good.</summary>
+    private async Task<(Computer Middle, long TeamId)> ImportedByThisApp()
+    {
+        var (source, id) = await SourceWithItems();
+        source.Exec("UPDATE backlog_items SET body = 'see B001' WHERE title = 'Alpha live';");
+        var middle = await TargetWithItems(1, "middle");
+        var imported = await middle.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        AssertCardsNameTheirItems(middle);
+        return (middle, imported.TeamId);
+    }
+
+    [Fact]
+    public async Task ATeamImportedByThisApp_ExportedAndImportedAgain_KeepsEveryCardsItem_AndMarksTheItems()
+    {
+        var (middle, team) = await ImportedByThisApp();
+        var third = await TargetWithItems(3, "third");
+
+        await third.Engine.ImportTeamAsync(Export(middle, team, "again.yawble-team"), null, Ct);
+
+        AssertCardsNameTheirItems(third);
+        Assert.Equal("1,2", third.Text("SELECT group_concat(was_number) FROM (SELECT was_number FROM backlog_item_origins WHERE item_id = $i ORDER BY was_number);", ("$i", ItemId(third, "Alpha live"))));
+        Assert.Equal("2,3", third.Text("SELECT group_concat(was_number) FROM (SELECT was_number FROM backlog_item_origins WHERE item_id = $i ORDER BY was_number);", ("$i", ItemId(third, "Alpha archived"))));
+        Assert.Equal(1, third.Scalar("SELECT count(*) FROM backlog_text_numbers n JOIN backlog_items i ON i.id = n.item_id WHERE i.title = 'Alpha live' AND n.was_number = 1;"));
+        Assert.Equal(0, third.Scalar("SELECT count(*) FROM backlog_item_origins WHERE how = 'derived';"));
+    }
+
+    [Fact]
+    public async Task ATeamPutRightByTheRepair_ExportedAndImportedAgain_KeepsEveryCardsItem()
+    {
+        var target = await ImportedWithOldLabels();
+        RunItemRepair(target);
+        var third = await TargetWithItems(3, "third");
+
+        await third.Engine.ImportTeamAsync(Export(target, target.Scalar("SELECT id FROM teams WHERE name = 'Alpha';"), "repaired.yawble-team"), null, Ct);
+
+        AssertCardsNameTheirItems(third);
+        // The rows the repair worked out on the middle computer travel with the new ones.
+        Assert.Equal("Alpha live=1:derived Alpha archived=2:derived Alpha live=4:import Alpha archived=5:import", Origins(third));
+    }
+
+    [Fact]
+    public async Task ADispatchMadeOnTheMiddleComputerAfterTheImport_KeepsItsCard_AndTheOthersToo()
+    {
+        var (middle, team) = await ImportedByThisApp();
+        var work = Dispatch(middle, "Alpha", ItemId(middle, "Alpha live"));
+        CardNaming(middle, "Alpha", "Alpha new", BoardStore.Label(ItemId(middle, "Alpha live")), work);
+        var third = await TargetWithItems(3, "third");
+
+        await third.Engine.ImportTeamAsync(Export(middle, team, "again.yawble-team"), null, Ct);
+
+        AssertCardsNameTheirItems(third, "Alpha new");
+    }
+
+    [Fact]
+    public async Task AFileOfAnOldImportWithAnOffsetBesideADistanceOfZero_GivesItemsOnlyWhereTheProofIs()
+    {
+        var (file, third) = await FileOfAnOldImport(proof: true, besideZero: true);
+
+        await third.Engine.ImportTeamAsync(file, null, Ct);
+
+        var live = BoardStore.Label(ItemId(third, "Alpha live"));
+        // Offset 1 proven by "again"; "gone" began on the file's computer (its number is its id there); "first" has no proof beside a 0.
+        Assert.Equal((live, live, BoardStore.Label(ItemId(third, "Alpha archived"))), (ItemOfCard(third, "Alpha again"), ItemOfCard(third, "Alpha since"), ItemOfCard(third, "Alpha gone")));
+        Assert.Null(ItemOfCard(third, "Alpha first"));
+        Assert.Null(ItemOfCard(third, "Alpha not carried"));
+        Assert.Null(ItemOfCard(third, "Alpha unknown"));
+        Assert.Equal("", Marks(third));
+        Assert.Equal("Alpha live=1:derived Alpha live=2:import Alpha archived=3:import", Origins(third));
     }
 
     [Fact]
@@ -176,6 +281,8 @@ public partial class TeamPackageTests
         // A card of such a deliverable that names another number: where it was made is not known.
         Assert.Null(ItemOfCard(third, "Alpha not carried"));
         Assert.Null(ItemOfCard(third, "Alpha unknown"));
+        // A card made on the middle computer names its item by the id there.
+        Assert.Equal(live, ItemOfCard(third, "Alpha since"));
         // No new mark (the text names the first computer's numbers); the first computer's number of each item is saved as worked out.
         Assert.Equal("", Marks(third));
         Assert.Equal("Alpha live=1:derived Alpha live=2:import Alpha archived=2:derived Alpha archived=3:import", Origins(third));
