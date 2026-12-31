@@ -111,8 +111,8 @@ can leave the page, or even close the window's page, while the work goes on.
   team that had itself been imported there, is read by proof, one deliverable at a time (an item pointing at the deliverable
   its dispatch message names): a distance of 0 between the number and the item means it began on the file's computer and
   its cards are the file's ids; exactly one distance above 0 among the others is the offset and gives those items; more
-  than one, or a negative one, means those cards name no item and nothing is marked; a deliverable with no proof gets its
-  item from the offset only when no distance of 0 is in the file. A card that already names the proven item by its id
+  than one, or a negative one, means those cards name no item and nothing is marked; a deliverable with no proof of its own
+  names no item (it may have begun on the file's computer after the import, its number then an id there). A card that already names the proven item by its id
   keeps it. With no proof at all the file cannot be told from an ordinary one. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds

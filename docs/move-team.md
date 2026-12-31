@@ -411,7 +411,7 @@ A move that fails before **Moved** is put back the same way as a cancel. It ends
 - The target computer could not verify the team, so it stays on the source computer.
 - The target computer could not import the team. Nothing is lost: the team runs on the source computer again. The reason is in Logs on the target computer.
 - The plan no longer allows team moves.
-- The move took too long and was stopped.
+- The move was not finished within 2 days, for example because a computer was offline, so it was stopped. The team stays on the old computer and is put back as it was as soon as that computer is online.
 - The transfer was interrupted, so the move was stopped and the team stays on the source computer.
 - The key code was not compared in 10 minutes, or it changed.
 - The settings changed on the way; nothing was changed.
@@ -444,7 +444,9 @@ What it means for you:
   when it is surely the same service and account. Otherwise it makes a new one beside it, such as "Twilio 2". A move that
   creates nothing can replace a kept Connection's secret: see **A move that creates nothing** under [Secrets](#secrets).
 - **The cloud keeps nothing afterwards.** However a move ends, the cloud deletes every part of the package. A
-  transfer not finished within 7 days is stopped and deleted.
+  transfer not finished within 2 days is stopped and deleted (the cloud checks when it starts and then every hour; a
+  storage rule that runs about once a day removes anything still there). The old computer keeps the team and puts it
+  back as it was as soon as it is online.
 
 ## Limits
 
