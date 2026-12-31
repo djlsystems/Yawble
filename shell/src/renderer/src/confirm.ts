@@ -12,19 +12,34 @@ export interface ConfirmOptions {
   okLabel?: string;
   /** The OK button is red (a removal or a loss). */
   danger?: boolean;
+  /**
+   * The action OK runs with the dialog still open: until it ends, Escape, ✕, the backdrop and Cancel do nothing and no
+   * other question replaces this one; an error it throws shows inside, and OK may be pressed again.
+   */
+  run?: () => Promise<void>;
+  /** The OK button's label while run goes. Default: okLabel. */
+  busyLabel?: string;
 }
 
-export interface ConfirmState extends Required<ConfirmOptions> { resolve: (ok: boolean) => void }
+export interface ConfirmState extends Required<Omit<ConfirmOptions, 'run' | 'busyLabel'>> {
+  run?: () => Promise<void>;
+  busyLabel?: string;
+  /** run goes now (set by the dialog). */
+  busy: boolean;
+  resolve: (ok: boolean) => void;
+}
 
 /** The question on screen, or null. */
 export const confirmState = shallowRef<ConfirmState | null>(null);
 
-/** Resolves true on OK (or Enter), false on Cancel, Escape or a click on the backdrop. A new question while one is open
- *  cancels the open one first, so a promise never stays pending. */
-export function confirmDialog({ message, okLabel = 'OK', danger = false }: ConfirmOptions): Promise<boolean> {
+/** Resolves true on OK (or Enter; with run, once it succeeded), false on Cancel, Escape or a click on the backdrop. A new
+ *  question while one is open cancels the open one first, so a promise never stays pending; while the open one's action
+ *  runs, the new question is answered false at once. */
+export function confirmDialog({ message, okLabel = 'OK', danger = false, run, busyLabel }: ConfirmOptions): Promise<boolean> {
+  if (confirmState.value?.busy) return Promise.resolve(false);
   confirmState.value?.resolve(false);
   return new Promise<boolean>((resolve) => {
-    const d: ConfirmState = { message, okLabel, danger, resolve: (ok) => { if (confirmState.value === d) confirmState.value = null; resolve(ok); } };
+    const d: ConfirmState = { message, okLabel, danger, run, busyLabel, busy: false, resolve: (ok) => { if (confirmState.value === d) confirmState.value = null; resolve(ok); } };
     confirmState.value = d;
   });
 }
