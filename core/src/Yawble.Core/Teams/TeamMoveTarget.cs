@@ -73,6 +73,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     private readonly Lock _lock = new();
     private readonly Dictionary<string, Running> _running = [];
 
+    // What move.ready said, kept in memory: the link may drop while it is sent, and the cloud waits for it. Told again at the next connect.
+    private readonly Dictionary<string, MoveReady> _readyTold = [];
+
     // The one-time key pair of each move that carries secrets, by move id: in memory only, never written to disk or logged. A key is
     // dropped when its move ends (the import ends, finishes, fails or is cancelled), and a restart of the process loses them all.
     // Source and Team are the names the cloud sent, for showing beside the key's code only.
@@ -520,7 +523,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));
             // The import of a move that creates counts the team's variables only: the rest went to the creation, which has its own count.
             if (secrets is not null) counts ??= (result.Secrets.Restored.Count, result.Secrets.SetAgain.Count);
-            cloud.Ready(new MoveReady(rec.MoveId, true, 2, [], counts?.Carried, counts?.SetAgain) { Links = lists });
+            TellReady(new MoveReady(rec.MoveId, true, 2, [], counts?.Carried, counts?.SetAgain) { Links = lists });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -537,7 +540,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
                 + (code == "failed" ? code : told != code || reason is not null ? $"{e.Message} ({code})" : e.Message));
-            cloud.Ready(new MoveReady(rec.MoveId, false, 0, [told]) { Reason = reason });
+            TellReady(new MoveReady(rec.MoveId, false, 0, [told]) { Reason = reason });
         }
         finally
         {
@@ -596,8 +599,31 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 var stored = await cloud.GetPartAsync(moveId, n, ct).ConfigureAwait(false);
                 return TeamMoveParts.Open(key, moveId, n, parts, stored);
             }
-            catch (Exception e) when (e is not OperationCanceledException and not MoveRefusal && attempt < PartAttempts) { }
+            // A timeout of the HTTP client is a cancel exception too, but only this move's own token is a cancel.
+            catch (Exception e) when (!(e is OperationCanceledException && ct.IsCancellationRequested) && e is not MoveRefusal && attempt < PartAttempts) { }
             catch (CryptographicException) { throw new MoveRefusal("bad_part", $"part {n} is damaged"); }
+        }
+    }
+
+    private void TellReady(MoveReady ready)
+    {
+        lock (_lock) _readyTold[ready.MoveId] = ready;
+        cloud.Ready(ready);
+    }
+
+    /// <summary>
+    /// A move.ready the link may have lost goes again at a connect: a staged team's while the cloud still knows the move, a failed move's once.
+    /// The cloud ignores one it no longer waits for.
+    /// </summary>
+    private async Task TellReadyAgainAsync(Func<string, Task<bool>> cloudKnowsIt)
+    {
+        List<MoveReady> kept;
+        lock (_lock) kept = _readyTold.Values.Where(r => !_running.ContainsKey(r.MoveId)).ToList();
+        foreach (var ready in kept)
+        {
+            var again = !ready.Ok || (Load(ready.MoveId)?.State == Staged && await cloudKnowsIt(ready.MoveId).ConfigureAwait(false));
+            if (again) cloud.Ready(ready);
+            if (!again || !ready.Ok) lock (_lock) _readyTold.Remove(ready.MoveId);
         }
     }
 
@@ -761,6 +787,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 dropped.Add(id);
             }
         }
+        await TellReadyAgainAsync(cloudKnowsIt).ConfigureAwait(false);
         await FinishUndoAsync().ConfigureAwait(false);
         return dropped;
     }

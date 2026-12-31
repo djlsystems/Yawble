@@ -42,8 +42,10 @@ public interface ITeamMoveCloud
 }
 
 /// <summary>The cloud's transfer endpoints over HTTPS with this computer's bearer (/api/link/moves/...).</summary>
-public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Bearer)?> endpoint, Action<JsonObject> send) : ITeamMoveCloud, ITeamMoveTargetCloud
+public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Bearer)?> endpoint, Action<JsonObject> send, MoveRetry? retryRule = null) : ITeamMoveCloud, ITeamMoveTargetCloud
 {
+    private readonly MoveRetry _retry = retryRule ?? new MoveRetry();
+
     private (Uri Site, string Bearer) Endpoint() => endpoint() ?? throw new MoveRefusal("offline", "this computer is not connected to the cloud");
 
     private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, HttpContent? body, CancellationToken ct)
@@ -67,46 +69,59 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
     private static IReadOnlyList<int> Missing(JsonObject? body) =>
         (body?["missing"] as JsonArray ?? []).Select(n => n!.GetValue<int>()).ToList();
 
-    public async Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct)
+    /// <summary>One try of a call, to be repeated by the rule: a status the cloud gives while it restarts or is busy is thrown as a wait, the rest is as it was.</summary>
+    private void WaitOnStatus(HttpResponseMessage r)
     {
-        using var content = new StringContent(new JsonObject { ["bytes"] = storedBytes, ["parts"] = parts }.ToJsonString(), Encoding.UTF8, "application/json");
-        using var r = await SendAsync(HttpMethod.Post, moveId + "/transfer", content, ct).ConfigureAwait(false);
-        var body = await BodyAsync(r, ct).ConfigureAwait(false);
-        if (r.StatusCode == HttpStatusCode.RequestEntityTooLarge) throw new MoveRefusal("too_large", body?["message"]?.GetValue<string>() ?? "the team is too large to move");
-        if (!r.IsSuccessStatusCode) throw Refusal(r, body);
-        return Missing(body);
+        if (_retry.TransientOf(r) is { } transient) throw transient;
     }
 
-    public async Task PutPartAsync(string moveId, int n, byte[] stored, CancellationToken ct)
-    {
-        using var content = new ByteArrayContent(stored);
-        content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
-        using var r = await SendAsync(HttpMethod.Put, $"{moveId}/parts/{n}", content, ct).ConfigureAwait(false);
-        if (!r.IsSuccessStatusCode) throw Refusal(r, await BodyAsync(r, ct).ConfigureAwait(false));
-    }
+    public Task<IReadOnlyList<int>> BeginTransferAsync(string moveId, long storedBytes, int parts, CancellationToken ct) =>
+        _retry.RunAsync<IReadOnlyList<int>>(moveId, "begin", async t =>
+        {
+            using var content = new StringContent(new JsonObject { ["bytes"] = storedBytes, ["parts"] = parts }.ToJsonString(), Encoding.UTF8, "application/json");
+            using var r = await SendAsync(HttpMethod.Post, moveId + "/transfer", content, t).ConfigureAwait(false);
+            WaitOnStatus(r);
+            var body = await BodyAsync(r, t).ConfigureAwait(false);
+            if (r.StatusCode == HttpStatusCode.RequestEntityTooLarge) throw new MoveRefusal("too_large", body?["message"]?.GetValue<string>() ?? "the team is too large to move");
+            if (!r.IsSuccessStatusCode) throw Refusal(r, body);
+            return Missing(body);
+        }, ct);
 
-    public async Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct)
-    {
-        using var r = await SendAsync(HttpMethod.Post, moveId + "/seal", null, ct).ConfigureAwait(false);
-        var body = await BodyAsync(r, ct).ConfigureAwait(false);
-        if (r.IsSuccessStatusCode) return [];
-        if (r.StatusCode == HttpStatusCode.Conflict && body?["error"]?.GetValue<string>() == "incomplete") return Missing(body);
-        throw Refusal(r, body);
-    }
+    public Task PutPartAsync(string moveId, int n, byte[] stored, CancellationToken ct) =>
+        _retry.RunAsync<bool>(moveId, $"part {n}", async t =>
+        {
+            using var content = new ByteArrayContent(stored);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using var r = await SendAsync(HttpMethod.Put, $"{moveId}/parts/{n}", content, t).ConfigureAwait(false);
+            WaitOnStatus(r);
+            if (!r.IsSuccessStatusCode) throw Refusal(r, await BodyAsync(r, t).ConfigureAwait(false));
+            return true;
+        }, ct);
 
+    public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) =>
+        _retry.RunAsync<IReadOnlyList<int>>(moveId, "seal", async t =>
+        {
+            using var r = await SendAsync(HttpMethod.Post, moveId + "/seal", null, t).ConfigureAwait(false);
+            WaitOnStatus(r);
+            var body = await BodyAsync(r, t).ConfigureAwait(false);
+            if (r.IsSuccessStatusCode) return [];
+            if (r.StatusCode == HttpStatusCode.Conflict && body?["error"]?.GetValue<string>() == "incomplete") return Missing(body);
+            throw Refusal(r, body);
+        }, ct);
     public void Progress(string moveId, string state, long done, long total, string? note) =>
         send(new JsonObject { ["type"] = "move.progress", ["moveId"] = moveId, ["state"] = state, ["done"] = done, ["total"] = total, ["note"] = note });
 
     public void KeyAnswered(string moveId, bool same) =>
         send(new JsonObject { ["type"] = same ? "move.keyConfirmed" : "move.keyRefused", ["moveId"] = moveId });
 
-    public async Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct)
-    {
-        using var r = await SendAsync(HttpMethod.Get, $"{moveId}/parts/{n}", null, ct).ConfigureAwait(false);
-        if (!r.IsSuccessStatusCode) throw Refusal(r, await BodyAsync(r, ct).ConfigureAwait(false));
-        return await r.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
-    }
-
+    public Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct) =>
+        _retry.RunAsync(moveId, $"part {n}", async t =>
+        {
+            using var r = await SendAsync(HttpMethod.Get, $"{moveId}/parts/{n}", null, t).ConfigureAwait(false);
+            WaitOnStatus(r);
+            if (!r.IsSuccessStatusCode) throw Refusal(r, await BodyAsync(r, t).ConfigureAwait(false));
+            return await r.Content.ReadAsByteArrayAsync(t).ConfigureAwait(false);
+        }, ct);
     public void Ready(MoveReady r)
     {
         var message = new JsonObject
