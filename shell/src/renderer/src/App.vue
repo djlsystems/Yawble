@@ -557,7 +557,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <ScriptsView v-else-if="view === 'scripts'" :api="api" :teams="teams" :agents="agents" :agents-loaded="agentsLoaded" />
         <MonitorView v-else-if="view === 'monitor'" :api="api" @open-team="openTeam" @open-terminal="openMemberTerminal"
           @open-needs-you="focusTeamId = null; focusLane = 'blocked'; go('board')" />
-        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" :lane="focusLane" @card-shown="focusCardId = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
+        <BoardView v-else-if="view === 'board'" :api="api" :poll-ms="pollMs" :team-id="focusTeamId" :card-id="focusCardId" :lane="focusLane" @card-shown="focusCardId = null" @lane-shown="focusLane = null" @open-team="openTeam" @backlog="go('backlog')" @connections="openConnections" />
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
         <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :teams-loading="!overview" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
