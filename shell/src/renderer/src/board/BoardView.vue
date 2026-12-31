@@ -32,8 +32,8 @@ import { openDeliverablesPage } from '../deliverables/page';
  * is deleted, "Show cleared" lists them dimmed with Restore, in pages with a search, and a cleared card moved out of Done
  * shows again by itself.
  */
-const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: string | null; cardId?: string | null }>();
-const emit = defineEmits<{ openTeam: [teamId: string]; backlog: []; connections: []; cardShown: [] }>();
+const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: string | null; cardId?: string | null; lane?: string | null }>();
+const emit = defineEmits<{ openTeam: [teamId: string]; backlog: []; connections: []; cardShown: []; laneShown: [] }>();
 const api = resolveApi(props.api);
 
 const board = ref<BoardList | null>(null);
@@ -230,7 +230,10 @@ const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'bloc
 // A phone: one lane at a time, chosen with the lane tabs (each with its count) or by swiping left or right.
 // The other lanes stay mounted (hidden), so Needs You's asks keep counting.
 const phone = useNarrow();
-const lane = ref<string>('todo');
+const lane = ref<string>(props.lane ?? 'todo');
+// Sent to a lane (the bell's Needs You row, the Monitor's "Open Needs you"): a phone shows it at once.
+// The request is handed back at once, so asking for the same lane again (after a swipe away) is a new request.
+watch(() => props.lane, (id) => { if (id) { lane.value = id; emit('laneShown'); } }, { immediate: true });
 const laneIds = computed(() => board.value?.lanes.map((l) => l.id as string) ?? []);
 const activeLane = computed(() => (laneIds.value.includes(lane.value) ? lane.value : laneIds.value[0] ?? 'todo'));
 function stepLane(direction: -1 | 1) {

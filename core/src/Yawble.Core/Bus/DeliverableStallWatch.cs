@@ -185,15 +185,33 @@ internal sealed class DeliverableStallWatch
         return id => pending is not null && pending.Contains(id);
     }
 
-    /// <summary>Whether a deliverable has an open card on the board (set by the core; null: none is known).</summary>
+    /// <summary>Whether a deliverable has a card In Progress on the board (set by the core; null: none is known).</summary>
     public Func<long, bool>? HasOpenCard { get; set; }
 
-    /// <summary>Whether a member of the team runs or is queued, or the deliverable has an open card: its own Manager's block waits.</summary>
+    /// <summary>Whether a card is on the Done lane (set by the core; null: none is known).</summary>
+    public Func<long, bool>? CardIsDone { get; set; }
+
+    /// <summary>Whether a deliverable has a run of its own, or an instruction queued or pending for it (set by the engine; null: none is known).</summary>
+    public Func<long, bool>? DeliverableWorked { get; set; }
+
+    /// <summary>
+    /// Whether THIS deliverable is being worked on: a run of its own, a queued or pending instruction in it, or an open card.
+    /// What the rest of the team does counts for nothing.
+    /// </summary>
     public Func<bool> ActiveOf(long teamId, long deliverable) => () =>
-    {
-        var facts = _teamFacts(teamId);
-        return facts.MemberRunning || facts.RunQueued || HasOpenCard?.Invoke(deliverable) == true;
-    };
+        DeliverableWorked?.Invoke(deliverable) == true || HasOpenCard?.Invoke(deliverable) == true;
+
+    /// <summary>
+    /// The one rule for a deliverable blocked on the person, read live: the bell, the lane, system_status and Reply all
+    /// come to this. A report already listed stays until answered, moved again or settled.
+    /// </summary>
+    public BlockedOnPerson? BlockedEntryOf(long teamId, string team, long deliverable, string? managerName, DateTimeOffset at) =>
+        NeedsYouRules.BlockedEntry(teamId, team, deliverable, _store.Deliverable(deliverable), managerName, at, RequestPendingFor(teamId),
+            ActiveOf(teamId, deliverable), _blockedNow.FirstOrDefault(b => b.Deliverable == deliverable)?.Seq, CardIsDone, CloseStateOf);
+
+    /// <summary>Whether a deliverable a blocked report asks the person to close has ended, and its title (the live read of the store).</summary>
+    private NeedsYouRules.ClosableState CloseStateOf(long deliverable) =>
+        new(_store.DeliverableEnded(deliverable), MessageFields.TitleOf(_store.Find(deliverable)));
 
     private void ScanBlocked(DateTimeOffset at)
     {
@@ -202,9 +220,8 @@ internal sealed class DeliverableStallWatch
         foreach (var team in _store.Teams())
         {
             var managerName = _store.TeamMembers(team.Id).FirstOrDefault(m => m.Role == MemberRole.Manager)?.Name;
-            var pending = RequestPendingFor(team.Id);
             foreach (var id in _store.OpenDeliverablesOf(team.Name))
-                if (NeedsYouRules.BlockedEntry(team.Id, team.Name, id, _store.Deliverable(id), managerName, at, pending, ActiveOf(team.Id, id)) is { } entry) now.Add(entry);
+                if (BlockedEntryOf(team.Id, team.Name, id, managerName, at) is { } entry) now.Add(entry);
         }
         _blockedNow = [.. now.OrderBy(b => b.At)];
         foreach (var b in now.Where(b => !before.TryGetValue(b.Deliverable, out var seq) || seq != b.Seq))

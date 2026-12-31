@@ -491,7 +491,39 @@ public class TeamExportProfileTests : IDisposable
         Assert.DoesNotContain(Manifest(file)["files"]!.AsArray(), f => f!["path"]!.GetValue<string>() == $"transcripts/Ada/run-{old.Run}.log");
     }
 
-    public static TheoryData<string> PartsAlone => ["", "closedDeliverables", "closedDeliverables:30", "transcripts", "transcripts:30", "scriptRuns", "hostRuns:30", "logs", "logs:30"];
+    /// <summary>The end of a deliverable is written by the person or the app: no team. It goes with its deliverable, or stays out with it, never alone.</summary>
+    [Theory]
+    [InlineData("")]
+    [InlineData("closedDeliverables")]
+    [InlineData("closedDeliverables:30")]
+    public async Task AnEndMessageOfNoTeam_GoesWithItsDeliverable_OrStaysOutWithIt_NeverAlone(string part)
+    {
+        var (a, open, recent, old) = await MakeAlphaWithDeliverables();
+        a.Pc.Exec("UPDATE messages SET team_id = NULL, source = 'person' WHERE type = 'deliverable.closed';");
+        Assert.Equal(2, a.Pc.Long("SELECT count(*) FROM messages WHERE type = 'deliverable.closed' AND team_id IS NULL;"));
+        var parts = new JsonArray();
+        if (part.Length > 0)
+        {
+            var bits = part.Split(':');
+            parts.Add(new JsonObject { ["key"] = bits[0], ["days"] = bits.Length > 1 ? int.Parse(bits[1], System.Globalization.CultureInfo.InvariantCulture) : null });
+        }
+        var file = Path.Combine(_dir, "ends-" + Guid.NewGuid().ToString("N") + ".yawble-team");
+
+        await a.Pc.Engine.ExportTeamAsync(a.Id, file, Ct, TeamExportProfile.Parse(null, parts));
+
+        var heads = Table(file, "deliverable_heads");
+        var endedHeads = heads.Where(h => h["last_end"] is not null).Select(h => h["id"]!.GetValue<long>()).Order().ToList();
+        var ends = Table(file, "messages").Where(m => m["type"]!.GetValue<string>() == "deliverable.closed").Select(m => m["correlation_id"]!.GetValue<long>()).Order().ToList();
+        Assert.Equal(endedHeads, ends);
+        var expected = part switch { "" => Array.Empty<long>(), "closedDeliverables" => [recent.Id, old.Id], _ => [recent.Id] };
+        Assert.Equal(expected.Order(), ends);
+        Assert.Contains(open.Id, heads.Select(h => h["id"]!.GetValue<long>()));
+        // The end it names is the one it carries.
+        var carried = Table(file, "messages").Select(m => m["seq"]!.GetValue<long>()).ToHashSet();
+        Assert.All(heads.Where(h => h["last_end"] is not null), h => Assert.Contains(h["last_end"]!.GetValue<long>(), carried));
+    }
+
+    public static TheoryData<string> PartsAlone =>["", "closedDeliverables", "closedDeliverables:30", "transcripts", "transcripts:30", "scriptRuns", "hostRuns:30", "logs", "logs:30"];
 
     [Theory]
     [MemberData(nameof(PartsAlone))]

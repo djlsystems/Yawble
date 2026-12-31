@@ -236,6 +236,30 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  **A Manager blocked on the person.** A Manager's own blocked report that names no request reaches Needs you after 15
+  minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and cards In
+  Progress count (a card waiting in Needs You, such as the Manager's own blocked card, does not), never what the rest of
+  the team does. Once listed it stays, and Reply works, until the person answers, the
+  deliverable moves again or ends, or the card the report was made on is moved to Done; the bell, the Board's lane,
+  system_status, the window's Reply and blocked_reply all read that one rule. A reply given while the Manager is busy is
+  queued for that deliverable. A Manager's `blocked` through the tool must carry `sentence`: one line of at most 160
+  characters (trimmed; missing, blank, longer or with a line break is refused, never cut) saying what the person must
+  do; a member may leave it out, and one it gives follows the same rules. The Manager may add `closes`, up to 10 open
+  deliverables of its own team (the run's own included; repeats are dropped; a member's `closes` is refused). Both are
+  kept in the report. When `closes` was given and every deliverable in it has ended, the ask ends for the bell, the
+  lane, system_status and Reply alike, also when it was already listed. The `app.needsYou` and `app.overview` blocked
+  entry carries `sentence` (text, or null for an older report) and `closes` (`[{deliverable, title}]`, the still open
+  ones, `[]` when none) next to `ask`, which keeps the full text.
+  **What the person sees.** A blocked entry in the Board's **Needs You** lane reads as one plain sentence first (without one:
+  "<member> needs an answer from you"), with the team, the deliverable, its title on one line and the age small under it; the
+  heading opens the deliverable. When the report lists deliverables to close, their titles show with **Close** and
+  **Keep open**: Close closes each listed deliverable one after the other (that stops work still running in it), goes on
+  after one that fails and names it with the reason, and counts one that already ended as closed; Keep open tells the
+  Manager in one sentence which deliverables to leave open. Neither sends a free reply, which stays possible in every
+  case, and what is being typed survives the list loading again. The full ask (formatted as Markdown, with no raw HTML
+  let through), its links and its file are behind **Show more**. The bell shows the sentence whole (up to 160 characters;
+  without a sentence the deliverable's title and the first line of the ask, cut at 120), also in the notification, and
+  choosing it opens that card in the lane; it has no buttons of its own. The team page only shows **Waiting on you**.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and

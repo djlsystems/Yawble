@@ -287,7 +287,14 @@ again. So a card that you or the Manager moved stays where it was put.
 
 An earlier version could apply them again after an import: a moved card went back to its old lane, and its history held
 lines twice. When Yawble is updated, it puts this right once. A card that you or the Manager had moved to Done goes back
-to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once.
+to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once. A
+card that the end of its deliverable had put in Done (closed by you, expired, declared complete, or closed over a FAIL or as
+won't-do) goes back to Done the same way.
+
+**An ended deliverable arrives ended.** The message that ends a deliverable (you closing it, the app expiring it, or the
+host declaring it complete) comes with the deliverable, with the same kind, time and reason. Nothing is started by it on this
+computer: no retrospective, no stall alert and no Concierge update. A file made by an earlier version has no such message:
+the deliverable there still counts as ended, but the file has no end to show for it.
 
 **Alerts you dismissed stay dismissed.** The file holds the bell alerts you dismissed for this team, and no other
 team's. The import keeps them under the team's new name and numbers, beside the ones already dismissed on this computer:

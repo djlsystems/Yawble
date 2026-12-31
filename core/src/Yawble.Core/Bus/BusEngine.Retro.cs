@@ -185,6 +185,8 @@ public sealed partial class BusEngine
             await WithGate(() =>
             {
                 if (!RetroStillWanted(correlation)) return;
+                // A run holds one retrospective in itself; a second deliverable it completes gets the retro item.
+                if (run.RetroDue is { } first && first != correlation) { PublishRetroItem(run.Member.TeamId, correlation); return; }
                 run.RetroDue = correlation;
                 run.RetroDigestRead = false;
                 Log($"deliverable {Shown(run.Member.TeamId, Teams.IdentKind.Deliverable, correlation)}: retrospective due in {run.Member.Qualified}'s declaring run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)}");

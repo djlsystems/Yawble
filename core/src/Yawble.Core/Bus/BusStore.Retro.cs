@@ -79,9 +79,21 @@ public sealed partial class BusStore
     /// The deliverables an ended run declared complete: deliverable.completed rows of its deliverable sent by its member under its
     /// causation. Used for the runs a stop cut off, whose retrospective in the run cannot have been done.
     /// </summary>
-    public IReadOnlyList<long> DeclaredBy(RunRow run, string qualified) =>
-        Deliverable(run.CorrelationId).Where(m => m.Type == MessageTypes.DeliverableCompleted && m.CausationSeq == run.CausationSeq
-            && string.Equals(m.Source, qualified, StringComparison.OrdinalIgnoreCase)).Select(m => m.CorrelationId).Distinct().ToList();
+    public IReadOnlyList<long> DeclaredBy(RunRow run, string qualified)
+    {
+        var own = Deliverable(run.CorrelationId).Where(m => m.Type == MessageTypes.DeliverableCompleted && m.CausationSeq == run.CausationSeq
+            && string.Equals(m.Source, qualified, StringComparison.OrdinalIgnoreCase)).Select(m => m.CorrelationId);
+        // Another deliverable of the team completed by this very run: its row lies in that deliverable's thread, and carries
+        // where it was completed from and the run's id (an earlier run's completion names another run).
+        using var cmd = Command(
+            "SELECT correlation_id FROM messages WHERE type = $t AND source = $s COLLATE NOCASE AND json_valid(payload) " +
+            "AND json_extract(payload, '$.completedFrom') = $from AND json_extract(payload, '$.runId') = $run ORDER BY seq;",
+            ("$t", MessageTypes.DeliverableCompleted), ("$s", qualified), ("$from", run.CorrelationId), ("$run", run.Id));
+        using var r = cmd.ExecuteReader();
+        var named = new List<long>();
+        while (r.Read()) named.Add(r.GetInt64(0));
+        return [.. own.Concat(named).Distinct()];
+    }
 
     /// <summary>
     /// Which of these deliverables are retrospectives (their root is a retro item), each with the deliverable it looks back on.

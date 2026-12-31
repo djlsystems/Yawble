@@ -120,7 +120,7 @@ export function needsYouToast(needs: number, newest?: NeedsYouNewest | null): st
     return `${count} (questions, approvals, hosts agents ask to reach, developer tools agents ask for, connections to reconnect).`;
   }
   const kind = NewestKind[newest.kind] ?? 'a request';
-  const title = newest.title.length > 120 ? `${newest.title.slice(0, 120)}…` : newest.title;
+  const title = newest.title.length > 160 ? `${newest.title.slice(0, 160)}…` : newest.title;
   return `${count}. Newest: ${kind}${newest.team ? ` from ${newest.team}` : ''}: ${title}`;
 }
 

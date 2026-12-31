@@ -635,7 +635,10 @@ public sealed class ConciergeReadTools(
             : $"Deliverables blocked on the person ({blocked.Count}; the bell shows each as Blocked on you. The person answers it with Reply in Needs you, " +
               "which tells the Manager in that deliverable; when the ask no longer applies, deliverable_close ends it, when the person asks):");
         foreach (var b in blocked)
-            sb.AppendLine($"- {b.Team}: deliverable {b.Deliverable} \"{Clip(b.DeliverableTitle, 120)}\", {b.Member} since {UtcText(b.At)}, asks: {Clip(b.Ask.Replace('\n', ' '), 300)}");
+            sb.AppendLine($"- {b.Team}: deliverable {b.Deliverable} \"{Clip(b.DeliverableTitle, 120)}\", {b.Member} since {UtcText(b.At)}, " +
+                          (b.Sentence is { } sentence ? $"the person must: {Clip(sentence.Replace('\n', ' '), 200)}; " : "") +
+                          (b.Closes is { Count: > 0 } closes ? $"asks them to close deliverable {string.Join(", ", closes.Select(c => $"{c.Deliverable} \"{Clip(c.Title, 80)}\""))}; " : "") +
+                          $"asks: {Clip(b.Ask.Replace('\n', ' '), 300)}");
         // Deliverables nobody works: the bell's "Stalled deliverable".
         var stalls = bus.StallRaises();
         sb.AppendLine(stalls.Count == 0 ? "Stalled deliverables: none."

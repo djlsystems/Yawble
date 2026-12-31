@@ -459,6 +459,10 @@ export interface NeedsYouBlocked {
   links: string[]; at: string; actions: string[];
   /** The first file (a full path) the ask names, or null (older cores: absent). */
   path?: string | null;
+  /** The one plain line the report gave for the person (what they must do); null for an older report (older cores: absent). */
+  sentence?: string | null;
+  /** The open deliverables the report asks the person to close; [] when none (older cores: absent). */
+  closes?: { deliverable: Ident; title: string }[];
 }
 export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */
