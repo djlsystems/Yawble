@@ -49,7 +49,7 @@ public sealed class RunTimeLimitTests
             Hog = Run(1, Ada);
             Me = Run(2, Bo);
             Activity = new RunActivity(Clock);
-            Time = new RunTime(S(limitSec));
+            Time = new RunTime(S(limitSec), Clock);
             if (withTime) Me.RunTime = Time;
             Me.IdleClock = Activity;
             Supervisor = new RunSupervisor(Process, limitSec, 0, Activity, null, Clock,
@@ -100,17 +100,17 @@ public sealed class RunTimeLimitTests
         Assert.StartsWith("queued", rig.Lease.Lease(rig.Me, "acquire", "tests"));
         rig.Advance(700); // longer than the limit, all of it queued
         Assert.True(await rig.StillRunningAsync());
-        Assert.Equal(S(700), rig.Time.Queued(rig.Clock.Now));
+        Assert.Equal(S(700), rig.Time.Read().Queued);
 
         rig.Lease.Lease(rig.Hog, "release", null); // the lease is given to the run: the clock counts again
-        Assert.Equal(S(590), rig.Time.WorkLeft(rig.Clock.Now));
+        Assert.Equal(S(590), rig.Time.Read().WorkLeft);
         rig.Advance(589);
         Assert.True(await rig.StillRunningAsync());
         rig.Advance(1);
 
         var exit = await rig.EndedAsync();
         Assert.Equal(RunEnd.Timeout, exit.End);
-        Assert.Equal(S(700), rig.Time.Queued(rig.Clock.Now));
+        Assert.Equal(S(700), rig.Time.Read().Queued);
     }
 
     [Fact]
@@ -128,8 +128,8 @@ public sealed class RunTimeLimitTests
             rig.Lease.Lease(rig.Me, "release", null); // it used the lease and gave it back
             rig.Advance(100);
         }
-        Assert.Equal(S(600), rig.Time.Queued(rig.Clock.Now));
-        Assert.Equal(S(300), rig.Time.WorkLeft(rig.Clock.Now)); // 900 s from the start, 600 of them queued
+        Assert.Equal(S(600), rig.Time.Read().Queued);
+        Assert.Equal(S(300), rig.Time.Read().WorkLeft); // 900 s from the start, 600 of them queued
         rig.Advance(299);
         Assert.True(await rig.StillRunningAsync());
         rig.Advance(1);
@@ -147,8 +147,8 @@ public sealed class RunTimeLimitTests
         Assert.True(await rig.StillRunningAsync());
         rig.Advance(1);
         Assert.True(await rig.StillRunningAsync());
-        Assert.Equal(S(601), rig.Time.Queued(rig.Clock.Now));
-        Assert.Equal(S(600), rig.Time.WorkLeft(rig.Clock.Now));
+        Assert.Equal(S(601), rig.Time.Read().Queued);
+        Assert.Equal(S(600), rig.Time.Read().WorkLeft);
     }
 
     [Fact]
@@ -162,12 +162,12 @@ public sealed class RunTimeLimitTests
         rig.Lease.Lease(rig.Me, "acquire", "tests");
         rig.Advance(2389); // 2399 s from the start
         Assert.True(await rig.StillRunningAsync());
-        Assert.Equal(S(1), rig.Time.BoundLeft(rig.Clock.Now));
+        Assert.Equal(S(1), rig.Time.Read().BoundLeft);
         rig.Advance(1);
 
         var exit = await rig.EndedAsync();
         Assert.Equal(RunEnd.Timeout, exit.End);
-        Assert.True(rig.Time.WorkLeft(rig.Clock.Now) > TimeSpan.Zero); // the bound ended it, not the limit
+        Assert.True(rig.Time.Read().WorkLeft > TimeSpan.Zero); // the bound ended it, not the limit
     }
 
     [Fact]
@@ -194,7 +194,7 @@ public sealed class RunTimeLimitTests
         rig.Activity.Hold(); // as ScriptTools does while the agent waits for a script
         rig.Advance(400);
         rig.Activity.Resume();
-        Assert.Equal(TimeSpan.Zero, rig.Time.Queued(rig.Clock.Now));
+        Assert.Equal(TimeSpan.Zero, rig.Time.Read().Queued);
         rig.Advance(199);
         Assert.True(await rig.StillRunningAsync());
         rig.Advance(1);
@@ -236,22 +236,55 @@ public sealed class RunTimeLimitTests
         rig.Lease.ReleaseLeaseOf(2);
         rig.Advance(500);
         Assert.Empty(rig.Lease.Queue);
-        Assert.Equal(S(60), rig.Time.Queued(rig.Clock.Now));
+        Assert.Equal(S(60), rig.Time.Read().Queued);
     }
 
     [Fact]
     public void AQueuedWaitIsOnlyCountedOnce_AndALeaveWithoutAJoinChangesNothing()
     {
-        var time = new RunTime(S(600));
-        time.Begin(Start);
-        time.QueueLeft(Start.AddSeconds(5));
-        time.QueueJoined(Start.AddSeconds(10));
-        time.QueueJoined(Start.AddSeconds(20)); // asking again keeps the first moment
-        Assert.Equal(S(20), time.Queued(Start.AddSeconds(30)));
-        time.QueueLeft(Start.AddSeconds(40));
-        time.QueueLeft(Start.AddSeconds(50));
-        Assert.Equal(S(30), time.Queued(Start.AddSeconds(100)));
-        Assert.Equal(S(530), time.WorkLeft(Start.AddSeconds(100)));
+        var clock = new SteppedTimeProvider(Start);
+        void At(double seconds) => clock.Advance(Start.AddSeconds(seconds) - clock.Now);
+        var time = new RunTime(S(600), clock);
+        time.Begin();
+        At(5);
+        time.QueueLeft();
+        At(10);
+        time.QueueJoined();
+        At(20);
+        time.QueueJoined(); // asking again keeps the first moment
+        At(30);
+        Assert.Equal(S(20), time.Read().Queued);
+        At(40);
+        time.QueueLeft();
+        At(50);
+        time.QueueLeft();
+        At(100);
+        Assert.Equal(new RunTimeReading(S(30), S(530), S(2300)), time.Read());
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public void TheElapsedTime_IsNullBeforeTheStart_ThenCountsWaitsToo_AndAClockChangeDoesNotTouchIt(int hours)
+    {
+        var clock = new SteppedTimeProvider(Start);
+        var time = new RunTime(S(600), clock);
+        clock.Advance(S(50)); // made before the run starts: that time is not the run's
+        Assert.Null(time.Elapsed);
+        Assert.Null(time.Started);
+        Assert.Equal(new RunTimeReading(TimeSpan.Zero, S(600), S(2400)), time.Read());
+
+        time.Begin();
+        Assert.Equal(TimeSpan.Zero, time.Elapsed);
+        clock.Advance(S(10));
+        time.QueueJoined();
+        clock.JumpWall(TimeSpan.FromHours(hours));
+        clock.Advance(S(20));
+        time.QueueLeft();
+        time.Begin(); // a second start changes nothing
+        Assert.Equal(S(30), time.Elapsed);
+        Assert.Equal(new RunTimeReading(S(20), S(590), S(2370)), time.Read());
+        Assert.Equal(Start.AddSeconds(50), time.Started); // the clock time it began at, as the clock was then
     }
 
     // ------------------------------------------------------------------ the reason a run ended
@@ -300,7 +333,7 @@ public sealed class RunTimeLimitTests
         rig.Active.Remove(2);
         rig.Lease.ReleaseLeaseOf(2);
         rig.Advance(5000);
-        Assert.Equal(S(2400), rig.Time.Queued(rig.Clock.Now));
+        Assert.Equal(S(2400), rig.Time.Read().Queued);
         Assert.True(exit.TimeHit!.UpperBound);
         Assert.Equal(S(2400), exit.TimeHit.Queued);
         var reason = Reason(exit, 600);
@@ -434,7 +467,7 @@ public sealed class RunTimeLimitTests
     public void TheBoundIsFourTimesTheLimit_UpToTheCeiling_NeverBelowTheLimit(int limitSec, int boundSec)
     {
         Assert.Equal(S(boundSec), RunTimeRules.Bound(limitSec));
-        Assert.Equal(S(boundSec), new RunTime(S(limitSec)).Bound);
+        Assert.Equal(S(boundSec), new RunTime(S(limitSec), TimeProvider.System).Bound);
     }
 
     [Fact]
@@ -524,7 +557,7 @@ public sealed class RunTimeLimitTests
         var started = new TaskCompletionSource();
         var runner = new ScriptedRunner().On("Alpha/Ada", async (run, ct) =>
         {
-            run.RunTime = new RunTime(TimeSpan.FromHours(4)); // the member's override of the limit: a 16 h bound
+            run.RunTime = new RunTime(TimeSpan.FromHours(4), TimeProvider.System); // the member's override of the limit: a 16 h bound
             started.TrySetResult();
             try { await release.Task.WaitAsync(ct); } catch (OperationCanceledException) { }
             return RunResult.Ok;

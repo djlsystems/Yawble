@@ -43,6 +43,8 @@ public class HeavyLeaseTests
         private DateTimeOffset _now = now;
 
         public override DateTimeOffset GetUtcNow() { lock (_lock) return _now; }
+        public override long GetTimestamp() { lock (_lock) return _now.UtcTicks; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public bool Armed { get { lock (_lock) return _timers.Any(t => t.Due is not null); } }
 
@@ -414,10 +416,10 @@ public class HeavyLeaseTests
         var activity = new RunActivity(clock);
         activity.Hold();
         clock.Advance(TimeSpan.FromHours(3));
-        Assert.Equal(TimeSpan.Zero, clock.GetUtcNow() - activity.Last); // the watchdog sees no idle time
+        Assert.Equal(TimeSpan.Zero, activity.Idle); // the watchdog sees no idle time
         activity.Resume();
         clock.Advance(TimeSpan.FromMinutes(10));
-        Assert.Equal(TimeSpan.FromMinutes(10), clock.GetUtcNow() - activity.Last);
+        Assert.Equal(TimeSpan.FromMinutes(10), activity.Idle);
         Assert.False(activity.Held);
     }
 

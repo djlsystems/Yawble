@@ -32,15 +32,15 @@ public sealed class RunTimeQueueExitTests
             Lease = new HeavyLease(Clock, () => 1, Active.Contains, (key, member) => new RunContext(null!, key, member, []), () => true);
             Hog = new RunContext(null!, 1, Ada, []);
             Me = new RunContext(null!, 2, Bo, []);
-            Time = new RunTime(S(limitSec));
+            Time = new RunTime(S(limitSec), Clock);
             Me.RunTime = Time;
-            Time.Begin(Start);
+            Time.Begin();
             Lease.Lease(Hog, "acquire", "build");
         }
 
         public void Advance(double seconds) => Clock.Advance(S(seconds));
 
-        public TimeSpan Queued => Time.Queued(Clock.Now);
+        public TimeSpan Queued => Time.Read().Queued;
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public sealed class RunTimeQueueExitTests
         kit.Lease.Lease(kit.Hog, "release", null); // given to the run
         kit.Advance(100);
         Assert.Equal(S(60), kit.Queued);
-        Assert.Equal(S(600 - 100), kit.Time.WorkLeft(kit.Clock.Now));
+        Assert.Equal(S(600 - 100), kit.Time.Read().WorkLeft);
     }
 
     [Fact]
@@ -73,7 +73,7 @@ public sealed class RunTimeQueueExitTests
         kit.Advance(500);
         Assert.Equal(S(40), kit.Queued);
         Assert.Empty(kit.Lease.Queue);
-        Assert.Equal(S(600 - 500), kit.Time.WorkLeft(kit.Clock.Now));
+        Assert.Equal(S(600 - 500), kit.Time.Read().WorkLeft);
     }
 
     [Fact]
@@ -91,7 +91,7 @@ public sealed class RunTimeQueueExitTests
         kit.Lease.Lease(kit.Hog, "release", null);
         kit.Advance(5);
         Assert.Equal(S(60), kit.Queued);
-        Assert.Equal(S(600 - 5), kit.Time.WorkLeft(kit.Clock.Now));
+        Assert.Equal(S(600 - 5), kit.Time.Read().WorkLeft);
     }
 
     [Fact]
@@ -101,12 +101,12 @@ public sealed class RunTimeQueueExitTests
         Assert.Equal(S(240), kit.Time.Bound);
         kit.Lease.Lease(kit.Me, "acquire", "tests");
         kit.Advance(100); // queued past the limit: the run goes on
-        Assert.Null(TimeLimitHit.Decide(kit.Time, kit.Clock.Now));
+        Assert.Null(TimeLimitHit.Decide(kit.Time));
         kit.Lease.Lease(kit.Hog, "release", null);
         kit.Advance(59);
-        Assert.Null(TimeLimitHit.Decide(kit.Time, kit.Clock.Now));
+        Assert.Null(TimeLimitHit.Decide(kit.Time));
         kit.Advance(1);
-        var hit = TimeLimitHit.Decide(kit.Time, kit.Clock.Now)!;
+        var hit = TimeLimitHit.Decide(kit.Time)!;
         Assert.False(hit.UpperBound);
         Assert.Equal("timeout: ended at the 60 s wall-clock limit; it also waited 2 min for the heavy-work lease", RunTimeTexts.Timeout(60, hit));
     }
@@ -118,11 +118,11 @@ public sealed class RunTimeQueueExitTests
         Assert.Equal(S(86400), kit.Time.Bound);
         kit.Advance(3600);
         // A holder's own lease lapses long before 23 h, so the queue is entered on the run's time directly.
-        kit.Time.QueueJoined(kit.Clock.Now);
+        kit.Time.QueueJoined();
         kit.Advance(86400 - 3600 - 1);
-        Assert.Null(TimeLimitHit.Decide(kit.Time, kit.Clock.Now));
+        Assert.Null(TimeLimitHit.Decide(kit.Time));
         kit.Advance(1);
-        var hit = TimeLimitHit.Decide(kit.Time, kit.Clock.Now)!;
+        var hit = TimeLimitHit.Decide(kit.Time)!;
         Assert.True(hit.UpperBound);
         Assert.StartsWith("timeout: ended at the upper bound of 24 h from its start", RunTimeTexts.Timeout(86400, hit));
         Assert.Contains("it waited 23 h for the heavy-work lease", RunTimeTexts.Timeout(86400, hit));

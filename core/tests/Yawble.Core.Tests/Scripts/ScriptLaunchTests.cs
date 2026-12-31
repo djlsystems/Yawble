@@ -133,7 +133,7 @@ public sealed class ScriptLaunchTests : IDisposable
         kit.Backend.Script = async (_, process) => { await finish.Task; process.Exit(0); };
         var script = kit.Launcher.RunAsync(Request(new ScriptLaunch(_exported, "main.js", new FakeNode("/usr/bin/node", new Version(22, 0)), _ => { })), Ct);
         await Wait.UntilAsync(() => kit.Backend.Spawned.Count == 1, "the script run started");
-        await clock.PolledAfterAsync(6); // the supervisor has set its deadline from the clock and is polling
+        await clock.PolledAfterAsync(20); // past the launcher's own few reads: the supervisor has begun and is polling
         clock.Advance(TimeSpan.FromSeconds(150));
         await clock.PolledAfterAsync();
         Assert.False(script.IsCompleted);
@@ -145,7 +145,7 @@ public sealed class ScriptLaunchTests : IDisposable
         kit.Backend.Script = async (_, process) => { await Task.Delay(Timeout.Infinite, Ct); process.Exit(0); };
         var agent = kit.Launcher.RunAsync(new LaunchRequest("alpha", "dev1", RunKind.Headless, "hi", null), Ct);
         await Wait.UntilAsync(() => kit.Backend.Spawned.Count == 2, "the agent run started");
-        await clock.PolledAfterAsync(6); // the supervisor has set its deadline from the clock and is polling
+        await clock.PolledAfterAsync(20); // past the launcher's own few reads: the supervisor has begun and is polling
         clock.Advance(TimeSpan.FromSeconds(150));
         Assert.Equal(RunEnd.Timeout, (await agent).End);
     }

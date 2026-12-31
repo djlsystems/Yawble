@@ -3,18 +3,21 @@ using Yawble.Core.Bus;
 namespace Yawble.Core.Launch;
 
 /// <summary>
-/// One agent run's time (<see cref="IRunTime"/>), made by the launcher. Its own lock guards a few numbers; it never
-/// touches the bus gate, so the supervisor's thread reads it at every poll.
+/// One agent run's time (<see cref="IRunTime"/>), made by the launcher on its clock. Its own lock guards a few numbers; it
+/// never touches the bus gate, so the supervisor's thread reads it at every poll.
 /// </summary>
 public sealed class RunTime : IRunTime
 {
     private readonly object _lock = new();
+    private readonly TimeProvider _clock;
     private DateTimeOffset? _started;
+    private long _begun; // the clock's timestamp at the start; read only once _started is set
     private TimeSpan _queued;
-    private DateTimeOffset? _queuedSince;
+    private long? _queuedSince; // the clock's timestamp when the wait still going began
 
-    public RunTime(TimeSpan limit)
+    public RunTime(TimeSpan limit, TimeProvider clock)
     {
+        _clock = clock;
         Limit = limit < TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : limit;
         Bound = RunTimeRules.Bound(Limit);
     }
@@ -28,50 +31,46 @@ public sealed class RunTime : IRunTime
         get { lock (_lock) return _started; }
     }
 
-    public TimeSpan Queued(DateTimeOffset now)
+    public TimeSpan? Elapsed
     {
-        lock (_lock) return QueuedLocked(now);
+        get { lock (_lock) return _started is null ? null : _clock.GetElapsedTime(_begun); }
     }
 
-    public TimeSpan WorkLeft(DateTimeOffset now)
+    public RunTimeReading Read()
     {
         lock (_lock)
         {
-            if (_started is not { } start) return Limit;
-            return Limit - ((now - start) - QueuedLocked(now));
+            var now = _clock.GetTimestamp();
+            var queued = _queued + (_queuedSince is { } since ? _clock.GetElapsedTime(since, now) : TimeSpan.Zero);
+            if (_started is null) return new RunTimeReading(queued, Limit, Bound);
+            var elapsed = _clock.GetElapsedTime(_begun, now);
+            return new RunTimeReading(queued, Limit - (elapsed - queued), Bound - elapsed);
         }
     }
 
-    public TimeSpan BoundLeft(DateTimeOffset now)
+    public void Begin()
     {
-        lock (_lock) return _started is { } start ? Bound - (now - start) : Bound;
+        lock (_lock)
+        {
+            if (_started is not null) return;
+            _begun = _clock.GetTimestamp();
+            _started = _clock.GetUtcNow();
+        }
     }
 
-    public void Begin(DateTimeOffset now)
+    public void QueueJoined()
     {
-        lock (_lock) _started ??= now;
+        lock (_lock) _queuedSince ??= _clock.GetTimestamp();
     }
 
-    public void QueueJoined(DateTimeOffset now)
-    {
-        lock (_lock) _queuedSince ??= now;
-    }
-
-    public void QueueLeft(DateTimeOffset now)
+    public void QueueLeft()
     {
         lock (_lock)
         {
             if (_queuedSince is not { } since) return;
-            _queued += now > since ? now - since : TimeSpan.Zero;
+            _queued += _clock.GetElapsedTime(since);
             _queuedSince = null;
         }
-    }
-
-    private TimeSpan QueuedLocked(DateTimeOffset now)
-    {
-        var total = _queued;
-        if (_queuedSince is { } since && now > since) total += now - since;
-        return total;
     }
 }
 
@@ -84,17 +83,17 @@ public sealed class RunTime : IRunTime
 public sealed record TimeLimitHit(bool UpperBound, TimeSpan Queued, TimeSpan Bound)
 {
     /// <summary>
-    /// What ended the run at <paramref name="now"/>, or null when neither limit is reached. Both reached at once: the
+    /// What ends the run now, or null when neither limit is reached. Both reached at once: the
     /// work-time limit, so a run with nothing queued always reads as its limit. <paramref name="sandboxEnded"/>: the sandbox's
     /// own timeout (the bound) ended it, so the bound counts as reached.
     /// </summary>
-    public static TimeLimitHit? Decide(Bus.IRunTime time, DateTimeOffset now, bool sandboxEnded = false)
+    public static TimeLimitHit? Decide(Bus.IRunTime time, bool sandboxEnded = false)
     {
-        var work = time.WorkLeft(now) <= TimeSpan.Zero;
-        var bound = sandboxEnded || time.BoundLeft(now) <= TimeSpan.Zero;
+        var now = time.Read();
+        var work = now.WorkLeft <= TimeSpan.Zero;
+        var bound = sandboxEnded || now.BoundLeft <= TimeSpan.Zero;
         if (!work && !bound) return null;
-        var queued = time.Queued(now);
-        return new TimeLimitHit(!work && queued > TimeSpan.Zero, queued, time.Bound);
+        return new TimeLimitHit(!work && now.Queued > TimeSpan.Zero, now.Queued, time.Bound);
     }
 }
 

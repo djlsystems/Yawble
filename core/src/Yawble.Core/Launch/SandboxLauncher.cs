@@ -1124,7 +1124,7 @@ public sealed class SandboxLauncher(
         if (request.Bus is { } busRun && probe is null) busRun.IdleClock = activity;
         // The run's time limit counts work time: the time it waits in the lease's queue is left out, up to the bound. A probe
         // keeps its own wall clock.
-        var runTime = probe is null ? new RunTime(TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec)) : null;
+        var runTime = probe is null ? new RunTime(TimeSpan.FromSeconds(policy.Compute.WallTimeoutSec), _clock) : null;
         if (request.Bus is { } timedRun && runTime is not null) timedRun.RunTime = runTime;
         var runNumber = request.Bus?.RunId ?? LocalRunNumbers.Next();
         // The token outlives the run's longest time (its bound) by a grace, and is revoked anyway when the gateway is disposed.

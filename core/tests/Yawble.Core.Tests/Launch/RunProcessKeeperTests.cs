@@ -115,6 +115,7 @@ public class RunProcessKeeperTests : IDisposable
         using var keeper = Keeper(kit.Registry, os);
         os.Spawn(7777, 1, FakeRunOs.T0.AddHours(-1), "explorer"); // the person's own program: never the run's
         int root = 0, child = 0, grandchild = 0;
+        int[] markedPids = [];
         using var marked = new ManualResetEventSlim(false);
         kit.Backend.Script = async (req, p) =>
         {
@@ -125,6 +126,7 @@ public class RunProcessKeeperTests : IDisposable
             os.Spawn(child, root, FakeRunOs.T0.AddSeconds(1), "claude");
             os.Spawn(grandchild, child, FakeRunOs.T0.AddSeconds(2), "dotnet", 900);
             keeper.Refresh(kit.Registry.ForMember("alpha", "dev1")!);
+            markedPids = [.. keeper.Marked().Values.Single().Select(m => m.Pid)]; // read here: a run that finishes takes its marks with it
             marked.Set();
             switch (ending)
             {
@@ -142,7 +144,7 @@ public class RunProcessKeeperTests : IDisposable
         };
         await kit.Bus.PersonTellAsync("alpha", "dev1", "build it", ct: Ct);
         Assert.True(marked.Wait(TimeSpan.FromSeconds(30), Ct), "the run's processes were not marked");
-        Assert.Contains(grandchild, keeper.Marked().Values.Single().Select(m => m.Pid));
+        Assert.Contains(grandchild, markedPids);
         if (ending == Ending.Stop) Assert.True(kit.Registry.Stop("alpha", "dev1"));
 
         var outcome = await kit.OutcomeAsync("dev1");
