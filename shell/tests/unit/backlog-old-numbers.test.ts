@@ -6,7 +6,7 @@ import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const base = {
-  team: null, body: 'See B77 and B900.', state: 'pending', position: 1, createdAt: '', updatedAt: '',
+  team: null, body: 'See B77 and B58.', state: 'pending', position: 1, createdAt: '', updatedAt: '',
   archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Fix',
 };
 type Row = Record<string, unknown> & { id: number; label: string; title: string };
@@ -54,7 +54,7 @@ describe('an imported item', () => {
   it('notes what each old number in the text is now: an item, itself, a deleted one', async () => {
     const oldNumbers = [
       { label: 'B77', id: 1335, now: 'B1335', title: 'Fix the login', self: false },
-      { label: 'B900', id: null, now: null, title: null, self: false },
+      { label: 'B58', id: null, now: null, title: null, self: false },
       { label: 'B12', id: 1335, now: 'B1335', title: 'Fix the login', self: true },
     ];
     const { api } = core([a, b], [], (id) => (id === 1335 ? { oldNumbers } : {}));
@@ -65,7 +65,7 @@ describe('an imported item', () => {
     await pick(w, 0);
     expect(notes(w)).toEqual([
       'B77 in this text, from before the import, is now B1335 Fix the login',
-      'B900 in this text, from before the import, was an item that has since been deleted',
+      'B58 in this text, from before the import, was an item that has since been deleted',
       'B12 in this text, from before the import, is this item',
     ]);
     // the same notes in Edit
