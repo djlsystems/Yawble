@@ -166,7 +166,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         _options = options ?? new BusOptions();
         _callLimits = new AgentCallLimits(_store.Clock, _options.Repos, () => Integrations, () => Audit);
         _expiry = new DeliverableExpirySweep(_store, Publish, () => LiveRuns, Log, GateIsHeld, StopRunsOfEnded) { Expired = RetroAfterEndUnderGate };
-        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds };
+        _stall = new DeliverableStallWatch(_store, Publish, TeamStallFacts, Log, GateIsHeld, _options.DepthLimit) { PendingRequests = PendingRequestIds, DeliverableWorked = DeliverableWorked };
         _lease = new HeavyLease(_store.Clock, _options.HeavyWorkAtOnce, runId => _active.ContainsKey(runId),
             (key, member) => new RunContext(this, key, member, []), GateIsHeld);
         _triggers = new TriggerSweep(_store, Publish, Signal, IsBusy, Log, _options.Repos, () => ScriptMembers, GateIsHeld)
@@ -561,6 +561,12 @@ public sealed partial class BusEngine : IAsyncDisposable
         WithGate(() =>
         {
             EnsureActive(run);
+            return BlockedUnderGate(run, reason, item, card, requests, null, null);
+        }, ct);
+
+    /// <summary>blocked under the gate, the run checked active: the checks of the report, then the report with its sentence and closes (already checked).</summary>
+    private Message BlockedUnderGate(RunContext run, string reason, int? item, long? card, IReadOnlyList<string>? requests, string? sentence, IReadOnlyList<long>? closes)
+        {
             CheckCard(run, card);
             if (string.IsNullOrWhiteSpace(reason)) throw new BusRefusal("empty", "say why you are blocked");
             if (item is { } n && (n < 1 || n > run.Items.Count))
@@ -572,8 +578,8 @@ public sealed partial class BusEngine : IAsyncDisposable
             string? instruction = item is { } i ? BatchText.TextOf(run.Items[i - 1]) : null;
             run.Blocked.Add(new BlockedItem(item, instruction, reason));
             _statusLines[run.Member.Id] = "blocked: " + reason;
-            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card, requests = requests is { Count: > 0 } ? requests : null }), run.Member.Qualified, run.Causation));
-        }, ct);
+            return Publish(new NewMessage(MessageTypes.Blocked, JsonSerializer.Serialize(new { reason, item, instruction, card, requests = requests is { Count: > 0 } ? requests : null, sentence, closes }), run.Member.Qualified, run.Causation));
+        }
 
     internal Task<Message> ReportAsync(RunContext run, string type, object payload, CancellationToken ct, string statusLine, long? card = null) =>
         WithGate(() =>
@@ -621,12 +627,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// The declaration rules: only the member the deliverable's root instruction addressed, or its team's Manager on its behalf, may declare;
     /// only once; and never while other work of the deliverable is running or pending.
     /// </summary>
-    internal async Task<Message> DeliverableCompleteAsync(RunContext run, string delivered, CancellationToken ct)
+    internal async Task<Message> DeliverableCompleteAsync(RunContext run, string delivered, long? deliverable, string? personSaid, CancellationToken ct)
     {
         // Before the declaration: does the team branch merge cleanly into the base? A conflict does not stop the
         // declaration; it rides on it, so the work is not reported as ready to land.
         var check = string.IsNullOrWhiteSpace(delivered) ? null : await MergeCheckForAsync(run.Member, ct);
-        var completed = await CompleteAsync(run, delivered, check, ct);
+        var completed = await CompleteAsync(run, delivered, check, deliverable, personSaid, ct);
         await RetroAfterDeclarationAsync(run, completed, ct); // the Manager's look back, when the deliverable was eventful
         return completed;
     }
@@ -642,13 +648,26 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
     }
 
-    private Task<Message> CompleteAsync(RunContext run, string delivered, Teams.TeamMergeCheck? check, CancellationToken ct) =>
+    private Task<Message> CompleteAsync(RunContext run, string delivered, Teams.TeamMergeCheck? check, long? named, string? personSaid, CancellationToken ct) =>
         WithGate(() =>
         {
             EnsureActive(run);
             if (string.IsNullOrWhiteSpace(delivered)) throw new BusRefusal("empty", "say what was delivered");
-            var correlation = run.Correlation;
             var manager = _store.TeamMembers(run.Member.TeamId).Single(m => m.Role == MemberRole.Manager);
+            // Another deliverable of the team: only the Manager, only on the person's own words. Every check below then runs
+            // on that deliverable, and the completion lands in its thread. Without one, nothing is different.
+            var other = named is { } n && n != run.Correlation;
+            var correlation = run.Correlation;
+            string? said = null;
+            if (other)
+            {
+                correlation = named!.Value;
+                if (run.Member.Id != manager.Id) throw new BusRefusal("not_manager", "only the team's Manager may complete another deliverable than its own");
+                if (TeamOf(correlation) != run.Member.TeamId || _store.Find(correlation) is not { } rootOfNamed || rootOfNamed.CorrelationId != correlation)
+                    throw new BusRefusal("no_such_deliverable", $"deliverable {correlation} is not this team's");
+                RequirePersonSaid(run.Member.Team, personSaid);
+                said = PersonWords.Normalize(personSaid);
+            }
             var owner = OwnerOf(correlation) ?? manager;
             var onBehalf = owner.Id != run.Member.Id && run.Member.Id == manager.Id && owner.TeamId == run.Member.TeamId;
             if (owner.Id != run.Member.Id && !onBehalf)
@@ -687,8 +706,9 @@ public sealed partial class BusEngine : IAsyncDisposable
                     delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null, partial = partial ? true : (bool?)null,
                     mergeConflict = conflict is null ? null : new { into = conflict.BaseBranch, files = conflict.Files },
                     closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
+                    personSaid = said, completedFrom = other ? run.Correlation : (long?)null, runId = other ? run.RunId : (long?)null,
                 }),
-                run.Member.Qualified, run.Causation));
+                run.Member.Qualified, other ? correlation : run.Causation));
             if (!partial) CompleteItemDeliverablesOf(correlation);
             return declared;
         }, ct);

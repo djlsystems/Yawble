@@ -199,6 +199,21 @@ describe('removing a bell item', () => {
     w.unmount();
   });
 
+  it('a blocked report in the bell reads its 160-character sentence whole, offers no button but Discuss, and its row opens Needs You', async () => {
+    const sentence = 'B1427 is finished. ' + 'Close it so the team can move on, and keep the other one open for the review tomorrow morning. '.repeat(2).slice(0, 141);
+    expect(sentence).toHaveLength(160);
+    const w = mountApp(ref([alert('blocked', 5, 'b', 'tm-1', sentence)]));
+    await w.get('[data-test=alert-bell-button]').trigger('click');
+    expect(w.get('[data-test=alert-title]').text()).toBe(sentence.trim());
+    expect(w.get('[data-test=alert-row]').attributes('data-kind')).toBe('blocked');
+    const item = w.get('.bell-item');
+    expect(item.findAll('button').map((b) => b.attributes('data-test'))).toEqual(['alert-row', 'alert-discuss']);
+    await w.get('[data-test=alert-row]').trigger('click');
+    expect(w.findComponent(AlertBell).emitted('open')?.at(-1)?.[0]).toMatchObject({ kind: 'blocked', title: sentence });
+    expect(opensNeedsYou({ kind: 'blocked' })).toBe(true);
+    w.unmount();
+  });
+
   it('brings the item back and says why when the core refuses', async () => {
     failing = true;
     const w = mountApp(ref([alert('host', 1, 'a')]));

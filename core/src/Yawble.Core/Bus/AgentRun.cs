@@ -177,6 +177,13 @@ public sealed class RunContext
     public Task<Message> BlockedAsync(string reason, int? item, long? card, IReadOnlyList<string>? requests, CancellationToken ct = default) =>
         _engine.BlockedAsync(this, reason, item, card ?? Card, ct, requests);
 
+    /// <summary>
+    /// blocked as the tool makes it: with the one plain sentence for the person (required of a Manager) and the deliverables the
+    /// person is asked to close (the Manager's only). Checked as the tool's call is.
+    /// </summary>
+    public Task<Message> BlockedAsync(string reason, int? item, long? card, IReadOnlyList<string>? requests, string? sentence, IReadOnlyList<long>? closes, CancellationToken ct = default) =>
+        _engine.BlockedAsync(this, reason, item, card ?? Card, requests, sentence, closes, ct);
+
     public Task<Message> NeedsDecisionAsync(string question, CancellationToken ct = default) =>
         _engine.ReportAsync(this, MessageTypes.NeedsDecision, new { question }, ct, statusLine: "needs decision: " + question);
 
@@ -194,7 +201,14 @@ public sealed class RunContext
     }
 
     public Task<Message> DeliverableCompleteAsync(string delivered, CancellationToken ct = default) =>
-        _engine.DeliverableCompleteAsync(this, delivered, ct);
+        _engine.DeliverableCompleteAsync(this, delivered, null, null, ct);
+
+    /// <summary>
+    /// deliverable_complete for another deliverable of the team (the Manager only), on the person's own words that it is
+    /// finished: <paramref name="deliverable"/> null, or this run's own, is the plain call and <paramref name="personSaid"/> is not read.
+    /// </summary>
+    public Task<Message> DeliverableCompleteAsync(string delivered, long? deliverable, string? personSaid, CancellationToken ct = default) =>
+        _engine.DeliverableCompleteAsync(this, delivered, deliverable, personSaid, ct);
 
     /// <summary>
     /// The run's idle watchdog, set by the launcher (null for a fake runner): the heavy-work lease holds it while the

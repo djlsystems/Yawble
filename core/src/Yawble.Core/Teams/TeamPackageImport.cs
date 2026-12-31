@@ -722,7 +722,7 @@ public static class TeamPackageImport
             // The items' new ids are known only when the merge has moved them, so their files are put in place inside the merge,
             // before it commits: a file that cannot be written rolls the whole import back.
             var attachmentNotes = new List<string>();
-            var (newId, restore) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
+            var (newId, restore, renumbered) = Merge(connectionString, Path.Combine(stagingDir, "staging.db"), sourceId, ctx, created, approvals,
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
                 ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null,
@@ -731,6 +731,8 @@ public static class TeamPackageImport
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
+            // First: the list is cut when it is long.
+            if (renumbered is not null) needs.Add(renumbered);
             foreach (var s in secretsDone.SetAgain) needs.Add($"Enter the value of {s} again");
             if (preview.Issues.Any(i => i.Code == "bindings")) needs.Add("Choose the folders on this computer again");
             foreach (var role in missingRoles)
@@ -1130,6 +1132,9 @@ public static class TeamPackageImport
         else Rekey(c, mainCs);
         // A backlog item stays when what it points at is not in the file; the link is cleared.
         c.Exec("UPDATE backlog_items SET dispatched_deliverable = NULL WHERE dispatched_deliverable IS NOT NULL AND dispatched_deliverable NOT IN (SELECT id FROM deliverable_heads);");
+        // A message that ends a deliverable counts only for one of the team's own in the file: the file is not trusted to end another.
+        c.Exec("DELETE FROM messages WHERE type IN ($done, $closed, $expired) AND (correlation_id IS NULL OR correlation_id NOT IN (SELECT id FROM deliverable_heads));",
+            ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
         c.Exec("UPDATE backlog_items SET dispatched_team = NULL, dispatched_team_id = NULL WHERE dispatched_team_id IS NULL OR dispatched_team_id <> $id;", ("$id", teamId));
         c.Exec("UPDATE script_proposals SET script_id = NULL WHERE script_id IS NOT NULL AND script_id NOT IN (SELECT id FROM scripts);");
         // What a program waited for on the source is checked again here, at its first run.
@@ -1374,9 +1379,9 @@ public static class TeamPackageImport
 
     /// <summary>
     /// Moves the staged team into the real database in one transaction, with its carried approvals restored in it; returns
-    /// the team's new id and what was not restored.
+    /// the team's new id, what was not restored and the line that says the backlog numbers changed (<see cref="RenumberedLine"/>).
     /// </summary>
-    private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
+    private static (long TeamId, CarryRestore Restore, string? Renumbered) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
         Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null,
         Action<SqliteConnection, SqliteTransaction, long, Func<string, long, long>>? dismissals = null, bool ownNumbers = false)
     {
@@ -1442,14 +1447,34 @@ public static class TeamPackageImport
             using (var r = check.ExecuteReader())
                 if (r.Read()) throw new InvalidOperationException($"the import left a row of {r.GetString(0)} pointing at nothing");
             dismissals?.Invoke(main, tx, newTeamId, (table, number) => number + offsets[tables.First(t => t.Name == table).Spaces["id"]]);
+            var renumbered = RenumberedLine(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"));
             beforeCommit?.Invoke(offsets);
             tx.Commit();
-            return (newTeamId, restore);
+            return (newTeamId, restore, renumbered);
         }
         finally
         {
             try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
         }
+    }
+
+    /// <summary>
+    /// What the import's needs say when the team's backlog items got new numbers, with the item of the lowest number as the
+    /// example; null when the file has no items or no number moved. The notes under texts are named only when this import has marks.
+    /// </summary>
+    private static string? RenumberedLine(SqliteConnection main, SqliteTransaction tx, long teamId, long offset)
+    {
+        var count = main.ScalarLong(tx, "SELECT count(*) FROM stg.backlog_items;");
+        if (count == 0 || offset == 0) return null;
+        var first = main.ScalarLong(tx, "SELECT min(id) FROM stg.backlog_items;");
+        var by = offset.ToString(CultureInfo.InvariantCulture);
+        var example = $"{Board.BoardStore.Label(first)} is now {Board.BoardStore.Label(first + offset)}";
+        var notes = main.ScalarLong(tx, "SELECT count(*) FROM main.backlog_text_numbers WHERE team_id = $t;", ("$t", teamId)) > 0
+            ? "; the app shows the new number under imported texts" : "";
+        return count == 1
+            ? $"Backlog number changed: 1 item of this team has a new number. It is {by} higher: {example}. Texts, messages, documents and Git still use the old number{notes}."
+            : $"Backlog numbers changed: {count.ToString(CultureInfo.InvariantCulture)} items of this team have new numbers. Every number is {by} higher: {example}. "
+                + $"Texts, messages, documents and Git still use the old numbers{notes}.";
     }
 
     /// <summary>

@@ -103,12 +103,12 @@ public partial class TeamPackageTests
         SchemaMigrator.Migrate(pc.Db.ConnectionString);
     }
 
-    /// <summary>A team imported before the fix: nothing held the board off the imported messages, so it applied them all again.</summary>
+    /// <summary>A team imported before the fix: nothing held the board off the imported messages, so it applied them all again; the file had no end message.</summary>
     private async Task<(Computer Source, Computer Target)> ImportedAndReplayed()
     {
         var (source, id) = await SourceWithMovedCards();
         var target = await NewComputer("target");
-        await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        await target.Engine.ImportTeamAsync(WithoutEnds(Export(source, id)), null, Ct);
         target.Exec("DELETE FROM app_meta WHERE key = 'board.importedMessages';");
         await BoardOf(target).ProjectAsync(Ct);
         return (source, target);

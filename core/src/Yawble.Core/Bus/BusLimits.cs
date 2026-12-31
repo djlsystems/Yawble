@@ -104,7 +104,7 @@ public static class BusLimits
         ["progress"] = [("status", StatusChars)],
         ["handback"] = [("delivered", ReportChars)],
         ["blocked"] = [("reason", ReportChars)],
-        ["deliverable_complete"] = [("delivered", ReportChars)],
+        ["deliverable_complete"] = [("delivered", ReportChars), ("personSaid", ShortTextChars)],
         ["needs_decision"] = [("question", DecisionTextChars), ("details", DecisionTextChars), ("summary", ShortTextChars), ("reason", ShortTextChars),
             ("kind", NameChars), ("options", DecisionOptionsChars)],
         ["board"] = [("title", TitleChars), ("body", CardBodyChars), ("text", CardCommentChars), ("note", CardCommentChars), ("item", NameChars), ("lane", NameChars),

@@ -105,7 +105,11 @@ can leave the page, or even close the window's page, while the work goes on.
   deliverables that name it follow; a card whose item is not in the file names no item there. Titles and texts that
   mention a number are not rewritten. The import writes down the old number of each item (the one it had in the file)
   and which old numbers stand in an item's title or spec, and the file carries these lists again: an item keeps the
-  numbers of earlier imports beside the new one. The file says which app made it
+  numbers of earlier imports beside the new one. When the items get new numbers, the import's list of things to do
+  starts with a line that says so (only the "sign in again" lines, and what a move says it could not make, stand above
+  it): how many items, how much higher the numbers are, one of them as the example, that texts, messages, documents and
+  Git still use the old numbers and, when a note stands under an imported text, that the app shows the new number there.
+  A move shows the same line. No items, or numbers that did not move: no line. The file says which app made it
   (the migrations in its manifest): with the step that renumbers imported cards (`0133_imported_card_items`) in that list,
   the cards and the list are already in the file's own numbers and it is read as an ordinary file. A file without it, of a
   team that had itself been imported there, is read by proof, one deliverable at a time (an item pointing at the deliverable
@@ -283,7 +287,14 @@ again. So a card that you or the Manager moved stays where it was put.
 
 An earlier version could apply them again after an import: a moved card went back to its old lane, and its history held
 lines twice. When Yawble is updated, it puts this right once. A card that you or the Manager had moved to Done goes back
-to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once.
+to Done, unless it was given new work or a member reported on it after the move. Lines written twice are kept once. A
+card that the end of its deliverable had put in Done (closed by you, expired, declared complete, or closed over a FAIL or as
+won't-do) goes back to Done the same way.
+
+**An ended deliverable arrives ended.** The message that ends a deliverable (you closing it, the app expiring it, or the
+host declaring it complete) comes with the deliverable, with the same kind, time and reason. Nothing is started by it on this
+computer: no retrospective, no stall alert and no Concierge update. A file made by an earlier version has no such message:
+the deliverable there still counts as ended, but the file has no end to show for it.
 
 **Alerts you dismissed stay dismissed.** The file holds the bell alerts you dismissed for this team, and no other
 team's. The import keeps them under the team's new name and numbers, beside the ones already dismissed on this computer:

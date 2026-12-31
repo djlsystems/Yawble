@@ -366,6 +366,22 @@ public class TeamSecretsPackageTests : IDisposable
     }
 
     [Fact]
+    public async Task TheLineOfTheChangedBacklogNumbers_IsTheFirstAfterTheSignInLines()
+    {
+        var (source, id) = await SourceWithSecrets();
+        new Yawble.Core.Board.BoardStore(source.Db.ConnectionString).AddItem("Alpha item", "", "Alpha");
+        var file = await ExportWithSecrets(source, id);
+        var target = await Destination();
+        new Yawble.Core.Board.BoardStore(target.Db.ConnectionString).AddItem("own", "", null);
+        target.FailingTokens.Add("GitHub");
+
+        var result = await target.Engine.ImportTeamAsync(file, null, Ct, new ImportSecrets(Pass));
+
+        Assert.Equal("sign in again: GitHub", result.Needs[0]);
+        Assert.StartsWith("Backlog number changed: 1 item of this team", result.Needs[1], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task WrongPassphrase_IsRefusedByTheCheckAndTheImport_ThenImportingWithoutSecretsListsEverythingAsSetAgain()
     {
         var (source, id) = await SourceWithSecrets();

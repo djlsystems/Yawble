@@ -236,6 +236,30 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  **A Manager blocked on the person.** A Manager's own blocked report that names no request reaches Needs you after 15
+  minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and cards In
+  Progress count (a card waiting in Needs You, such as the Manager's own blocked card, does not), never what the rest of
+  the team does. Once listed it stays, and Reply works, until the person answers, the
+  deliverable moves again or ends, or the card the report was made on is moved to Done; the bell, the Board's lane,
+  system_status, the window's Reply and blocked_reply all read that one rule. A reply given while the Manager is busy is
+  queued for that deliverable. A Manager's `blocked` through the tool must carry `sentence`: one line of at most 160
+  characters (trimmed; missing, blank, longer or with a line break is refused, never cut) saying what the person must
+  do; a member may leave it out, and one it gives follows the same rules. The Manager may add `closes`, up to 10 open
+  deliverables of its own team (the run's own included; repeats are dropped; a member's `closes` is refused). Both are
+  kept in the report. When `closes` was given and every deliverable in it has ended, the ask ends for the bell, the
+  lane, system_status and Reply alike, also when it was already listed. The `app.needsYou` and `app.overview` blocked
+  entry carries `sentence` (text, or null for an older report) and `closes` (`[{deliverable, title}]`, the still open
+  ones, `[]` when none) next to `ask`, which keeps the full text.
+  **What the person sees.** A blocked entry in the Board's **Needs You** lane reads as one plain sentence first (without one:
+  "<member> needs an answer from you"), with the team, the deliverable, its title on one line and the age small under it; the
+  heading opens the deliverable. When the report lists deliverables to close, their titles show with **Close** and
+  **Keep open**: Close closes each listed deliverable one after the other (that stops work still running in it), goes on
+  after one that fails and names it with the reason, and counts one that already ended as closed; Keep open tells the
+  Manager in one sentence which deliverables to leave open. Neither sends a free reply, which stays possible in every
+  case, and what is being typed survives the list loading again. The full ask (formatted as Markdown, with no raw HTML
+  let through), its links and its file are behind **Show more**. The bell shows the sentence whole (up to 160 characters;
+  without a sentence the deliverable's title and the first line of the ask, cut at 120), also in the notification, and
+  choosing it opens that card in the lane; it has no buttons of its own. The team page only shows **Waiting on you**.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
@@ -1033,12 +1057,27 @@ public https sites that are not on their allowlist, without a network request fo
     dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
     button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept
     while you visit other pages.
+  - When an import or a move gives a team's items new numbers, its list of things to do says so first (after any
+    "sign in again" line): "Backlog numbers changed: 14 items of this team have new numbers. Every number is 1000 higher:
+    B005 is now B1005. Texts, messages, documents and Git still use the old numbers; the app shows the new number under
+    imported texts." The last half-sentence is left out when no imported text has such a note; an import without items, or
+    one that keeps the numbers, has no line.
   - An item that came in with an import keeps its old number. The opened item says "Was B77 before the import of
     2026-12-30" under its label (one line for each import, newest first; "Was B77 before the import" when the date is
     not known). Under the title and spec, in Read and in Edit, one note for each old number written in the text: "B77 in
     this text, from before the import, is now B1335 Fix the login" (B1335 opens that item), "… is this item", or "… was
     an item that has since been deleted". The search finds an item by its old number, and its row then says "was B77".
     Archived items show the same. A core that does not send them shows none of this.
+  - Agents and the Concierge are told the same. An agent's `backlog show` of an item ends with one line for each old
+    number in its text ("B77 in this text, from before the import, is now B1335 Fix the login"), and `backlog` with
+    action `was` looks an old number up. When the number an agent asks `show` for is also an old number, the answer (or
+    the refusal "was not dispatched to your team") says so and names the new one. An agent's look-up covers only its
+    own team's imports, and never gives the title of an item that now belongs to another team. The Concierge's
+    `backlog_item` shows "Was B77" and the notes, and asked for an old number it names each live or archived item that
+    had it, with its team.
+  - No text of an item, a message, a document or Git is changed. The files of an imported item that has not been sent
+    to a team again from this computer are listed to the agent from the folder of its old number
+    (`attachments/<old label>/`), and only those that are the item's own files.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.

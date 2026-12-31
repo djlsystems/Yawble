@@ -183,6 +183,8 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 .bell-row.info .bell-kind { color: var(--muted); }
 .bell-row.failed .bell-kind { color: var(--bad); }
 .bell-row.failed .bell-title { display: block; overflow: visible; overflow-wrap: anywhere; }
+/* A blocked report's sentence (up to 160 characters) reads whole, never cut after two lines. */
+.bell-row[data-kind="blocked"] .bell-title { display: block; overflow: visible; overflow-wrap: anywhere; }
 .bell-act { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 8px 8px; }
 .bell-run { padding: 3px 10px; border: 1px solid var(--line-strong); border-radius: 8px; background: transparent; color: var(--ink); font-size: 12px; cursor: pointer; }
 .bell-run:hover:not(:disabled) { background: var(--hover); }
