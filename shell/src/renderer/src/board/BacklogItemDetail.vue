@@ -52,6 +52,8 @@ const emit = defineEmits<{
   close: [];
   openTeam: [id: TeamUid];
   board: [teamId: TeamUid | null];
+  /** Open the item with this label (an old number's new one). */
+  openItem: [label: string];
   'update:editTitle': [title: string];
   'update:editBody': [body: string];
   'update:preview': [on: boolean];
@@ -82,6 +84,20 @@ const teamLinks = computed(() => {
   }
   return out;
 });
+
+// What the core says about imports, for the open item only (never the item shown before it): its old numbers, and what
+// the old numbers in its text are now. A core that sends neither shows nothing.
+const mine = computed(() => (props.info?.id === props.item.id ? props.info : null));
+const dateOf = (t: string) => {
+  const d = new Date(t);
+  if (Number.isNaN(d.getTime())) return null;
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+const wasLines = computed(() => (mine.value?.was ?? props.item.was ?? []).filter((w) => !!w?.label).map((w) => {
+  const day = w.importedAt ? dateOf(w.importedAt) : null;
+  return `Was ${w.label} before the import${day ? ` of ${day}` : ''}`;
+}));
+const oldNumbers = computed(() => (mine.value?.oldNumbers ?? []).filter((n) => !!n?.label));
 </script>
 
 <template>
@@ -94,6 +110,9 @@ const teamLinks = computed(() => {
       <span class="muted small">added {{ ago(item.createdAt) }}</span><span class="grow" />
       <button v-if="phone" class="tool back" title="Back to the backlog" data-test="backlog-item-back" @click="emit('close')">← Backlog</button>
       <button v-else class="tool" title="Close" aria-label="Close" @click="emit('close')"><Icon name="close" :size="16" /></button>
+    </div>
+    <div v-if="wasLines.length" class="was small muted" data-test="backlog-was">
+      <div v-for="(l, n) in wasLines" :key="n" data-test="backlog-was-line">{{ l }}</div>
     </div>
 
     <!-- An archived item's team can be set too: an export carries archived items. -->
@@ -155,6 +174,16 @@ const teamLinks = computed(() => {
       <button class="primary" :disabled="busy" data-test="backlog-item-save" :aria-busy="doing === 'save'" @click="update({ title: editTitle, body: editBody })"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
     </div>
 
+    <!-- The old numbers in the text above, from before an import, and what each is now (text only, never HTML). -->
+    <ul v-if="oldNumbers.length" class="notes small" data-test="backlog-old-numbers">
+      <li v-for="(n, k) in oldNumbers" :key="k" data-test="backlog-old-number">
+        <template v-if="n.self">{{ n.label }} in this text, from before the import, is this item</template>
+        <template v-else-if="n.now">{{ n.label }} in this text, from before the import, is now
+          <button type="button" class="link nowlink" :title="`Open ${n.now}`" data-test="backlog-old-number-open" @click="emit('openItem', n.now)">{{ n.now }}</button><template v-if="n.title">{{ ` ${n.title}` }}</template></template>
+        <template v-else>{{ n.label }} in this text, from before the import, was an item that has since been deleted</template>
+      </li>
+    </ul>
+
     <!-- The item's files: open or save one, remove one, attach more (the button, a drop, or Ctrl+V of a screenshot). -->
     <slot />
 
@@ -194,6 +223,10 @@ const teamLinks = computed(() => {
 .ihead .tool { width: 26px; height: 24px; }
 .sep { width: 1px; align-self: stretch; margin: 2px 4px; background: var(--line); }
 .hint { margin: 0; }
+.was { overflow-wrap: anywhere; }
+/* The notes keep to their own height and scroll when many, so the spec above stays in view. */
+.notes { list-style: none; margin: 0; padding: 4px 0 0; border-top: 1px solid var(--line-soft); max-height: 120px; overflow: auto; display: flex; flex-direction: column; gap: 4px; color: var(--ink-soft); overflow-wrap: anywhere; }
+.nowlink { font: inherit; cursor: pointer; text-decoration: underline; }
 .confirm { justify-content: flex-start; }
 .md { border: 1px solid var(--line-soft); border-radius: 6px; padding: 6px 10px; font-size: 13px; overflow: auto; }
 .buttons { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; align-items: center; }
@@ -223,5 +256,7 @@ const teamLinks = computed(() => {
   .toolbar { flex-wrap: wrap; }
   .item input, .buttons button { min-height: 44px; box-sizing: border-box; }
   .link { min-height: 44px; }
+  .nowlink { min-height: 44px; min-width: 44px; }
+  .notes { max-height: none; overflow: visible; }
 }
 </style>

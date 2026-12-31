@@ -199,6 +199,8 @@ public static class TeamDataRegistry
         R("script_uses", B, "team_id", TeamRowKey.Own, columns: [("member_id", M)]),
         R("script_proposals", B, "team_id", TeamRowKey.Own),
         R("concierge_conversations", B, "team_id", TeamRowKey.ExistingGuid),
+        R("backlog_item_origins", B, "team_id", TeamRowKey.ParentPlusN),
+        R("backlog_text_numbers", B, "team_id", TeamRowKey.ParentPlusN),
 
         // C. Linked through member_id.
         R("member_clones", C, "member_id", TeamRowKey.ParentOneToOne, columns: [("path", Mc)]),
