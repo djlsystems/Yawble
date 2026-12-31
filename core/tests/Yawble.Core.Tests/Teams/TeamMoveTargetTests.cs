@@ -241,7 +241,11 @@ public class TeamMoveTargetTests : IDisposable
         Assert.Equal(2, failed.Cloud.Readies.Count);
         await failed.Move.RecoverAsync(_ => Task.FromResult(true), Ct);
         Assert.Equal(2, failed.Cloud.Readies.Count);
+    }
 
+    [Fact]
+    public async Task AStagedMovesReady_IsNotToldAgain_WhenTheCloudForgotTheMove()
+    {
         var gone = await NewTarget();
         gone.Target.DependencyProbe = new FakeDependencyProbe();
         await Start(gone, goAheadAnyway: true);
