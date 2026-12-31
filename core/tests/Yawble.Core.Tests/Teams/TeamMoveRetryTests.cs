@@ -218,6 +218,42 @@ public class TeamMoveRetryTests
     }
 
     [Fact]
+    public async Task AComputerThatSleepsDuringAnAttempt_DoesNotUseTheThirtyMinutesUp()
+    {
+        // The clock jumps 2 hours inside the attempt (the computer slept), the connection is cut, and the next attempt succeeds.
+        var rig = new Rig();
+        rig.Answer = (n, _) =>
+        {
+            if (n != 1) return Task.FromResult(Ok());
+            rig.Clock.Advance(TimeSpan.FromHours(2));
+            throw new IOException("reset");
+        };
+        await rig.Cloud.SealAsync(MoveId, Ct);
+        Assert.Equal(2, rig.Requests.Count);
+    }
+
+    [Fact]
+    public async Task AComputerThatSleepsDuringAPause_DoesNotUseTheThirtyMinutesUp()
+    {
+        var rig = new Rig { Answer = (n, _) => Task.FromResult(n <= 2 ? Status(503) : Ok()) };
+        var delay = rig.Retry.Delay;
+        rig.Retry.Delay = async (span, ct) => { await delay(span, ct); if (rig.Requests.Count == 1) rig.Clock.Advance(TimeSpan.FromHours(2)); };
+        await rig.Cloud.SealAsync(MoveId, Ct);
+        Assert.Equal(3, rig.Requests.Count);
+    }
+
+    [Fact]
+    public async Task EveryRoundCountsAtMostThreeMinutes_SoRealFailuresStillGiveUp()
+    {
+        // Each attempt takes 10 minutes of clock (a sleep or a very slow site): rounds count 3 minutes each, so it gives up after 10 rounds, not 3.
+        var rig = new Rig { Answer = (_, _) => { return Task.FromException<HttpResponseMessage>(new IOException("reset")); } };
+        var inner = rig.Answer;
+        rig.Answer = (n, r) => { rig.Clock.Advance(TimeSpan.FromMinutes(10)); return inner(n, r); };
+        await Assert.ThrowsAsync<MoveRefusal>(() => rig.Cloud.SealAsync(MoveId, Ct));
+        Assert.Equal(10, rig.Requests.Count);
+    }
+
+    [Fact]
     public async Task ACancelDuringAWait_EndsItAtOnce_AndATimeoutIsNotACancel()
     {
         using var cts = new CancellationTokenSource();

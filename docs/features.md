@@ -136,7 +136,8 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     the move also makes the team's Connections, integrations and allowed actions on the new computer, with the team's
     scripts working under their old names. Secrets go only when an Org Admin ticks Include secrets and you compare a key
     code on both computers; afterwards you compare a package code, and for 14 days you can remove what the move made
-    ([Move team](move-team.md)).
+    ([Move team](move-team.md)). When the Yawble site restarts, is busy or cannot be reached, a move waits and tries
+    again, and stops only after 30 minutes without a success; time the computer spends asleep does not count.
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
     picked is never touched. Here and with **Delete** on a team's tile, the question names the scripts only this team
     uses. They stay on the Scripts page as **Unassigned**, unless you tick the box to delete them too (it starts

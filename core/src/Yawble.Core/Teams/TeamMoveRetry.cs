@@ -13,8 +13,10 @@ internal sealed class MoveTransient(string why, TimeSpan? retryAfter) : Exceptio
 /// <summary>
 /// The one rule for the four calls of a move to the cloud (begin, put part, seal, get part): a connection that fails or is cut off, a timeout that
 /// is not a cancel, and the answers 408, 429, 502, 503 and 504 wait and try again; every other answer is final. The wait grows from about a second
-/// to 30 seconds, with some randomness, or is the cloud's Retry-After (at most a minute). A call that has had no success for
-/// <see cref="GiveUpAfter"/> fails with <see cref="GaveUp"/>; the next call starts the time again. A cancel ends a wait at once.
+/// to 30 seconds, with some randomness, or is the cloud's Retry-After (at most a minute). The time without a success is added up per round
+/// (one attempt and its pause, each round at most <see cref="LongestRound"/>), not read as elapsed time, because the clock runs on while the
+/// computer sleeps. A call whose rounds add up to <see cref="GiveUpAfter"/> fails with <see cref="GaveUp"/>; the next call starts the sum again.
+/// A cancel ends a wait at once.
 /// </summary>
 public sealed class MoveRetry
 {
@@ -24,7 +26,13 @@ public sealed class MoveRetry
     public static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan LongestRetryAfter = TimeSpan.FromSeconds(60);
 
-    /// <summary>How long a call may go without a success before the move gives up.</summary>
+    /// <summary>The most one round (an attempt and the pause after it) counts toward the give-up time: the 100 s of the HTTP client's timeout and the longest Retry-After fit in it.</summary>
+    public static readonly TimeSpan LongestRound = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// How long a call may go without a success before the move gives up. It is the sum of the rounds since the last success, each counted
+    /// as at most <see cref="LongestRound"/>, so a computer that sleeps during a round does not use the time up.
+    /// </summary>
     public TimeSpan GiveUpAfter { get; set; } = TimeSpan.FromMinutes(30);
 
     /// <summary>The clock the give-up time is read from; tests set it.</summary>
@@ -74,9 +82,12 @@ public sealed class MoveRetry
         _ => null,
     };
 
+    private TimeSpan RoundTime(long began) => TimeSpan.FromTicks(Math.Min(Clock.GetElapsedTime(began).Ticks, LongestRound.Ticks));
+
     public async Task<T> RunAsync<T>(string moveId, string what, Func<CancellationToken, Task<T>> attempt, CancellationToken ct)
     {
-        var began = Clock.GetTimestamp();
+        var counted = TimeSpan.Zero;
+        var roundBegan = Clock.GetTimestamp();
         var waits = 0;
         var busy = false;
         var ended = "stopped";
@@ -85,6 +96,7 @@ public sealed class MoveRetry
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                roundBegan = Clock.GetTimestamp();
                 string? why = null;
                 TimeSpan? after = null;
                 try
@@ -99,7 +111,7 @@ public sealed class MoveRetry
                     after = (e as MoveTransient)?.RetryAfter;
                 }
                 busy = why == "busy";
-                if (Clock.GetElapsedTime(began) >= GiveUpAfter)
+                if (counted + RoundTime(roundBegan) >= GiveUpAfter)
                 {
                     ended = "gave up";
                     throw GaveUp(busy);
@@ -108,6 +120,7 @@ public sealed class MoveRetry
                 if (after is not null) waits++;
                 if (waits == 1) Log?.Invoke($"move {moveId}: {what}: the cloud is {why}; waiting {(int)Math.Ceiling(pause.TotalSeconds)} s to try again");
                 await Delay(pause, ct).ConfigureAwait(false);
+                counted += RoundTime(roundBegan);
             }
         }
         finally
