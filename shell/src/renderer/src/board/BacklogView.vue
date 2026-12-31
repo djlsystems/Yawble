@@ -137,10 +137,15 @@ watch(() => props.focus?.seq, () => {
   applyTeam();
 }, { immediate: true });
 watch([() => props.teams, () => props.teamsLoading], applyTeam);
+/** The old number (from before an import) that the search text finds in an item, or null. */
+function wasMatch(i: BacklogItem, q: string): string | null {
+  return (i.was ?? []).find((w) => typeof w?.label === 'string' && w.label.toLowerCase().includes(q))?.label ?? null;
+}
+const searchQuery = computed(() => search.value.trim().toLowerCase());
 const position = computed(() => new Map(items.value.map((i, n) => [i.id, n + 1])));
 const shown = computed(() => {
   const q = search.value.trim().toLowerCase();
-  const list = items.value.filter((i) => (!q || i.title.toLowerCase().includes(q) || i.label.toLowerCase().includes(q) || i.body.toLowerCase().includes(q))
+  const list = items.value.filter((i) => (!q || i.title.toLowerCase().includes(q) || i.label.toLowerCase().includes(q) || wasMatch(i, q) || i.body.toLowerCase().includes(q))
     && (!teamFilter.value || inTeam(i, teamFilter.value)));
   const key = (i: BacklogItem): string | number => {
     switch (sort.value.key) {
@@ -290,6 +295,14 @@ async function saveTeam(item: BacklogItem, team: string): Promise<boolean> {
   if (!saved) return false;
   patch(saved);
   return true;
+}
+
+/** A new number in an old-number note: opens that item (in this tab, else the other), as an Item link does. */
+function openByLabel(label: string) {
+  const hit = items.value.find((i) => i.label === label);
+  if (hit) { select(hit); return; }
+  pendingFocus.value = { label, archived: tab.value === 'archived', other: false };
+  focusItem();
 }
 
 // ---- the open item
@@ -553,14 +566,14 @@ watch(() => props.teams, (ts) => { if (choice.target !== 'new' && !ts.some((t) =
 
       <div ref="splitEl" class="split" :class="{ withItem: !!open }" :style="splitColumns" data-test="backlog-split">
         <BacklogList v-show="!(phone && open)" :tab="tab" :items="items" :shown="shown" :position="position" :sort="sort" :open-id="openId" :picked="picked"
-          :picked-count="pickedRows.length" :all-picked="allPicked" :can-drag="canDrag" :busy="busy" :loaded="loaded" :error="error" :phone="phone" :save-type="saveType"
+          :query="searchQuery" :picked-count="pickedRows.length" :all-picked="allPicked" :can-drag="canDrag" :busy="busy" :loaded="loaded" :error="error" :phone="phone" :save-type="saveType"
           @select="select" @pick="pick" @pick-all="pickAll" @sort-by="sortBy" @step="step" @move="move" />
 
         <div v-if="open" class="item-side" data-test="backlog-item-side">
         <BacklogItemDetail v-model:edit-title="editTitle" v-model:edit-body="editBody" v-model:preview="preview" v-model:confirm-delete="confirmDelete"
           v-model:dispatch-open="dispatchOpen" :class="{ dropping: dropTarget === 'open' }" :api="api" :item="open" :info="detail" :phone="phone" :teams="teams" :teams-loading="teamsLoading"
           :choice="choice" :item-blocked="itemBlocked" :busy="busy" :doing="doing" :dirty="dirty" :act="act" :load="load" :reload="reload" :save-type="saveType" :save-team="saveTeam"
-          @close="openId = null" @open-team="(id: TeamUid) => emit('openTeam', id)" @board="(id: TeamUid | null) => emit('board', id)"
+          @close="openId = null" @open-team="(id: TeamUid) => emit('openTeam', id)" @board="(id: TeamUid | null) => emit('board', id)" @open-item="openByLabel"
           @paste="pasted($event, 'open')" @dragover="dragOver($event, 'open')" @dragleave="dropTarget = null" @drop="dropped($event, 'open')">
           <div class="attach" data-test="backlog-attachments">
             <div class="attach-head">

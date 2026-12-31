@@ -2066,7 +2066,13 @@ export interface BacklogItem {
   createdAt: string; updatedAt: string; dispatchCount: number;
   /** Files the person attached (by stored name, the key for backlog.detach and backlog.attachment). An older core has none. */
   attachments?: BacklogAttachment[];
+  /** The old numbers this item had before an import, newest import first. An older core has none. */
+  was?: BacklogWas[];
 }
+/** An old number of an imported item, and when the import was (null when not known). */
+export interface BacklogWas { label: string; importedAt: string | null }
+/** A number written in an item's text from before an import: what it is now (id, now and title are null when that item was deleted; self when it is this item). */
+export interface BacklogOldNumber { label: string; id: number | null; now: string | null; title: string | null; self: boolean }
 /** A file attached to a backlog item: its stored name, its size in bytes, and whether it is an image (shown as a thumbnail). */
 export interface BacklogAttachment { name: string; size: number; image: boolean }
 /** An attachment's content, from backlog.attachment. */
@@ -2078,7 +2084,7 @@ export interface BacklogDispatch {
   cards: number; cardsDone: number; runs: number; members: string[]; inputTokens: number; outputTokens: number;
   firstStart: string | null; lastEnd: string | null;
 }
-export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDispatch[] }
+export interface BacklogItemDetail extends BacklogItem { dispatches: BacklogDispatch[]; oldNumbers?: BacklogOldNumber[] }
 
 
 // ---- agentProfiles ----
