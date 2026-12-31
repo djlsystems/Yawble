@@ -28,7 +28,7 @@ describe('the needs-you notification', () => {
   it('leaves the team out when there is none, and cuts a long title', () => {
     expect(needsYouToast(2, { kind: 'question', title: 'Which?', team: null })).toBe('2 things waiting for you. Newest: a question: Which?');
     const long = 'x'.repeat(200);
-    expect(needsYouToast(2, { kind: 'other', title: long, team: 'a' })).toBe(`2 things waiting for you. Newest: a request from a: ${'x'.repeat(120)}…`);
+    expect(needsYouToast(2, { kind: 'other', title: long, team: 'a' })).toBe(`2 things waiting for you. Newest: a request from a: ${'x'.repeat(160)}…`);
   });
 
   it('without a newest item (an older core, or only reconnects) lists the kinds', () => {
