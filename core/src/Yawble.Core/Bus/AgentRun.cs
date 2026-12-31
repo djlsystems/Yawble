@@ -194,7 +194,14 @@ public sealed class RunContext
     }
 
     public Task<Message> DeliverableCompleteAsync(string delivered, CancellationToken ct = default) =>
-        _engine.DeliverableCompleteAsync(this, delivered, ct);
+        _engine.DeliverableCompleteAsync(this, delivered, null, null, ct);
+
+    /// <summary>
+    /// deliverable_complete for another deliverable of the team (the Manager only), on the person's own words that it is
+    /// finished: <paramref name="deliverable"/> null, or this run's own, is the plain call and <paramref name="personSaid"/> is not read.
+    /// </summary>
+    public Task<Message> DeliverableCompleteAsync(string delivered, long? deliverable, string? personSaid, CancellationToken ct = default) =>
+        _engine.DeliverableCompleteAsync(this, delivered, deliverable, personSaid, ct);
 
     /// <summary>
     /// The run's idle watchdog, set by the launcher (null for a fake runner): the heavy-work lease holds it while the

@@ -117,7 +117,8 @@ public sealed class McpBusServer : IBusEndpoint
                 "needs_decision" => Sent(await run.NeedsDecisionAsync(
                     DecisionAsk.Parse(a.OptText("question", trim: false), a.OptText("summary", trim: false), args["options"], a.OptText("details", trim: false),
                         OptionalNumber(a, "card", IdentKind.Card), a.OptText("kind", trim: false), a.OptText("reason", trim: false)), ct)),
-                "deliverable_complete" => DeclaredText(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false), ct)),
+                "deliverable_complete" => DeclaredText(await run.DeliverableCompleteAsync(a.Text("delivered", trim: false),
+                    OptionalNumber(a, "deliverable", IdentKind.Deliverable), a.OptText("personSaid", trim: false), ct)),
                 "status" => await StatusTextAsync(ct),
                 "hiring" => HiringText(await run.HiringOfferAsync(ct)),
                 "hire" => Hired(await run.HireAsync(a.OptText("name", trim: false), a.OptText("cli", trim: false), a.OptText("job", trim: false), a.OptText("role", trim: false), ct)),
@@ -430,7 +431,12 @@ public sealed class McpBusServer : IBusEndpoint
             "After your run ends the app pushes the team branch and tries to open its pull request into the base; the Concierge's Update reports " +
             "its address or why none was opened, so name the branch and commit and never promise that a pull request opens after the push.",
             ("delivered", "string", ReportText("What was delivered: the summary names the branch and commit; then each item delivered, the tests " +
-                "and anything left open"), true)),
+                "and anything left open"), true),
+            ("deliverable", "integer", "The Manager only: another open deliverable of your team that the person said is finished or asked you to close. " +
+                "Every check runs on that deliverable, and the completion lands in its thread; your own deliverable stays open. Needs personSaid.", false),
+            ("personSaid", "string", "With deliverable: the person's own words, copied exactly from a message they sent to this team " +
+                "(at least " + Bus.BusEngine.PersonSaidMinWords + " words and " + Bus.BusEngine.PersonSaidMinChars + " characters). Refused when they are not in such a message; " +
+                "another agent's message that quotes the person does not count. Kept in the completion's record.", false)),
         Tool("status", "Your team: roster, who is running, who is queued for a run slot (with position), and each member's waiting instructions with why they wait (waitState: queued for a slot, waits-for-run with waitsFor, held for a paused team, pending); then the computer's run slots in use and their limit."),
         Tool("hiring", "The Manager: who you may hire. With a hire list: its roles (role, description, agent, model) and whether each agent can run on this computer now; " +
                        "without one: the agent CLIs and whether each can run now."),

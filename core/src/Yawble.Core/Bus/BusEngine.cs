@@ -621,12 +621,12 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// The declaration rules: only the member the deliverable's root instruction addressed, or its team's Manager on its behalf, may declare;
     /// only once; and never while other work of the deliverable is running or pending.
     /// </summary>
-    internal async Task<Message> DeliverableCompleteAsync(RunContext run, string delivered, CancellationToken ct)
+    internal async Task<Message> DeliverableCompleteAsync(RunContext run, string delivered, long? deliverable, string? personSaid, CancellationToken ct)
     {
         // Before the declaration: does the team branch merge cleanly into the base? A conflict does not stop the
         // declaration; it rides on it, so the work is not reported as ready to land.
         var check = string.IsNullOrWhiteSpace(delivered) ? null : await MergeCheckForAsync(run.Member, ct);
-        var completed = await CompleteAsync(run, delivered, check, ct);
+        var completed = await CompleteAsync(run, delivered, check, deliverable, personSaid, ct);
         await RetroAfterDeclarationAsync(run, completed, ct); // the Manager's look back, when the deliverable was eventful
         return completed;
     }
@@ -642,13 +642,26 @@ public sealed partial class BusEngine : IAsyncDisposable
         }
     }
 
-    private Task<Message> CompleteAsync(RunContext run, string delivered, Teams.TeamMergeCheck? check, CancellationToken ct) =>
+    private Task<Message> CompleteAsync(RunContext run, string delivered, Teams.TeamMergeCheck? check, long? named, string? personSaid, CancellationToken ct) =>
         WithGate(() =>
         {
             EnsureActive(run);
             if (string.IsNullOrWhiteSpace(delivered)) throw new BusRefusal("empty", "say what was delivered");
-            var correlation = run.Correlation;
             var manager = _store.TeamMembers(run.Member.TeamId).Single(m => m.Role == MemberRole.Manager);
+            // Another deliverable of the team: only the Manager, only on the person's own words. Every check below then runs
+            // on that deliverable, and the completion lands in its thread. Without one, nothing is different.
+            var other = named is { } n && n != run.Correlation;
+            var correlation = run.Correlation;
+            string? said = null;
+            if (other)
+            {
+                correlation = named!.Value;
+                if (run.Member.Id != manager.Id) throw new BusRefusal("not_manager", "only the team's Manager may complete another deliverable than its own");
+                if (TeamOf(correlation) != run.Member.TeamId || _store.Find(correlation) is not { } rootOfNamed || rootOfNamed.CorrelationId != correlation)
+                    throw new BusRefusal("no_such_deliverable", $"deliverable {correlation} is not this team's");
+                RequirePersonSaid(run.Member.Team, personSaid);
+                said = PersonWords.Normalize(personSaid);
+            }
             var owner = OwnerOf(correlation) ?? manager;
             var onBehalf = owner.Id != run.Member.Id && run.Member.Id == manager.Id && owner.TeamId == run.Member.TeamId;
             if (owner.Id != run.Member.Id && !onBehalf)
@@ -687,8 +700,9 @@ public sealed partial class BusEngine : IAsyncDisposable
                     delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null, partial = partial ? true : (bool?)null,
                     mergeConflict = conflict is null ? null : new { into = conflict.BaseBranch, files = conflict.Files },
                     closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
+                    personSaid = said, completedFrom = other ? run.Correlation : (long?)null,
                 }),
-                run.Member.Qualified, run.Causation));
+                run.Member.Qualified, other ? correlation : run.Causation));
             if (!partial) CompleteItemDeliverablesOf(correlation);
             return declared;
         }, ct);

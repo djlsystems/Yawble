@@ -249,6 +249,10 @@ public sealed partial class BusStore : IDisposable
 
     public IReadOnlyList<Message> AllMessages() => Messages("");
 
+    /// <summary>What the person told the members of a team, in any deliverable (their stored instructions), oldest first.</summary>
+    public IReadOnlyList<Message> PersonMessagesToTeam(string team) =>
+        Messages("WHERE source = $p AND type LIKE $instr ESCAPE '!'", ("$p", MessageTypes.PersonSource), ("$instr", MessageTypes.InstructionPrefix + Like(team) + "/%"));
+
     /// <summary>
     /// A team's latest messages, oldest first: what its members published and what they were told (the Concierge's
     /// view of recent activity).
