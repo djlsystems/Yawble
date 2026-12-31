@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using static Yawble.Core.Bus.MessageFields;
@@ -63,7 +63,8 @@ internal static partial class NeedsYouRules
     /// (its own entry), or the person has said something after the report.
     /// </summary>
     public static BlockedOnPerson? BlockedEntry(long teamId, string team, long deliverable, IReadOnlyList<Message> thread,
-        string? managerName = null, DateTimeOffset? now = null, Func<string, bool>? requestPending = null, Func<bool>? deliverableActive = null)
+        string? managerName = null, DateTimeOffset? now = null, Func<string, bool>? requestPending = null, Func<bool>? deliverableActive = null,
+        long? shownSeq = null, Func<long, bool>? cardDone = null)
     {
         if (thread.Count == 0 || DeliverableIdleness.OpenQuestion(thread) is not null) return null;
         if (thread.LastOrDefault(m => m.Type == MessageTypes.Blocked) is not { } blocked) return null;

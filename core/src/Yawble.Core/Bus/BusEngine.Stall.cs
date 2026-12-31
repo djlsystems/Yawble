@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 
 namespace Yawble.Core.Bus;
 
@@ -20,6 +20,13 @@ public sealed partial class BusEngine
     {
         get => _stall.HasOpenCard;
         set => _stall.HasOpenCard = value;
+    }
+
+    /// <summary>Whether a card is on the board's Done lane (set by the core; null: none is known).</summary>
+    public Func<long, bool>? CardIsDone
+    {
+        get => _stall.CardIsDone;
+        set => _stall.CardIsDone = value;
     }
 
     /// <summary>
@@ -135,7 +142,7 @@ public sealed partial class BusEngine
         return sent;
     }
 
-    private static string Clip(string s) => s.Length <= 200 ? s : s[..199] + "…";
+    private static string Clip(string s) => s.Length <= 200 ? s : s[..199] + "â€¦";
 
     /// <summary>
     /// The deliverables at a dead end at the watcher's last check, with when it first saw each (the team row's "stalled
