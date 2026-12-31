@@ -146,6 +146,9 @@ public partial class TeamPackageTests
 
     private static void RunItemRepair(Computer pc)
     {
+        // 0133 makes the two tables of the list: they go first, so the step runs as it did when the team was imported before it.
+        pc.Exec("DROP TABLE IF EXISTS backlog_text_numbers;");
+        pc.Exec("DROP TABLE IF EXISTS backlog_item_origins;");
         pc.Exec("DELETE FROM schema_migrations WHERE name = $n;", ("$n", ItemRepair));
         SchemaMigrator.Migrate(pc.Db.ConnectionString);
     }
