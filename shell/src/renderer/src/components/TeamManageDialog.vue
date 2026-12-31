@@ -366,7 +366,7 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
         <h4>Pushing</h4>
         <label class="check"><input type="checkbox" :checked="push.on" data-test="team-push" :disabled="busy" @change="setPush(($event.target as HTMLInputElement).checked)" />
           Push the team's branches to its repository's origin after each run (never forced)</label>
-        <p class="muted small" data-test="team-push-base">The base branch, main and master are not pushed. One exception: when Pull requests of the main
+        <p class="muted small" data-test="team-push-base">The base branch, main and master are not pushed. One exception: when Pull requests of a
           repository is Never, its base branch is pushed too, only as a fast-forward.</p>
         <p class="muted small">Off: the work stays in the team's repository on this computer until you push it yourself or turn this back on.</p>
       </div>

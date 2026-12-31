@@ -507,7 +507,7 @@ files, spawn (headless, or on a PTY for a terminal), supervisor, post-run checks
   with commits the origin lacks. Once a team or member branch is merged, the app deletes it on the origin. By itself it
   never force-pushes over the person's commits, never merges a pull request, and never pushes `main`, `master` or the
   branch the team started from, with one exception: with **Repositories > Pull requests** set to **Never**, the team
-  merges into the base branch itself and the app also pushes the main repository's base branch, never forced. With
+  merges into the base branch itself and the app also pushes that repository's base branch, never forced. With
   **Pause and archive > Pushing** off, nothing is pushed after a run.
 - **Which git.** The core runs the git on PATH, 2.38 or later (merges use `git merge-tree --write-tree`). At start,
   and at each check, a git found only in the person's or the machine's current PATH or in Git for Windows' own

@@ -1464,9 +1464,10 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   repository, in the repository's own short words. The other branches are still pushed.
 - Which branches the push takes: every local branch in the team's repository that has commits origin lacks, except
   `main`, `master` and the repository's base branch. When the team works on a folder you picked, that includes your own
-  branches in it. The one exception is a main repository whose **Pull requests** setting is **Never**: the app then
-  also pushes its base branch, as a fast-forward of origin's copy only (or when origin has none), never forced and
-  never when the two have diverged. Added repositories do not get this: their base branch is never pushed.
+  branches in it. The one exception is a repository, the main one or an added writable one, whose **Pull requests**
+  setting is **Never**: the app then also pushes its base branch, as a fast-forward of origin's copy only (or when
+  origin has none), never forced and never when the two have diverged. Each repository goes by its own setting. What
+  the team is told about an added repository's base that could not be brought in starts with the repository's name.
 - A team's own branches (`team/<team>`, `members/<team>/<name>`) are deleted on origin once their work is all in
   origin's base branch: right after **Merge**, and at a run's end when the merge happened somewhere else (a pull
   request merged on the host). They stay in the team repository and the members' clones, are not pushed again while
@@ -1498,7 +1499,7 @@ the ☰ menu of a member's pane opens the same table as a dialog, at that member
   pattern go back to detection.
 - **Team settings > Repositories > Pull requests** (the main repository and each writable one, saved as soon as you
   change it): **Open automatically after a finished deliverable** (the default) or **Never (the team merges into
-  the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it. For the main repository, **Never** also makes the app push the base branch at each run's end (see the push paragraph above).
+  the base branch directly)**, with the repository's base branch named, for a team whose Manager merges the team branch into the base and pushes it. **Never** also makes the app bring the Manager's base branch back and push it at each run's end (see the push paragraph above).
 - **A repository's address (`teams.repos`, `teams.setRepoOrigin`).** `teams.repos` gives each repository's `origin` (the
   address with any login hidden, or null) and `suggestedOrigin`: for an added repository that has no origin and was
   added from an address, that address with any user name, password or token cut; always null for the main one.

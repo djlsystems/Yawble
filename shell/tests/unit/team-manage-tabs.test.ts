@@ -56,12 +56,12 @@ describe('Team Settings tabs', () => {
     await w.get('[data-test=manage-tab-repos]').trigger('click');
     await flushPromises();
     const intro = w.get('[data-test=repos-intro]').text().replace(/\s+/g, ' ');
-    expect(intro).toContain("the main repository's base branch is pushed too when its Pull requests is Never");
+    expect(intro).toContain("a repository's base branch is pushed too when its Pull requests is Never");
     expect(intro).not.toContain('never main,');
     await w.get('[data-test=manage-tab-state]').trigger('click');
     await flushPromises();
     const push = w.get('[data-test=team-push-base]').text().replace(/\s+/g, ' ');
-    expect(push).toBe('The base branch, main and master are not pushed. One exception: when Pull requests of the main repository is Never, its base branch is pushed too, only as a fast-forward.');
+    expect(push).toBe('The base branch, main and master are not pushed. One exception: when Pull requests of a repository is Never, its base branch is pushed too, only as a fast-forward.');
     expect(w.text()).not.toContain('never main,');
     w.unmount();
   });
