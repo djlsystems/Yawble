@@ -1595,7 +1595,6 @@ public static class TeamPackageImport
             }
             if (numbers.Count == 0) return null;
             var items = main.Query(tx, "SELECT id, dispatched_deliverable FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Deliverable: r.IsDBNull(1) ? (long?)null : r.GetInt64(1))).ToList();
-            var ids = items.Select(i => i.Id).ToHashSet();
             // The distance of each proven deliverable (null when its own proofs disagree) and the item that proves it (null when several do).
             var proof = new Dictionary<long, (long? Distance, long? Item)>();
             foreach (var g in items.Where(i => i.Deliverable is { } d && numbers.ContainsKey(d)).GroupBy(i => i.Deliverable!.Value))
@@ -1606,7 +1605,8 @@ public static class TeamPackageImport
             // No file holds the dispatch history, so a deliverable that began here looks like one that began elsewhere. Only the proofs tell
             // them apart, one deliverable at a time: distance 0 says it began on the file's computer (its cards are the file's ids); the one
             // distance above 0 the others share is where the team was imported to; more than one, or a negative one, says it was but not
-            // where. Without any proof the file cannot be told from an ordinary one.
+            // where. A deliverable with no proof of its own names no item: it may have begun here after the import, its number then an
+            // id of this computer, and the file cannot say. Without any proof the file cannot be told from an ordinary one.
             if (proof.Values.All(p => p.Distance == 0) ) return null;
             var hasZero = proof.Values.Any(p => p.Distance == 0);
             var others = proof.Values.Where(p => p.Distance != 0).Select(p => p.Distance).Distinct().ToList();
@@ -1620,7 +1620,7 @@ public static class TeamPackageImport
                     result[d] = (number, offset > 0 && p.Distance == offset ? p.Item : null, p.Item);
                 }
                 else
-                    result[d] = (number, offset > 0 && !hasZero && ids.Contains(number + offset) ? number + offset : null, null);
+                    result[d] = (number, null, null);
             }
             var proven = proof.Values.Where(p => offset > 0 && p.Distance == offset && p.Item is not null).Select(p => p.Item!.Value).ToList();
             // With no deliverable of distance 0 every item moved by the same number; beside one only the proven ones are known to have.

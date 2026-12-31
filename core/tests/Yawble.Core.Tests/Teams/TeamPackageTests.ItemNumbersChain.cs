@@ -168,7 +168,8 @@ public partial class TeamPackageTests
             var later = ItemsOn(middle).AddItem("Alpha made later", "", "Alpha", BacklogTypes.Other);
             ItemsOn(middle).AddItem("Alpha bystander", "", "Alpha", BacklogTypes.Other);
             CardNaming(middle, "Alpha", "Alpha later", BoardStore.Label(later.Id), Dispatch(middle, "Alpha", later.Id));
-            ItemsOn(middle).DeleteItem(later.Id);
+            ItemsOn(middle).SaveItem(ItemsOn(middle).Item(later.Id)! with { ArchivedAt = ItemsOn(middle).Now() });
+            Assert.True(ItemsOn(middle).DeleteItem(later.Id));
         }
         // What the app before the list left: no rows of it, and the items' texts name the first computer's numbers.
         middle.Exec("DELETE FROM backlog_item_origins;");
