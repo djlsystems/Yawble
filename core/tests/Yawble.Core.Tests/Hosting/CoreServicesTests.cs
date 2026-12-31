@@ -124,12 +124,42 @@ public class CoreServicesTests
         await core.Bus.CreateTeamAsync("Photos", ct: Ct);
         var has = Assert.IsType<Func<long, bool>>(core.Bus.HasOpenCard);
         Assert.False(has(41));
-        var open = core.Board.Store.AddCard("Photos", null, null, "Build it", "spec", "queued", Yawble.Core.Board.Lanes.Todo, 41);
+        var open = core.Board.Store.AddCard("Photos", "Dev", null, "Build it", "spec", "running", Yawble.Core.Board.Lanes.InProgress, 41);
         Assert.True(has(41));
         Assert.False(has(42));
         core.Board.Store.AddCard("Photos", null, null, "Done one", "spec", "done", Yawble.Core.Board.Lanes.Done, 42);
         Assert.False(has(42));
         Assert.NotNull(open);
+    }
+
+    [Fact]
+    public async Task TheManagersBlockedCard_IsNotWorkInMotion_ButACardInProgressIs_OverTheRealBoard()
+    {
+        await using var composed = await Composed.StartAsync();
+        var core = composed.Core;
+        await core.Bus.CreateTeamAsync("Photos", ct: Ct);
+        var has = Assert.IsType<Func<long, bool>>(core.Bus.HasOpenCard);
+        var store = core.Board.Store;
+        var projector = new Yawble.Core.Board.BoardProjector(store);
+        var at = new DateTimeOffset(2031, 3, 4, 21, 45, 0, TimeSpan.Zero);
+        var managerCard = store.AddCard("Photos", "Manager", null, "Plan it", "spec", "queued", Yawble.Core.Board.Lanes.Todo, 51);
+        // The Manager works on the card (progress), then reports itself blocked on the person, naming the card.
+        projector.Apply(new Message(1, MessageTypes.Progress, $"{{\"status\":\"planning\",\"card\":{managerCard.Id}}}", "Photos/Manager", 51, null, 0, at));
+        Assert.Equal(Yawble.Core.Board.Lanes.InProgress, store.Card(managerCard.Id)!.Lane);
+        Assert.True(has(51));
+        projector.Apply(new Message(2, MessageTypes.Blocked, $"{{\"reason\":\"is it finished?\",\"card\":{managerCard.Id}}}", "Photos/Manager", 51, null, 0, at));
+        Assert.Equal(Yawble.Core.Board.Lanes.NeedsYou, store.Card(managerCard.Id)!.Lane);
+        Assert.False(has(51));
+        // The Manager's run ends right after its block: the card stays in Needs You, not Done.
+        projector.Apply(new Message(3, MessageTypes.Completed, "{}", "Photos/Manager", 51, null, 0, at));
+        Assert.Equal(Yawble.Core.Board.Lanes.NeedsYou, store.Card(managerCard.Id)!.Lane);
+        Assert.False(has(51));
+        // A member's card in progress in the same deliverable still holds the ask back.
+        store.AddCard("Photos", "Dev", null, "Build it", "spec", "running", Yawble.Core.Board.Lanes.InProgress, 51);
+        Assert.True(has(51));
+        // A planned card nobody was told is not in motion (a told one is a pending instruction, which the bus counts itself).
+        store.AddCard("Photos", null, null, "Later", "spec", "queued", Yawble.Core.Board.Lanes.Todo, 52);
+        Assert.False(has(52));
     }
 
     [Fact]
