@@ -6,7 +6,7 @@ import { resetBacklogDraft } from '../../src/renderer/src/board/backlogDraft';
 import type { YawbleApi } from '../../src/shared/ipc';
 
 const base = {
-  team: null, body: 'See B836 and B900.', state: 'pending', position: 1, createdAt: '', updatedAt: '',
+  team: null, body: 'See B77 and B900.', state: 'pending', position: 1, createdAt: '', updatedAt: '',
   archivedAt: null, dispatchedTeam: null, dispatchedDeliverable: null, dispatchedAt: null, inFlight: false, dispatchCount: 0, type: 'Fix',
 };
 type Row = Record<string, unknown> & { id: number; label: string; title: string };
@@ -40,20 +40,20 @@ beforeEach(() => resetBacklogDraft());
 afterEach(() => { document.body.innerHTML = ''; resetBacklogDraft(); });
 
 describe('an imported item', () => {
-  const a: Row = { ...base, id: 1335, label: 'B1335', title: 'Fix the login', was: [{ label: 'B836', importedAt: when }, { label: 'B12', importedAt: null }] };
+  const a: Row = { ...base, id: 1335, label: 'B1335', title: 'Fix the login', was: [{ label: 'B77', importedAt: when }, { label: 'B12', importedAt: null }] };
   const b: Row = { ...base, id: 1336, label: 'B1336', title: 'Other' };
 
   it('says what it was before each import, one line each', async () => {
     const { api } = core([a, b], [], () => ({}));
     const w = await open(api);
     await pick(w, 0);
-    expect(wasLines(w)).toEqual([`Was B836 before the import of ${day(when)}`, 'Was B12 before the import']);
+    expect(wasLines(w)).toEqual([`Was B77 before the import of ${day(when)}`, 'Was B12 before the import']);
     w.unmount();
   });
 
   it('notes what each old number in the text is now: an item, itself, a deleted one', async () => {
     const oldNumbers = [
-      { label: 'B836', id: 1335, now: 'B1335', title: 'Fix the login', self: false },
+      { label: 'B77', id: 1335, now: 'B1335', title: 'Fix the login', self: false },
       { label: 'B900', id: null, now: null, title: null, self: false },
       { label: 'B12', id: 1335, now: 'B1335', title: 'Fix the login', self: true },
     ];
@@ -64,7 +64,7 @@ describe('an imported item', () => {
     expect(notes(w)).toEqual([]);
     await pick(w, 0);
     expect(notes(w)).toEqual([
-      'B836 in this text, from before the import, is now B1335 Fix the login',
+      'B77 in this text, from before the import, is now B1335 Fix the login',
       'B900 in this text, from before the import, was an item that has since been deleted',
       'B12 in this text, from before the import, is this item',
     ]);
@@ -95,7 +95,7 @@ describe('an imported item', () => {
   });
 
   it('shows a title as text, never as HTML', async () => {
-    const oldNumbers = [{ label: 'B836', id: 1336, now: 'B1336', title: '<img src=x onerror=alert(1)><b>bold</b>', self: false }];
+    const oldNumbers = [{ label: 'B77', id: 1336, now: 'B1336', title: '<img src=x onerror=alert(1)><b>bold</b>', self: false }];
     const { api } = core([a, b], [], () => ({ oldNumbers }));
     const w = await open(api);
     await pick(w, 0);
@@ -128,11 +128,11 @@ describe('an imported item', () => {
   });
 
   it('shows a note with a missing title as the number alone', async () => {
-    const oldNumbers = [{ label: 'B836', id: 1336, now: 'B1336', title: null, self: false }];
+    const oldNumbers = [{ label: 'B77', id: 1336, now: 'B1336', title: null, self: false }];
     const { api } = core([a, b], [], () => ({ oldNumbers }));
     const w = await open(api);
     await pick(w, 0);
-    expect(notes(w)).toEqual(['B836 in this text, from before the import, is now B1336']);
+    expect(notes(w)).toEqual(['B77 in this text, from before the import, is now B1336']);
     w.unmount();
   });
 
@@ -171,17 +171,17 @@ describe('an answer without the new fields', () => {
 });
 
 describe('the search', () => {
-  const a: Row = { ...base, id: 5, label: 'B1335', title: 'Fix the login', body: 'x', was: [{ label: 'B836', importedAt: when }] };
+  const a: Row = { ...base, id: 5, label: 'B1335', title: 'Fix the login', body: 'x', was: [{ label: 'B77', importedAt: when }] };
   const b: Row = { ...base, id: 6, label: 'B1336', title: 'Other', body: 'y' };
   it('finds an item by its old number and the row says why', async () => {
     const { api } = core([a, b], [], () => ({}));
     const w = await open(api);
     expect(w.findAll('[data-test=backlog-row]')).toHaveLength(2);
     expect(w.find('[data-test=backlog-row-was]').exists()).toBe(false);
-    await w.get('[data-test=backlog-search]').setValue('b836');
+    await w.get('[data-test=backlog-search]').setValue('b77');
     const rows = w.findAll('[data-test=backlog-row]');
     expect(rows).toHaveLength(1);
-    expect(rows[0].get('[data-test=backlog-row-was]').text()).toBe('was B836');
+    expect(rows[0].get('[data-test=backlog-row-was]').text()).toBe('was B77');
     await w.get('[data-test=backlog-search]').setValue('');
     expect(w.find('[data-test=backlog-row-was]').exists()).toBe(false);
     w.unmount();

@@ -43,7 +43,7 @@ const emit = defineEmits<{
   move: [id: number, target: BacklogItem];
 }>();
 
-/** The old number the search found in this row, shown as "was B836" (none when the search is empty or finds none). */
+/** The old number the search found in this row, shown as "was B77" (none when the search is empty or finds none). */
 function wasHit(i: BacklogItem): string | null {
   const q = props.query;
   if (!q) return null;
