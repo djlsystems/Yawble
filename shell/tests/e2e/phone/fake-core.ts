@@ -330,6 +330,7 @@ export const answers: Record<string, (p: any, access: Access) => unknown> = {
   // integrations a script's form offers.
   'scripts.list': () => [],
   'scripts.integrations': () => [],
+  'app.needsYou': () => ({ entries: needsYouEntries }),
   'app.overview': () => ({ ...(alerts ? { alerts } : {}), slots: { running: 1, limit: 4, queued: 1 }, teams: teamList(), needsYou: 4, networkAsks: 1, toolAsks: 1, heavy: { limit: 1, holders: [{ team: 'payments', member: 'DeveloperAda', what: 'full test suite', since: iso(2) }], queue: [] } }),
   'ops.backups': () => [],
   'ops.keepDaily': () => ({ keepDaily: 7 }),
@@ -734,6 +735,8 @@ let syncBehind = false;
 let alerts: unknown[] | null = null;
 /** With false, no integration ask and no Manager decision is pending (the team page shows its members under Tell). */
 let needsYou = true;
+/** app.needsYou's entries (the Board lane's stalled and blocked cards); [] by default. */
+let needsYouEntries: unknown[] = [];
 
 /** Methods a viewer with "read" access may not call (the fake refuses them, like the Cloud Link). Also the deliverables
  *  dialog's bus.nudgeDeliverable and bus.closeDeliverable too (bus.stopDeliverable already matched "stop"), as core's
@@ -748,6 +751,7 @@ export function createFakeCore() {
   localhostOn.clear();
   localhostSystem = 'macos';
   alerts = null;
+  needsYouEntries = [];
   return {
     unknown, calls,
     setAccess(a: Access) { access = a; },
@@ -769,6 +773,8 @@ export function createFakeCore() {
     setSync(behind: boolean) { syncBehind = behind; },
     /** With false, no integration ask and no decision is pending. */
     setNeedsYou(on: boolean) { needsYou = on; },
+    /** What app.needsYou lists (the Board lane's blocked and stalled cards); [] puts the lane back to none. */
+    setNeedsYouEntries(list: unknown[]) { needsYouEntries = list; },
     /** The expiring and expired deliverables listed (off: only #10), Extend forgotten, deliverableExpiryDays back to 3. */
     setExpiry(on: boolean) { expiry.on = on; expiry.extended.clear(); expiry.days.clear(); },
     /** Put the Tidy… plan back (nothing deleted or realigned). */
