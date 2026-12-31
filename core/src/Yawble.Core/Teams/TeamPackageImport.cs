@@ -726,7 +726,8 @@ public static class TeamPackageImport
                 Guid.TryParse(preview.Team.Uid, out var originalUid) ? (Guid?)originalUid : null,
                 offsets => PlaceBacklogFiles(package, ctx, created, offsets.GetValueOrDefault("backlog_items"), attachmentNotes),
                 ctx.Moving ? (main, tx) => RefuseTaken(main, tx, Guid.Parse(preview.Team.Uid), finalName, key, ctx.BranchPartRefusal) : null,
-                (main, tx, teamId, moved) => TeamAlertDismissals.Restore(main, tx, manifest[TeamAlertDismissals.ManifestField], sourceId, sourceName, finalName, teamId, moved));
+                (main, tx, teamId, moved) => TeamAlertDismissals.Restore(main, tx, manifest[TeamAlertDismissals.ManifestField], sourceId, sourceName, finalName, teamId, moved),
+                ownNumbers: (manifest["schema"]?["migrations"] as JsonArray ?? []).Any(n => n is JsonValue v && v.TryGetValue<string>(out var s) && s == "0133_imported_card_items"));
             ctx.Progress?.Invoke("done", 100);
             var secretsDone = RestoreOpened(ctx, newId, openedSecrets, preview.SecretList);
             var needs = new List<string>();
@@ -1377,7 +1378,7 @@ public static class TeamPackageImport
     /// </summary>
     private static (long TeamId, CarryRestore Restore) Merge(string connectionString, string stagingFile, long sourceTeamId, ImportContext ctx, Created created, CarriedApprovals approvals,
         Guid? originalUid, Action<IReadOnlyDictionary<string, long>>? beforeCommit = null, Action<SqliteConnection, SqliteTransaction>? beforeWrite = null,
-        Action<SqliteConnection, SqliteTransaction, long, Func<string, long, long>>? dismissals = null)
+        Action<SqliteConnection, SqliteTransaction, long, Func<string, long, long>>? dismissals = null, bool ownNumbers = false)
     {
         using var main = Db.Open(connectionString);
         if (ctx.BackupDir is { } dir)
@@ -1422,7 +1423,7 @@ public static class TeamPackageImport
                 main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
             }
             if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
-            var old = OldNumbering.Read(main, tx);
+            var old = OldNumbering.Read(main, tx, ownNumbers);
             RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"), old);
             var newTeamId = sourceTeamId + offsets["teams"];
             WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow(), old);
@@ -1506,7 +1507,7 @@ public static class TeamPackageImport
             if (old.MovedBy > 0)
             {
                 var worked = Guid.NewGuid().ToString("N");
-                foreach (var s in staged.Where(s => s.Id > old.MovedBy && s.Id <= old.Top && carried.Add((s.Id, s.Id - old.MovedBy))))
+                foreach (var s in staged.Where(s => old.Shifted.Contains(s.Id) && carried.Add((s.Id, s.Id - old.MovedBy))))
                     main.Exec(tx, "INSERT INTO main.backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how) VALUES ($i, $t, $n, $u, NULL, NULL, 'derived');",
                         ("$i", s.Id + itemOffset), ("$t", teamId), ("$n", s.Id - old.MovedBy), ("$u", worked));
             }
@@ -1560,8 +1561,9 @@ public static class TeamPackageImport
             long? item = named is { } id && items.Contains(id) ? id : null;
             // A card of a deliverable that began on the file's first computer names the item by the number it had there, which is not
             // an id of the file: by the proof it is the item the proof gives, and without one it names none.
+            // A card that names the proven item by its id in the file was made there after the import and keeps it.
             if (old is not null && deliverable is { } d && old.Carried.TryGetValue(d, out var carried))
-                item = named == carried.Number && old.MovedBy > 0 ? (carried.Item ?? (items.Contains(carried.Number + old.MovedBy) ? carried.Number + old.MovedBy : null)) : null;
+                item = named == carried.Number ? carried.Item : named is { } same && same == carried.Proven ? same : null;
             object moved = item is { } i ? Board.BoardStore.Label(i + itemOffset) : DBNull.Value;
             main.Exec(tx, "UPDATE main.board_cards SET item = $i WHERE id = $id;", ("$i", moved), ("$id", card > 0 ? card + cardOffset : card));
         }
@@ -1572,33 +1574,58 @@ public static class TeamPackageImport
     /// that began as an item's dispatch on another computer (no history row), and so its cards name items by that computer's numbers.
     /// <see cref="MovedBy"/> is above 0 only when every item that points at such a deliverable agrees on the same offset.
     /// </summary>
-    private sealed record OldNumbering(Dictionary<long, (long Number, long? Item)> Carried, long MovedBy, long Top)
+    private sealed record OldNumbering(Dictionary<long, (long Number, long? Item, long? Proven)> Carried, long MovedBy, HashSet<long> Shifted)
     {
-        /// <summary>Null for a file with no proof, or whose proofs show the numbers are its own.</summary>
-        public static OldNumbering? Read(SqliteConnection main, SqliteTransaction tx)
+        /// <summary>
+        /// Null for a file made by an app that already renumbered its cards (<paramref name="ownNumbers"/>), for a file with no proof,
+        /// and for one whose proofs show the numbers are its own.
+        /// </summary>
+        public static OldNumbering? Read(SqliteConnection main, SqliteTransaction tx, bool ownNumbers)
         {
+            if (ownNumbers) return null;
             var carried = main.Query(tx,
                 "SELECT h.id, trim(json_extract(m.payload, '$.item')) FROM stg.deliverable_heads h JOIN stg.messages m ON m.seq = h.id " +
                 "WHERE CASE WHEN json_valid(m.payload) THEN json_type(m.payload, '$.item') END = 'text';",
                 r => (Deliverable: r.GetInt64(0), Text: r.GetString(1))).ToList();
-            var numbers = new Dictionary<long, (long Number, long? Item)>();
+            var numbers = new Dictionary<long, long>();
             foreach (var (deliverable, text) in carried)
             {
                 var digits = text.Length > 0 && text[0] is 'B' or 'b' ? text[1..] : text;
-                if (digits.Length is > 0 and <= 18 && digits.All(char.IsAsciiDigit)) numbers[deliverable] = (long.Parse(digits, CultureInfo.InvariantCulture), null);
+                if (digits.Length is > 0 and <= 18 && digits.All(char.IsAsciiDigit)) numbers[deliverable] = long.Parse(digits, CultureInfo.InvariantCulture);
             }
             if (numbers.Count == 0) return null;
             var items = main.Query(tx, "SELECT id, dispatched_deliverable FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Deliverable: r.IsDBNull(1) ? (long?)null : r.GetInt64(1))).ToList();
-            var proofs = items.Where(i => i.Deliverable is { } d && numbers.ContainsKey(d)).ToList();
-            foreach (var p in proofs) numbers[p.Deliverable!.Value] = (numbers[p.Deliverable!.Value].Number, p.Id);
-            var moved = proofs.Select(p => p.Id - numbers[p.Deliverable!.Value].Number).Distinct().ToList();
+            var ids = items.Select(i => i.Id).ToHashSet();
+            // The distance of each proven deliverable (null when its own proofs disagree) and the item that proves it (null when several do).
+            var proof = new Dictionary<long, (long? Distance, long? Item)>();
+            foreach (var g in items.Where(i => i.Deliverable is { } d && numbers.ContainsKey(d)).GroupBy(i => i.Deliverable!.Value))
+            {
+                var distances = g.Select(i => i.Id - numbers[g.Key]).Distinct().ToList();
+                proof[g.Key] = (distances.Count == 1 ? distances[0] : null, g.Count() == 1 ? g.First().Id : null);
+            }
             // No file holds the dispatch history, so a deliverable that began here looks like one that began elsewhere. Only the proofs tell
-            // them apart: items whose number is their id (a file never imported) say nothing is wrong; items that all sit the same
-            // distance above the number say the team was imported, and where; proofs that disagree say it was but not where. Without
-            // any proof the file cannot be told from an ordinary one.
-            if (moved.Count == 0 || moved is [0]) return null;
-            var movedBy = moved is [> 0] ? moved[0] : 0;
-            return new OldNumbering(numbers, movedBy, movedBy > 0 ? proofs.Max(p => p.Id) : 0);
+            // them apart, one deliverable at a time: distance 0 says it began on the file's computer (its cards are the file's ids); the one
+            // distance above 0 the others share is where the team was imported to; more than one, or a negative one, says it was but not
+            // where. Without any proof the file cannot be told from an ordinary one.
+            if (proof.Values.All(p => p.Distance == 0) ) return null;
+            var hasZero = proof.Values.Any(p => p.Distance == 0);
+            var others = proof.Values.Where(p => p.Distance != 0).Select(p => p.Distance).Distinct().ToList();
+            var offset = others is [> 0] ? others[0]!.Value : 0;
+            var result = new Dictionary<long, (long Number, long? Item, long? Proven)>();
+            foreach (var (d, number) in numbers)
+            {
+                if (proof.TryGetValue(d, out var p))
+                {
+                    if (p.Distance == 0) continue;
+                    result[d] = (number, offset > 0 && p.Distance == offset ? p.Item : null, p.Item);
+                }
+                else
+                    result[d] = (number, offset > 0 && !hasZero && ids.Contains(number + offset) ? number + offset : null, null);
+            }
+            var proven = proof.Values.Where(p => offset > 0 && p.Distance == offset && p.Item is not null).Select(p => p.Item!.Value).ToList();
+            // With no deliverable of distance 0 every item moved by the same number; beside one only the proven ones are known to have.
+            var shifted = offset == 0 || proven.Count == 0 ? [] : hasZero ? proven.ToHashSet() : items.Where(i => i.Id > offset && i.Id <= proven.Max()).Select(i => i.Id).ToHashSet();
+            return new OldNumbering(result, offset, shifted);
         }
     }
 
