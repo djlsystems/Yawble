@@ -2033,7 +2033,9 @@ export interface BoardTrailLine { id: number; at: string; source: string; kind: 
 export interface BoardCardDetail extends BoardCard { trail: BoardTrailLine[]; itemTitle?: string }
 /**
  * board.list's parameters, in three shapes:
- * - { team?, doneLimit? } (the board's poll): the uncleared cards; Done capped to its newest doneLimit (default 200, by updated_at).
+ * - { team?, doneLimit?, doneMember?, doneQ? } (the board's poll): the uncleared cards; Done capped to its newest doneLimit
+ *   (default 200, by updated_at). doneMember (any letter case) and doneQ (title, body, item, member or team name) narrow
+ *   the Done cards only; an older core ignores them.
  * - { team?, cleared: true, limit?, before?, q? }: a page of cleared cards (BoardClearedPage); limit default 50, at most 200;
  *   before is the previous page's `next`; q matches title or body, any letter case.
  * - { team?, includeCleared: true }: every card, cleared ones too (older callers; the app no longer sends it).
@@ -2043,15 +2045,22 @@ export type BoardListParams = {
   team?: string; doneLimit?: number;
   cleared?: boolean; limit?: number; before?: string | null; q?: string;
   includeCleared?: boolean;
+  doneMember?: string; doneQ?: string;
 };
+/** board.clearDone by filter: every uncleared Done card that matches and was in Done when upTo (a doneMark) was made. */
+export type BoardClearFilter = { team?: string; member?: string; q?: string; upTo: string };
 export interface BoardList {
   lanes: { id: LaneId; label: string }[]; cards: BoardCard[]; teams: { id: TeamUid; name: string }[];
   /** Cards cleared from the board for the list's team filter (an older core sends none). */
   clearedCount?: number;
-  /** The default list: uncleared Done cards in all (cards holds the newest doneLimit of them). An older core sends none. */
+  /** The default list: uncleared Done cards in all that match team, doneMember and doneQ (cards holds the newest doneLimit of them). An older core sends none. */
   doneTotal?: number;
-  /** The default list: there are more uncleared Done cards than it holds (Show more raises doneLimit). An older core sends none. */
+  /** The default list: there are more such Done cards than it holds (Show more raises doneLimit). An older core sends none. */
   doneMore?: boolean;
+  /** The default list: opaque; board.clearDone's filter.upTo. An older core sends none. */
+  doneMark?: string;
+  /** The default list: the Done filter used (q trimmed). An older core sends none. */
+  doneFilter?: { member: string | null; q: string | null };
 }
 /** board.list { cleared: true }: one page of cleared cards, newest cleared first (then by id). */
 export interface BoardClearedPage {

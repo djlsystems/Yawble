@@ -3,7 +3,8 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vu
 import HostRunChips from '../components/HostRunChips.vue';
 import { hostTasksOf, type HostTask } from '../../../shared/hostTasks';
 import { usePoll } from '../usePoll';
-import type { BoardCard, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
+import type { BoardCard, BoardClearFilter, BoardList, ConnectionAttention } from '../../../shared/coreTypes';
+import { confirmDialog, confirmState, type ConfirmState } from '../confirm';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { displayName } from '../faces/faces';
@@ -28,9 +29,10 @@ import { openDeliverablesPage } from '../deliverables/page';
  * THE BOARD: every team's cards in four lanes - To Do, In Progress, Needs You, Done - newest change first in each.
  * A card is one member's piece of a deliverable (or a piece the Manager planned and has not given out yet). Filters by
  * team and member, a search box over what is shown, the backlog, and a card's panel on the right.
- * Done shows its newest cards with "Show more". Done's Clear hides exactly the Done cards shown from the board; nothing
- * is deleted, "Show cleared" lists them dimmed with Restore, in pages with a search, and a cleared card moved out of Done
- * shows again by itself.
+ * Done shows its newest cards with "Show more"; its number (header, phone tab, the top right total) is every finished
+ * card the filters match, listed or not. Done's Clear asks once and clears all of those from the board; nothing is
+ * deleted, "Show cleared" lists them dimmed with Restore, in pages with a search, and a cleared card moved out of Done
+ * shows again by itself. An older core (no doneMark) clears only the Done cards shown, without asking.
  */
 const props = defineProps<{ api?: YawbleApi; pollMs?: number; teamId?: string | null; cardId?: string | null; lane?: string | null }>();
 const emit = defineEmits<{ openTeam: [teamId: string]; backlog: []; connections: []; cardShown: []; laneShown: [] }>();
@@ -47,11 +49,24 @@ watch(() => props.cardId, (id) => { if (id != null) { openCard.value = id; emit(
 const panel = ref<InstanceType<typeof CardPanel> | null>(null);
 const poll = usePoll(() => Promise.all([load(), loadReconnect(), loadLimit()]), props.pollMs ?? 2000, { autoStart: false, immediate: false });
 
+/**
+ * Member names seen on cards, as team and name. A core that narrows Done to the member or search filter sends fewer
+ * names then, so what an unfiltered answer showed is kept: the member list never shrinks because of a filter.
+ */
+const known = shallowRef<{ team: string; member: string }[]>([]);
+function remember(cards: BoardCard[], ofTeam: string, narrowed: boolean) {
+  // An unfiltered answer replaces what is known for the teams it covers; a narrowed one only adds.
+  const kept = narrowed ? known.value : known.value.filter((k) => ofTeam && k.team !== ofTeam);
+  const all = new Map(kept.map((k) => [`${k.team}\n${k.member}`, k]));
+  for (const c of cards) if (c.member) all.set(`${c.team}\n${c.member}`, { team: c.team, member: c.member });
+  known.value = [...all.values()];
+}
 const members = computed(() => {
   const set = new Set<string>();
-  for (const c of board.value?.cards ?? []) if (c.member && (!team.value || c.team === team.value)) set.add(c.member);
+  for (const k of known.value) if (!team.value || k.team === team.value) set.add(k.member);
   // A member whose host run goes may be filtered to as well (its run shows in In Progress).
   for (const r of hostRuns.value) if (r.member && (!team.value || r.team === team.value)) set.add(r.member);
+  if (member.value) set.add(member.value);
   return [...set].sort();
 });
 function matches(c: BoardCard): boolean {
@@ -59,10 +74,51 @@ function matches(c: BoardCard): boolean {
   return (!team.value || c.team === team.value) && (!member.value || c.member === member.value)
     && (!q || `${c.title} ${c.body} ${c.item ?? ''} ${c.member ?? ''} ${c.team}`.toLowerCase().includes(q));
 }
-const shown = computed(() => (board.value?.cards ?? []).filter(matches));
 
+/** A core that sends doneMark narrows Done itself, counts what matches and can clear it all. */
+const marks = computed(() => board.value?.doneMark !== undefined);
+/** The team the answer on screen was asked for (the answer does not say it). */
+const boardTeam = ref('');
+/** Such a core's Done cards and total are those of the filters now set. */
+const doneCurrent = computed(() => {
+  const f = board.value?.doneFilter;
+  return marks.value && !!f && boardTeam.value === team.value
+    && (f.member ?? '').toLowerCase() === member.value.toLowerCase() && (f.q ?? '') === search.value.trim();
+});
+/** The answer on screen is for other filters: its counts are not these filters' and Done cannot be cleared yet. */
+const donePending = computed(() => marks.value && !doneCurrent.value);
+// The page does not filter Done again once the core has: its search reads more than the page holds.
+const shown = computed(() => (board.value?.cards ?? []).filter((c) => (c.lane === 'done' && doneCurrent.value) || matches(c)));
 const shownDone = computed(() => inLane(shown.value, 'done'));
-const clearTitle = computed(() => `Hide the ${shownDone.value.length} card${shownDone.value.length === 1 ? '' : 's'} shown in Done from the board; nothing is deleted`);
+
+/** The core's total is that of the cards these filters mean (an older core's ignores the member and search filters). */
+const totalFits = computed(() => (marks.value ? doneCurrent.value
+  : !member.value && !search.value.trim() && boardTeam.value === team.value));
+/** Done's number: the core's total when it fits, else the cards listed (older core); null while it is not known. */
+const doneNumber = computed<number | null>(() => {
+  if (donePending.value) return null;
+  const total = board.value?.doneTotal;
+  return total != null && totalFits.value ? total : shownDone.value.length;
+});
+const fmt = (n: number) => n.toLocaleString('en-US');
+/** Said above the Done cards when they are not all of what Done's number, or its filters, mean. */
+const doneNote = computed(() => {
+  const b = board.value;
+  if (!b || b.doneTotal == null || donePending.value) return '';
+  const listed = shownDone.value.length;
+  if (!totalFits.value) return b.doneMore ? 'Counts only the loaded cards.' : '';
+  return b.doneTotal > listed ? `Showing the newest ${fmt(listed)} of ${fmt(b.doneTotal)}` : '';
+});
+const filtered = computed(() => !!(team.value || member.value || search.value.trim()));
+
+const cardsWord = (n: number) => `${fmt(n)} finished card${n === 1 ? '' : 's'}`;
+const clearShown = computed(() => (marks.value ? (board.value?.doneTotal ?? 0) > 0 : shownDone.value.length > 0));
+const clearTitle = computed(() => {
+  if (!marks.value) return `Hide the ${shownDone.value.length} card${shownDone.value.length === 1 ? '' : 's'} shown in Done from the board; nothing is deleted`;
+  const n = doneNumber.value;
+  if (n === null) return 'Done is still loading for these filters';
+  return `Clear ${filtered.value ? 'the' : 'all'} ${cardsWord(n)}${filtered.value ? ' matching the filters' : ''} from the board; nothing is deleted`;
+});
 
 /**
  * Done shows its newest cards; "Show more" raises the cap by a page, kept across polls while the view is open.
@@ -72,7 +128,7 @@ const doneMore = computed(() => !!board.value?.doneMore);
 const doneMoreTitle = computed(() => {
   const total = board.value?.doneTotal;
   const n = inLane(board.value?.cards ?? [], 'done').length;
-  return total != null ? `Showing the newest ${n} of ${total} done cards; show ${DonePage} more` : `Show ${DonePage} more done cards`;
+  return total != null ? `Showing the newest ${fmt(n)} of ${fmt(total)} done cards; show ${DonePage} more` : `Show ${DonePage} more done cards`;
 });
 function showMoreDone() { doneLimit.value += DonePage; void load(); }
 
@@ -133,7 +189,17 @@ function onClearedSearch() {
   if (searchTimer) clearTimeout(searchTimer);
   searchTimer = setTimeout(() => { searchTimer = null; void loadCleared('first'); }, ClearedSearchMs);
 }
-watch(team, () => { void load(); void loadCleared('first'); });
+/** The board's search as sent to the core for Done: once typing pauses. */
+const sentQ = ref('');
+let doneSearchTimer: ReturnType<typeof setTimeout> | null = null;
+function stopDoneSearch() { if (doneSearchTimer) clearTimeout(doneSearchTimer); doneSearchTimer = null; }
+watch(search, (s) => {
+  stopDoneSearch();
+  if (s.trim() === sentQ.value) return;
+  doneSearchTimer = setTimeout(() => { doneSearchTimer = null; sentQ.value = search.value.trim(); }, ClearedSearchMs);
+});
+watch([team, member, sentQ], () => { void load(); });
+watch(team, () => { void loadCleared('first'); });
 // The last cleared card restored (here or elsewhere): nothing is left to list, so the list closes.
 watch(clearedCount, (n) => { if (n === 0 && showCleared.value) toggleCleared(); });
 
@@ -143,7 +209,33 @@ const work = useBusy();
 function afterAction() { if (!api.onEvent) boardChanged(); }
 /** The board changed (a clear, a restore, a card moved): the board and, when it is open, the cleared list. */
 function boardChanged() { void load(); void loadCleared('refresh'); }
-const clearDone = () => work.run('clear', doClearDone);
+function clearDone() {
+  if (marks.value) void askClearAll();
+  else void work.run('clear', doClearDone);
+}
+/** The question of "Clear" while it is open; leaving the view takes it away unless its action goes. */
+let asked: ConfirmState | null = null;
+/**
+ * A core with doneMark: asks once, then clears every finished card the filters match, listed or not. The number, the
+ * filters and the mark are those of the moment the question opens, so a card that arrives meanwhile stays.
+ */
+async function askClearAll() {
+  const b = board.value;
+  const n = doneNumber.value;
+  if (!b?.doneMark || !n) return;
+  const filter: BoardClearFilter = {
+    team: team.value || undefined, member: member.value || undefined, q: search.value.trim() || undefined, upTo: b.doneMark,
+  };
+  const only = filtered.value ? ' Only the cards matching the filters are cleared.' : '';
+  const answer = confirmDialog({
+    message: `Clear ${cardsWord(n)} from the board?${only} Nothing is deleted; Show cleared lists ${n === 1 ? 'it' : 'them'}.`,
+    okLabel: 'Clear', busyLabel: 'Clearing…',
+    run: async () => { await api.call('board.clearDone', { filter }); afterAction(); },
+  });
+  asked = confirmState.value;
+  await answer;
+}
+/** An older core: the Done cards on screen, by id. */
 async function doClearDone() {
   // Exactly the Done cards on screen: never ones the filters hide, nor ones that arrived since the last load.
   const ids = shownDone.value.map((c) => c.id);
@@ -160,7 +252,6 @@ async function doRestore(id: number) {
     afterAction();
   } catch (e) { error.value = errorText(e); }
 }
-const filtered = computed(() => !!(team.value || member.value || search.value.trim()));
 
 /** One board.list at a time: a call asked for while one runs (the poll, an event) becomes one more call after it. */
 let loading: Promise<void> | null = null;
@@ -171,9 +262,16 @@ function load(): Promise<void> {
     do {
       again = false;
       try {
-        const list = await listBoard(api, { team: team.value || undefined, doneLimit: doneLimit.value > DonePage ? doneLimit.value : undefined });
+        const askedTeam = team.value;
+        const narrow = { member: member.value, q: sentQ.value };
+        const list = await listBoard(api, {
+          team: askedTeam || undefined, doneLimit: doneLimit.value > DonePage ? doneLimit.value : undefined,
+          doneMember: narrow.member || undefined, doneQ: narrow.q || undefined,
+        });
         // An older core may still send cleared cards with the rest: they never show on the board.
         board.value = { ...list, cards: list.cards.filter((c) => !c.clearedAt) };
+        boardTeam.value = askedTeam;
+        remember(board.value.cards, askedTeam, list.doneMark !== undefined && !!(narrow.member || narrow.q));
         error.value = null;
         if (props.teamId != null && team.value === '' && !loadedOnce) team.value = board.value.teams.find((t) => t.id === props.teamId)?.name ?? '';
         loadedOnce = true;
@@ -205,7 +303,7 @@ const expiryAsks = ref(0);
 /** Stalled and blocked-on-the-person deliverables shown in Needs You (NeedsYouEntries loads and answers them). */
 const entryAsks = ref(0);
 
-function clear() { team.value = ''; member.value = ''; search.value = ''; }
+function clear() { stopDoneSearch(); team.value = ''; member.value = ''; search.value = ''; sentQ.value = ''; }
 /** The Deliverables page, filtered to the team the board shows (all teams when it shows every team). */
 function openDeliverables() { openDeliverablesPage({ teamId: board.value?.teams.find((t) => t.name === team.value)?.id ?? null }); }
 
@@ -226,6 +324,13 @@ const shownRuns = computed(() => hostRuns.value.filter((r) => (!team.value || r.
 
 /** A lane's count: its cards shown, and in Needs You what else needs the person. */
 const laneCount = (id: string) => inLane(shown.value, id).length + (id === 'blocked' ? reconnect.value.length + networkAsks.value + toolAsks.value + folderAsks.value + programAsks.value + expiryAsks.value + entryAsks.value : 0);
+/** A lane's count as written: Done's is its number (doneNumber), "…" while that is not known. */
+function countText(id: string): string {
+  if (id !== 'done') return String(laneCount(id));
+  return doneNumber.value === null ? '…' : fmt(doneNumber.value);
+}
+/** The top right: the other lanes' cards shown and Done's number. */
+const allCount = computed(() => (doneNumber.value === null ? null : shown.value.filter((c) => c.lane !== 'done').length + doneNumber.value));
 
 // A phone: one lane at a time, chosen with the lane tabs (each with its count) or by swiping left or right.
 // The other lanes stay mounted (hidden), so Needs You's asks keep counting.
@@ -254,7 +359,12 @@ onMounted(() => {
   }) ?? null;
   poll.start();
 });
-onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
+onBeforeUnmount(() => {
+  off?.();
+  if (searchTimer) clearTimeout(searchTimer);
+  stopDoneSearch();
+  if (asked && confirmState.value === asked && !asked.busy) asked.resolve(false);
+});
 </script>
 
 <template>
@@ -267,7 +377,7 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
         <input v-model="search" type="search" placeholder="Search cards" data-test="board-search" />
         <button v-if="filtered" class="link" data-test="board-clear" @click="clear">Clear</button>
         <span class="grow" />
-        <span class="muted small">{{ shown.length }} card{{ shown.length === 1 ? '' : 's' }}</span>
+        <span class="muted small" data-test="board-count">{{ allCount === null ? '…' : fmt(allCount) }} card{{ allCount === 1 ? '' : 's' }}</span>
         <button data-test="board-backlog" @click="emit('backlog')">Backlog</button>
         <button data-test="board-deliverables" :title="team ? `${team}'s deliverables` : 'Every team\'s deliverables'" @click="openDeliverables">Deliverables</button>
       </div>
@@ -276,7 +386,7 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
       <nav v-if="board && phone" class="lane-tabs" role="tablist" aria-label="Lanes" data-test="lane-tabs">
         <button v-for="l in board.lanes" :key="l.id" type="button" role="tab" class="lane-tab" :class="[`lane-${l.id}`, { on: activeLane === l.id }]"
           :aria-selected="activeLane === l.id" :data-test="`lane-tab-${l.id}`" @click="lane = l.id">
-          <span class="lname">{{ l.label }}</span><span class="count" data-test="lane-tab-count">{{ laneCount(l.id) }}</span>
+          <span class="lname">{{ l.label }}</span><span class="count" data-test="lane-tab-count">{{ countText(l.id) }}</span>
         </button>
       </nav>
       <div v-if="board" class="lanes" data-test="board-lanes" @pointerdown="phone && swipe.down($event)" @pointerup="phone && swipe.up($event)" @pointercancel="swipe.cancel()">
@@ -285,9 +395,10 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
             <span v-if="l.id === 'in-progress' && runLimit !== null" class="count" data-test="lane-in-progress-count"
               :title="`${laneCount(l.id)} in progress; the global run limit is ${runLimit}`">{{ laneCount(l.id) }} of <button type="button" class="link limit-link"
                 data-test="run-limit-link" title="Change the global run limit" @click="editLimit = true">{{ runLimit }}</button></span>
-            <span v-else class="count">{{ laneCount(l.id) }}</span>
-            <button v-if="l.id === 'done' && shownDone.length" class="link small clear-done" data-test="board-clear-done"
-              :title="clearTitle" :disabled="work.is('clear')" :aria-busy="work.is('clear')" @click="clearDone"><BusyLabel :busy="work.is('clear')" text="Clearing…">Clear</BusyLabel></button></header>
+            <span v-else class="count">{{ countText(l.id) }}</span>
+            <button v-if="l.id === 'done' && clearShown" class="link small clear-done" data-test="board-clear-done"
+              :title="clearTitle" :disabled="work.is('clear') || donePending" :aria-busy="work.is('clear')" @click="clearDone"><BusyLabel :busy="work.is('clear')" text="Clearing…">Clear</BusyLabel></button></header>
+          <p v-if="l.id === 'done' && doneNote" class="done-note" data-test="board-done-note">{{ doneNote }}</p>
           <div v-if="l.id === 'blocked' && reconnect.length" class="cards reconnect">
             <button v-for="c in reconnect" :key="c.id" class="reconnect-card" :data-test="`needs-reconnect-${c.id}`" @click="emit('connections')">
               <b>The connection {{ c.name }} needs reconnecting</b>
@@ -309,7 +420,7 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
           <TransitionGroup tag="div" name="card" class="cards">
             <BoardCardItem v-for="c in inLane(shown, l.id)" :key="c.id" :card="c" :selected="openCard === c.id" @open="openCard = c.id" />
           </TransitionGroup>
-          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks || entryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : 'No cards.' }}</p>
+          <p v-if="!inLane(shown, l.id).length && !(l.id === 'blocked' && (reconnect.length || networkAsks || toolAsks || folderAsks || programAsks || expiryAsks || entryAsks))" class="none">{{ l.id === 'blocked' ? 'Nothing needs you.' : l.id === 'done' && donePending ? 'Loading…' : 'No cards.' }}</p>
           <button v-if="l.id === 'done' && doneMore" type="button" class="link small show-more" data-test="board-done-more"
             :title="doneMoreTitle" @click="showMoreDone">Show more</button>
           <template v-if="l.id === 'done' && clearedCount > 0">
@@ -332,7 +443,7 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
           </template>
         </section>
       </div>
-      <p v-if="board && !board.cards.length" class="hint muted" data-test="board-empty">
+      <p v-if="board && !board.cards.length && !member && !search.trim() && !donePending" class="hint muted" data-test="board-empty">
         Cards appear here as your teams work: one per member per piece of work. Put work in the Backlog and dispatch it to a
         team, or tell a team's Manager what you want, and its Manager plans the cards.
       </p>
@@ -360,6 +471,7 @@ onBeforeUnmount(() => { off?.(); if (searchTimer) clearTimeout(searchTimer); });
 .lane-blocked .lname { color: var(--warn-edge); }
 .cards { display: flex; flex-direction: column; gap: 8px; padding: 0 10px 10px; overflow-y: auto; }
 .none { color: var(--muted); font-size: 12.5px; padding: 0 12px 12px; margin: 0; }
+.done-note { flex: none; color: var(--muted); font-size: 12px; padding: 0 12px 6px; margin: 0; }
 .clear-done { margin-left: auto; padding: 0 2px; color: var(--muted); }
 .clear-done:hover { color: var(--accent); }
 .show-cleared { align-self: flex-start; padding: 0 12px 10px; color: var(--muted); }

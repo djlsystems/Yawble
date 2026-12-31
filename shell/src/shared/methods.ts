@@ -9,7 +9,7 @@
 import type {
   AlwaysAllowAnswer, LinkAllows,
   AgentModelList, AgentProfileRow, AgentTestSession, AgentTestStarted, AgentVersionStatus, ApiPeekResult, ApiRow,
-  AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardClearedPage, BoardList,
+  AppVersion, ArgRefusal, BacklogAttachmentFile, BacklogItem, BacklogItemDetail, BackupItem, BoardCardDetail, BoardClearFilter, BoardClearedPage, BoardList,
   BoardListParams,
   BranchRealignResult, BranchSyncResult, CommandLines, CommitDiff, CommitRange, CommitShow, CommitsResolved,
   CompanionActionStatus, CompanionList, CompanionStatus, ConciergeDefaults, ConciergeWatch, Connection,
@@ -314,7 +314,8 @@ export const CORE_METHODS = {
   'backlog.restore': m<{ id: number }, BacklogItem>(),
 
   'board.card': m<{ id: number | Ident }, BoardCardDetail>(),
-  'board.clearDone': m<{ ids: number[] }, { cleared: number }>(),
+  /** ids: those Done cards; filter (a core that sends doneMark): every Done card it matches, listed or not. */
+  'board.clearDone': m<{ ids: number[] } | { filter: BoardClearFilter }, { cleared: number }>(),
   'board.comment': m<{ id: number; text: string }, BoardCardDetail>(),
   'board.edit': m<{ id: number; title?: string; status?: CardStatus; note?: string }, BoardCardDetail>(),
   /** The answer's shape follows the params: { cleared: true } answers a BoardClearedPage, anything else a BoardList. */

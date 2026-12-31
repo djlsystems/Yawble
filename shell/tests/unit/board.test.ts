@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
 import { asLoose } from './loose-call';
 import { flushPromises, mount } from '@vue/test-utils';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import BoardView from '../../src/renderer/src/board/BoardView.vue';
+import ConfirmDialog from '../../src/renderer/src/components/ConfirmDialog.vue';
+import { confirmState } from '../../src/renderer/src/confirm';
 import type { BoardCard } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 
@@ -180,10 +182,17 @@ describe('the Board: Clear done', () => {
    * A fake core with Done cards in two teams, answering board.list as the core does: the poll ({team?, doneLimit?})
    * gives the uncleared cards with Done capped to its newest doneLimit (200), and clearedCount, doneTotal, doneMore;
    * {cleared: true, limit?, before?, q?} gives a page of cleared cards, newest (highest id) first, and next.
-   * clearDone hides the ids given that are in Done; restore brings one back; both push board.changed, as the core does.
+   * clearDone hides the ids given that are in Done, or with a filter every Done card it matches that was in Done at its
+   * upTo mark; restore brings one back; both push board.changed, as the core does.
+   * core: 'marks' = doneMember and doneQ narrow Done, and the answer has doneMark and doneFilter; 'total' = an older
+   * core (those params ignored, no mark); 'bare' = an older one still, without doneTotal and doneMore.
    */
-  function clearingApi(extra: BoardCard[] = []) {
+  function clearingApi(extra: BoardCard[] = [], core: 'marks' | 'total' | 'bare' = 'marks') {
     const calls: { method: string; params: any }[] = [];
+    const marks = new Map<string, Set<number>>();
+    const finds = (c: BoardCard, member?: string | null, q?: string | null) =>
+      (!member || (c.member ?? '').toLowerCase() === member.toLowerCase())
+      && (!q || `${c.title} ${c.body} ${c.item ?? ''} ${c.member ?? ''} ${c.team}`.toLowerCase().includes(q.toLowerCase()));
     const cards = [
       card(1, 'in-progress', 'running', 'DeveloperPriya', 'Write the README'),
       card(4, 'done', 'handback', 'DeveloperKofi', 'Greet in French', 'i18n'),
@@ -209,16 +218,26 @@ describe('the Board: Clear done', () => {
             return { cards: page, clearedCount, next: all.length > page.length ? page[page.length - 1]!.id : null };
           }
           const open = ofTeam.filter((c) => !hidden.has(c.id));
-          const done = open.filter((c) => c.lane === 'done').sort((a, b) => b.id - a.id);
+          const doneFilter = { member: (core === 'marks' && params?.doneMember) || null, q: (core === 'marks' && params?.doneQ?.trim()) || null };
+          const done = open.filter((c) => c.lane === 'done' && finds(c, doneFilter.member, doneFilter.q)).sort((a, b) => b.id - a.id);
           const kept = new Set(done.slice(0, params?.doneLimit ?? 200).map((c) => c.id));
+          const doneMark = `mark-${marks.size + 1}`;
+          marks.set(doneMark, new Set(cards.filter((c) => c.lane === 'done' && !hidden.has(c.id)).map((c) => c.id)));
           return {
             lanes, teams: [{ id: 'tm1', name: 'payments' }, { id: 'tm2', name: 'i18n' }],
             cards: open.filter((c) => c.lane !== 'done' || kept.has(c.id)).map((c) => ({ ...c, clearedAt: null })),
-            clearedCount, doneTotal: done.length, doneMore: done.length > kept.size,
+            clearedCount,
+            ...(core === 'bare' ? {} : { doneTotal: done.length, doneMore: done.length > kept.size }),
+            ...(core === 'marks' ? { doneMark, doneFilter } : {}),
           };
         }
         if (method === 'board.clearDone') {
-          const n = cards.filter((c) => params.ids.includes(c.id) && c.lane === 'done' && !hidden.has(c.id));
+          const f = params.filter;
+          if (f && (core !== 'marks' || !marks.has(f.upTo))) throw new Error('bad_params');
+          const wanted = (c: BoardCard) => (f
+            ? marks.get(f.upTo)!.has(c.id) && (!f.team || c.team === f.team) && finds(c, f.member, f.q)
+            : params.ids.includes(c.id));
+          const n = cards.filter((c) => c.lane === 'done' && !hidden.has(c.id) && wanted(c));
           n.forEach((c) => hidden.add(c.id));
           if (n.length) changed();
           return { cleared: n.length };
@@ -232,12 +251,12 @@ describe('the Board: Clear done', () => {
       },
       onEvent: (l: (e: { event: string; data: unknown }) => void) => { listeners.add(l); return () => listeners.delete(l); },
     } as unknown as YawbleApi;
-    return { api, calls, hidden, changed };
+    return { api, calls, hidden, changed, cards };
   }
   const lists = (calls: { method: string }[]) => calls.filter((c) => c.method === 'board.list').length;
 
-  it('shows Clear only when Done has cards, and clears exactly the Done cards shown', async () => {
-    const { api, calls } = clearingApi();
+  it('an older core: shows Clear only when Done has cards, and clears exactly the Done cards shown, without asking', async () => {
+    const { api, calls } = clearingApi([], 'total');
     const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
     await flushPromises();
     expect(calls[0]).toEqual({ method: 'board.list', params: {} }); // the poll: no cleared cards, the core's Done cap
@@ -251,6 +270,7 @@ describe('the Board: Clear done', () => {
     await flushPromises();
     expect(calls.filter((c) => c.method === 'board.list').at(-1)!.params).toEqual({ team: 'payments' }); // the count is the team's
     await w.get('[data-test=board-member]').setValue('DeveloperPriya');
+    await flushPromises();
     expect(w.get('[data-test=board-clear-done]').attributes('title')).toBe('Hide the 1 card shown in Done from the board; nothing is deleted');
     const before = lists(calls);
     await w.get('[data-test=board-clear-done]').trigger('click');
@@ -276,7 +296,7 @@ describe('the Board: Clear done', () => {
   });
 
   it('without events (an older bridge) an action reloads by itself', async () => {
-    const { api, calls } = clearingApi();
+    const { api, calls } = clearingApi([], 'total');
     (api as any).onEvent = undefined;
     const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
     await flushPromises();
@@ -552,6 +572,241 @@ describe('the Board: Clear done', () => {
     expect(w.findAll('[data-test^=cleared-card-]')).toHaveLength(220);
     expect(w.get('[data-test=board-show-cleared]').text()).toBe('Hide cleared (220)');
     expect(w.find('[data-test=board-cleared-more]').exists()).toBe(false); // next: null
+  });
+
+  // ---- Done's number and Clear over every finished card ----
+
+  /** The board with the window's confirm dialog beside it (App.vue mounts it once). */
+  async function board(api: YawbleApi) {
+    const dialog = mount(ConfirmDialog, { attachTo: document.body });
+    const w = mount(BoardView, { props: { api, pollMs: 60_000 } });
+    await flushPromises();
+    return { w, dialog };
+  }
+  afterEach(() => { confirmState.value = null; vi.unstubAllGlobals(); document.body.innerHTML = ''; });
+  const header = (w: ReturnType<typeof mount>) => w.get('[data-test=lane-done] header .count').text();
+  const total = (w: ReturnType<typeof mount>) => w.get('[data-test=board-count]').text();
+  const listed = (w: ReturnType<typeof mount>) => w.get('[data-test=lane-done]').findAll('[data-card]').length;
+  const note = (w: ReturnType<typeof mount>) => w.find('[data-test=board-done-note]');
+  const press = (key: string) => document.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  const clears = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'board.clearDone').map((c) => c.params);
+  const polled = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'board.list' && !c.params?.cleared).at(-1)!.params;
+  const memberNames = (w: ReturnType<typeof mount>) => w.findAll('[data-test=board-member] option').map((o) => o.attributes('value'));
+  /** 1,745 Done cards: cards 4, 5 and 6 (old, so not among the newest 200), one new one of Kofi's and 1,741 of Priya's. */
+  const lots = () => [...many(1000, 1741), card(9000, 'done', 'done', 'DeveloperKofi', 'Greet in German', 'i18n')];
+
+  it('says Done\'s real number in the header and the top right, with what is listed of it', async () => {
+    const { api } = clearingApi(lots());
+    const { w } = await board(api);
+    expect(listed(w)).toBe(200);
+    expect(header(w)).toBe('1,745');
+    expect(total(w)).toBe('1,746 cards'); // and the one in progress
+    expect(note(w).text()).toBe('Showing the newest 200 of 1,745');
+    expect(w.get('[data-test=board-clear-done]').attributes('title')).toBe('Clear all 1,745 finished cards from the board; nothing is deleted');
+    await w.get('[data-test=board-done-more]').trigger('click');
+    await flushPromises();
+    expect(note(w).text()).toBe('Showing the newest 400 of 1,745');
+  });
+
+  it('a phone\'s Done tab has the real number and its lane says what is listed', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), media: q, addEventListener() {}, removeEventListener() {} }));
+    const { api } = clearingApi(lots());
+    const { w } = await board(api);
+    expect(w.get('[data-test=lane-tab-done] [data-test=lane-tab-count]').text()).toBe('1,745');
+    await w.get('[data-test=lane-tab-done]').trigger('click');
+    expect(note(w).text()).toBe('Showing the newest 200 of 1,745');
+  });
+
+  it('Clear asks once and clears every finished card, listed or not', async () => {
+    const { api, calls, hidden } = clearingApi(lots());
+    const { w, dialog } = await board(api);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    expect(dialog.get('[data-test=confirm-message]').text()).toBe('Clear 1,745 finished cards from the board? Nothing is deleted; Show cleared lists them.');
+    expect(clears(calls)).toEqual([]);
+    const mark = calls.filter((c) => c.method === 'board.list').length;
+    await dialog.get('[data-test=confirm-ok]').trigger('click');
+    await flushPromises();
+    expect(clears(calls)).toEqual([{ filter: { upTo: `mark-${mark}` } }]);
+    expect(hidden.size).toBe(1745);
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(false);
+    expect(header(w)).toBe('0');
+    expect(total(w)).toBe('1 card');
+    expect(note(w).exists()).toBe(false);
+    expect(w.find('[data-test=board-clear-done]').exists()).toBe(false);
+    expect(w.get('[data-test=lane-done]').text()).toContain('No cards.');
+  });
+
+  it('says one card as one, and Cancel clears nothing', async () => {
+    const { api, calls, cards } = clearingApi();
+    cards.splice(2, 2); // only card 4 stays in Done
+    const { w, dialog } = await board(api);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    expect(dialog.get('[data-test=confirm-message]').text()).toBe('Clear 1 finished card from the board? Nothing is deleted; Show cleared lists it.');
+    await dialog.get('[data-test=confirm-cancel]').trigger('click');
+    await flushPromises();
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(false);
+    expect(clears(calls)).toEqual([]);
+  });
+
+  it('the member filter narrows Done in the core, keeps every member in the list and clears only that member\'s', async () => {
+    const { api, calls, hidden } = clearingApi(lots());
+    const { w, dialog } = await board(api);
+    const names = memberNames(w);
+    expect(names).toEqual(['', 'DeveloperKofi', 'DeveloperPriya']);
+    await w.get('[data-test=board-member]').setValue('DeveloperKofi');
+    await flushPromises();
+    expect(polled(calls)).toEqual({ doneMember: 'DeveloperKofi' });
+    expect(listed(w)).toBe(2); // card 4 too, which the page did not hold before
+    expect(header(w)).toBe('2');
+    expect(total(w)).toBe('2 cards');
+    expect(memberNames(w)).toEqual(names);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    expect(dialog.get('[data-test=confirm-message]').text()).toBe('Clear 2 finished cards from the board? Only the cards matching the filters are cleared. Nothing is deleted; Show cleared lists them.');
+    await dialog.get('[data-test=confirm-ok]').trigger('click');
+    await flushPromises();
+    expect(clears(calls)[0].filter).toMatchObject({ member: 'DeveloperKofi' });
+    expect([...hidden].sort((a, b) => a - b)).toEqual([4, 9000]);
+  });
+
+  it('the search goes to the core once typing pauses, is not filtered again, and clears only what matches', async () => {
+    const { api, calls, hidden } = clearingApi(lots());
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const { w, dialog } = await board(api);
+      const before = calls.filter((c) => c.method === 'board.list').length;
+      await w.get('[data-test=board-search]').setValue('fren');
+      vi.advanceTimersByTime(200);
+      await w.get('[data-test=board-search]').setValue('french ');
+      vi.advanceTimersByTime(299);
+      await flushPromises();
+      expect(calls.filter((c) => c.method === 'board.list')).toHaveLength(before); // still typing
+      expect(header(w)).toBe('…');
+      expect(total(w)).toBe('… cards');
+      expect(w.get('[data-test=board-clear-done]').attributes('disabled')).toBeDefined();
+      vi.advanceTimersByTime(1);
+      await flushPromises();
+      expect(polled(calls)).toEqual({ doneQ: 'french' });
+      expect(header(w)).toBe('1');
+      expect(listed(w)).toBe(1); // card 4, which the page did not hold before
+      expect(memberNames(w)).toContain('DeveloperPriya');
+      await w.get('[data-test=board-clear-done]').trigger('click');
+      expect(dialog.get('[data-test=confirm-message]').text()).toContain('Only the cards matching the filters are cleared.');
+      await dialog.get('[data-test=confirm-ok]').trigger('click');
+      await flushPromises();
+      expect(clears(calls)[0].filter).toMatchObject({ q: 'french' });
+      expect([...hidden]).toEqual([4]);
+      w.unmount();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('the team filter counts and clears that team\'s', async () => {
+    const { api, calls, hidden } = clearingApi();
+    const { w, dialog } = await board(api);
+    await w.get('[data-test=board-team]').setValue('payments');
+    await flushPromises();
+    expect(header(w)).toBe('2');
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    await dialog.get('[data-test=confirm-ok]').trigger('click');
+    await flushPromises();
+    expect(clears(calls)[0].filter).toMatchObject({ team: 'payments' });
+    expect([...hidden].sort()).toEqual([5, 6]);
+  });
+
+  it('until the answer is for the filters now set, Clear is disabled and no number is shown', async () => {
+    const { api } = clearingApi();
+    const real = asLoose(api.call.bind(api));
+    const held: (() => void)[] = [];
+    (api as any).call = async (method: string, params?: any) => {
+      const answer = await real(method, params);
+      if (method === 'board.list' && params?.doneMember) await new Promise<void>((r) => held.push(r));
+      return answer;
+    };
+    const { w } = await board(api);
+    await w.get('[data-test=board-member]').setValue('DeveloperPriya');
+    await flushPromises();
+    expect(header(w)).toBe('…');
+    expect(w.get('[data-test=board-clear-done]').attributes('disabled')).toBeDefined();
+    held.forEach((r) => r());
+    await flushPromises();
+    expect(header(w)).toBe('1');
+    expect(w.get('[data-test=board-clear-done]').attributes('disabled')).toBeUndefined();
+  });
+
+  it('a card that reaches Done while the question is open stays, and the question does not change', async () => {
+    const { api, calls, cards, hidden, changed } = clearingApi();
+    const { w, dialog } = await board(api);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    cards.push(card(7, 'done', 'done', 'DeveloperPriya', 'Arrived late'));
+    changed();
+    await flushPromises();
+    expect(header(w)).toBe('4');
+    expect(dialog.get('[data-test=confirm-message]').text()).toContain('Clear 3 finished cards');
+    await dialog.get('[data-test=confirm-ok]').trigger('click');
+    await flushPromises();
+    expect(clears(calls)).toEqual([{ filter: { upTo: 'mark-1' } }]);
+    expect(hidden.has(7)).toBe(false);
+    expect(header(w)).toBe('1');
+    expect(w.get('[data-test=lane-done]').text()).toContain('Arrived late');
+  });
+
+  it('nothing closes the question while the clear runs, and an error shows inside it', async () => {
+    const { api } = clearingApi();
+    const real = asLoose(api.call.bind(api));
+    let fail: (e: Error) => void = () => {};
+    let sent = 0;
+    (api as any).call = async (method: string, params?: any) => {
+      if (method !== 'board.clearDone') return real(method, params);
+      sent++;
+      return new Promise((_resolve, reject) => { fail = reject; });
+    };
+    const { w, dialog } = await board(api);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    await dialog.get('[data-test=confirm-ok]').trigger('click');
+    press('Escape');
+    press('Enter');
+    await dialog.get('[data-test=confirm-backdrop]').trigger('mousedown');
+    await dialog.get('[data-test=confirm-cancel]').trigger('click');
+    await dialog.get('[data-test=confirm-close]').trigger('click');
+    await flushPromises();
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(true);
+    expect(dialog.get('[data-test=confirm-ok]').text()).toBe('Clearing…');
+    expect(sent).toBe(1);
+    fail(new Error('the board is busy'));
+    await flushPromises();
+    expect(dialog.get('[data-test=confirm-error]').text()).toContain('the board is busy');
+    expect(dialog.get('[data-test=confirm-ok]').attributes('disabled')).toBeUndefined();
+    press('Escape');
+    await flushPromises();
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(false);
+  });
+
+  it('an older core with doneTotal: the total without a member or search filter, else the loaded cards and saying so', async () => {
+    const { api, calls } = clearingApi(many(100, 250), 'total');
+    const { w, dialog } = await board(api);
+    expect(header(w)).toBe('253');
+    expect(total(w)).toBe('254 cards');
+    expect(note(w).text()).toBe('Showing the newest 200 of 253');
+    await w.get('[data-test=board-member]').setValue('DeveloperPriya');
+    await flushPromises();
+    expect(header(w)).toBe('200');
+    expect(note(w).text()).toBe('Counts only the loaded cards.');
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    await flushPromises();
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(false);
+    expect(clears(calls)[0].ids).toHaveLength(200);
+  });
+
+  it('an older core without doneTotal: the loaded cards, as before', async () => {
+    const { api, calls } = clearingApi(many(100, 250), 'bare');
+    const { w, dialog } = await board(api);
+    expect(header(w)).toBe('200');
+    expect(total(w)).toBe('201 cards');
+    expect(note(w).exists()).toBe(false);
+    expect(w.find('[data-test=board-error]').exists()).toBe(false);
+    await w.get('[data-test=board-clear-done]').trigger('click');
+    await flushPromises();
+    expect(dialog.find('[data-test=confirm-dialog]').exists()).toBe(false);
+    expect(clears(calls)[0].ids).toHaveLength(200);
   });
 
   it('a refresh read over several pages is dropped when a newer read starts between its pages', async () => {

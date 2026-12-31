@@ -13,8 +13,8 @@ export const ClearedPage = 50;
 /** The most cleared cards the core gives in one page, whatever limit is asked for. */
 export const MaxClearedPage = 200;
 
-/** The poll's params: a team's cards only, Done capped to doneLimit. */
-export type BoardPollParams = Pick<BoardListParams, 'team' | 'doneLimit'>;
+/** The poll's params: a team's cards only, Done capped to doneLimit and narrowed to doneMember and doneQ. */
+export type BoardPollParams = Pick<BoardListParams, 'team' | 'doneLimit' | 'doneMember' | 'doneQ'>;
 /** One page of cleared cards: the first, or the one after `before` (the previous page's next); q searches them. */
 export type ClearedParams = Pick<BoardListParams, 'team' | 'limit' | 'q'> & { before?: string };
 
@@ -23,7 +23,7 @@ function given(params: BoardListParams): BoardListParams {
   return Object.fromEntries(Object.entries(params).filter(([, v]) => v !== undefined && v !== ''));
 }
 
-/** The poll: the uncleared cards (team: that team's only), Done capped to doneLimit (the core's own cap when unset). */
+/** The poll: the uncleared cards (team: that team's only), Done capped to doneLimit (the core's own cap when unset) and narrowed to doneMember and doneQ. */
 export async function listBoard(api: YawbleApi, params: BoardPollParams): Promise<BoardList> {
   const list = await api.call('board.list', given(params));
   if (!('lanes' in list)) throw new Error('The core answered the board with a page of cleared cards.');
