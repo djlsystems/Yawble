@@ -785,7 +785,8 @@ public class TeamMoveSourceTests : IDisposable
         await s.Source.ExportAsync(MoveId, Ct);
         await s.Source.WaitAsync(MoveId);
         Assert.Equal("uploaded", s.Source.StateOf(MoveId));
-        Assert.Single(Directory.GetFiles(s.StateDir, "*.package"));
+        // A package a stopped process left behind (the upload deletes its own when it ends).
+        File.WriteAllText(Path.Combine(s.StateDir, MoveId + ".package"), "left over");
 
         // The app was closed for 3 days: its files are that old, and a new process starts with no key in memory.
         foreach (var f in Directory.GetFiles(s.StateDir)) File.SetLastWriteTimeUtc(f, DateTime.UtcNow.AddDays(-3));
