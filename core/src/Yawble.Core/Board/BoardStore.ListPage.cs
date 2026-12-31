@@ -28,24 +28,78 @@ public sealed partial class BoardStore
     /// The board view's cards: every uncleared card not in Done, and the newest <paramref name="doneLimit"/> uncleared
     /// Done cards (by updated_at, then id), all newest first.
     /// </summary>
-    public IReadOnlyList<CardRow> ShownCards(string? team, int doneLimit) =>
-        Query(ShownCardsSql(team), ReadCard, [.. TeamArg(team), ("$n", (object)doneLimit)]);
+    public IReadOnlyList<CardRow> ShownCards(string? team, int doneLimit, DoneFilter? filter = null) =>
+        Query(ShownCardsSql(team, filter), ReadCard, [.. TeamArg(team), .. DoneArgs(filter), ("$n", (object)doneLimit)]);
 
-    internal static string ShownCardsSql(string? team) =>
+    internal static string ShownCardsSql(string? team, DoneFilter? filter = null) =>
         $"""
         SELECT {CardColumns} FROM board_cards WHERE id IN (
             SELECT id FROM board_cards WHERE lane IN ({OpenLanes}) AND cleared_at IS NULL {TeamFilter(team)}
             UNION ALL
-            SELECT id FROM (SELECT id FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)}
+            SELECT id FROM (SELECT id FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)}
                              ORDER BY updated_at DESC, id DESC LIMIT $n))
         ORDER BY updated_at DESC, id DESC;
         """;
 
     /// <summary>How many uncleared cards the team (or every team) has in Done.</summary>
-    public int DoneTotal(string? team) => (int)Scalar(DoneTotalSql(team), TeamArg(team));
+    public int DoneTotal(string? team, DoneFilter? filter = null) => (int)Scalar(DoneTotalSql(team, filter), [.. TeamArg(team), .. DoneArgs(filter)]);
 
-    internal static string DoneTotalSql(string? team) =>
-        $"SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)};";
+    internal static string DoneTotalSql(string? team, DoneFilter? filter = null) =>
+        $"SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)};";
+
+    /// <summary>
+    /// The Done cards' member and search narrowing, for the cards counted, shown and cleared: the card's member (any letter
+    /// case), and the search in its title, body, item, member or team name (SQLite's LIKE: ASCII letters, % _ and \ as themselves).
+    /// </summary>
+    internal static string DoneFilterSql(DoneFilter? f)
+    {
+        var sql = new StringBuilder();
+        if (f?.Member is not null) sql.Append("AND member = $dm COLLATE NOCASE ");
+        if (f?.Q is not null)
+            sql.Append(@"AND (title LIKE $dq ESCAPE '\' OR body LIKE $dq ESCAPE '\' OR item LIKE $dq ESCAPE '\' OR member LIKE $dq ESCAPE '\' OR ")
+                .Append(TeamLink.NameOf("team_id", "team")).Append(@" LIKE $dq ESCAPE '\') ");
+        return sql.ToString();
+    }
+
+    private static (string, object)[] DoneArgs(DoneFilter? f)
+    {
+        List<(string, object)> args = [];
+        if (f?.Member is not null) args.Add(("$dm", f.Member));
+        if (f?.Q is not null) args.Add(("$dq", "%" + EscapeLike(f.Q) + "%"));
+        return [.. args];
+    }
+
+    /// <summary>
+    /// The uncleared Done cards the filter matches, and the mark of this moment, read in ONE statement (so the cards the
+    /// mark stands for are the cards counted). The mark is the board_timeline's newest line number, or the number it
+    /// has given out when its newest lines were deleted: lines are numbered in the order they arrive (AUTOINCREMENT, never
+    /// reused; a team import numbers past the same value), and a card entering Done always writes a Done state line
+    /// (<see cref="RecordState"/>), so a Done line above the mark means the card arrived after it, whatever its updated_at.
+    /// </summary>
+    public (int Total, DoneMark Mark) DoneTotalAndMark(string? team, DoneFilter? filter)
+    {
+        var sql = $"""
+            SELECT (SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)}),
+                   max(coalesce((SELECT max(id) FROM board_timeline), 0), coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'board_timeline'), 0));
+            """;
+        var row = Query(sql, r => (r.GetInt64(0), r.GetInt64(1)), [.. TeamArg(team), .. DoneArgs(filter)]).Single();
+        return ((int)row.Item1, new DoneMark(row.Item2));
+    }
+
+    /// <summary>
+    /// Hides in one statement every uncleared Done card the team, member and search match that was in Done at the mark:
+    /// it has no Done state line (a Scheduled line does not count) numbered after the mark. A card that reached Done
+    /// later, or left it and came back, has one, and stays; a card with no timeline lines yet (made before 0047) has had
+    /// no change since, as every change fills them in first. Returns how many were hidden.
+    /// </summary>
+    public int ClearDone(string? team, DoneFilter? filter, DoneMark upTo) =>
+        Exec($"""
+            UPDATE board_cards SET cleared_at = $now
+             WHERE lane = 'done' AND cleared_at IS NULL {TeamFilter(team)} {DoneFilterSql(filter)}
+               AND NOT EXISTS (SELECT 1 FROM board_timeline l WHERE l.card_id = board_cards.id AND l.kind = 'state' AND l.done = 1
+                                  AND coalesce(l.category, '') <> $sch AND l.id > $mark);
+            """,
+            [.. TeamArg(team), .. DoneArgs(filter), ("$now", Now()), ("$sch", TimeCategories.Scheduled), ("$mark", upTo.TimelineId)]);
 
     internal static string ClearedCountSql(string? team) =>
         $"SELECT count(*) FROM board_cards WHERE lane = 'done' AND cleared_at IS NOT NULL {TeamFilter(team)};";
@@ -104,6 +158,31 @@ public sealed partial class BoardStore
     internal static string EscapeLike(string s) => s.Replace(@"\", @"\\").Replace("%", @"\%").Replace("_", @"\_");
 
     private static (string, object)[] TeamArg(string? team) => team is null ? [] : [("$t", team)];
+}
+
+/// <summary>The Done narrowing of board.list and board.clearDone: the card's member and a search text, each null for none.</summary>
+public sealed record DoneFilter(string? Member, string? Q);
+
+/// <summary>
+/// A moment in the order the board's time lines arrived (the number of its newest line). Callers see only an opaque text
+/// (<see cref="ToText"/>), handed back as the filter's upTo.
+/// </summary>
+public sealed record DoneMark(long TimelineId)
+{
+    public string ToText() =>
+        Convert.ToBase64String(Encoding.UTF8.GetBytes($"done|{TimelineId.ToString(CultureInfo.InvariantCulture)}")).TrimEnd('=').Replace('+', '-').Replace('/', '_');
+
+    /// <summary>The mark a <see cref="ToText"/> made; null when the text is not one.</summary>
+    public static DoneMark? Parse(string text)
+    {
+        var s = text.Trim().Replace('-', '+').Replace('_', '/');
+        s = s.PadRight(s.Length + (4 - s.Length % 4) % 4, '=');
+        string plain;
+        try { plain = Encoding.UTF8.GetString(Convert.FromBase64String(s)); }
+        catch (FormatException) { return null; }
+        return plain.StartsWith("done|", StringComparison.Ordinal)
+            && long.TryParse(plain[5..], NumberStyles.None, CultureInfo.InvariantCulture, out var id) ? new DoneMark(id) : null;
+    }
 }
 
 /// <summary>What <see cref="BoardStore.ExtrasOf"/> read for a list of cards; a card missing from a map has none.</summary>

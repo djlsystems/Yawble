@@ -218,7 +218,7 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         return method switch
         {
             "board.list" => await ListAsync(p, ct),
-            "board.clearDone" => ClearDone(Ids(p, "ids")),
+            "board.clearDone" => ClearDone(p),
             "board.restore" => Restore(CardNo(p, "id")),
             "board.card" => await CardAsync(CardNo(p, "id"), ct),
             "board.move" => await MoveAsync(CardNo(p, "id"), p.Str("lane"), p.OptText("note", trim: false), ct),
@@ -386,12 +386,23 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             return ListJson(all.Cards, all.Teams, team);
         }
         var doneLimit = (int)Math.Min(WholeArg(p, "doneLimit", min: 0) ?? BoardStore.DefaultDoneLimit, int.MaxValue);
-        var shown = await DecorateAsync(team, store.ShownCards(team, doneLimit), ct);
-        var doneTotal = store.DoneTotal(team);
+        var filter = new DoneFilter(FilterText(p, "doneMember"), FilterText(p, "doneQ"));
+        // The total and the mark are read first, in one statement: a card that reaches Done after it is not one the person counted.
+        var (doneTotal, mark) = store.DoneTotalAndMark(team, filter);
+        var shown = await DecorateAsync(team, store.ShownCards(team, doneLimit, filter), ct);
         var json = ListJson(shown.Cards, shown.Teams, team);
         json["doneTotal"] = doneTotal;
         json["doneMore"] = doneTotal > doneLimit;
+        json["doneMark"] = mark.ToText();
+        json["doneFilter"] = new JsonObject { ["member"] = filter.Member, ["q"] = filter.Q };
         return json;
+    }
+
+    /// <summary>A filter text of board.list / board.clearDone: trimmed; absent, null or empty is none; a value that is not text is refused.</summary>
+    private static string? FilterText(RpcArgs p, string key)
+    {
+        if (p.Object?[key] is { } node && !(node is JsonValue v && v.TryGetValue<string>(out _))) throw p.Bad($"{key} must be text");
+        return p.OptText(key);
     }
 
     /// <summary>
@@ -476,9 +487,21 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
     }
 
     /// <summary>Hides the Done cards the person saw (their ids) from the board; nothing is deleted.</summary>
-    private JsonNode ClearDone(IReadOnlyList<long> ids)
+    private JsonNode ClearDone(RpcArgs p)
     {
-        var n = store.ClearDone(ids);
+        var hasIds = p.Object?["ids"] is not null;
+        var hasFilter = p.Object?["filter"] is not null;
+        if (hasIds && hasFilter) throw p.Bad("give either 'ids' or 'filter', not both");
+        int n;
+        if (hasFilter)
+        {
+            if (p.Object!["filter"] is not JsonObject f) throw p.Bad("'filter' must be an object { team?, member?, q?, upTo }");
+            var fp = new RpcArgs(f, Missing);
+            var mark = f["upTo"] is JsonValue uv && uv.TryGetValue<string>(out var upTo) && DoneMark.Parse(upTo) is { } m
+                ? m : throw p.Bad("filter.upTo must be the doneMark of an earlier board.list");
+            n = store.ClearDone(FilterText(fp, "team"), new DoneFilter(FilterText(fp, "member"), FilterText(fp, "q")), mark);
+        }
+        else n = store.ClearDone(Ids(p, "ids"));
         if (n > 0) Changed?.Invoke();
         return new JsonObject { ["cleared"] = n };
     }
