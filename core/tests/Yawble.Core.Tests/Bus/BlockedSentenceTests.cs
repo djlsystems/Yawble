@@ -297,6 +297,42 @@ public class BlockedSentenceTests
     }
 
     [Fact]
+    public async Task TheBellReadsTheSentenceWhole_UpTo160_InAlertsAndNewest()
+    {
+        await using var rig = await Rig.StartAsync();
+        var s160 = new string('s', 159) + ".";
+        await rig.ManagerCallsAsync(Blocked(s160));
+        rig.Clock.Advance(NeedsYouRules.ManagerAnswerGrace);
+        await rig.Engine.CheckStallsAsync(rig.Clock.Now, Ct);
+
+        var overview = await rig.RpcAsync("app.overview");
+        var alert = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "blocked")!;
+        Assert.Equal(s160, alert["title"]!.GetValue<string>());
+        Assert.Equal(s160, overview["newest"]!["title"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task TheBellWithoutASentence_NamesTheDeliverableAndTheFirstLineOfTheAsk_CutAt120()
+    {
+        await using var rig = await Rig.StartAsync();
+        var longLine = new string('w', 200);
+        rig.Manager = run => run.BlockedAsync(longLine + "\nsecond line of the ask", ct: Ct);
+        await rig.Engine.PersonTellAsync("Alpha", "Manager", "go on", rig.A, Ct);
+        await rig.QuietAsync();
+        rig.Clock.Advance(NeedsYouRules.ManagerAnswerGrace);
+        await rig.Engine.CheckStallsAsync(rig.Clock.Now, Ct);
+
+        var overview = await rig.RpcAsync("app.overview");
+        var title = Assert.Single(overview["alerts"]!.AsArray(), a => a!["kind"]!.GetValue<string>() == "blocked")!["title"]!.GetValue<string>();
+        Assert.Equal(121, title.Length);
+        Assert.StartsWith("plan A: the parser: www", title);
+        Assert.EndsWith("…", title);
+        Assert.DoesNotContain("second line", title);
+        Assert.Equal(title, overview["newest"]!["title"]!.GetValue<string>());
+
+    }
+
+    [Fact]
     public async Task AnOlderReportWithNeitherField_ReadsAsBefore_SentenceNullAndClosesEmpty()
     {
         await using var rig = await Rig.StartAsync();

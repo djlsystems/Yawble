@@ -203,7 +203,11 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // A Manager or member blocked on the person (the ask, files to review, a reply): one entry per deliverable.
         var blocked = bus.BlockedOnPersonNow();
         needsYou += blocked.Count;
-        foreach (var b in blocked) newest.Add(new(b.At, NeedsYouRules.BlockedKind, $"{b.DeliverableTitle}: {b.Ask}", b.Team));
+        // With a sentence the bell reads it whole (up to 160); without one, the deliverable and the first line of the ask, cut at 120.
+        foreach (var b in blocked)
+            newest.Add(b.Sentence is { Length: > 0 } sentence
+                ? new(b.At, NeedsYouRules.BlockedKind, sentence, b.Team, Limit: Bus.BusEngine.BlockedSentenceMaxChars)
+                : new(b.At, NeedsYouRules.BlockedKind, $"{b.DeliverableTitle}: {b.Ask.Split('\n', 2)[0].TrimEnd('\r')}", b.Team));
         // Deliverables declared complete with a card left out of Done ("Deliverable N completed but card M ... is still
         // In Progress"), one each, until the card is moved to Done or worked again.
         IReadOnlyList<Board.LeftOutEntry> leftOut;
@@ -265,7 +269,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["info"] = IsInfo(n.Kind),
                 ["outcome"] = n.Outcome,
                 // A failed export or import shows its reason only here, so its line is not cut short.
-                ["title"] = n.Title.Length <= (n.Outcome == "failed" ? 400 : 120) ? n.Title : n.Title[..(n.Outcome == "failed" ? 400 : 120)] + "…",
+                ["title"] = n.Shown,
                 ["team"] = n.Team,
                 // The card a "card" alert is about (the lowest when several are left out); null for every other kind.
                 ["cardId"] = n.CardId,
@@ -276,7 +280,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
             })]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
-                ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Title.Length <= 120 ? top.Title : top.Title[..120] + "…", ["team"] = top.Team, ["cardId"] = top.CardId, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
+                ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Shown, ["team"] = top.Team, ["cardId"] = top.CardId, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
                 : null,
             // The host tasks running (oldest first) and then queued (in queue order): { task, team, teamId, runId, startedAt,
             // script, state, values, requestedBy, member, deliverable, waitsFor }. Restart, update and Quit would cut them
@@ -418,7 +422,12 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal const string PackageKind = "package";
 
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null, IReadOnlyList<(long Id, string Why)>? Cards = null);
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null, IReadOnlyList<(long Id, string Why)>? Cards = null, int Limit = 120)
+    {
+        /// <summary>The title as the bell shows it: cut at Limit (a failed export or import keeps 400), with an ellipsis.</summary>
+        public string Shown => Title.Length <= Cut ? Title : Title[..Cut] + "…";
+        private int Cut => Outcome == "failed" ? 400 : Limit;
+    }
 
     /// <summary>
     /// The kinds that are notifications, not asks: something happened and nothing waits on the person. They are listed in
