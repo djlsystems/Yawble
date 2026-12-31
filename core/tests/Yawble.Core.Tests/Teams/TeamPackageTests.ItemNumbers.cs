@@ -12,7 +12,7 @@ public partial class TeamPackageTests
 {
     /// <summary>The first item's spec: B002 twice and B001 (its own old number) twice stand as references; the rest are not.</summary>
     private const string FirstSpec =
-        "After B002 and B002 again. This is B001, see B001 above. Never: B050, src/B002/x.cs, feature/B002-fix, `B002`, "
+        "After B002 and B002 again. This is B001, see B001 above. Never: B007, src/B002/x.cs, feature/B002-fix, `B002`, "
         + "https://example.com/B002, \"B002 quoted\", B0020, B2.";
 
     private static readonly string AnUid = new('a', 32);
@@ -79,7 +79,7 @@ public partial class TeamPackageTests
         Assert.Equal(2, target.Scalar("SELECT count(*) FROM backlog_item_origins WHERE imported_at IS NOT NULL AND how = 'import' AND source_team IS NOT NULL;"));
         Assert.True(Guid.TryParse(target.Text("SELECT source_team FROM backlog_item_origins LIMIT 1;"), out _));
 
-        // The number that stands twice, the item naming itself, a number in a title; none for B050, a path, a branch, code, a link, a quotation.
+        // The number that stands twice, the item naming itself, a number in a title; none for B007, a path, a branch, code, a link, a quotation.
         Assert.Equal("Alpha first:1x2 Alpha first:2x2 Alpha second B001:1x1", Marks(target));
         Assert.Equal(3, target.Scalar("SELECT count(*) FROM backlog_text_numbers WHERE import_uid = $u AND team_id = $t;", ("$u", uid), ("$t", imported.TeamId)));
         Assert.Equal(0, target.Scalar("SELECT count(*) FROM backlog_text_numbers n JOIN backlog_items i ON i.id = n.item_id WHERE i.title LIKE 'own%';"));
