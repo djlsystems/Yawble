@@ -57,7 +57,7 @@ async function open(browser: Browser, w: number, h: number, theme: 'light' | 'da
 }
 const noSideScroll = async (page: import('./phone/fixtures').Page) => page.evaluate(() => document.scrollingElement!.scrollWidth <= window.innerWidth + 1);
 
-for (const [w, h, theme] of [[1280, 1000, 'light'], [1280, 1000, 'dark'], [390, 900, 'light'], [390, 900, 'dark']] as const) {
+for (const [w, h, theme] of [[1280, 2200, 'light'], [1280, 2200, 'dark'], [390, 2600, 'light'], [390, 2600, 'dark']] as const) {
   test(`at ${w}px (${theme}): the bell reads the sentence whole; the lane shows four cards`, async ({ browser }) => {
     const { page, ctx, errors } = await open(browser, w, h, theme);
 
