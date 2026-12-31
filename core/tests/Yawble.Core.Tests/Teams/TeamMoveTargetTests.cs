@@ -43,6 +43,7 @@ public class TeamMoveTargetTests : IDisposable
         public List<(string State, long Done, long Total, string? Note)> Progresses { get; } = [];
         public List<MoveReady> Readies { get; } = [];
         public int GetFailures { get; set; }
+        public int GetTimeouts { get; set; }
         public TaskCompletionSource? GetGate { get; set; }
         public TaskCompletionSource GetReached { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
@@ -51,6 +52,8 @@ public class TeamMoveTargetTests : IDisposable
             GetReached.TrySetResult();
             if (GetGate is { } gate) await gate.Task.WaitAsync(ct);
             if (GetFailures > 0) { GetFailures--; throw new HttpRequestException("network"); }
+            // The HTTP client's timeout: a cancel exception that nobody asked for.
+            if (GetTimeouts > 0) { GetTimeouts--; throw new TaskCanceledException("timed out", new TimeoutException()); }
             return Parts[n];
         }
 
@@ -202,6 +205,75 @@ public class TeamMoveTargetTests : IDisposable
         Assert.Empty(await DismissedAlerts.Shown(s.Target, targetDb));
         using (var c = Db.Open(targetDb)) c.Exec("DELETE FROM app_meta WHERE key = 'ui.alertsDismissed';");
         Assert.Equal(["card", "stalled"], (await DismissedAlerts.Shown(s.Target, targetDb)).Select(a => a.Kind).Order());
+    }
+
+    [Fact]
+    public async Task AMoveReadyTheLinkMayHaveLost_IsToldAgainAtTheNextConnect_WhileTheCloudKnowsTheMove()
+    {
+        var s = await NewTarget();
+        s.Target.DependencyProbe = new FakeDependencyProbe();
+        await Start(s, goAheadAnyway: true);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        var first = Assert.Single(s.Cloud.Readies);
+        Assert.True(first.Ok);
+
+        // The link came back and the cloud still knows the move: its ready goes again, each connect, until the team is active.
+        Assert.Empty(await s.Move.RecoverAsync(_ => Task.FromResult(true), Ct));
+        Assert.Equal([first, first], s.Cloud.Readies);
+        await s.Move.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal(3, s.Cloud.Readies.Count);
+
+        s.Move.Activate(MoveId);
+        await s.Move.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal(3, s.Cloud.Readies.Count);
+    }
+
+    [Fact]
+    public async Task AFailedMovesReady_IsToldAgainOnce_AndAStagedOneTheCloudForgotIsNot()
+    {
+        var failed = await NewTarget();
+        failed.Target.DependencyProbe = new FakeDependencyProbe();
+        await Start(failed);
+        await failed.Move.WaitAsync(MoveId);
+        Assert.False(Assert.Single(failed.Cloud.Readies).Ok);
+        await failed.Move.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal(2, failed.Cloud.Readies.Count);
+        await failed.Move.RecoverAsync(_ => Task.FromResult(true), Ct);
+        Assert.Equal(2, failed.Cloud.Readies.Count);
+
+        var gone = await NewTarget();
+        gone.Target.DependencyProbe = new FakeDependencyProbe();
+        await Start(gone, goAheadAnyway: true);
+        await gone.Move.WaitAsync(MoveId);
+        Assert.Single(gone.Cloud.Readies);
+        await gone.Move.RecoverAsync(_ => Task.FromResult(false), Ct);
+        Assert.Single(gone.Cloud.Readies);
+    }
+
+    [Fact]
+    public async Task APartFetch_ThatTimesOut_IsNotACancel_ItIsRepeated()
+    {
+        var s = await NewTarget();
+        s.Target.DependencyProbe = new FakeDependencyProbe();
+        s.Cloud.GetTimeouts = 2;
+        await Start(s, goAheadAnyway: true);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("staged", s.Move.StateOf(MoveId));
+        Assert.True(Assert.Single(s.Cloud.Readies).Ok);
+    }
+
+    [Fact]
+    public async Task APartFetch_ThatKeepsTimingOut_FailsTheMove_AndIsToldNotSilentlyDropped()
+    {
+        var s = await NewTarget();
+        s.Target.DependencyProbe = new FakeDependencyProbe();
+        s.Cloud.GetTimeouts = 100;
+        await Start(s, goAheadAnyway: true);
+        await s.Move.WaitAsync(MoveId);
+        Assert.Equal("failed", s.Move.StateOf(MoveId));
+        Assert.False(Assert.Single(s.Cloud.Readies).Ok);
+        Assert.Empty(await s.Target.TeamsAsync(Ct));
     }
 
     [Fact]
