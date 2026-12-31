@@ -1074,7 +1074,9 @@ public static class TeamPackageImport
                         columns = doc.RootElement.EnumerateObject().Select(p => p.Name).Where(have.Contains).ToList();
                         insert = c.CreateCommand();
                         insert.Transaction = tx;
-                        insert.CommandText = $"INSERT INTO \"{name}\" ({string.Join(", ", columns.Select(n => "\"" + n + "\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))});";
+                        // A row of the old-to-new list that breaks the table's own rules (a duplicate, a value it refuses) is left out: the file is not trusted for it.
+                        var or = name is "backlog_item_origins" or "backlog_text_numbers" ? "OR IGNORE " : "";
+                        insert.CommandText = $"INSERT {or}INTO \"{name}\" ({string.Join(", ", columns.Select(n => "\"" + n + "\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))});";
                         for (var i = 0; i < columns.Count; i++) insert.Parameters.Add(new SqliteParameter("$p" + i, null));
                     }
                     for (var i = 0; i < columns!.Count; i++)
@@ -1412,7 +1414,7 @@ public static class TeamPackageImport
             {
                 // A goal is the person's own name for what deliverables are for: one of the same name here is linked, not added.
                 if (t.Name == "goals") continue;
-                // The old-to-new list of this import is written below from the items; rows a file carries for it are not read here.
+                // The old-to-new list is written below, row by row after a check: a file is not trusted to carry these tables as they are.
                 if (t.Name is "backlog_item_origins" or "backlog_text_numbers") continue;
                 if (main.ScalarLong(tx, $"SELECT count(*) FROM stg.\"{t.Name}\";") == 0) continue;
                 var cols = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
@@ -1450,9 +1452,10 @@ public static class TeamPackageImport
 
     /// <summary>
     /// Writes the old-to-new list of this import: a row for each item (the number it had in the file), with one uid for the whole
-    /// import, and a mark for each old number of the team's list that stands in an item's title or spec. An item the file says was
-    /// numbered by a proof only (derived) gets no mark: its text may mix old and new numbers. A number the file already marks
-    /// keeps the uid of its earlier import; every other gets this one.
+    /// import, beside the item's earlier rows the file carries, and a mark for each old number of the file's list or of the file's
+    /// own marks that stands in an item's title or spec. An item the file says was numbered by a proof only (derived) gets no new
+    /// mark: its text may mix old and new numbers; it keeps the valid earlier ones. A number the file already marks keeps the uid
+    /// of its earlier import while the text agrees with the mark; every other gets this one.
     /// </summary>
     private static void WriteItemNumbers(SqliteConnection main, SqliteTransaction tx, long teamId, long itemOffset, Guid? originalUid, DateTimeOffset now)
     {
@@ -1466,16 +1469,60 @@ public static class TeamPackageImport
             ("$at", now.ToString("O", CultureInfo.InvariantCulture)));
 
         var list = staged.Select(s => s.Id).ToHashSet();
-        var derived = StagedRows(main, tx, "backlog_item_origins", "SELECT item_id FROM stg.backlog_item_origins WHERE how = 'derived' AND item_id IS NOT NULL;", r => r.GetInt64(0)).ToHashSet();
-        var earlier = StagedRows(main, tx, "backlog_text_numbers", "SELECT item_id, was_number, import_uid FROM stg.backlog_text_numbers WHERE item_id IS NOT NULL AND was_number IS NOT NULL AND import_uid IS NOT NULL;",
-                r => (Item: r.GetInt64(0), Number: r.GetInt64(1), Uid: r.GetString(2)))
-            .Where(m => IsImportUid(m.Uid))
-            .GroupBy(m => (m.Item, m.Number)).ToDictionary(g => g.Key, g => g.First().Uid);
-        foreach (var s in staged.Where(s => !derived.Contains(s.Id)))
-            foreach (var (number, times) in Board.BacklogNumbers.Count(list.Contains, s.Title, s.Body))
+
+        // The file's own rows are untrusted: each is checked, one that fails is left out and the import goes on. Every row goes to
+        // this import's team, never the file's; a row whose item is not in the file (or none) is left out.
+        var carried = new HashSet<(long Item, long Number)> { };
+        foreach (var s in staged) carried.Add((s.Id, s.Id));
+        var seenUid = new HashSet<(long Item, string Uid)>();
+        var perItem = new Dictionary<long, int>();
+        var derived = new HashSet<long>();
+        foreach (var row in StagedRows(main, tx, "backlog_item_origins", "SELECT item_id, was_number, import_uid, source_team, imported_at, how FROM stg.backlog_item_origins ORDER BY id;",
+                     r => (Item: r.GetValue(0), Number: r.GetValue(1), Uid: r.GetValue(2), Source: r.GetValue(3), At: r.GetValue(4), How: r.GetValue(5))))
+        {
+            if (row.Item is not long item || !list.Contains(item) || row.Number is not long number || number <= 0
+                || row.Uid is not string rowUid || !IsImportUid(rowUid) || row.How is not ("import" or "derived")) continue;
+            string? source = null;
+            if (row.Source is not DBNull) { if (row.Source is string sg && Guid.TryParse(sg, out var guid)) source = guid.ToString("D"); else continue; }
+            string? at = null;
+            if (row.At is not DBNull)
+            {
+                if (row.At is string text && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var when)) at = when.ToString("O", CultureInfo.InvariantCulture);
+                else continue;
+            }
+            if (row.How is "derived") derived.Add(item);
+            if (perItem.GetValueOrDefault(item) >= MaxEarlierOrigins || !seenUid.Add((item, rowUid)) || !carried.Add((item, number))) continue;
+            perItem[item] = perItem.GetValueOrDefault(item) + 1;
+            main.Exec(tx, "INSERT INTO main.backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how) VALUES ($i, $t, $n, $u, $s, $a, $h);",
+                ("$i", item + itemOffset), ("$t", teamId), ("$n", number), ("$u", rowUid), ("$s", (object?)source ?? DBNull.Value), ("$a", (object?)at ?? DBNull.Value), ("$h", (string)row.How));
+        }
+
+        // A file's mark counts only while the text agrees with it (the rule of an edit): the number stands there, and not more often
+        // than the file's times. How often it stands is read from the text, never from the file.
+        var earlier = new Dictionary<(long Item, long Number), (string Uid, long Times)>();
+        foreach (var m in StagedRows(main, tx, "backlog_text_numbers", "SELECT item_id, was_number, import_uid, times FROM stg.backlog_text_numbers ORDER BY id;",
+                     r => (Item: r.GetValue(0), Number: r.GetValue(1), Uid: r.GetValue(2), Times: r.GetValue(3))))
+            if (m.Item is long item && list.Contains(item) && m.Number is long number && number > 0 && m.Uid is string markUid && IsImportUid(markUid) && m.Times is long times && times > 0)
+                earlier.TryAdd((item, number), (markUid, times));
+        var marked = earlier.Keys.ToLookup(k => k.Item, k => k.Number);
+
+        foreach (var s in staged)
+        {
+            // The numbers to look for: the file's ids (not for an item the file says was numbered by a proof only) and the numbers the file marks for this item.
+            var own = marked[s.Id].ToHashSet();
+            var counts = Board.BacklogNumbers.Count(n => own.Contains(n) || (!derived.Contains(s.Id) && list.Contains(n)), s.Title, s.Body);
+            foreach (var (number, found) in counts.OrderBy(c => c.Key))
+            {
+                var keeps = earlier.TryGetValue((s.Id, number), out var was) && found <= was.Times;
+                if (!keeps && !(list.Contains(number) && !derived.Contains(s.Id))) continue;
                 main.Exec(tx, "INSERT INTO main.backlog_text_numbers (item_id, team_id, was_number, import_uid, times) VALUES ($i, $t, $n, $u, $c);",
-                    ("$i", s.Id + itemOffset), ("$t", teamId), ("$n", number), ("$u", earlier.GetValueOrDefault((s.Id, number), uid)), ("$c", times));
+                    ("$i", s.Id + itemOffset), ("$t", teamId), ("$n", number), ("$u", keeps ? was.Uid : uid), ("$c", found));
+            }
+        }
     }
+
+    /// <summary>The most rows of earlier imports one item keeps from a file: a chain of imports is short, a file made to fill the table is not.</summary>
+    private const int MaxEarlierOrigins = 50;
 
     /// <summary>An import's uid as this app writes it: 32 lower-case hex digits. Anything else in a file is not kept.</summary>
     private static bool IsImportUid(string s) => s.Length == 32 && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
