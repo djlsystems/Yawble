@@ -49,20 +49,37 @@ public sealed partial class BoardStore
     }
 
     /// <summary>
-    /// The backlog item each of these deliverables was dispatched as (the newest dispatch of it, backlog_dispatches), by
-    /// deliverable. One statement.
+    /// The backlog item each of these deliverables was dispatched as, by deliverable: the newest dispatch of it
+    /// (backlog_dispatches), else the item that points at it (an imported team's history rows stay behind, the pointer
+    /// comes along). Two statements.
     /// </summary>
     public IReadOnlyDictionary<long, ItemRow> ItemsOfDeliverables(IReadOnlyCollection<long> deliverables)
     {
         var map = new Dictionary<long, ItemRow>();
         if (deliverables.Count == 0) return map;
         var columns = ItemColumnsOf("i.");
+        foreach (var item in Query($"SELECT {ItemColumns} FROM backlog_items WHERE dispatched_deliverable IN (SELECT value FROM json_each($ids));",
+                     ReadItem, ("$ids", Ids(deliverables))))
+            map[item.DispatchedDeliverable!.Value] = item;
         foreach (var (w, item) in Query(
                      $"SELECT d.deliverable, {columns} FROM backlog_dispatches d JOIN backlog_items i ON i.id = d.item_id WHERE d.deliverable IN (SELECT value FROM json_each($ids)) ORDER BY d.id;",
                      r => (r.GetInt64(0), ReadItemAt(r, 1)), ("$ids", Ids(deliverables))))
             map[w] = item; // the newest dispatch wins
         return map;
     }
+
+    /// <summary>
+    /// The item each of these deliverables' cards name, by deliverable; one whose cards name none, or more than one, is not
+    /// listed. One statement.
+    /// </summary>
+    public IReadOnlyDictionary<long, long> ItemIdsOnCards(IReadOnlyCollection<long> deliverables) =>
+        CardsOfDeliverables(deliverables)
+            .Select(c => (Work: c.Deliverable!.Value, Item: ItemId(c.Item)))
+            .Where(x => x.Item is not null)
+            .GroupBy(x => x.Work)
+            .Select(g => (g.Key, Items: g.Select(x => x.Item!.Value).Distinct().ToList()))
+            .Where(g => g.Items.Count == 1)
+            .ToDictionary(g => g.Key, g => g.Items[0]);
 
     /// <summary>These backlog items, by id. One statement.</summary>
     public IReadOnlyDictionary<long, ItemRow> ItemsById(IReadOnlyCollection<long> ids) =>

@@ -101,7 +101,9 @@ can leave the page, or even close the window's page, while the work goes on.
 - The team's **backlog**: the items **meant for** this team (see the Backlog page), archived ones too. An item meant for
   no team, or only dispatched to this one, is not in the file; the Export dialog says how many items go with each team
   and how many are meant for no team. A link of an item to a deliverable or a team that is not in
-  the file is cleared; the item stays. The **files attached** to each carried item (`data/backlog/<label>/`, with the
+  the file is cleared; the item stays. An item gets a new number on the computer it lands on, and the cards and
+  deliverables that name it follow; a card whose item is not in the file names no item there. Titles and texts that
+  mention a number are not rewritten. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
   files is never written into (those files are left out and the import's list of things to do says so), and an
