@@ -401,7 +401,7 @@ onMounted(() => { void loadKey(); void models.loadProfiles(); void loadHiring();
       <p class="muted" data-test="repos-intro">
         The team works in its main repository; it can have more. A writable one works like the main one: each member gets its
         own clone, and the team's branches come back and are pushed to its origin (never forced, and never its base branch, main or
-        master). One exception: the main repository's base branch is pushed too when its Pull requests is Never. A read-only
+        master). One exception: a repository's base branch is pushed too when its Pull requests is Never. A read-only
         one is a reference the members can read, kept up to date with its base branch.
       </p>
       <div class="block" data-test="repo-main">
