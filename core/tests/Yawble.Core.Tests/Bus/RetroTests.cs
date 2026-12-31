@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json.Nodes;
 using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
@@ -361,7 +361,7 @@ public class RetroTests
             // The digest is of the completed deliverable, and the blocked reason's token is masked.
             Assert.False(digest!.Value.IsError, digest.Value.Text);
             Assert.StartsWith($"Deliverable {root.Seq} of team Alpha: completed,", digest.Value.Text);
-            Assert.Contains("- blocked: Â«", digest.Value.Text);
+            Assert.Contains("- blocked: «", digest.Value.Text);
             Assert.DoesNotContain(Token, digest.Value.Text);
             Assert.False(write!.Value.IsError, write.Value.Text);
 
