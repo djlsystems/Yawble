@@ -105,10 +105,15 @@ can leave the page, or even close the window's page, while the work goes on.
   deliverables that name it follow; a card whose item is not in the file names no item there. Titles and texts that
   mention a number are not rewritten. The import writes down the old number of each item (the one it had in the file)
   and which old numbers stand in an item's title or spec, and the file carries these lists again: an item keeps the
-  numbers of earlier imports beside the new one. A file made by an app that kept no such list, of a team that had itself
-  been imported there, has its cards read by the same proof an update uses (an item pointing at the deliverable its
-  dispatch message names); where the proofs disagree its cards name no item and nothing is marked, and where there is no
-  proof at all the file cannot be told from an ordinary one. The **files attached** to each carried item (`data/backlog/<label>/`, with the
+  numbers of earlier imports beside the new one. The file says which app made it
+  (the migrations in its manifest): with the step that renumbers imported cards (`0133_imported_card_items`) in that list,
+  the cards and the list are already in the file's own numbers and it is read as an ordinary file. A file without it, of a
+  team that had itself been imported there, is read by proof, one deliverable at a time (an item pointing at the deliverable
+  its dispatch message names): a distance of 0 between the number and the item means it began on the file's computer and
+  its cards are the file's ids; exactly one distance above 0 among the others is the offset and gives those items; more
+  than one, or a negative one, means those cards name no item and nothing is marked; a deliverable with no proof gets its
+  item from the offset only when no distance of 0 is in the file. A card that already names the proven item by its id
+  keeps it. With no proof at all the file cannot be told from an ordinary one. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
   files is never written into (those files are left out and the import's list of things to do says so), and an
