@@ -11,12 +11,16 @@ import { openPathErrorText } from '../tellErrors';
 import BusyLabel from './BusyLabel.vue';
 import { vChange } from '../remoteAccess';
 import { dateTime, dayClock } from '../time';
+import { copyCodeFrom, renderMarkdown } from '../markdown';
 
 /**
  * The stalled and blocked-on-the-person entries of Needs you (app.needsYou, oldest first). A stalled deliverable shows its
  * reason and when it would expire, with Nudge (an optional note), Extend, Close (an optional reason) and Open. A deliverable
- * blocked on the person shows the ask, the web links and files it names, and a reply box that tells its Manager
- * (bus.replyBlocked). Open shows the deliverable on the Deliverables page. An older core (no app.needsYou) shows nothing.
+ * blocked on the person shows its one sentence first (without one: "<member> needs an answer from you"), the team,
+ * deliverable and age small under it, the deliverables it asks to close with Close and Keep open (Close calls
+ * bus.closeDeliverable for each; Keep open tells the Manager through bus.replyBlocked), a free reply box, and behind
+ * "Show more" the ask as Markdown, its web links and files. Open shows the deliverable on the Deliverables page. An
+ * older core (no app.needsYou) shows nothing.
  */
 const props = defineProps<{ api: YawbleApi; pollMs?: number; team?: string }>();
 const emit = defineEmits<{ count: [n: number] }>();
@@ -100,6 +104,40 @@ const openFile = (e: NeedsYouBlocked) => run(`file:${keyOf(e)}`, async () => {
   if (e.path) await props.api.call('bus.openPath', { teamId: e.teamId, path: e.path });
 }, (err) => openPathErrorText(err, e.path ?? ''));
 
+/** The first line of a blocked card: the report's sentence, or a plain line naming who waits (an older report has no sentence). */
+const headline = (e: NeedsYouBlocked) => e.sentence?.trim() || `${e.member} needs an answer from you`;
+const closesOf = (e: NeedsYouBlocked) => e.closes ?? [];
+/** The cards whose "Show more" is open (by entry key). */
+const openMore = ref<Record<string, boolean>>({});
+const isOpen = (e: NeedsYouBlocked) => openMore.value[keyOf(e)] === true;
+const toggleMore = (e: NeedsYouBlocked) => { openMore.value = { ...openMore.value, [keyOf(e)]: !isOpen(e) }; };
+const moreId = (e: NeedsYouBlocked) => `ny-more-${keyOf(e).replace(/[^A-Za-z0-9_-]/g, '_')}`;
+const hasMore = (e: NeedsYouBlocked) => e.ask.trim().length > 0 || e.links.length > 0 || !!e.path;
+
+/** Close: each listed deliverable, one after the other; one that fails does not stop the rest, one already ended counts as closed. */
+async function closeListed(e: NeedsYouBlocked) {
+  if (busy.value) return;
+  busy.value = `closes:${keyOf(e)}`;
+  error.value = null;
+  const failed: string[] = [];
+  try {
+    for (const c of closesOf(e)) {
+      try { await props.api.call('bus.closeDeliverable', { teamId: e.teamId, deliverable: c.deliverable }); }
+      catch (err) { if (errorCode(err) !== 'already_ended') failed.push(`${deliverableIdLabel(c.deliverable)} ${c.title} (${errorText(err)})`); }
+    }
+    if (failed.length) error.value = `Could not close ${failed.join('; ')}.`;
+    await load();
+  } finally { busy.value = null; }
+}
+/** Keep open: one plain sentence to the Manager naming them; it settles the ask. */
+const keepOpen = (e: NeedsYouBlocked) => run(`keep:${keyOf(e)}`, async () => {
+  const names = closesOf(e).map((c) => `${deliverableIdLabel(c.deliverable)} ${c.title}`).join(', ');
+  await props.api.call('bus.replyBlocked', { teamId: e.teamId, deliverable: e.deliverable, text: `Keep open: ${names}. Do not close ${closesOf(e).length === 1 ? 'it' : 'them'}.` });
+}, (err) => {
+  if (errorCode(err) === 'not_blocked') { void load(); return `${deliverableIdLabel(e.deliverable)} is no longer waiting on you.`; }
+  return errorText(err);
+});
+
 const replyText = (e: NeedsYouBlocked) => replies.value[keyOf(e)] ?? '';
 const canReply = (e: NeedsYouBlocked) => replyText(e).trim().length > 0;
 const reply = (e: NeedsYouBlocked) => run(`reply:${keyOf(e)}`, async () => {
@@ -123,8 +161,14 @@ defineExpose({ load });
     <p v-if="error" class="error small" data-test="needs-you-entry-error">{{ error }}</p>
     <div v-for="e in shown" :key="keyOf(e)" class="ny-card" :class="e.kind" :data-test="`needs-you-${e.kind}`" :data-deliverable="e.deliverable">
       <button type="button" class="ny-head" data-test="needs-you-entry-open" :title="`Open ${deliverableIdLabel(e.deliverable)}`" @click="open(e)">
-        <b data-test="needs-you-entry-title">{{ e.kind === 'stalled' ? e.title : `${deliverableIdLabel(e.deliverable)} ${e.deliverableTitle}: ${e.member} is blocked on you` }}</b>
-        <span class="small muted">{{ e.team }} · {{ deliverableIdLabel(e.deliverable) }} {{ e.deliverableTitle }}<template v-if="ago(e.at)"> · {{ ago(e.at) }}</template></span>
+        <b data-test="needs-you-entry-title">{{ e.kind === 'stalled' ? e.title : headline(e) }}</b>
+        <span v-if="e.kind === 'blocked'" class="meta small muted" data-test="needs-you-meta">
+          <span class="keep" data-test="needs-you-meta-team">{{ e.team }}</span>
+          <span class="keep">· {{ deliverableIdLabel(e.deliverable) }}</span>
+          <span class="ttl" data-test="needs-you-meta-title" :title="e.deliverableTitle">{{ e.deliverableTitle }}</span>
+          <span v-if="ago(e.at)" class="keep" data-test="needs-you-meta-age">· {{ ago(e.at) }}</span>
+        </span>
+        <span v-else class="small muted">{{ e.team }} · {{ deliverableIdLabel(e.deliverable) }} {{ e.deliverableTitle }}<template v-if="ago(e.at)"> · {{ ago(e.at) }}</template></span>
       </button>
 
       <template v-if="e.kind === 'stalled'">
@@ -153,17 +197,36 @@ defineExpose({ load });
       </template>
 
       <template v-else>
-        <span class="ask" data-test="needs-you-ask">{{ e.ask }}</span>
-        <ul v-if="e.links.length" class="links" data-test="needs-you-links">
-          <li v-for="l in e.links" :key="l">
-            <a v-if="isWeb(l)" :href="l" target="_blank" rel="noopener noreferrer" data-test="needs-you-link">{{ l }}</a>
-            <span v-else class="file" data-test="needs-you-file">{{ l }}</span>
-          </li>
-        </ul>
-        <div v-if="e.path" class="row">
-          <button type="button" :disabled="busy !== null" :title="e.path" data-test="needs-you-open-file" @click="openFile(e)">
-            <BusyLabel :busy="busy === `file:${keyOf(e)}`" text="Opening…">Open file</BusyLabel></button>
+        <div v-if="closesOf(e).length" class="closes" data-test="needs-you-closes">
+          <ul class="closes-list" data-test="needs-you-closes-list">
+            <li v-for="c in closesOf(e)" :key="String(c.deliverable)" data-test="needs-you-closes-item"><b>{{ deliverableIdLabel(c.deliverable) }}</b> {{ c.title }}</li>
+          </ul>
+          <span class="small muted">Closing stops any work still running in {{ closesOf(e).length === 1 ? 'it' : 'them' }}.</span>
+          <div class="row">
+            <button v-change type="button" class="danger" :disabled="busy !== null" data-test="needs-you-closes-close"
+              @click="closeListed(e)"><BusyLabel :busy="busy === `closes:${keyOf(e)}`" text="Closing…">Close</BusyLabel></button>
+            <button v-change type="button" :disabled="busy !== null" data-test="needs-you-closes-keep"
+              @click="keepOpen(e)"><BusyLabel :busy="busy === `keep:${keyOf(e)}`" text="Sending…">Keep open</BusyLabel></button>
+          </div>
         </div>
+        <template v-if="hasMore(e)">
+          <button type="button" class="more" :aria-expanded="isOpen(e) ? 'true' : 'false'" :aria-controls="moreId(e)" data-test="needs-you-more"
+            @click="toggleMore(e)">{{ isOpen(e) ? 'Show less' : 'Show more' }}</button>
+          <div v-if="isOpen(e)" :id="moreId(e)" class="rest" data-test="needs-you-rest">
+            <!-- eslint-disable-next-line vue/no-v-html : markdown-it with html disabled (markdown.ts) -->
+            <div v-if="e.ask.trim()" class="md ask" data-test="needs-you-ask" @click="copyCodeFrom" v-html="renderMarkdown(e.ask)" />
+            <ul v-if="e.links.length" class="links" data-test="needs-you-links">
+              <li v-for="l in e.links" :key="l">
+                <a v-if="isWeb(l)" :href="l" target="_blank" rel="noopener noreferrer" data-test="needs-you-link">{{ l }}</a>
+                <span v-else class="file" data-test="needs-you-file">{{ l }}</span>
+              </li>
+            </ul>
+            <div v-if="e.path" class="row">
+              <button type="button" :disabled="busy !== null" :title="e.path" data-test="needs-you-open-file" @click="openFile(e)">
+                <BusyLabel :busy="busy === `file:${keyOf(e)}`" text="Opening…">Open file</BusyLabel></button>
+            </div>
+          </div>
+        </template>
         <div v-if="e.actions.includes('reply')" class="write">
           <textarea :value="replyText(e)" rows="2" aria-label="Your reply to the Manager" placeholder="Your reply (goes to the Manager)"
             data-test="needs-you-reply" @input="replies = { ...replies, [keyOf(e)]: ($event.target as HTMLTextAreaElement).value }" />
@@ -185,7 +248,21 @@ defineExpose({ load });
   border-left: 3px solid var(--warn-edge); border-radius: 10px; background: var(--surface); }
 .ny-head { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .ny-head:hover b, .ny-head:focus-visible b { text-decoration: underline; }
-.ask { white-space: pre-wrap; overflow-wrap: anywhere; }
+.meta { display: flex; gap: 4px; min-width: 0; }
+.meta .keep { flex: none; }
+.meta .ttl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.closes { display: flex; flex-direction: column; gap: 4px; }
+.closes-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
+.more { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
+.more:hover, .more:focus-visible { text-decoration: underline; }
+.rest { display: flex; flex-direction: column; gap: 4px; }
+.md { overflow-wrap: anywhere; }
+.md :deep(p) { margin: 0 0 6px; }
+.md :deep(ul), .md :deep(ol) { margin: 0 0 6px; padding-left: 20px; }
+.md :deep(code) { background: var(--chip); padding: 1px 4px; border-radius: 4px; }
+.md :deep(pre) { background: var(--code-block-bg); color: var(--code-block-ink); padding: 8px 10px; border-radius: 8px; overflow: auto; margin: 0 0 6px; }
+.md :deep(.codebar) { display: none; }
+.md :deep(h1), .md :deep(h2), .md :deep(h3), .md :deep(h4) { font-size: 13px; margin: 6px 0 4px; }
 .links { margin: 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
 .file { color: var(--muted); }
 .row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }

@@ -52,14 +52,16 @@ describe('Needs you entries', () => {
   it('names an identifier deliverable "ENG-D14" and an old integer one "#12"', async () => {
     const a = mountIt(fake([blocked]).api);
     await flushPromises();
-    expect(a.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D14 Export: Manager is blocked on you');
+    expect(a.get('[data-test=needs-you-entry-title]').text()).toBe('Manager needs an answer from you');
+    expect(a.get('[data-test=needs-you-meta]').text()).toContain('ENG-D14');
     expect(a.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open ENG-D14');
     a.unmount();
     const b = mountIt(fake([{ ...blocked, deliverable: 12 as never }]).api);
     await flushPromises();
-    expect(b.get('[data-test=needs-you-entry-title]').text()).toBe('#12 Export: Manager is blocked on you');
+    expect(b.get('[data-test=needs-you-meta]').text()).toContain('#12');
+    expect(b.get('[data-test=needs-you-entry-title]').text()).toBe('Manager needs an answer from you');
     expect(b.get('[data-test=needs-you-entry-open]').attributes('title')).toBe('Open #12');
-    expect(b.get('[data-test=needs-you-entry-open]').text()).toContain('#12 Export');
+    expect(b.get('[data-test=needs-you-entry-open]').text()).toContain('#12');
     b.unmount();
   });
 
@@ -166,12 +168,15 @@ describe('Needs you entries', () => {
     w.unmount();
   });
 
-  it('a blocked entry shows the ask, web links as links and files as text, with a reply box', async () => {
+  it('a blocked entry shows the ask, web links as links and files as text behind Show more, with a reply box', async () => {
     const f = fake([blocked]);
     const w = mountIt(f.api);
     await flushPromises();
-    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D14 Export: Manager is blocked on you');
-    expect(w.get('[data-test=needs-you-ask]').text()).toBe(blocked.ask);
+    expect(w.get('[data-test=needs-you-entry-title]').text()).toBe('Manager needs an answer from you');
+    expect(w.find('[data-test=needs-you-ask]').exists()).toBe(false);
+    expect(w.find('[data-test=needs-you-link]').exists()).toBe(false);
+    await w.get('[data-test=needs-you-more]').trigger('click');
+    expect(w.get('[data-test=needs-you-ask]').text()).toContain('Review https://example.com/spec');
     const link = w.get('[data-test=needs-you-link]');
     expect(link.attributes('href')).toBe('https://example.com/spec');
     expect(link.attributes('target')).toBe('_blank');
@@ -224,6 +229,7 @@ describe('Needs you entries', () => {
     const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }, { ...blocked, deliverable: 'ENG-D15', path: null }], { 'bus.openPath': (p) => ({ opened: true, path: p.path }) });
     const w = mountIt(f.api);
     await flushPromises();
+    for (const more of w.findAll('[data-test=needs-you-more]')) await more.trigger('click');
     const buttons = w.findAll('[data-test=needs-you-open-file]');
     expect(buttons).toHaveLength(1);
     await buttons[0]!.trigger('click');
@@ -241,9 +247,178 @@ describe('Needs you entries', () => {
     const f = fake([{ ...blocked, path: 'C:\\docs\\plan.md' }], { 'bus.openPath': () => { throw Object.assign(new Error('refused'), { code }); } });
     const w = mountIt(f.api);
     await flushPromises();
+    await w.get('[data-test=needs-you-more]').trigger('click');
     await w.get('[data-test=needs-you-open-file]').trigger('click');
     await flushPromises();
     expect(w.get('[data-test=needs-you-entry-error]').text()).toContain(words);
+    w.unmount();
+  });
+
+  // ---------------------------------------------------------------- the sentence, Close / Keep open, Show more
+  const withSentence: NeedsYouBlocked = { ...blocked, sentence: 'ENG-D5 looks finished. Close it?', closes: [], ask: 'x' };
+  const twoToClose: NeedsYouBlocked = { ...blocked, sentence: 'Plans B and C are finished. Close them?',
+    closes: [{ deliverable: 'ENG-D21', title: 'Plan B: the printer' }, { deliverable: 'ENG-D22', title: 'Plan C: the scanner' }], ask: '**Both** are done.' };
+  const gone = (code: string, message = 'refused') => () => { throw Object.assign(new Error(message), { code }); };
+
+  it('the sentence is the first line, the team, deliverable, its title and the age are small under it, and the heading opens the deliverable', async () => {
+    const w = mountIt(fake([withSentence]).api);
+    await flushPromises();
+    const card = w.get('[data-test=needs-you-blocked]');
+    expect(card.get('[data-test=needs-you-entry-title]').text()).toBe('ENG-D5 looks finished. Close it?');
+    expect(card.get('[data-test=needs-you-meta-team]').text()).toBe('payments');
+    expect(card.get('[data-test=needs-you-meta]').text()).toContain('ENG-D14');
+    expect(card.get('[data-test=needs-you-meta-title]').text()).toBe('Export');
+    expect(card.get('[data-test=needs-you-meta-age]').text()).toBe('· 1 h ago');
+    expect(card.find('[data-test=needs-you-closes]').exists()).toBe(false);
+    await card.get('[data-test=needs-you-entry-open]').trigger('click');
+    expect(deliverablesRequest.value).toMatchObject({ teamId: 'tm1', deliverable: 'ENG-D14' });
+    w.unmount();
+  });
+
+  it('a sentence null or absent reads "<member> needs an answer from you"; closes absent counts as none', async () => {
+    const w = mountIt(fake([{ ...blocked, member: 'Ada', sentence: null }, { ...blocked, deliverable: 'ENG-D15', member: 'Bo', sentence: '   ' }]).api);
+    await flushPromises();
+    expect(w.findAll('[data-test=needs-you-entry-title]').map((t) => t.text())).toEqual(['Ada needs an answer from you', 'Bo needs an answer from you']);
+    expect(w.find('[data-test=needs-you-closes]').exists()).toBe(false);
+    expect(w.findAll('[data-test=needs-you-more]')).toHaveLength(2);
+    expect(w.find('[data-test=needs-you-ask]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Show more is a button with aria-expanded; it holds the ask as formatted Markdown, and Show less hides it', async () => {
+    const md = { ...twoToClose, ask: '**Both** are done.\n\n- first\n- second\n\nSee [the spec](https://example.com/spec).' };
+    const w = mountIt(fake([md]).api);
+    await flushPromises();
+    const more = w.get('[data-test=needs-you-more]');
+    expect(more.element.tagName).toBe('BUTTON');
+    expect(more.attributes('aria-expanded')).toBe('false');
+    expect(more.text()).toBe('Show more');
+    expect(w.find('[data-test=needs-you-rest]').exists()).toBe(false);
+    await more.trigger('click');
+    expect(more.attributes('aria-expanded')).toBe('true');
+    expect(more.text()).toBe('Show less');
+    expect(more.attributes('aria-controls')).toBe(w.get('[data-test=needs-you-rest]').attributes('id'));
+    const ask = w.get('[data-test=needs-you-ask]');
+    expect(ask.get('strong').text()).toBe('Both');
+    expect(ask.findAll('li').map((l) => l.text())).toEqual(['first', 'second']);
+    expect(ask.html()).not.toContain('**');
+    expect(ask.get('a').attributes('href')).toBe('https://example.com/spec');
+    await more.trigger('click');
+    expect(more.attributes('aria-expanded')).toBe('false');
+    expect(w.find('[data-test=needs-you-ask]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('the ask lets no raw HTML through: a script tag, an img onerror and a javascript: link', async () => {
+    const hostile = '<script>window.__pwned = 1</script>\n\n<img src=x onerror="window.__pwned = 2">\n\n[click](javascript:window.__pwned=3) ![pic](https://example.com/p.png)';
+    const w = mountIt(fake([{ ...withSentence, ask: hostile }]).api);
+    await flushPromises();
+    await w.get('[data-test=needs-you-more]').trigger('click');
+    const ask = w.get('[data-test=needs-you-ask]');
+    expect(ask.find('script').exists()).toBe(false);
+    expect(ask.find('img').exists()).toBe(false);
+    expect(ask.element.querySelector('[onerror], [onclick], [src]')).toBeNull();
+    expect(ask.html()).not.toMatch(/href="javascript:/i);
+    expect(ask.findAll('a').every((a) => !/^javascript:/i.test(a.attributes('href') ?? ''))).toBe(true);
+    expect(ask.text()).toContain('<script>');
+    expect((window as unknown as { __pwned?: number }).__pwned).toBeUndefined();
+    w.unmount();
+  });
+
+  it('a card with deliverables to close lists each title before Close and Keep open; the free reply stays', async () => {
+    const w = mountIt(fake([twoToClose]).api);
+    await flushPromises();
+    expect(w.findAll('[data-test=needs-you-closes-item]').map((i) => i.text())).toEqual(['ENG-D21 Plan B: the printer', 'ENG-D22 Plan C: the scanner']);
+    expect(w.get('[data-test=needs-you-closes]').text()).toContain('Closing stops any work still running in them.');
+    expect(w.get('[data-test=needs-you-closes-close]').text()).toBe('Close');
+    expect(w.get('[data-test=needs-you-closes-keep]').text()).toBe('Keep open');
+    expect(w.find('[data-test=needs-you-reply]').exists()).toBe(true);
+    w.unmount();
+  });
+
+  it('Close closes each listed deliverable one after the other, sends no reply, and reads the list again', async () => {
+    const order: string[] = [];
+    let running = 0;
+    const f = fake([twoToClose], { 'bus.closeDeliverable': async (p) => { running++; expect(running).toBe(1); order.push(p.deliverable); await Promise.resolve(); running--; return {}; } });
+    const w = mountIt(f.api);
+    await flushPromises();
+    const loads = sent(f.calls, 'app.needsYou').length;
+    f.set([]);
+    await w.get('[data-test=needs-you-closes-close]').trigger('click');
+    await flushPromises();
+    expect(order).toEqual(['ENG-D21', 'ENG-D22']);
+    expect(sent(f.calls, 'bus.closeDeliverable').map((c) => c.params)).toEqual([{ teamId: 'tm1', deliverable: 'ENG-D21' }, { teamId: 'tm1', deliverable: 'ENG-D22' }]);
+    expect(sent(f.calls, 'bus.replyBlocked')).toHaveLength(0);
+    expect(sent(f.calls, 'app.needsYou').length).toBeGreaterThan(loads);
+    expect(w.find('[data-test=needs-you-blocked]').exists()).toBe(false);
+    w.unmount();
+  });
+
+  it('Close goes on after a failure, counts already_ended as closed, names the ones that failed with the reason, and loads the list again', async () => {
+    const three: NeedsYouBlocked = { ...twoToClose, closes: [...twoToClose.closes!, { deliverable: 'ENG-D23', title: 'Plan D: the fax' }, { deliverable: 'ENG-D24', title: 'Plan E: the modem' }] };
+    const f = fake([three], {
+      'bus.closeDeliverable': (p) => {
+        if (p.deliverable === 'ENG-D21') throw new Error('the core is busy');
+        if (p.deliverable === 'ENG-D22') gone('already_ended')();
+        if (p.deliverable === 'ENG-D23') throw new Error('no such deliverable');
+        return {};
+      },
+    });
+    const w = mountIt(f.api);
+    await flushPromises();
+    const loads = sent(f.calls, 'app.needsYou').length;
+    await w.get('[data-test=needs-you-closes-close]').trigger('click');
+    await flushPromises();
+    expect(sent(f.calls, 'bus.closeDeliverable')).toHaveLength(4);
+    const text = w.get('[data-test=needs-you-entry-error]').text();
+    expect(text).toContain('ENG-D21 Plan B: the printer (the core is busy)');
+    expect(text).toContain('ENG-D23 Plan D: the fax (no such deliverable)');
+    expect(text).not.toContain('Plan C');
+    expect(text).not.toContain('Plan E');
+    expect(sent(f.calls, 'app.needsYou').length).toBeGreaterThan(loads);
+    expect(sent(f.calls, 'bus.replyBlocked')).toHaveLength(0);
+    w.unmount();
+  });
+
+  it('Keep open sends one plain sentence naming the deliverables to keep open, and both buttons wait while a call runs', async () => {
+    let release: () => void = () => {};
+    const f = fake([twoToClose], { 'bus.replyBlocked': () => new Promise((r) => { release = () => r({ seq: 1 }); }) });
+    const w = mountIt(f.api);
+    await flushPromises();
+    await w.get('[data-test=needs-you-closes-keep]').trigger('click');
+    expect((w.get('[data-test=needs-you-closes-close]').element as HTMLButtonElement).disabled).toBe(true);
+    expect((w.get('[data-test=needs-you-closes-keep]').element as HTMLButtonElement).disabled).toBe(true);
+    release();
+    await flushPromises();
+    const calls = sent(f.calls, 'bus.replyBlocked');
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.params).toEqual({ teamId: 'tm1', deliverable: 'ENG-D14', text: 'Keep open: ENG-D21 Plan B: the printer, ENG-D22 Plan C: the scanner. Do not close them.' });
+    expect(sent(f.calls, 'bus.closeDeliverable')).toHaveLength(0);
+    w.unmount();
+  });
+
+  it('Keep open on an ask that is gone says so', async () => {
+    const f = fake([twoToClose], { 'bus.replyBlocked': gone('not_blocked') });
+    const w = mountIt(f.api);
+    await flushPromises();
+    await w.get('[data-test=needs-you-closes-keep]').trigger('click');
+    await flushPromises();
+    expect(w.get('[data-test=needs-you-entry-error]').text()).toBe('ENG-D14 is no longer waiting on you.');
+    w.unmount();
+  });
+
+  it('a reply being typed survives the list loading again, and Show more stays open', async () => {
+    const f = fake([twoToClose]);
+    const w = mountIt(f.api);
+    await flushPromises();
+    await w.get('[data-test=needs-you-reply]').setValue('half a thought');
+    await w.get('[data-test=needs-you-more]').trigger('click');
+    f.set([{ ...twoToClose, closes: [twoToClose.closes![0]!] }]);
+    await (w.vm as unknown as { load: () => Promise<void> }).load();
+    await flushPromises();
+    expect((w.get('[data-test=needs-you-reply]').element as HTMLTextAreaElement).value).toBe('half a thought');
+    expect(w.findAll('[data-test=needs-you-closes-item]')).toHaveLength(1);
+    expect(w.find('[data-test=needs-you-ask]').exists()).toBe(true);
     w.unmount();
   });
 
