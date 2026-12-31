@@ -1418,6 +1418,7 @@ public static class TeamPackageImport
                 main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
             }
             if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
+            RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"));
             // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
             // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
             var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
@@ -1441,6 +1442,21 @@ public static class TeamPackageImport
         finally
         {
             try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
+        }
+    }
+
+    /// <summary>
+    /// A card names its backlog item by label, which no id offset moves: each imported card gets its item's new label. A card
+    /// whose item is not in the file names none, never the item that has that number here.
+    /// </summary>
+    private static void RenumberCardItems(SqliteConnection main, SqliteTransaction tx, long cardOffset, long itemOffset)
+    {
+        var items = main.Query(tx, "SELECT id FROM stg.backlog_items;", r => r.GetInt64(0)).ToHashSet();
+        foreach (var (card, label) in main.Query(tx, "SELECT id, CAST(item AS TEXT) FROM stg.board_cards WHERE item IS NOT NULL;",
+                     r => (r.GetInt64(0), r.GetString(1))).ToList())
+        {
+            object moved = Board.BoardStore.ItemId(label) is { } id && items.Contains(id) ? Board.BoardStore.Label(id + itemOffset) : DBNull.Value;
+            main.Exec(tx, "UPDATE main.board_cards SET item = $i WHERE id = $id;", ("$i", moved), ("$id", card > 0 ? card + cardOffset : card));
         }
     }
 

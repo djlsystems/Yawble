@@ -26,7 +26,7 @@ public partial class TeamPackageTests
     private static void CardNaming(Computer pc, string team, string title, string? item, long work) =>
         ItemsOn(pc).AddCard(team, "Ada", item, title, "", "done", Lanes.Done, work);
 
-    private static void Complete(Computer pc, long work) => Say(pc, MessageTypes.DeliverableCompleted, MessageTypes.HostSource, work, """{"delivered":"all of it"}""");
+    private static void Complete(Computer pc, string team, long work) => Say(pc, MessageTypes.DeliverableCompleted, team + "/Manager", work, """{"delivered":"all of it"}""");
 
     private static string? ItemOfCard(Computer pc, string title) => pc.Text("SELECT item FROM board_cards WHERE title = $t;", ("$t", title));
 
@@ -37,7 +37,7 @@ public partial class TeamPackageTests
         return page.Rows.ToDictionary(r => r.Summary.Id, r => r.Item?.Label);
     }
 
-    private static IReadOnlyDictionary<long, BoardStore.ItemWork> Work(Computer pc) => ItemsOn(pc).WorkOfItems([.. ItemsOn(pc).Items()]);
+    private static IReadOnlyDictionary<long, BoardStore.ItemWork> Work(Computer pc) => ItemsOn(pc).WorkOfItems([.. ItemsOn(pc).Items(), .. ItemsOn(pc).Items(archived: true)]);
 
     /// <summary>
     /// Team Alpha with B001, dispatched twice (both completed), B002, archived after its dispatch, and B003, which no team
@@ -55,15 +55,15 @@ public partial class TeamPackageTests
         var theirs = store.AddItem(team + " nobody's", "", null);
         var first = Dispatch(pc, team, live.Id);
         CardNaming(pc, team, team + " first", live.Label, first);
-        Complete(pc, first);
+        Complete(pc, team, first);
         var again = Dispatch(pc, team, live.Id);
         CardNaming(pc, team, team + " again", "b0001", again);
         CardNaming(pc, team, team + " not carried", theirs.Label, again);
         CardNaming(pc, team, team + " unknown", "B050", again);
-        Complete(pc, again);
+        Complete(pc, team, again);
         var gone = Dispatch(pc, team, old.Id);
         CardNaming(pc, team, team + " gone", old.Label, gone);
-        Complete(pc, gone);
+        Complete(pc, team, gone);
         store.SaveItem(store.Item(old.Id)! with { ArchivedAt = store.Now() });
         return (pc, id);
     }
@@ -140,5 +140,76 @@ public partial class TeamPackageTests
             Assert.Equal(BoardStore.Label(ItemId(target, team + " archived")), ItemOfCard(target, team + " gone"));
         }
         foreach (var own in new[] { 1L, 2L, 3L }) Assert.Empty(Work(target)[own].Involved);
+    }
+
+    private const string ItemRepair = "0133_imported_card_items";
+
+    private static void RunItemRepair(Computer pc)
+    {
+        pc.Exec("DELETE FROM schema_migrations WHERE name = $n;", ("$n", ItemRepair));
+        SchemaMigrator.Migrate(pc.Db.ConnectionString);
+    }
+
+    private static string CardItems(Computer pc) => pc.Text(
+        "SELECT group_concat(title || '=' || coalesce(item, '-'), char(10)) FROM (SELECT * FROM board_cards ORDER BY id);")!;
+
+    /// <summary>A team imported before the fix: every card kept the label it had on the source.</summary>
+    private async Task<Computer> ImportedWithOldLabels()
+    {
+        var (source, id) = await SourceWithItems();
+        var target = await TargetWithItems();
+        await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        foreach (var (title, item) in new[] { ("first", "B001"), ("again", "b0001"), ("not carried", "B003"), ("unknown", "B050"), ("gone", "B002") })
+            target.Exec("UPDATE board_cards SET item = $i WHERE title = $t;", ("$i", item), ("$t", "Alpha " + title));
+        return target;
+    }
+
+    [Fact]
+    public async Task TheItemRepair_GivesImportedCardsTheNewNumber_AndLeavesCardsMadeSinceOrWithoutProof()
+    {
+        var target = await ImportedWithOldLabels();
+        var live = BoardStore.Label(ItemId(target, "Alpha live"));
+        var old = BoardStore.Label(ItemId(target, "Alpha archived"));
+        // Made here after the import: with the new number, and in a dispatch of an item here that has an old number.
+        CardNaming(target, "Alpha", "since", live, WorkOf(target, "Alpha again"));
+        var own = Dispatch(target, "Alpha", 1);
+        CardNaming(target, "Alpha", "own", "B001", own);
+
+        RunItemRepair(target);
+
+        // The first dispatch has no pointer left: the number every item moved by says what it was.
+        Assert.Equal((live, live, old), (ItemOfCard(target, "Alpha first"), ItemOfCard(target, "Alpha again"), ItemOfCard(target, "Alpha gone")));
+        Assert.Equal((live, "B001"), (ItemOfCard(target, "since"), ItemOfCard(target, "own")));
+        // Not carried or unknown: nothing says which item was meant, so the rows stay.
+        Assert.Equal(("B003", "B050"), (ItemOfCard(target, "Alpha not carried"), ItemOfCard(target, "Alpha unknown")));
+
+        var after = CardItems(target);
+        RunItemRepair(target);
+        Assert.Equal(after, CardItems(target));
+    }
+
+    [Fact]
+    public async Task TheItemRepair_ChangesNothingWithoutProof()
+    {
+        var target = await ImportedWithOldLabels();
+        target.Exec("UPDATE backlog_items SET dispatched_deliverable = NULL;");
+        var before = CardItems(target);
+
+        RunItemRepair(target);
+
+        Assert.Equal(before, CardItems(target));
+    }
+
+    [Fact]
+    public async Task TheItemRepair_DoesNotTouchATeamThatWasNeverImported()
+    {
+        var (source, _) = await SourceWithItems();
+        // A dispatch from before the history rows, of an item dispatched again since.
+        source.Exec("DELETE FROM backlog_dispatches WHERE id = (SELECT min(id) FROM backlog_dispatches);");
+        var before = CardItems(source);
+
+        RunItemRepair(source);
+
+        Assert.Equal(before, CardItems(source));
     }
 }

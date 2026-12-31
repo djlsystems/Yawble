@@ -184,7 +184,7 @@ public class DeliverablesPageTests
     }
 
     [Fact]
-    public async Task TheItem_IsTheDispatch_OrThePayloadsItem_WithItsTitleAndArchivedFlag()
+    public async Task TheItem_IsTheDispatch_OrTheItemPointingAtIt_OrItsCards_NeverOnlyTheLabelInTheMessage()
     {
         await using var rig = await Rig.CreateAsync("Alpha:Ada");
         var spec = rig.Board.AddItem("Deliverables page", "## Why\nEvery team's deliverables in one table.", "Alpha");
@@ -194,9 +194,18 @@ public class DeliverablesPageTests
         var old = rig.Board.AddItem("Old idea", "stale", null);
         rig.Board.SaveItem(old with { ArchivedAt = rig.Board.Now() });
         var fromPayload = rig.Tell("Alpha", "Manager", "Backlog item B002 is dispatched to your team. It is a SPEC...", item: old.Label);
+        rig.Board.SaveItem(rig.Board.Item(old.Id)! with { DispatchedDeliverable = fromPayload });
         var told = rig.Tell("Alpha", "Ada", "Just a quick question");
+        rig.Board.AddCard("Alpha", "Ada", spec.Label, "a card planned in a thread that began as a tell", "", "queued", Lanes.Todo, told);
         var gone = rig.Tell("Alpha", "Ada", "Names an item that is no more", item: "B009");
-
+        // Only the message's label: an imported message keeps the old computer's number, which is another item's here.
+        var stale = rig.Tell("Alpha", "Ada", "Names a number that is another item's here", item: spec.Label);
+        var byCards = rig.Tell("Alpha", "Ada", "Dispatched, with its history row left behind", item: "B077");
+        rig.Board.AddCard("Alpha", "Ada", spec.Label, "its card", "", "queued", Lanes.Todo, byCards);
+        var earlier = rig.Tell("Alpha", "Ada", "Began before the item its card names was made", item: "B001");
+        rig.Clock.Advance(TimeSpan.FromMinutes(1));
+        var newest = rig.Board.AddItem("Newer than the thread", "", "Alpha");
+        rig.Board.AddCard("Alpha", "Ada", newest.Label, "a card of a newer item", "", "queued", Lanes.Todo, earlier);
         var page = await rig.List();
         var d = Row(page, dispatched);
         Assert.Equal("Deliverables page", S(d["title"])); // the item's title, not the dispatch sentence
@@ -208,9 +217,12 @@ public class DeliverablesPageTests
         Assert.Null(Row(page, told)["item"]);
         Assert.Equal("Just a quick question", S(Row(page, told)["title"]));
         Assert.Null(Row(page, gone)["item"]);
+        Assert.Null(Row(page, stale)["item"]);
+        Assert.Equal(spec.Label, S(Row(page, byCards)["item"]!["label"]));
+        Assert.Null(Row(page, earlier)["item"]);
 
         // The item's label and title are searchable.
-        Assert.Equal([dispatched], Ids(await rig.List(new { q = spec.Label })));
+        Assert.Equal([byCards, dispatched], Ids(await rig.List(new { q = spec.Label })));
         Assert.Equal([fromPayload], Ids(await rig.List(new { q = "old idea" })));
     }
 
@@ -623,6 +635,7 @@ public class DeliverablesPageTests
         rig.Board.SaveItem(old with { ArchivedAt = rig.Board.Now() });
         var archived = rig.Store.Append(new NewMessage(MessageTypes.InstructionPrefix + "Cloud/Manager",
             JsonSerializer.Serialize(new { text = $"Backlog item {old.Label} is dispatched to your team. It is a SPEC...", item = old.Label }), MessageTypes.PersonSource, null)).Seq;
+        rig.Board.SaveItem(rig.Board.Item(old.Id)! with { DispatchedDeliverable = archived });
         rig.Store.Append(new NewMessage(MessageTypes.DeliverableClosed, JsonSerializer.Serialize(new { reason = "Not now" }), MessageTypes.PersonSource, archived));
         var expired = rig.Store.Append(new NewMessage(MessageTypes.InstructionPrefix + "Cloud/Eve", JsonSerializer.Serialize(new { text = "Look at the flaky test" }), MessageTypes.PersonSource, null)).Seq;
         rig.Store.Append(new NewMessage(MessageTypes.DeliverableExpired, JsonSerializer.Serialize(new { reason = "expired", detail = "no activity for 3 days" }), MessageTypes.HostSource, expired));

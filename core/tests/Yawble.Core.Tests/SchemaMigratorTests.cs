@@ -285,6 +285,7 @@ public class SchemaMigratorTests
         "0130_concierge_plans",
         "0131_imported_message_numbers",
         "0132_replayed_board_history",
+        "0133_imported_card_items",
     ];
 
     [Fact]

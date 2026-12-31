@@ -312,7 +312,11 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         }
     }
 
-    /// <summary>Each deliverable's backlog item: its newest dispatch (backlog_dispatches), else the root message's payload item.</summary>
+    /// <summary>
+    /// Each deliverable's backlog item: its newest dispatch (backlog_dispatches), else the item that points at it, else, when
+    /// it began as an item's dispatch, the one item its cards name. The label in the root message is never looked up: an
+    /// imported message keeps the number the item had on the other computer, which is another item's here.
+    /// </summary>
     private Dictionary<long, DeliverableItemRef> ItemsOf(IReadOnlyList<DeliverableHead> heads)
     {
         var result = new Dictionary<long, DeliverableItemRef>();
@@ -321,13 +325,14 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         {
             var store = board.Store;
             var dispatched = store.ItemsOfDeliverables(heads.Select(h => h.Id).ToList());
-            var labelled = heads.Where(h => !dispatched.ContainsKey(h.Id))
-                .Select(h => (h.Id, Item: h.Root is { } r ? Yawble.Core.Board.BoardStore.ItemId(Text(r, "item")) : null))
-                .Where(x => x.Item is not null).ToList();
-            var byId = store.ItemsById(labelled.Select(x => x.Item!.Value).Distinct().ToList());
             foreach (var (w, item) in dispatched) result[w] = Ref(item);
-            foreach (var (w, id) in labelled)
-                if (byId.TryGetValue(id!.Value, out var item)) result[w] = Ref(item);
+
+            var unrecorded = heads.Where(h => !result.ContainsKey(h.Id) && h.Root is { } r && Text(r, "item") is not null).ToList();
+            var named = store.ItemIdsOnCards(unrecorded.Select(h => h.Id).ToList());
+            var byId = store.ItemsById(named.Values.Distinct().ToList());
+            foreach (var h in unrecorded)
+                // An item made after the deliverable began is not the one it began as.
+                if (named.TryGetValue(h.Id, out var id) && byId.TryGetValue(id, out var item) && MadeBy(item, h.Root!)) result[h.Id] = Ref(item);
         }
         catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
         {
@@ -336,6 +341,9 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         return result;
 
         static DeliverableItemRef Ref(Board.ItemRow i) => new(i.Id, i.Label, i.Title, i.ArchivedAt is not null, i.Body);
+
+        static bool MadeBy(Board.ItemRow item, Message root) =>
+            DateTimeOffset.TryParse(item.CreatedAt, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var made) && made <= root.OccurredAt;
     }
 
     /// <summary>
