@@ -248,9 +248,10 @@ defineExpose({ load });
   border-left: 3px solid var(--warn-edge); border-radius: 10px; background: var(--surface); }
 .ny-head { display: flex; flex-direction: column; gap: 2px; padding: 0; border: 0; background: transparent; color: var(--ink); text-align: left; cursor: pointer; }
 .ny-head:hover b, .ny-head:focus-visible b { text-decoration: underline; }
-.meta { display: flex; gap: 4px; min-width: 0; }
+/* The title keeps one line with an ellipsis; in a narrow lane it drops under the team, the id and the age instead of shrinking to nothing. */
+.meta { display: flex; flex-wrap: wrap; gap: 0 4px; min-width: 0; }
 .meta .keep { flex: none; }
-.meta .ttl { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta .ttl { flex: 1 1 9em; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .closes { display: flex; flex-direction: column; gap: 4px; }
 .closes-list { margin: 0; padding-left: 18px; overflow-wrap: anywhere; }
 .more { align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--accent); font-size: 12px; cursor: pointer; }
@@ -261,6 +262,7 @@ defineExpose({ load });
 .md :deep(ul), .md :deep(ol) { margin: 0 0 6px; padding-left: 20px; }
 .md :deep(code) { background: var(--chip); padding: 1px 4px; border-radius: 4px; }
 .md :deep(pre) { background: var(--code-block-bg); color: var(--code-block-ink); padding: 8px 10px; border-radius: 8px; overflow: auto; margin: 0 0 6px; }
+.md :deep(pre code) { background: transparent; padding: 0; color: inherit; }
 .md :deep(.codebar) { display: none; }
 .md :deep(h1), .md :deep(h2), .md :deep(h3), .md :deep(h4) { font-size: 13px; margin: 6px 0 4px; }
 .links { margin: 0; padding-left: 18px; font-size: 12px; overflow-wrap: anywhere; }
