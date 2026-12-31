@@ -974,9 +974,21 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
         if (item is null || !string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase))
             throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team" + (hint is null ? "" : $". {hint}"));
         var shown = (hint is null ? "" : $"Note: {hint}\n\n") + $"{item.Label} [{item.State}] [{item.Type}]: {item.Title}\n\n{item.Body}";
-        if (Documents(run.Member.Team) is { } docs) shown = BacklogFiles.WithFiles(shown, BacklogFiles.InDocuments(DataDir, item.Label, docs));
+        if (Documents(run.Member.Team) is { } docs) shown = BacklogFiles.WithFiles(shown, FilesInDocuments(run, item, docs));
         var notes = OldNumbersOf(item, run.Member.TeamId).Select(n => OldNumberNote(run, item, n.Was, n.Now)).ToList();
         return notes.Count == 0 ? shown : $"{shown.TrimEnd()}\n\n{string.Join("\n", notes)}";
+    }
+
+    /// <summary>
+    /// The item's files in the team's documents. An imported item not sent from this computer since (no dispatch history is
+    /// carried) has them, if at all, under an old number.
+    /// </summary>
+    private IReadOnlyList<string> FilesInDocuments(RunContext run, ItemRow item, string documents)
+    {
+        var earlier = store.WasOfItems([item.Id])[item.Id].Select(w => BoardStore.Label(w.Number)).Distinct().ToList();
+        return earlier.Count == 0 || store.Dispatches(item.Id).Any(d => string.Equals(d.Team, run.Member.Team, StringComparison.OrdinalIgnoreCase))
+            ? BacklogFiles.InDocuments(DataDir, item.Label, documents)
+            : BacklogFiles.OwnInDocuments(DataDir, item.Label, earlier, documents);
     }
 
     // An old number is followed only through the rows of the caller's team's imports, and an item moved to another team

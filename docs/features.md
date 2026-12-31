@@ -1039,6 +1039,16 @@ public https sites that are not on their allowlist, without a network request fo
     this text, from before the import, is now B1335 Fix the login" (B1335 opens that item), "… is this item", or "… was
     an item that has since been deleted". The search finds an item by its old number, and its row then says "was B77".
     Archived items show the same. A core that does not send them shows none of this.
+  - Agents and the Concierge are told the same. An agent's `backlog show` of an item ends with one line for each old
+    number in its text ("B77 in this text, from before the import, is now B1335 Fix the login"), and `backlog` with
+    action `was` looks an old number up. When the number an agent asks `show` for is also an old number, the answer (or
+    the refusal "was not dispatched to your team") says so and names the new one. An agent's look-up covers only its
+    own team's imports, and never gives the title of an item that now belongs to another team. The Concierge's
+    `backlog_item` shows "Was B77" and the notes, and asked for an old number it names each live or archived item that
+    had it, with its team.
+  - No text of an item, a message, a document or Git is changed. The files of an imported item that has not been sent
+    to a team again from this computer are listed to the agent from the folder of its old number
+    (`attachments/<old label>/`), and only those that are the item's own files.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
