@@ -1033,6 +1033,12 @@ public https sites that are not on their allowlist, without a network request fo
     dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
     button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept
     while you visit other pages.
+  - An item that came in with an import keeps its old number. The opened item says "Was B77 before the import of
+    2026-12-30" under its label (one line for each import, newest first; "Was B77 before the import" when the date is
+    not known). Under the title and spec, in Read and in Edit, one note for each old number written in the text: "B77 in
+    this text, from before the import, is now B1335 Fix the login" (B1335 opens that item), "… is this item", or "… was
+    an item that has since been deleted". The search finds an item by its old number, and its row then says "was B77".
+    Archived items show the same. A core that does not send them shows none of this.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.

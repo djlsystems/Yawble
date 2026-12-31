@@ -68,9 +68,9 @@ public partial class TeamPackageTests
         return (pc, id);
     }
 
-    private async Task<Computer> TargetWithItems(int items = 3)
+    private async Task<Computer> TargetWithItems(int items = 3, string name = "target")
     {
-        var target = await NewComputer("target");
+        var target = await NewComputer(name);
         for (var i = 1; i <= items; i++) ItemsOn(target).AddItem("own " + i, "", null);
         return target;
     }
@@ -146,6 +146,9 @@ public partial class TeamPackageTests
 
     private static void RunItemRepair(Computer pc)
     {
+        // 0133 makes the two tables of the list: they go first, so the step runs as it did when the team was imported before it.
+        pc.Exec("DROP TABLE IF EXISTS backlog_text_numbers;");
+        pc.Exec("DROP TABLE IF EXISTS backlog_item_origins;");
         pc.Exec("DELETE FROM schema_migrations WHERE name = $n;", ("$n", ItemRepair));
         SchemaMigrator.Migrate(pc.Db.ConnectionString);
     }
@@ -213,3 +216,4 @@ public partial class TeamPackageTests
         Assert.Equal(before, CardItems(source));
     }
 }
+

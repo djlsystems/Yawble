@@ -103,7 +103,12 @@ can leave the page, or even close the window's page, while the work goes on.
   and how many are meant for no team. A link of an item to a deliverable or a team that is not in
   the file is cleared; the item stays. An item gets a new number on the computer it lands on, and the cards and
   deliverables that name it follow; a card whose item is not in the file names no item there. Titles and texts that
-  mention a number are not rewritten. The **files attached** to each carried item (`data/backlog/<label>/`, with the
+  mention a number are not rewritten. The import writes down the old number of each item (the one it had in the file)
+  and which old numbers stand in an item's title or spec, and the file carries these lists again: an item keeps the
+  numbers of earlier imports beside the new one. A file made by an app that kept no such list, of a team that had itself
+  been imported there, has its cards read by the same proof an update uses (an item pointing at the deliverable its
+  dispatch message names); where the proofs disagree its cards name no item and nothing is marked, and where there is no
+  proof at all the file cannot be told from an ordinary one. The **files attached** to each carried item (`data/backlog/<label>/`, with the
   `.order` file that keeps their order) come with it, each with a hash the import checks. On the other computer they
   are put under the item's new label, which is known only when the rows are merged; a folder there that already holds
   files is never written into (those files are left out and the import's list of things to do says so), and an

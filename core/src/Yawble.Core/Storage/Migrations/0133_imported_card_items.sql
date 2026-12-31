@@ -28,6 +28,44 @@ SELECT c.deliverable, c.team_id, i.id AS item, i.id - c.number AS moved_by
 CREATE TEMP TABLE moved_0133 AS
 SELECT team_id, min(moved_by) AS moved_by FROM proof_0133 GROUP BY team_id HAVING min(moved_by) = max(moved_by) AND min(moved_by) > 0;
 
+-- The list of old numbers, saved from the same proof before any card is corrected. backlog_item_origins: which number an item
+-- had in the file it came from (item_id goes to NULL when the item is deleted, the row stays); how = 'import' for a row an
+-- import wrote, 'derived' for one worked out here, with no import time. backlog_text_numbers: an old number that stood in an
+-- item's title or spec when it was imported, and how often; it goes with the item.
+CREATE TABLE backlog_item_origins (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id     INTEGER NULL REFERENCES backlog_items(id) ON DELETE SET NULL,
+    team_id     INTEGER NOT NULL,
+    was_number  INTEGER NOT NULL,
+    import_uid  TEXT    NOT NULL,
+    source_team TEXT    NULL,
+    imported_at TEXT    NULL,
+    how         TEXT    NOT NULL DEFAULT 'import' CHECK (how IN ('import', 'derived')),
+    UNIQUE (item_id, import_uid)
+);
+CREATE INDEX ix_backlog_item_origins_team_was ON backlog_item_origins (team_id, was_number);
+
+CREATE TABLE backlog_text_numbers (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_id    INTEGER NOT NULL REFERENCES backlog_items(id) ON DELETE CASCADE,
+    team_id    INTEGER NOT NULL,
+    was_number INTEGER NOT NULL,
+    import_uid TEXT    NOT NULL,
+    times      INTEGER NOT NULL CHECK (times > 0),
+    UNIQUE (item_id, was_number)
+);
+CREATE INDEX ix_backlog_text_numbers_team_was ON backlog_text_numbers (team_id, was_number);
+
+-- Only a team whose proofs all agree has a list. Its items from the offset up to the highest item a card proves came with the
+-- import; one above that may have been made here, so it gets no row. One uid per team stands for its import. No text marks.
+CREATE TEMP TABLE origin_uid_0133 AS SELECT team_id, lower(hex(randomblob(16))) AS uid FROM moved_0133;
+INSERT INTO backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how)
+SELECT i.id, i.team_id, i.id - m.moved_by, u.uid, NULL, NULL, 'derived'
+  FROM moved_0133 m
+  JOIN origin_uid_0133 u ON u.team_id = m.team_id
+  JOIN (SELECT team_id, max(item) AS top FROM proof_0133 GROUP BY team_id) p ON p.team_id = m.team_id
+  JOIN backlog_items i ON i.team_id = m.team_id AND i.id > m.moved_by AND i.id <= p.top;
+DROP TABLE origin_uid_0133;
 CREATE TEMP TABLE fix_0133 AS
 SELECT c.deliverable, c.team_id, c.number, coalesce(p.item, i.id) AS item
   FROM carried_0133 c
