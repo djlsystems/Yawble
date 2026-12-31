@@ -183,6 +183,21 @@ public static class BacklogFiles
             .Select(n => Path.Combine(dir, n))];
     }
 
+    /// <summary>
+    /// As <see cref="InDocuments"/>, for an item an import numbered anew and this computer has not sent: the team's documents
+    /// came with their folders under the old numbers, and the folder of its new number may be another item's. So only the
+    /// item's own files are listed, each from the first of <paramref name="earlier"/>'s folders that holds it byte for byte.
+    /// </summary>
+    public static IReadOnlyList<string> OwnInDocuments(string? dataDir, string label, IReadOnlyList<string> earlier, string documents) =>
+        [.. List(dataDir, label).Select(f => earlier
+                .Where(folder => Ops.PathLinks.FirstLink(documents, Path.Combine(Attachments.Folder, folder, f.Name)) is null)
+                .Select(folder => Path.Combine(DocumentsDir(documents, folder), f.Name))
+                .FirstOrDefault(path => Same(Path.Combine(ItemDir(dataDir!, label), f.Name), path)))
+            .OfType<string>()];
+
+    private static bool Same(string own, string there) =>
+        File.Exists(there) && new FileInfo(there).Length == new FileInfo(own).Length && File.ReadAllBytes(own).AsSpan().SequenceEqual(File.ReadAllBytes(there));
+
     /// <summary>The text with the item's files named (as <see cref="Attachments.WithImages"/> names images): what the Manager reads.</summary>
     public static string WithFiles(string text, IReadOnlyList<string> paths)
     {
