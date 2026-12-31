@@ -251,12 +251,15 @@ internal static class TeamPackageSchema
     }
 
     /// <summary>
-    /// The team's messages, and the stall raises of its deliverables: the app publishes a raise, so it names no team, and
-    /// without it the imported deliverable is raised anew and a dismissed "stalled" alert shows again. A raise goes only
-    /// with its cause, which a row may not point past.
+    /// The team's messages, the stall raises of its deliverables and the messages that end them: the app publishes a raise
+    /// and an expiry, and the person's close and the host's completion come from a source with no team, so they name none.
+    /// Without a raise the imported deliverable is raised anew and a dismissed "stalled" alert shows again; without the end
+    /// the carried deliverable's head names an end that is not there and it counts as open. Such a message goes only with
+    /// its cause, which a row may not point past.
     /// </summary>
     private const string TeamMessages =
-        "(\"team_id\" = $t OR (\"team_id\" IS NULL AND \"type\" = '" + DeliverableStallRules.StalledType + "'"
+        "(\"team_id\" = $t OR (\"team_id\" IS NULL AND \"type\" IN ('" + DeliverableStallRules.StalledType + "', '"
+        + MessageTypes.DeliverableCompleted + "', '" + MessageTypes.DeliverableClosed + "', '" + MessageTypes.DeliverableExpired + "')"
         + " AND \"correlation_id\" IN (SELECT \"id\" FROM \"deliverable_heads\" WHERE \"team_id\" = $t)"
         + " AND (\"causation_seq\" IS NULL OR \"causation_seq\" IN (SELECT \"seq\" FROM \"messages\" WHERE \"team_id\" = $t))))";
 

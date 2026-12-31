@@ -1132,6 +1132,9 @@ public static class TeamPackageImport
         else Rekey(c, mainCs);
         // A backlog item stays when what it points at is not in the file; the link is cleared.
         c.Exec("UPDATE backlog_items SET dispatched_deliverable = NULL WHERE dispatched_deliverable IS NOT NULL AND dispatched_deliverable NOT IN (SELECT id FROM deliverable_heads);");
+        // A message that ends a deliverable counts only for one of the team's own in the file: the file is not trusted to end another.
+        c.Exec("DELETE FROM messages WHERE type IN ($done, $closed, $expired) AND (correlation_id IS NULL OR correlation_id NOT IN (SELECT id FROM deliverable_heads));",
+            ("$done", MessageTypes.DeliverableCompleted), ("$closed", MessageTypes.DeliverableClosed), ("$expired", MessageTypes.DeliverableExpired));
         c.Exec("UPDATE backlog_items SET dispatched_team = NULL, dispatched_team_id = NULL WHERE dispatched_team_id IS NULL OR dispatched_team_id <> $id;", ("$id", teamId));
         c.Exec("UPDATE script_proposals SET script_id = NULL WHERE script_id IS NOT NULL AND script_id NOT IN (SELECT id FROM scripts);");
         // What a program waited for on the source is checked again here, at its first run.

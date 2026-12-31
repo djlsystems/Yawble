@@ -71,7 +71,7 @@ public partial class TeamPackageTests
     {
         var (source, id, _) = await SourceEndedWhileBlocked(how);
         var target = await NewComputer("ended-target-" + how);
-        await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
+        await target.Engine.ImportTeamAsync(WithoutEnds(Export(source, id)), null, Ct);
         target.Exec("DELETE FROM app_meta WHERE key = 'board.importedMessages';");
         await BoardOf(target).ProjectAsync(Ct);
         return (source, target);
