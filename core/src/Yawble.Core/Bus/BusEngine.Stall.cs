@@ -15,7 +15,7 @@ public sealed partial class BusEngine
     /// <summary>Whether a script run of the team is in progress (set by the core; null: none ever is).</summary>
     public Func<long, bool>? ScriptRunGoing { get; set; }
 
-    /// <summary>Whether a deliverable has an open card on the board (set by the core; null: none is known).</summary>
+    /// <summary>Whether a deliverable has a card In Progress on the board (set by the core; null: none is known).</summary>
     public Func<long, bool>? HasOpenCard
     {
         get => _stall.HasOpenCard;

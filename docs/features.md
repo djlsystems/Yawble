@@ -237,8 +237,9 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
   **A Manager blocked on the person.** A Manager's own blocked report that names no request reaches Needs you after 15
-  minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and open cards
-  count, never what the rest of the team does. Once listed it stays, and Reply works, until the person answers, the
+  minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and cards In
+  Progress count (a card waiting in Needs You, such as the Manager's own blocked card, does not), never what the rest of
+  the team does. Once listed it stays, and Reply works, until the person answers, the
   deliverable moves again or ends, or the card the report was made on is moved to Done; the bell, the Board's lane,
   system_status, the window's Reply and blocked_reply all read that one rule. A reply given while the Manager is busy is
   queued for that deliverable.

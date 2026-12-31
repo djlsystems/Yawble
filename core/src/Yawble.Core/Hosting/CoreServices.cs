@@ -970,7 +970,9 @@ public sealed class CoreServices : IAsyncDisposable
         // A script run of a team in progress keeps its deliverables from counting as stalled.
         var scriptStore = ScriptStore;
         var cardStore = new Yawble.Core.Board.BoardStore(_database);
-        Bus.HasOpenCard = d => cardStore.CardsOfDeliverable(d).Any(c => c.Lane != Yawble.Core.Board.Lanes.Done);
+        // Only a card In Progress is work in motion: a card waiting on the person (the Manager's own blocked card) is not,
+        // and a card in To Do that was told to a member is a pending instruction the bus counts itself.
+        Bus.HasOpenCard = d => cardStore.CardsOfDeliverable(d).Any(c => c.Lane == Yawble.Core.Board.Lanes.InProgress);
         Bus.CardIsDone = card => cardStore.Card(card) is { } c && c.Lane == Yawble.Core.Board.Lanes.Done;
         Bus.ScriptRunGoing = teamId => scriptStore.RunningRuns().Any(r => r.TeamId == teamId);
         // A team's drain waits for its going script runs, and the person may stop them.

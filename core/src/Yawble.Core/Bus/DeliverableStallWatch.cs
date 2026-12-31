@@ -185,7 +185,7 @@ internal sealed class DeliverableStallWatch
         return id => pending is not null && pending.Contains(id);
     }
 
-    /// <summary>Whether a deliverable has an open card on the board (set by the core; null: none is known).</summary>
+    /// <summary>Whether a deliverable has a card In Progress on the board (set by the core; null: none is known).</summary>
     public Func<long, bool>? HasOpenCard { get; set; }
 
     /// <summary>Whether a card is on the Done lane (set by the core; null: none is known).</summary>
