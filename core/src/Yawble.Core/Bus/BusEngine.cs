@@ -700,7 +700,7 @@ public sealed partial class BusEngine : IAsyncDisposable
                     delivered, declaredBy = run.Member.Qualified, onBehalfOf = onBehalf ? owner.Qualified : null, partial = partial ? true : (bool?)null,
                     mergeConflict = conflict is null ? null : new { into = conflict.BaseBranch, files = conflict.Files },
                     closedOverFail = closedOverFail?.Select(c => new { card = c.Card, tester = c.Tester, failLine = c.FailLine, kind = c.Kind, reason = c.Reason, toldCard = c.ToldCard }),
-                    personSaid = said, completedFrom = other ? run.Correlation : (long?)null,
+                    personSaid = said, completedFrom = other ? run.Correlation : (long?)null, runId = other ? run.RunId : (long?)null,
                 }),
                 run.Member.Qualified, other ? correlation : run.Causation));
             if (!partial) CompleteItemDeliverablesOf(correlation);

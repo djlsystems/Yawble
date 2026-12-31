@@ -163,6 +163,45 @@ public class CoreServicesTests
     }
 
     [Fact]
+    public async Task ACardInToDoTold_ToAMemberAndStillQueued_KeepsTheManagersAskBack_OverTheRealBoard()
+    {
+        using var db = new TempDb();
+        var clock = new DeliverableExpiryTests.ManualClock(new DateTimeOffset(2031, 3, 4, 21, 45, 0, TimeSpan.Zero));
+        var runs = 0;
+        var runner = new ScriptedRunner().On("Alpha/Manager", async (run, ct) =>
+        {
+            await run.BlockedAsync($"is plan {Interlocked.Increment(ref runs)} finished?", ct: ct);
+            return RunResult.Ok;
+        });
+        await using var engine = new BusEngine(new BusStore(db.ConnectionString, clock), runner,
+            new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, StallWatch = false, MaxConcurrentAgents = () => 4 });
+        await engine.CreateTeamAsync("Alpha", ct: Ct);
+        await engine.AddMemberAsync("Alpha", "Dev", ct: Ct);
+        await engine.StartAsync(Ct);
+        // The same wiring the core gives its bus: the real board's cards In Progress.
+        var board = new Yawble.Core.Board.BoardStore(db.ConnectionString);
+        engine.HasOpenCard = d => board.CardsOfDeliverable(d).Any(c => c.Lane == Yawble.Core.Board.Lanes.InProgress);
+        engine.CardIsDone = card => board.Card(card) is { } c && c.Lane == Yawble.Core.Board.Lanes.Done;
+
+        var a = await engine.PersonTellAsync("Alpha", "Manager", "plan 1", ct: Ct);
+        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet");
+        var b = await engine.PersonTellAsync("Alpha", "Manager", "plan 2", ct: Ct);
+        await Wait.UntilAsync(() => engine.IsQuiescentAsync(Ct), "quiet again");
+        // The Manager told Dev a card in plan 1 (To Do on the board), and the team is paused: the instruction stays queued.
+        await engine.PauseTeamAsync("Alpha", Ct);
+        await engine.PersonTellAsync("Alpha", "Dev", "build the parser", a.Seq, Ct);
+        var card = board.AddCard("Alpha", "Dev", null, "Build the parser", "spec", "queued", Yawble.Core.Board.Lanes.Todo, a.Seq);
+        Assert.Equal(Yawble.Core.Board.Lanes.Todo, board.Card(card.Id)!.Lane);
+        clock.Advance(NeedsYouRules.ManagerAnswerGrace);
+        await engine.CheckStallsAsync(clock.Now, Ct);
+
+        // Plan 2 has nothing queued: its ask is listed. Plan 1 has Dev's queued card: held back, and Reply is refused.
+        Assert.Equal(b.Seq, Assert.Single(engine.BlockedOnPersonNow()).Deliverable);
+        var refused = await Assert.ThrowsAsync<BusRefusal>(() => engine.ReplyToBlockedAsync("Alpha", a.Seq, "yes", Ct));
+        Assert.Equal("not_blocked", refused.Code);
+    }
+
+    [Fact]
     public async Task TheCoreComposesOverAnEmptyDataFolder_WithEveryRequiredMemberSet()
     {
         await using var composed = await Composed.StartAsync();
