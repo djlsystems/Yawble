@@ -49,7 +49,7 @@ function wasHit(i: BacklogItem): string | null {
   if (!q) return null;
   return (i.was ?? []).find((w) => typeof w?.label === 'string' && w.label.toLowerCase().includes(q))?.label ?? null;
 }
-const arrow =(key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' ▾' : ' ▴') : '');
+const arrow = (key: SortKey) => (props.sort.key === key ? (props.sort.desc ? ' ▾' : ' ▴') : '');
 /** The table's columns: the checkbox column is not shown to a Visitor, who can change nothing. */
 const columns = computed(() => (readOnly.value ? 8 : 9));
 /** On a phone, the row whose ⋯ menu is open. */
