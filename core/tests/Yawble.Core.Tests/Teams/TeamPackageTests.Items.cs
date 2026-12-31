@@ -68,9 +68,9 @@ public partial class TeamPackageTests
         return (pc, id);
     }
 
-    private async Task<Computer> TargetWithItems(int items = 3)
+    private async Task<Computer> TargetWithItems(int items = 3, string name = "target")
     {
-        var target = await NewComputer("target");
+        var target = await NewComputer(name);
         for (var i = 1; i <= items; i++) ItemsOn(target).AddItem("own " + i, "", null);
         return target;
     }
@@ -216,3 +216,4 @@ public partial class TeamPackageTests
         Assert.Equal(before, CardItems(source));
     }
 }
+

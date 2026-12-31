@@ -27,6 +27,38 @@ public class BacklogNumbersTests
     public void AReferenceIsALabelNotPartOfAWordPathBranchLinkCodeOrQuotation(string text, string expected) =>
         Assert.Equal(expected, Found(text));
 
+    // On the patterns without a limit the first three took over 20 seconds each (the longest waited for) and the fourth 17; with it, well under one.
+    [Theory]
+    [InlineData("[")]
+    [InlineData("[a](")]
+    [InlineData("curly quote")]
+    [InlineData("backtick runs")]
+    [InlineData("backticks and gaps")]
+    public void ALongLineOfOpeningMarks_IsReadInUnderTwoSeconds_AndNamesTheNumberAfterIt(string name)
+    {
+        var line = name switch
+        {
+            "[" => new string('[', 200_000),
+            "[a](" => string.Concat(Enumerable.Repeat("[a](", 50_000)),
+            "curly quote" => new string('\u201C', 200_000),
+            "backtick runs" => string.Concat(Enumerable.Range(1, 600).Select(n => new string('`', n) + "a ")),
+            _ => string.Concat(Enumerable.Repeat("` ``", 50_000)),
+        };
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        var found = Found(line + " after B005");
+        watch.Stop();
+
+        Assert.Equal("5", found);
+        Assert.True(watch.Elapsed < TimeSpan.FromSeconds(2), $"{name}: {watch.Elapsed.TotalSeconds:0.0} s");
+    }
+
+    [Fact]
+    public void ALinkOrCodeOrQuoteWithinTheLimit_StillHidesItsNumber()
+    {
+        Assert.Equal("", Found("[B005](https://example.com/B005) `B005` ``B005`` \u201CB005\u201D"));
+        Assert.Equal("5", Found("[" + new string('a', 400) + "](x) B005"));
+    }
+
     [Fact]
     public void AFencedBlockIsSkipped_AndTheTextAfterItIsRead()
     {

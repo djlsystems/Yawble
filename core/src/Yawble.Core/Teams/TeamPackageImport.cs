@@ -1422,9 +1422,10 @@ public static class TeamPackageImport
                 main.Exec(tx, $"INSERT INTO main.\"{t.Name}\" ({cols}) SELECT {values} FROM stg.\"{t.Name}\" s;");
             }
             if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
-            RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"));
+            var old = OldNumbering.Read(main, tx);
+            RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"), old);
             var newTeamId = sourceTeamId + offsets["teams"];
-            WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow());
+            WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow(), old);
             // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
             // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
             var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
@@ -1457,7 +1458,7 @@ public static class TeamPackageImport
     /// mark: its text may mix old and new numbers; it keeps the valid earlier ones. A number the file already marks keeps the uid
     /// of its earlier import while the text agrees with the mark; every other gets this one.
     /// </summary>
-    private static void WriteItemNumbers(SqliteConnection main, SqliteTransaction tx, long teamId, long itemOffset, Guid? originalUid, DateTimeOffset now)
+    private static void WriteItemNumbers(SqliteConnection main, SqliteTransaction tx, long teamId, long itemOffset, Guid? originalUid, DateTimeOffset now, OldNumbering? old)
     {
         var staged = main.Query(tx, "SELECT id, title, body FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Title: r.GetString(1), Body: r.GetString(2))).ToList();
         if (staged.Count == 0) return;
@@ -1495,6 +1496,20 @@ public static class TeamPackageImport
             perItem[item] = perItem.GetValueOrDefault(item) + 1;
             main.Exec(tx, "INSERT INTO main.backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how) VALUES ($i, $t, $n, $u, $s, $a, $h);",
                 ("$i", item + itemOffset), ("$t", teamId), ("$n", number), ("$u", rowUid), ("$s", (object?)source ?? DBNull.Value), ("$a", (object?)at ?? DBNull.Value), ("$h", (string)row.How));
+        }
+
+        // A team that was itself imported before this app kept a list: its texts may name the first computer's numbers, so no item gets
+        // a new mark; where a proof gives the offset, the items it covers get the first computer's number as a row worked out here.
+        if (old is not null)
+        {
+            foreach (var s in staged) derived.Add(s.Id);
+            if (old.MovedBy > 0)
+            {
+                var worked = Guid.NewGuid().ToString("N");
+                foreach (var s in staged.Where(s => s.Id > old.MovedBy && s.Id <= old.Top && carried.Add((s.Id, s.Id - old.MovedBy))))
+                    main.Exec(tx, "INSERT INTO main.backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how) VALUES ($i, $t, $n, $u, NULL, NULL, 'derived');",
+                        ("$i", s.Id + itemOffset), ("$t", teamId), ("$n", s.Id - old.MovedBy), ("$u", worked));
+            }
         }
 
         // A file's mark counts only while the text agrees with it (the rule of an edit): the number stands there, and not more often
@@ -1535,14 +1550,54 @@ public static class TeamPackageImport
     /// A card names its backlog item by label, which no id offset moves: each imported card gets its item's new label. A card
     /// whose item is not in the file names none, never the item that has that number here.
     /// </summary>
-    private static void RenumberCardItems(SqliteConnection main, SqliteTransaction tx, long cardOffset, long itemOffset)
+    private static void RenumberCardItems(SqliteConnection main, SqliteTransaction tx, long cardOffset, long itemOffset, OldNumbering? old)
     {
         var items = main.Query(tx, "SELECT id FROM stg.backlog_items;", r => r.GetInt64(0)).ToHashSet();
-        foreach (var (card, label) in main.Query(tx, "SELECT id, CAST(item AS TEXT) FROM stg.board_cards WHERE item IS NOT NULL;",
-                     r => (r.GetInt64(0), r.GetString(1))).ToList())
+        foreach (var (card, label, deliverable) in main.Query(tx, "SELECT id, CAST(item AS TEXT), deliverable FROM stg.board_cards WHERE item IS NOT NULL;",
+                     r => (r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? (long?)null : r.GetInt64(2))).ToList())
         {
-            object moved = Board.BoardStore.ItemId(label) is { } id && items.Contains(id) ? Board.BoardStore.Label(id + itemOffset) : DBNull.Value;
+            var named = Board.BoardStore.ItemId(label);
+            long? item = named is { } id && items.Contains(id) ? id : null;
+            // A card of a deliverable that began on the file's first computer names the item by the number it had there, which is not
+            // an id of the file: by the proof it is the item the proof gives, and without one it names none.
+            if (old is not null && deliverable is { } d && old.Carried.TryGetValue(d, out var carried))
+                item = named == carried.Number && old.MovedBy > 0 ? (carried.Item ?? (items.Contains(carried.Number + old.MovedBy) ? carried.Number + old.MovedBy : null)) : null;
+            object moved = item is { } i ? Board.BoardStore.Label(i + itemOffset) : DBNull.Value;
             main.Exec(tx, "UPDATE main.board_cards SET item = $i WHERE id = $id;", ("$i", moved), ("$id", card > 0 ? card + cardOffset : card));
+        }
+    }
+
+    /// <summary>
+    /// What the staged team says about the numbers of a team that was itself imported before this app kept a list: its deliverables
+    /// that began as an item's dispatch on another computer (no history row), and so its cards name items by that computer's numbers.
+    /// <see cref="MovedBy"/> is above 0 only when every item that points at such a deliverable agrees on the same offset.
+    /// </summary>
+    private sealed record OldNumbering(Dictionary<long, (long Number, long? Item)> Carried, long MovedBy, long Top)
+    {
+        /// <summary>Null for a file that shows none of this: every dispatch has its history row, or none names an item the file holds by that number.</summary>
+        public static OldNumbering? Read(SqliteConnection main, SqliteTransaction tx)
+        {
+            var carried = main.Query(tx,
+                "SELECT h.id, trim(json_extract(m.payload, '$.item')) FROM stg.deliverable_heads h JOIN stg.messages m ON m.seq = h.id " +
+                "WHERE CASE WHEN json_valid(m.payload) THEN json_type(m.payload, '$.item') END = 'text' " +
+                "AND NOT EXISTS (SELECT 1 FROM stg.backlog_dispatches d WHERE d.deliverable = h.id);",
+                r => (Deliverable: r.GetInt64(0), Text: r.GetString(1))).ToList();
+            var numbers = new Dictionary<long, (long Number, long? Item)>();
+            foreach (var (deliverable, text) in carried)
+            {
+                var digits = text.Length > 0 && text[0] is 'B' or 'b' ? text[1..] : text;
+                if (digits.Length is > 0 and <= 18 && digits.All(char.IsAsciiDigit)) numbers[deliverable] = (long.Parse(digits, CultureInfo.InvariantCulture), null);
+            }
+            if (numbers.Count == 0) return null;
+            var items = main.Query(tx, "SELECT id, dispatched_deliverable FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Deliverable: r.IsDBNull(1) ? (long?)null : r.GetInt64(1))).ToList();
+            var ids = items.Select(i => i.Id).ToHashSet();
+            var proofs = items.Where(i => i.Deliverable is { } d && numbers.ContainsKey(d)).ToList();
+            foreach (var p in proofs) numbers[p.Deliverable!.Value] = (numbers[p.Deliverable!.Value].Number, p.Id);
+            var moved = proofs.Select(p => p.Id - numbers[p.Deliverable!.Value].Number).Distinct().ToList();
+            var movedBy = moved.Count == 1 && moved[0] > 0 ? moved[0] : 0;
+            // Nothing of it unless a proof gives the offset, or a number of such a deliverable is an id the file holds (which is where a card would land wrongly).
+            if (movedBy == 0 && !numbers.Values.Any(v => ids.Contains(v.Number))) return null;
+            return new OldNumbering(numbers, movedBy, movedBy > 0 ? proofs.Max(p => p.Id) : 0);
         }
     }
 

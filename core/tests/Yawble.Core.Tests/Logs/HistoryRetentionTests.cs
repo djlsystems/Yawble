@@ -371,6 +371,25 @@ public sealed class HistoryRetentionTests : IDisposable
     }
 
     [Fact]
+    public void BoardHistory_AnItemArchivedOverAYearAgoGoes_ItsMarksGoWithIt_AndItsOriginRowStaysWithNoItem()
+    {
+        var archivedLongAgo = Item(400);
+        var inTheList = Item(null);
+        foreach (var id in new[] { archivedLongAgo, inTheList })
+        {
+            Exec("INSERT INTO backlog_item_origins (item_id, team_id, was_number, import_uid) VALUES (@i, 1, 5, @u);", ("@i", id), ("@u", new string('a', 32)));
+            Exec("INSERT INTO backlog_text_numbers (item_id, team_id, was_number, import_uid, times) VALUES (@i, 1, 5, @u, 1);", ("@i", id), ("@u", new string('a', 32)));
+        }
+
+        _logs.Sweep();
+
+        Assert.Equal(1, Count($"SELECT count(*) FROM backlog_item_origins WHERE item_id IS NULL AND was_number = 5"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM backlog_item_origins WHERE item_id = {inTheList}"));
+        Assert.Equal(0, Count($"SELECT count(*) FROM backlog_text_numbers WHERE item_id = {archivedLongAgo}"));
+        Assert.Equal(1, Count($"SELECT count(*) FROM backlog_text_numbers WHERE item_id = {inTheList}"));
+    }
+
+    [Fact]
     public void BoardHistory_AnItemArchivedOverAYearAgoGoesWithItsAttachedFiles_OtherFoldersStay()
     {
         var archivedLongAgo = Item(400);

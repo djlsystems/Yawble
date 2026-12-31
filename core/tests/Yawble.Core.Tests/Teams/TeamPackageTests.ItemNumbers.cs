@@ -89,14 +89,14 @@ public partial class TeamPackageTests
     public async Task AnItemTheFileCallsDerived_GetsNoMark_AndANumberTheFileMarksKeepsItsEarlierUid()
     {
         var (source, id) = await SourceWithNumbers();
-        source.Exec("INSERT INTO backlog_item_origins (item_id, team_id, was_number, import_uid, how) VALUES (1, $t, 1, $u, 'derived');", ("$t", id), ("$u", new string('c', 32)));
+        source.Exec("INSERT INTO backlog_item_origins (item_id, team_id, was_number, import_uid, how) VALUES (1, $t, 11, $u, 'derived');", ("$t", id), ("$u", new string('c', 32)));
         source.Exec("INSERT INTO backlog_text_numbers (item_id, team_id, was_number, import_uid, times) VALUES (2, $t, 1, $u, 1);", ("$t", id), ("$u", AnUid));
         var target = await TargetWithItems();
 
         await target.Engine.ImportTeamAsync(Export(source, id), null, Ct);
 
-        // The file's rows are not read as rows: this import writes its own, one per item.
-        Assert.Equal("Alpha first=1:import Alpha second B001=2:import", Origins(target));
+        // This import writes its own row for each item, and the file's earlier row of the item stays beside it.
+        Assert.Equal("Alpha first=1:import Alpha second B001=2:import Alpha first=11:derived", Origins(target));
         Assert.Equal("Alpha second B001:1x1", Marks(target));
         Assert.Equal(AnUid, target.Text("SELECT import_uid FROM backlog_text_numbers;"));
         Assert.NotEqual(AnUid, target.Text("SELECT import_uid FROM backlog_item_origins LIMIT 1;"));
