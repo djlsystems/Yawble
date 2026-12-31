@@ -411,7 +411,35 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
         return Item(id)!;
     }
 
-    public void SaveItem(ItemRow i) =>
+    public void SaveItem(ItemRow i) => InBatch(() =>
+    {
+        SaveItemRow(i);
+        LowerTextNumbers(i.Id, Clip(i.Title, 200), i.Body);
+    });
+
+    /// <summary>
+    /// The old numbers an imported item's text may carry (backlog_text_numbers) only ever fall with an edit: a number no longer in
+    /// the title or spec loses its mark, so does one that now stands there more often than it was marked, and one that stands
+    /// there less often is marked for that many. An edit never adds a mark.
+    /// </summary>
+    private void LowerTextNumbers(long itemId, string title, string body)
+    {
+        var marks = Query("SELECT was_number, times FROM backlog_text_numbers WHERE item_id = $i;",
+            r => (Number: r.GetInt64(0), Times: r.GetInt64(1)), ("$i", itemId));
+        if (marks.Count == 0) return;
+        var now = BacklogNumbers.Count(n => marks.Any(m => m.Number == n), title, body);
+        foreach (var (number, times) in marks)
+        {
+            var found = now.GetValueOrDefault(number);
+            if (found == times) continue;
+            if (found == 0 || found > times)
+                Exec("DELETE FROM backlog_text_numbers WHERE item_id = $i AND was_number = $n;", ("$i", itemId), ("$n", number));
+            else
+                Exec("UPDATE backlog_text_numbers SET times = $t WHERE item_id = $i AND was_number = $n;", ("$t", found), ("$i", itemId), ("$n", number));
+        }
+    }
+
+    private int SaveItemRow(ItemRow i) =>
         Exec(
             $"""
             UPDATE backlog_items SET team = $t, team_id = {TeamLink.IdOf("$t")}, title = $title, body = $b, state = $s, type = $type, position = $p, archived_at = $ar,

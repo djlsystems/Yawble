@@ -1412,6 +1412,8 @@ public static class TeamPackageImport
             {
                 // A goal is the person's own name for what deliverables are for: one of the same name here is linked, not added.
                 if (t.Name == "goals") continue;
+                // The old-to-new list of this import is written below from the items; rows a file carries for it are not read here.
+                if (t.Name is "backlog_item_origins" or "backlog_text_numbers") continue;
                 if (main.ScalarLong(tx, $"SELECT count(*) FROM stg.\"{t.Name}\";") == 0) continue;
                 var cols = string.Join(", ", t.Columns.Select(n => "\"" + n + "\""));
                 var values = string.Join(", ", t.Columns.Select(n => t.Spaces.TryGetValue(n, out var space) ? TeamPackageSchema.Moved("s", n, offsets[space]) : $"s.\"{n}\""));
@@ -1419,6 +1421,8 @@ public static class TeamPackageImport
             }
             if (tables.Any(t => t.Name == "goals")) LinkGoals(main, tx, offsets["goals"]);
             RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"));
+            var newTeamId = sourceTeamId + offsets["teams"];
+            WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow());
             // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
             // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
             var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
@@ -1427,7 +1431,6 @@ public static class TeamPackageImport
                 Board.BoardStore.PassImported(main, tx, previousMax + 1, newest);
                 main.Exec(tx, "UPDATE main.board_cursor SET seq = $n WHERE seq >= $p;", ("$n", newest), ("$p", previousMax));
             }
-            var newTeamId = sourceTeamId + offsets["teams"];
             // A Connection's row number in the file is another Connection here, or none: the programs' bindings arrive open (see TeamProgramBindings).
             var bindings = TeamProgramBindings.Open(main, tx, newTeamId, originalUid, keepKeys: ctx.Creating);
             var restore = TeamCarry.Restore(main, tx, newTeamId, approvals, ctx.FolderFor ?? SamePathIfThere, ctx.CarriedBy, ctx.Clock, bindings.Working, applyPrograms: !ctx.Creating);
@@ -1444,6 +1447,42 @@ public static class TeamPackageImport
             try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
         }
     }
+
+    /// <summary>
+    /// Writes the old-to-new list of this import: a row for each item (the number it had in the file), with one uid for the whole
+    /// import, and a mark for each old number of the team's list that stands in an item's title or spec. An item the file says was
+    /// numbered by a proof only (derived) gets no mark: its text may mix old and new numbers. A number the file already marks
+    /// keeps the uid of its earlier import; every other gets this one.
+    /// </summary>
+    private static void WriteItemNumbers(SqliteConnection main, SqliteTransaction tx, long teamId, long itemOffset, Guid? originalUid, DateTimeOffset now)
+    {
+        var staged = main.Query(tx, "SELECT id, title, body FROM stg.backlog_items;", r => (Id: r.GetInt64(0), Title: r.GetString(1), Body: r.GetString(2))).ToList();
+        if (staged.Count == 0) return;
+        var uid = Guid.NewGuid().ToString("N");
+        main.Exec(tx,
+            "INSERT INTO main.backlog_item_origins (item_id, team_id, was_number, import_uid, source_team, imported_at, how) " +
+            "SELECT s.id + $o, $t, s.id, $u, $src, $at, 'import' FROM stg.backlog_items s;",
+            ("$o", itemOffset), ("$t", teamId), ("$u", uid), ("$src", originalUid is { } g ? (object)g.ToString("D") : DBNull.Value),
+            ("$at", now.ToString("O", CultureInfo.InvariantCulture)));
+
+        var list = staged.Select(s => s.Id).ToHashSet();
+        var derived = StagedRows(main, tx, "backlog_item_origins", "SELECT item_id FROM stg.backlog_item_origins WHERE how = 'derived' AND item_id IS NOT NULL;", r => r.GetInt64(0)).ToHashSet();
+        var earlier = StagedRows(main, tx, "backlog_text_numbers", "SELECT item_id, was_number, import_uid FROM stg.backlog_text_numbers WHERE item_id IS NOT NULL AND was_number IS NOT NULL AND import_uid IS NOT NULL;",
+                r => (Item: r.GetInt64(0), Number: r.GetInt64(1), Uid: r.GetString(2)))
+            .Where(m => IsImportUid(m.Uid))
+            .GroupBy(m => (m.Item, m.Number)).ToDictionary(g => g.Key, g => g.First().Uid);
+        foreach (var s in staged.Where(s => !derived.Contains(s.Id)))
+            foreach (var (number, times) in Board.BacklogNumbers.Count(list.Contains, s.Title, s.Body))
+                main.Exec(tx, "INSERT INTO main.backlog_text_numbers (item_id, team_id, was_number, import_uid, times) VALUES ($i, $t, $n, $u, $c);",
+                    ("$i", s.Id + itemOffset), ("$t", teamId), ("$n", number), ("$u", earlier.GetValueOrDefault((s.Id, number), uid)), ("$c", times));
+    }
+
+    /// <summary>An import's uid as this app writes it: 32 lower-case hex digits. Anything else in a file is not kept.</summary>
+    private static bool IsImportUid(string s) => s.Length == 32 && s.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+    /// <summary>Rows of a staged table, none when the file is from an app that had no such table.</summary>
+    private static List<T> StagedRows<T>(SqliteConnection main, SqliteTransaction tx, string table, string sql, Func<SqliteDataReader, T> read) =>
+        main.ScalarLong(tx, "SELECT count(*) FROM stg.sqlite_master WHERE type = 'table' AND name = $n;", ("$n", table)) == 0 ? [] : main.Query(tx, sql, read).ToList();
 
     /// <summary>
     /// A card names its backlog item by label, which no id offset moves: each imported card gets its item's new label. A card
