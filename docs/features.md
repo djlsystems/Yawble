@@ -250,6 +250,16 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   lane, system_status and Reply alike, also when it was already listed. The `app.needsYou` and `app.overview` blocked
   entry carries `sentence` (text, or null for an older report) and `closes` (`[{deliverable, title}]`, the still open
   ones, `[]` when none) next to `ask`, which keeps the full text.
+  **What the person sees.** A blocked entry in the Board's **Needs You** lane reads as one plain sentence first (without one:
+  "<member> needs an answer from you"), with the team, the deliverable, its title on one line and the age small under it; the
+  heading opens the deliverable. When the report lists deliverables to close, their titles show with **Close** and
+  **Keep open**: Close closes each listed deliverable one after the other (that stops work still running in it), goes on
+  after one that fails and names it with the reason, and counts one that already ended as closed; Keep open tells the
+  Manager in one sentence which deliverables to leave open. Neither sends a free reply, which stays possible in every
+  case, and what is being typed survives the list loading again. The full ask (formatted as Markdown, with no raw HTML
+  let through), its links and its file are behind **Show more**. The bell shows the sentence whole (up to 160 characters;
+  without a sentence the deliverable's title and the first line of the ask, cut at 120), also in the notification, and
+  choosing it opens that card in the lane; it has no buttons of its own. The team page only shows **Waiting on you**.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
