@@ -577,6 +577,8 @@ describe('Team spacing', () => {
   const scenes: MonitorScene[] = [];
   /** A settled wall runs hundreds of frames: seconds of work, past vitest's default limit on a busy computer. */
   const WallTimeout = 60_000;
+  /** For the test that settles twelve walls, one after another: minutes of work on a busy computer. */
+  const ManyWallsTimeout = 300_000;
   afterEach(() => { for (const s of scenes.splice(0)) s.destroy(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   /** stagger: frames run between each team's map and each team's deliverables arriving (as a live wall gets them). */
   function settledWall(count: number, spacing = LayoutDefaults.spacing, frames = 700, opts: { seed?: number; stagger?: number } = {}) {
@@ -665,7 +667,7 @@ describe('Team spacing', () => {
       expect(Math.min(...nearest), `${count} teams: ${nearest.map(Math.round)}`).toBeGreaterThan(ClusterGap - 15);
       expect(Math.max(...nearest) - Math.min(...nearest), `${count} teams: ${nearest.map(Math.round)}`).toBeLessThan(25);
     }
-  }, WallTimeout);
+  }, ManyWallsTimeout);
 
   it('a deliverable label keeps off its own hub\'s name pill and its own team\'s map', () => {
     for (const count of [2, 3]) {
