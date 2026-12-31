@@ -138,7 +138,7 @@ public class BlockedSentenceTests
         Assert.True(error);
         Assert.StartsWith("refused (sentence_required):", text);
         Assert.Contains("one plain line of at most 160 characters", text);
-        Assert.Contains("call blocked again with sentence", text);
+        Assert.Contains("Call blocked again with sentence", text);
         Assert.Empty(rig.BlockedMessages());
     }
 
