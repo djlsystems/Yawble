@@ -146,7 +146,7 @@ public sealed partial class BusEngine
         return sent;
     }
 
-    private static string Clip(string s) => s.Length <= 200 ? s : s[..199] + "â€¦";
+    private static string Clip(string s) => s.Length <= 200 ? s : s[..199] + "…";
 
     /// <summary>
     /// The deliverables at a dead end at the watcher's last check, with when it first saw each (the team row's "stalled
