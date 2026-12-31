@@ -423,8 +423,8 @@ public sealed class McpBusServer : IBusEndpoint
             ("text", "string", "comment: what to say on the card.", false),
             ToolParam.Strings("hosts", "plan / edit: the hosts the card's work needs (e.g. api.nuget.org); those not already allowed are asked in one Needs you entry " +
                                        "when you tell a member the card. edit: replaces the list ([] clears it).", false)),
-        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add an item: on your own only for a real bug or issue that was seen going wrong; anything else only when the person asked for it.",
-            ("action", "string", "list (default), show or add.", false), ("item", "string", "show: the item, e.g. B007.", false),
+        Tool("backlog", "The Manager: list your team's backlog items, read one dispatched to your team (the spec to cut into cards), or add an item: on your own only for a real bug or issue that was seen going wrong; anything else only when the person asked for it. After a team import items have new numbers and older texts keep the old ones: show says what each old number in an item's text is now, and was looks one up.",
+            ("action", "string", "list (default), show, was or add.", false), ("item", "string", "show: the item, e.g. B007. was: the number it had before an import.", false),
             ("title", "string", "add: a short title.", false), ("body", "string", "add: what and why; for a bug, where it was seen.", false),
             ("type", "string", "add (needed): what kind of work it is; pick the type that best fits the work. " +
                                string.Join(" ", Yawble.Core.Board.BacklogTypes.Meanings.Select(m => $"{m.Type}: {m.Meaning}.")), false)),

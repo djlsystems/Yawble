@@ -1057,12 +1057,27 @@ public https sites that are not on their allowlist, without a network request fo
     dialog filled from a Markdown or text file (its first `#` heading is the title). Cancel, Escape or the close
     button closes it without adding; if the add fails, the dialog stays open with the error. What you typed is kept
     while you visit other pages.
+  - When an import or a move gives a team's items new numbers, its list of things to do says so first (after any
+    "sign in again" line): "Backlog numbers changed: 14 items of this team have new numbers. Every number is 1000 higher:
+    B005 is now B1005. Texts, messages, documents and Git still use the old numbers; the app shows the new number under
+    imported texts." The last half-sentence is left out when no imported text has such a note; an import without items, or
+    one that keeps the numbers, has no line.
   - An item that came in with an import keeps its old number. The opened item says "Was B77 before the import of
     2026-12-30" under its label (one line for each import, newest first; "Was B77 before the import" when the date is
     not known). Under the title and spec, in Read and in Edit, one note for each old number written in the text: "B77 in
     this text, from before the import, is now B1335 Fix the login" (B1335 opens that item), "… is this item", or "… was
     an item that has since been deleted". The search finds an item by its old number, and its row then says "was B77".
     Archived items show the same. A core that does not send them shows none of this.
+  - Agents and the Concierge are told the same. An agent's `backlog show` of an item ends with one line for each old
+    number in its text ("B77 in this text, from before the import, is now B1335 Fix the login"), and `backlog` with
+    action `was` looks an old number up. When the number an agent asks `show` for is also an old number, the answer (or
+    the refusal "was not dispatched to your team") says so and names the new one. An agent's look-up covers only its
+    own team's imports, and never gives the title of an item that now belongs to another team. The Concierge's
+    `backlog_item` shows "Was B77" and the notes, and asked for an old number it names each live or archived item that
+    had it, with its team.
+  - No text of an item, a message, a document or Git is changed. The files of an imported item that has not been sent
+    to a team again from this computer are listed to the agent from the folder of its old number
+    (`attachments/<old label>/`), and only those that are the item's own files.
   - When the team declares the work complete, only you mark it implemented.
   - Items can be archived and restored. An item archived longer than Board history's retention (a year by default, see
     [Logs](#logs)) is deleted. **Dispatches** shows each dispatch with its token counts.
