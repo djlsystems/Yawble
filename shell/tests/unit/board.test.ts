@@ -283,6 +283,7 @@ describe('the Board: Clear done', () => {
 
     // Everyone in payments: Tessa's card is still there, and Clear sends only it.
     await w.get('[data-test=board-member]').setValue('');
+    await flushPromises();
     expect(w.get('[data-test=lane-done]').text()).toContain('Test the README');
     await w.get('[data-test=board-clear-done]').trigger('click');
     await flushPromises();
