@@ -377,16 +377,28 @@ public sealed class ConciergeReadTools(
         }
         catch (Ipc.RpcException e)
         {
+            // No item has the number now, but one may have had it before an import.
+            if (e.Code == "no_such_item" && await ItemsOnceNumberedAsync(id, ct) is { } had) return $"{e.Message}. {had}";
             throw new ArgumentException(e.Message);
         }
         var sb = new StringBuilder();
+        if (await ItemsOnceNumberedAsync(id, ct) is { } also) sb.AppendLine($"Note: {also}").AppendLine();
         sb.AppendLine($"{S(o, "label")} [{S(o, "state")}] [{S(o, "type")}] {S(o, "title")}");
+        foreach (var w in (o["was"] as JsonArray ?? []).OfType<JsonObject>())
+            sb.AppendLine($"Was {S(w, "label")} before the import{(S(w, "importedAt") is { Length: > 0 } imported ? $" of {ConciergeTime.Text(imported)}" : "")}");
         if (S(o, "team") is { Length: > 0 } meant) sb.AppendLine($"Meant for: {meant}");
         if (S(o, "archivedAt") is { Length: > 0 } arch) sb.AppendLine($"Archived: {ConciergeTime.Text(arch)}");
         sb.AppendLine($"Created {ConciergeTime.Text(S(o, "createdAt"))}, updated {ConciergeTime.Text(S(o, "updatedAt"))}");
         if (S(o, "dispatchedAt") is { Length: > 0 } lastSent) sb.AppendLine($"Last dispatched {ConciergeTime.Text(lastSent)}");
         sb.AppendLine(CompletionText(o) is { Length: > 0 } completion ? completion[..1].ToUpperInvariant() + completion[1..] : "No completed deliverable is recorded for it.");
         sb.AppendLine().AppendLine(S(o, "body"));
+        var notes = (o["oldNumbers"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (notes.Count > 0) sb.AppendLine();
+        foreach (var note in notes)
+            sb.AppendLine($"{S(note, "label")} in this text, from before the import, " +
+                          (note["self"]?.GetValue<bool>() == true ? $"is this item ({S(note, "now")})"
+                              : S(note, "now") is { Length: > 0 } now ? $"is now {now} {S(note, "title")}"
+                              : "was an item that has since been deleted"));
         var dispatches = (o["dispatches"] as JsonArray ?? []).OfType<JsonObject>().ToList();
         sb.AppendLine().AppendLine(dispatches.Count == 0 ? "Never dispatched." : "Dispatch history (oldest first):");
         foreach (var d in dispatches)
@@ -409,6 +421,21 @@ public sealed class ConciergeReadTools(
                               (S(d, "endedAt") is { Length: > 0 } at ? $"{S(d, "endedHow")} {ConciergeTime.Text(at)}{(d["reopened"]?.GetValue<bool>() == true ? " (new work since: open again)" : "")}" : "open"));
         }
         return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>
+    /// The items, live or archived, that had this number before an import, each with its team (the same number can have been
+    /// an item of two teams); null when none. An item that still has the number is not one of them, and a deleted one is not found.
+    /// </summary>
+    private async Task<string?> ItemsOnceNumberedAsync(long number, CancellationToken ct)
+    {
+        var label = BoardStore.Label(number);
+        var had = new List<string>();
+        foreach (var archived in new[] { false, true })
+            foreach (var i in (await BoardCall("backlog.list", new JsonObject { ["archived"] = archived }, ct) as JsonArray ?? []).OfType<JsonObject>())
+                if (S(i, "label") != label && (i["was"] as JsonArray ?? []).OfType<JsonObject>().Any(w => S(w, "label") == label))
+                    had.Add($"{S(i, "label")} {S(i, "title")} (team {(S(i, "team") is { Length: > 0 } meant ? meant : S(i, "dispatchedTeam") is { Length: > 0 } sent ? sent : "none")}{(archived ? ", archived" : "")})");
+        return had.Count == 0 ? null : $"{label} is also an old number from before an import: {string.Join("; ", had)}.";
     }
 
     /// <summary>When an item completed (and under which deliverable, when that is not one it was dispatched as); newer open work is said; "" for no completion.</summary>
@@ -1355,8 +1382,9 @@ public sealed class ConciergeReadTools(
     {
         yield return Tool("backlog_list", "The person's backlog on this computer (not other computers of the organization): every item with its state, its type (Fix, Feature, ...), the team it is meant for and where it was dispatched. Reads only.",
             ("archived", "boolean", "true for the archive instead of the live items.", false));
-        yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens).",
-            ("item", "string", "The item's label, e.g. B006.", true));
+        yield return Tool("backlog_item", "One backlog item in full: its spec and its dispatch history (which team, deliverable, cards done, runs and tokens). " +
+            "After a team import items have new numbers and older texts keep the old ones: it says what each old number in the text is now, and asked for an old number it names the items that had it, with their teams.",
+            ("item", "string", "The item's label, e.g. B006, or the number it had before an import.", true));
         yield return Tool("board_list", "Every team's board cards by lane (or one team's) as the board shows them, with each card's status and its member's state: Done lists its newest cards, and cards the person cleared from the board are only counted.",
             ("team", "string", "Only this team (optional).", false));
         yield return Tool("board_card", "One board card in full: its description and trail.", ("card", "integer", "The card's number.", true));

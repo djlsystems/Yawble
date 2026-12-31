@@ -966,13 +966,60 @@ public sealed class BoardService(BoardStore store, BusEngine bus, Action<string>
             var added = store.AddItem(title, a.OptText("body", trim: false) ?? "", run.Member.Team, type);
             return $"ok: added {added.Label} [{added.Type}] \"{added.Title}\" for the person to review (pending). It is not work until the person decides.";
         }
-        if (action != "show") throw new BusRefusal("bad_params", "action is list, show or add");
-        var id = BoardStore.ItemId(a.OptText("item", trim: false)) ?? throw new BusRefusal("bad_params", "backlog show needs item, e.g. B007");
+        if (action is not ("show" or "was")) throw new BusRefusal("bad_params", "action is list, show, was or add");
+        var id = BoardStore.ItemId(a.OptText("item", trim: false)) ?? throw new BusRefusal("bad_params", $"backlog {action} needs item, e.g. B007");
+        if (action == "was") return WasAnswer(run, id);
         var item = store.Item(id);
+        var hint = AlsoAnOldNumber(run, id);
         if (item is null || !string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase))
-            throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team");
-        var shown = $"{item.Label} [{item.State}] [{item.Type}]: {item.Title}\n\n{item.Body}";
-        return Documents(run.Member.Team) is { } docs ? BacklogFiles.WithFiles(shown, BacklogFiles.InDocuments(DataDir, item.Label, docs)) : shown;
+            throw new BusRefusal("not_found", $"{BoardStore.Label(id)} was not dispatched to your team" + (hint is null ? "" : $". {hint}"));
+        var shown = (hint is null ? "" : $"Note: {hint}\n\n") + $"{item.Label} [{item.State}] [{item.Type}]: {item.Title}\n\n{item.Body}";
+        if (Documents(run.Member.Team) is { } docs) shown = BacklogFiles.WithFiles(shown, BacklogFiles.InDocuments(DataDir, item.Label, docs));
+        var notes = OldNumbersOf(item, run.Member.TeamId).Select(n => OldNumberNote(run, item, n.Was, n.Now)).ToList();
+        return notes.Count == 0 ? shown : $"{shown.TrimEnd()}\n\n{string.Join("\n", notes)}";
+    }
+
+    // An old number is followed only through the rows of the caller's team's imports, and an item moved to another team
+    // since is named by its number alone, never its title.
+    private static bool IsCallers(RunContext run, ItemRow item) =>
+        string.Equals(item.Team, run.Member.Team, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(item.DispatchedTeam, run.Member.Team, StringComparison.OrdinalIgnoreCase);
+
+    private static string NowNamed(RunContext run, ItemRow? now) =>
+        now is null ? "an item that has since been deleted"
+        : IsCallers(run, now) ? $"{now.Label} {now.Title}"
+        : $"{now.Label}, which is not your team's item";
+
+    private static string OldNumberNote(RunContext run, ItemRow item, long was, ItemRow? now)
+    {
+        var start = $"{BoardStore.Label(was)} in this text, from before the import,";
+        if (now is null) return $"{start} was {NowNamed(run, now)}";
+        return now.Id == item.Id ? $"{start} is this item ({item.Label})" : $"{start} is now {NowNamed(run, now)}";
+    }
+
+    /// <summary>The items of the caller's team's imports that had this number, as a tool names them; one whose item has that number still is left out.</summary>
+    private IReadOnlyList<string> ItemsOnceNumbered(RunContext run, long number)
+    {
+        var ids = store.ItemsThatWere(number, run.Member.TeamId).Where(i => i != number).ToList();
+        var items = store.ItemsById([.. ids.OfType<long>()]);
+        return [.. ids.Select(i => NowNamed(run, i is { } id ? items.GetValueOrDefault(id) : null)).Distinct()];
+    }
+
+    /// <summary>What to say beside an answer for a number that also stands, in imported texts, for another item; null when it does not.</summary>
+    private string? AlsoAnOldNumber(RunContext run, long number) =>
+        ItemsOnceNumbered(run, number) is { Count: > 0 } had
+            ? $"{BoardStore.Label(number)} is also an old number from before an import: in imported texts it means {string.Join(" or ", had)}."
+            : null;
+
+    /// <summary>backlog was: the items of the caller's team that had this number before an import.</summary>
+    private string WasAnswer(RunContext run, long number)
+    {
+        var label = BoardStore.Label(number);
+        var ids = store.ItemsThatWere(number, run.Member.TeamId);
+        if (ids.Count == 0) return $"No item of your team had the number {label} before an import.";
+        var items = store.ItemsById([.. ids.OfType<long>()]);
+        var found = ids.Select(i => i is { } id ? items.GetValueOrDefault(id) : null);
+        return string.Join("\n", found.Select(now => $"{label}, before the import, {(now is null ? "was" : "is now")} {NowNamed(run, now)}").Distinct());
     }
 
     /// <summary>

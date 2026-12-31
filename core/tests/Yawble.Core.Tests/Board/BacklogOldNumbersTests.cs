@@ -169,4 +169,145 @@ public class BacklogOldNumbersTests
         var note = Assert.Single((await rig.Detail(reader))["oldNumbers"]!.AsArray())!;
         Assert.Equal(two.Label, note["now"]!.GetValue<string>());
     }
+
+    // ---------------------------------------------------------------- the agents' backlog tool
+
+    [Fact]
+    public async Task Show_EndsWithOneLinePerOldNumberInTheText_AndATypedOneGetsNone()
+    {
+        await using var rig = await Rig.StartAsync();
+        var mine = rig.Item("mine");
+        var item = rig.Item("imported", "see B001, B002, B003; B001 was typed after");
+        var moved = rig.Item("moved away", team: "beta");
+        var gone = rig.Item("gone");
+        rig.Origin(item, 1, First);
+        rig.Origin(moved, 2, First); // imported into alpha, meant for beta since
+        rig.Origin(gone, 3, First);
+        rig.Delete(gone);
+
+        // No mark: the look-up works (a team imported before has none), and no line stands under the text.
+        Assert.DoesNotContain("from before the import", rig.Agent("show", item.Label));
+
+        foreach (var n in new[] { 1, 2, 3 }) rig.Mark(item, n, First);
+        Assert.EndsWith(
+            $"B001 was typed after\n\nB001 in this text, from before the import, is this item ({item.Label})\n" +
+            $"B002 in this text, from before the import, is now {moved.Label}, which is not your team's item\n" +
+            "B003 in this text, from before the import, was an item that has since been deleted",
+            rig.Agent("show", item.Label));
+        Assert.DoesNotContain("moved away", rig.Agent("show", item.Label));
+        Assert.DoesNotContain("from before", rig.Agent("show", mine.Label).Split("spec")[1]);
+    }
+
+    [Fact]
+    public async Task ANumberAskedForThatIsAlsoAnOldOne_IsSaidInTheShownItem_AndInTheRefusal()
+    {
+        await using var rig = await Rig.StartAsync();
+        var mine = rig.Item("mine");             // B001
+        var unsent = rig.Store.AddItem("never sent", "", "alpha", BacklogTypes.Fix); // B002
+        var item = rig.Item("imported");         // B003
+        rig.Origin(item, 1, First);
+        rig.Origin(item, 2, Second);
+
+        Assert.StartsWith($"Note: B001 is also an old number from before an import: in imported texts it means {item.Label} imported.\n\n{mine.Label} [ready]", rig.Agent("show", mine.Label));
+        var refused = Assert.Throws<BusRefusal>(() => rig.Agent("show", unsent.Label));
+        Assert.Equal($"B002 was not dispatched to your team. B002 is also an old number from before an import: in imported texts it means {item.Label} imported.", refused.Message);
+        Assert.Equal("B001 was not dispatched to your team", Assert.Throws<BusRefusal>(() => rig.Agent("show", "B001", team: "beta")).Message);
+    }
+
+    [Fact]
+    public async Task Was_NamesEveryItemOfTheCallersTeamThatHadTheNumber_ArchivedAndDeletedToo()
+    {
+        await using var rig = await Rig.StartAsync();
+        var one = rig.Item("first import's");
+        var two = rig.Item("second import's");
+        var gone = rig.Item("gone");
+        var theirs = rig.Item("beta's secret", team: "beta");
+        rig.Origin(one, 9, First);
+        rig.Origin(two, 9, Second);
+        rig.Origin(gone, 9, new string('3', 32));
+        rig.Origin(theirs, 8, First, team: "beta");
+        rig.Store.SaveItem(two with { ArchivedAt = rig.Store.Now() });
+        rig.Delete(gone);
+
+        Assert.Equal(
+            $"B009, before the import, is now {one.Label} first import's\n" +
+            $"B009, before the import, is now {two.Label} second import's\n" +
+            "B009, before the import, was an item that has since been deleted",
+            rig.Agent("was", "B009"));
+        Assert.Equal("No item of your team had the number B008 before an import.", rig.Agent("was", "B008"));
+        Assert.Equal("No item of your team had the number B007 before an import.", rig.Agent("was", "B007"));
+        Assert.Equal($"B008, before the import, is now {theirs.Label} beta's secret", rig.Agent("was", "B008", team: "beta"));
+        Assert.Equal("No item of your team had the number B009 before an import.", rig.Agent("was", "B009", team: "beta"));
+    }
+
+    // ---------------------------------------------------------------- the Concierge
+
+    [Fact]
+    public async Task TheConcierge_SaysTheOldNumbers_AndFindsAnItemByOne_WithItsTeam()
+    {
+        await using var rig = await Rig.StartAsync();
+        var item = rig.Item("imported", "see B007");
+        var theirs = rig.Item("beta's", team: "beta");
+        rig.Origin(item, 7, First, at: null);
+        rig.Origin(theirs, 7, Second, team: "beta");
+        rig.Mark(item, 7, First);
+
+        var shown = await rig.Concierge(item.Label);
+        Assert.Contains("Was B007 before the import\n", shown.ReplaceLineEndings("\n"));
+        Assert.Contains($"B007 in this text, from before the import, is this item ({item.Label})", shown);
+        var found = await rig.Concierge("B007");
+        Assert.Contains($"there is no item B007. B007 is also an old number from before an import: {item.Label} imported (team alpha); {theirs.Label} beta's (team beta).", found);
+        await Assert.ThrowsAsync<ArgumentException>(() => rig.Concierge("B008"));
+    }
+
+    // ---------------------------------------------------------------- an item's files in the team's documents
+
+    [Fact]
+    public async Task Show_OfAnImportedItem_ListsItsOwnFiles_NeverThoseOfTheItemThatHadItsNumber()
+    {
+        await using var rig = await Rig.StartAsync();
+        var spare = rig.Item("made here");      // B001
+        var first = rig.Item("was B004");       // B002
+        var second = rig.Item("was B002");      // B003
+        rig.Origin(first, 4, First);
+        rig.Origin(second, 2, First);
+        // The import put each item's files under its new number; the team's documents still have them under the old one.
+        rig.File(Path.Combine(rig.DataDir, "backlog"), first.Label, "first.txt", "first item's");
+        rig.File(Path.Combine(rig.DataDir, "backlog"), second.Label, "second.txt", "second item's");
+        var documents = Path.Combine(rig.Docs, "attachments");
+        var ofFirst = rig.File(documents, "B004", "first.txt", "first item's");
+        var ofSecond = rig.File(documents, "B002", "second.txt", "second item's");
+
+        var shownFirst = rig.Agent("show", first.Label);
+        Assert.Contains(ofFirst, shownFirst);
+        Assert.DoesNotContain("second.txt", shownFirst);
+        Assert.Contains(ofSecond, rig.Agent("show", second.Label));
+
+        // Sent again from here: the folder of its new number is written, and is the one listed.
+        rig.Store.AddDispatch(first.Id, "alpha", 1, "person");
+        var again = BacklogFiles.CopyTo(rig.DataDir, first.Label, rig.Docs);
+        var shownAgain = rig.Agent("show", first.Label);
+        Assert.Contains(Assert.Single(again), shownAgain);
+        Assert.DoesNotContain(ofFirst, shownAgain);
+    }
+
+    [Fact]
+    public async Task LookingUpAndShowing_ChangeNoTextMessageOrFile()
+    {
+        await using var rig = await Rig.StartAsync();
+        var item = rig.Item("imported B007", "see B007");
+        rig.Origin(item, 7, First);
+        rig.Mark(item, 7, First);
+        var file = rig.File(rig.Docs, "notes", "about.md", "B007 is in here");
+        var before = (rig.Store.Item(item.Id), File: System.IO.File.ReadAllBytes(file), Messages: (await rig.Bus.MessagesFromAsync(0, 200, Ct)).Select(m => m.Payload).ToList());
+
+        rig.Agent("show", item.Label);
+        rig.Agent("was", "B007");
+        await rig.Detail(item);
+        await rig.Concierge("B007");
+
+        Assert.Equal(before.Item1, rig.Store.Item(item.Id));
+        Assert.Equal(before.File, System.IO.File.ReadAllBytes(file));
+        Assert.Equal(before.Messages, (await rig.Bus.MessagesFromAsync(0, 200, Ct)).Select(m => m.Payload));
+    }
 }
