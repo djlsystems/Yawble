@@ -593,7 +593,7 @@ describe('the Board: Clear done', () => {
   const clears = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'board.clearDone').map((c) => c.params);
   const polled = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'board.list' && !c.params?.cleared).at(-1)!.params;
   const memberNames = (w: ReturnType<typeof mount>) => w.findAll('[data-test=board-member] option').map((o) => o.attributes('value'));
-  /** 1,745 Done cards: cards 4, 5 and 6 (old, so not among the newest 200), one new one of Kofi's and 1,741 of Priya's. */
+  /** 1,745 Done cards: cards 4, 5 and 6 (old, so not among the newest 200), one new one of the first member's and 1,741 of the second's. */
   const lots = () => [...many(1000, 1741), card(9000, 'done', 'done', 'DeveloperKofi', 'Greet in German', 'i18n')];
 
   it('says Done\'s real number in the header and the top right, with what is listed of it', async () => {
