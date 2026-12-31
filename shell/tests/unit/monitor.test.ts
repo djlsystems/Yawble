@@ -575,6 +575,8 @@ describe('Team spacing', () => {
 
   /** A scene on a stub canvas with count teams of four, each with a wide code map and five open deliverable nodes, settled. */
   const scenes: MonitorScene[] = [];
+  /** A settled wall runs hundreds of frames: seconds of work, past vitest's default limit on a busy computer. */
+  const WallTimeout = 60_000;
   afterEach(() => { for (const s of scenes.splice(0)) s.destroy(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
   /** stagger: frames run between each team's map and each team's deliverables arriving (as a live wall gets them). */
   function settledWall(count: number, spacing = LayoutDefaults.spacing, frames = 700, opts: { seed?: number; stagger?: number } = {}) {
@@ -640,7 +642,7 @@ describe('Team spacing', () => {
     for (const g of gaps(scene)) expect(g).toBeLessThan(300);
     for (const g of scene.drawnGaps()) { expect(g).toBeGreaterThan(ClusterGap - 12); expect(g).toBeLessThan(ClusterGap + 13); }
     for (const c of cl) expect(Math.hypot(c.hub.x - c.home.x, c.hub.y - c.home.y)).toBeLessThan(1); // the hubs are held at their homes
-  });
+  }, WallTimeout);
 
   it('at the default, three teams\' clusters sit close and do not overlap either', () => {
     const scene = settledWall(3);
@@ -649,7 +651,7 @@ describe('Team spacing', () => {
     for (const d of g) expect(d).toBeGreaterThan(0);
     expect(Math.min(...g)).toBeGreaterThan(ClusterGap - 12); // the nearest two: ClusterGap apart (154 when first measured)
     expect(Math.min(...g)).toBeLessThan(ClusterGap + 12);
-  });
+  }, WallTimeout);
 
   it('settles to the same gap every run, whatever the birth spots and the order things arrive in', () => {
     for (const count of [2, 3]) {
@@ -663,7 +665,7 @@ describe('Team spacing', () => {
       expect(Math.min(...nearest), `${count} teams: ${nearest.map(Math.round)}`).toBeGreaterThan(ClusterGap - 15);
       expect(Math.max(...nearest) - Math.min(...nearest), `${count} teams: ${nearest.map(Math.round)}`).toBeLessThan(25);
     }
-  }, 60_000);
+  }, WallTimeout);
 
   it('a deliverable label keeps off its own hub\'s name pill and its own team\'s map', () => {
     for (const count of [2, 3]) {
@@ -679,7 +681,7 @@ describe('Team spacing', () => {
         for (const m of marks) expect(hit(b, m)).toBe(false);
       }
     }
-  });
+  }, WallTimeout);
 
   it('the deliverable labels on a settled wall do not overlap, and most show their title', () => {
     for (const count of [2, 3]) {
@@ -691,7 +693,7 @@ describe('Team spacing', () => {
         expect(a.x < b.x + b.w - 1 && b.x < a.x + a.w - 1 && a.y < b.y + b.h - 1 && b.y < a.y + a.h - 1).toBe(false);
       expect(nodes.filter((n) => n.label.startsWith(`${n.id} Deliverable`)).length).toBeGreaterThanOrEqual(nodes.length / 2);
     }
-  });
+  }, WallTimeout);
 
   it('changing it moves the team homes live, and the hubs follow', () => {
     const scene = settledWall(2, LayoutDefaults.spacing, 400);
@@ -703,5 +705,5 @@ describe('Team spacing', () => {
     for (let i = 1; i <= 500; i++) frame(20_000 + i * 16);
     const moved = scene.clusters();
     expect(Math.abs(moved[0]!.hub.x - moved[1]!.hub.x)).toBeGreaterThan(Math.abs(before[0]!.hub.x - before[1]!.hub.x) * 1.6);
-  });
+  }, WallTimeout);
 });
