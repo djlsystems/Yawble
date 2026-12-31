@@ -940,6 +940,17 @@ public https sites that are not on their allowlist, without a network request fo
   Connections to reconnect, the network requests, the tool requests and the folder requests waiting for you (see
   Sandbox and policy), with their buttons. The card a member is working on says **Heavy work** while that member holds the heavy-work lease, and
   **Waiting for heavy work** (with its place in the queue) while it waits; the tooltip says what for.
+  - **Done** lists its newest 200 cards, with **Show more** for the next 200. Its number (the lane's header and the
+    phone's Done tab) counts every finished card that is not cleared and matches the team, member and search filters,
+    listed or not, and the total at the top right includes it. When only some are listed the lane says so: "Showing the
+    newest 200 of 1,745".
+  - **Clear** in Done asks once ("Clear 1,745 finished cards from the board?") and clears all of them, including those
+    not listed. With a filter on, only the cards matching the filters are cleared. A card that reaches Done while the
+    question is open stays. Nothing is deleted: **Show cleared** lists the cleared cards, with **Restore**, and a
+    cleared card that is moved out of Done shows again by itself.
+  - With an older core (for example a remote view of a computer that is not updated), **Clear** clears only the cards
+    listed, without asking. With a member or search filter on, the number counts only the loaded cards, and the lane
+    says so when more are left.
 - **Discuss with the Concierge** sits on a member's question, a network request, a tool request, an open Kanban card,
   the team page's branch sync notice, the Git notice and the not-ready-to-run-agents notice:
   it starts a Concierge chat about that team with the request written out (the agent's own words quoted), so you can
