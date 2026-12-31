@@ -94,10 +94,21 @@ public class CompleteFromOtherDeliverableTests
         Assert.Equal(rig.A, done.CorrelationId);
         Assert.Equal(MessageTypes.DeliverableCompleted, done.Type);
         var payload = JsonNode.Parse(done.Payload)!;
-        Assert.Equal("plan A is finished", (string?)payload["personSaid"]); // kept in the record, as compared
+        Assert.Equal("Plan A is FINISHED", (string?)payload["personSaid"]); // kept in the record, as the Manager gave it, spacing tidied
         Assert.Equal(rig.B, (long?)payload["completedFrom"]);
         Assert.True(rig.Ended(rig.A));
         Assert.False(rig.Ended(rig.B));
+    }
+
+    [Fact]
+    public void TheToolTakesOptionalDeliverableAndPersonSaid_AndOnlyDeliveredIsRequired()
+    {
+        var tool = Yawble.Core.Gateway.McpBusServer.ToolList().Select(n => n!.AsObject()).Single(o => o["name"]!.GetValue<string>() == "deliverable_complete");
+        var props = tool["inputSchema"]!["properties"]!;
+        Assert.Equal("integer", props["deliverable"]!["type"]!.GetValue<string>());
+        Assert.Equal("string", props["personSaid"]!["type"]!.GetValue<string>());
+        Assert.Equal(["delivered"], tool["inputSchema"]!["required"]!.AsArray().Select(a => a!.GetValue<string>()));
+        Assert.Contains(BusEngine.PersonSaidMinWords + " words", props["personSaid"]!["description"]!.GetValue<string>());
     }
 
     [Fact]
