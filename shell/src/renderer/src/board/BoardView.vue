@@ -143,7 +143,7 @@ const clearedNext = ref<string | null>(null);
 const clearedQ = ref('');
 const clearedLoading = ref(false);
 const clearedCount = computed(() => board.value?.clearedCount ?? 0);
-const clearedLabel = computed(() => `${showCleared.value ? 'Hide' : 'Show'} cleared (${clearedCount.value})`);
+const clearedLabel = computed(() => `${showCleared.value ? 'Hide' : 'Show'} cleared (${fmt(clearedCount.value)})`);
 /** Each read of the cleared list gets a number; an answer that is not the latest one is dropped. */
 let clearedRead = 0;
 /**
