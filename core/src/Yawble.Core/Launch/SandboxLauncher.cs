@@ -734,9 +734,13 @@ public sealed class SandboxLauncher(
     /// macOS has no PID namespace around a run, so the core follows and ends the run's processes itself
     /// (<see cref="RunTree"/>). Linux (bwrap's PID namespace) and Windows (the sandbox's own containment) need none.
     /// </summary>
-    private RunTree? TreeFor(int sandboxPid) =>
+    private RunTree? TreeFor(int sandboxPid, IReadOnlyList<ProcessEntry>? before) =>
         runTrees is not null ? runTrees(sandboxPid)
-        : host.Os == TargetOs.MacOS && OperatingSystem.IsMacOS() ? new RunTree(MacProcessTable.Instance, sandboxPid) : null;
+        : host.Os == TargetOs.MacOS && OperatingSystem.IsMacOS() ? new RunTree(MacProcessTable.Instance, sandboxPid, before: before) : null;
+
+    /// <summary>Read just before the spawn: what a run's real tree must never take for the run's. Null where it is not followed.</summary>
+    private IReadOnlyList<ProcessEntry>? ListBeforeSpawn() =>
+        runTrees is null && host.Os == TargetOs.MacOS && OperatingSystem.IsMacOS() ? RunTree.ListBefore(MacProcessTable.Instance) : null;
 
     /// <summary>
     /// The backstop: what still holds a run's temp folder after its tree is reaped is the run's too (a build that left
@@ -1251,6 +1255,7 @@ public sealed class SandboxLauncher(
                 // A credentials file left by an earlier, crashed run is removed before this one starts.
                 var guardrails = new List<GuardrailEvent>(PostRunChecks.PreRun(layout, mode));
 
+                var before = ListBeforeSpawn();
                 ISandboxProcess process;
                 try
                 {
@@ -1295,7 +1300,7 @@ public sealed class SandboxLauncher(
                         : null;
                     // The run's temp folder goes only once its processes are gone (a live build holds sockets in it), and
                     // before the run is reported done.
-                    var tree = TreeFor(process.Id);
+                    var tree = TreeFor(process.Id, before);
                     var supervisor = new RunSupervisor(process, wall, idle, activity, output, _clock, supervisorOptions, errors,
                         answer is null ? null : () => answer.At, tree,
                         () => { if (runTemp is not null) RunTempFolder.Remove(runTemp); },

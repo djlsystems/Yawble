@@ -261,7 +261,7 @@ public class RunProcessKeeperTests : IDisposable
 
     // ------------------------------------------------------------------ the clock set while a run goes
 
-    public enum ListedBy { Job, ParentPids, Tree }
+    public enum ListedBy { Job, JobOnADesktop, ParentPids, ParentPidsOnADesktop, Tree }
 
     private sealed class FakeJob : IRunJob
     {
@@ -272,8 +272,12 @@ public class RunProcessKeeperTests : IDisposable
     [Theory]
     [InlineData(ListedBy.Job, -5)]
     [InlineData(ListedBy.Job, 5)]
+    [InlineData(ListedBy.JobOnADesktop, -5)]
+    [InlineData(ListedBy.JobOnADesktop, 5)]
     [InlineData(ListedBy.ParentPids, -5)]
     [InlineData(ListedBy.ParentPids, 5)]
+    [InlineData(ListedBy.ParentPidsOnADesktop, -5)]
+    [InlineData(ListedBy.ParentPidsOnADesktop, 5)]
     [InlineData(ListedBy.Tree, -5)]
     [InlineData(ListedBy.Tree, 5)]
     public void ClockSet_AProcessTheRunStartsAfterwards_IsMarkedCountedAndEnded_AndOneFromBeforeTheRunIsNot(ListedBy by, int hours)
@@ -292,14 +296,19 @@ public class RunProcessKeeperTests : IDisposable
         table.Add(root, table.Self, startedAt: 1000);
         var tree = by == ListedBy.Tree ? new RunTree(table, root, new RunTreeOptions { ObserveEvery = TimeSpan.Zero }) : null;
         tree?.Track();
-        var run = Live("r-clock", by == ListedBy.Job ? new JobSandboxProcess(process, job) : process, tree: tree);
+        // A member's run on Windows is its job's process inside its hidden desktop's.
+        ISandboxProcess sandbox = by is ListedBy.Job or ListedBy.JobOnADesktop ? new JobSandboxProcess(process, job) : process;
+        if (by is ListedBy.JobOnADesktop or ListedBy.ParentPidsOnADesktop)
+            sandbox = new DesktopSandboxProcess(sandbox, new HiddenDesktops(new HiddenDesktopTests.FakeDesktopApi(), "yawble-runs-7").For(RunOwner.Member)!);
+        var run = Live("r-clock", sandbox, tree: tree);
         registry.Add(run);
         Assert.Equal([root], keeper.Marked()["r-clock"].Select(m => m.Pid));
 
-        // Ten minutes into the run, after the clock was set. What only the tree knows is launchd's by now.
+        // Ten minutes into the run, after the clock was set. What only the job or the tree knows has no parent in the run by now.
         var at = FakeRunOs.T0.AddMinutes(10).AddHours(hours);
-        os.Spawn(child, by == ListedBy.Tree ? 1 : root, at, "claude", 200);
-        os.Spawn(grandchild, by == ListedBy.Tree ? 1 : child, at.AddSeconds(1), "dotnet", 900);
+        var byParent = by is ListedBy.ParentPids or ListedBy.ParentPidsOnADesktop;
+        os.Spawn(child, byParent ? root : 1, at, "claude", 200);
+        os.Spawn(grandchild, byParent ? child : 1, at.AddSeconds(1), "dotnet", 900);
         job.Pids.AddRange([child, grandchild]);
         table.Add(child, root, startedAt: 2000);
         table.Add(grandchild, child, startedAt: 2001);

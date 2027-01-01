@@ -6,7 +6,15 @@ namespace Yawble.Core.Launch;
 /// its parent, and creation times cannot say so once the clock was set in between. So the looks at the process list
 /// decide: of two processes, the one that was there at an earlier look started first. Only two first seen at the same
 /// look are compared by creation time.
-/// The clock set back between two starts within one look leaves the child out (never a stranger in).
+/// Used on Windows where the run's job cannot be read, on Linux where the run has no scope or its cgroup cannot be read,
+/// and on macOS always, beside the run's tree.
+/// What a clock set back can still do, between two starts first seen at the same look:
+/// <list type="bullet">
+/// <item>leave a child out (Windows, macOS; Linux counts starts from the boot);</item>
+/// <item>take another program in, on Windows only: one whose parent ended and whose parent's pid the run got after the
+/// clock was set, either the run's own process (before the first look) or one it starts (between two looks). Linux and
+/// macOS give an orphan a new parent, so there a parent pid never names one that ended.</item>
+/// </list>
 /// Not safe for use by several threads at once.
 /// </summary>
 internal sealed class RunProcessWalk

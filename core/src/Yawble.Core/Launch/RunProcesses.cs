@@ -405,9 +405,9 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         return true;
     }
 
-    // Caller holds _lock. Each source proves by itself that a process is the run's, whatever its creation time says: the
-    // job or cgroup holds only what the run started, the macOS tree knows what was there before the run, and the walk by
-    // parent pid goes by the order the processes were first seen in.
+    // Caller holds _lock. Each source tells by itself that a process is the run's, not by comparing creation times with the
+    // run's: the job or cgroup holds only what the run started, the macOS tree knows what was there before the run, and the
+    // walk by parent pid goes by the order the processes were first seen in (its limits: RunProcessWalk).
     private IReadOnlyList<int> PidsOf(LiveRun run, MarkedRun entry, DateTimeOffset runStart)
     {
         var pids = new HashSet<int>();

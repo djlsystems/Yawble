@@ -228,13 +228,14 @@ public class RunTreeTests
     public void AGroupIdReusedByAProcessFromBeforeTheRunIsNeverSignalled()
     {
         var table = new FakeProcessTable();
+        // An unrelated process from before the run that has the same group id (and one with a ppid in the tree).
+        var old = table.Add(700, 1, group: 502, startedAt: 0);
+        var oldChild = table.Add(701, 503, group: 701, startedAt: 0);
+        var before = RunTree.ListBefore(table);
         var root = table.Add(500, table.Self);
         var shell = table.Add(502, root, group: 502);
         var build = table.Add(503, shell, group: 502, ignoresTerm: true);
-        // An unrelated process from before the run that has the same group id (and one with a ppid in the tree).
-        var old = table.Add(700, 1, group: 502, startedAt: 0);
-        var oldChild = table.Add(701, build, group: 701, startedAt: 0);
-        var tree = new RunTree(table, root, Fast);
+        var tree = new RunTree(table, root, Fast, before);
         tree.Track();
         table.End(shell);
         tree.Observe();
@@ -393,6 +394,57 @@ public class RunTreeTests
         Assert.True(table.IsAlive(old) && table.IsAlive(1) && table.IsAlive(table.Self));
     }
 
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void ClockSetBeforeTheRun_AnOlderProgramHoldingTheRunsFolderIsLeftAlone_AndWhatTheRunStartedBeforeTheFirstReadIsNot(int hours)
+    {
+        var table = new FakeProcessTable();
+        // Started an hour before the run, then the clock was set: back 5 h, it looks 4 h younger than the run.
+        var older = table.Add(900, 1, startedAt: Start - 60 * Minute - hours * 60 * Minute);
+        var root = table.Add(500, table.Self, startedAt: Start);
+        var shell = table.Add(501, root, group: 501, startedAt: Start + 1);
+        var build = table.Add(502, shell, group: 502, ignoresTerm: true, startedAt: Start + 2);
+        var tree = new RunTree(table, root, Fast);
+        tree.Track();
+        Assert.Equal([root, shell, build], tree.Tracked.Keys.Order());
+        table.End(root);
+
+        Assert.Equal(0, tree.Adopt([older]));
+        var result = tree.Reap();
+
+        Assert.Empty(result.Survivors);
+        Assert.Equal([shell, build], result.SignalledPids);
+        Assert.True(table.IsAlive(older));
+        Assert.DoesNotContain(table.Log, e => e.Pid == older);
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void ClockSetBeforeTheRun_AnOrphanTheRunMadeBeforeTheFirstReadIsTaken_AndAnOlderProgramIsNot_ByTheListFromBeforeTheSpawn(int hours)
+    {
+        var table = new FakeProcessTable();
+        var older = table.Add(900, 1, startedAt: Start - 60 * Minute - hours * 60 * Minute);
+        var before = RunTree.ListBefore(table);
+        var root = table.Add(500, table.Self, startedAt: Start);
+        // Its shell ended before the first read: nothing but the folder it holds says it is the run's.
+        var orphan = table.Add(502, 1, group: 501, ignoresTerm: true, startedAt: Start + 2);
+        var tree = new RunTree(table, root, Fast, before);
+        tree.Track();
+        Assert.Equal([root], tree.Tracked.Keys);
+        table.End(root);
+
+        Assert.Equal(1, tree.Adopt([older, orphan]));
+        var result = tree.Reap();
+
+        Assert.Equal([orphan], result.SignalledPids);
+        Assert.False(table.IsAlive(orphan));
+        Assert.True(table.IsAlive(older));
+    }
+
     [Fact]
     public void AdoptOnATreeThatIsNotFollowedTakesNothing()
     {
@@ -470,8 +522,9 @@ public class RunTreeTests
     {
         var table = new FakeProcessTable();
         var p = new FakeProcess(RunKind.Headless);
+        var before = RunTree.ListBefore(table);
         var root = table.Add(p.Id, table.Self);
-        var tree = new RunTree(table, root, Fast);
+        var tree = new RunTree(table, root, Fast, before);
         // A build launchd's from the start, in a group of its own, with MSBuild's temp files under yr-*.
         var build = table.Add(p.Id + 7, 1, group: p.Id + 7, ignoresTerm: true);
         var holders = new FakeRunFolderHolders(table, RunFolder, build);
@@ -534,9 +587,10 @@ public class RunTreeTests
     {
         var table = new FakeProcessTable();
         var p = new FakeProcess(RunKind.Headless);
+        var before = RunTree.ListBefore(table);
         var root = table.Add(p.Id, table.Self);
         var stuck = table.Add(p.Id + 1, root, ignoresTerm: true, unkillable: true);
-        var tree = new RunTree(table, root, Fast);
+        var tree = new RunTree(table, root, Fast, before);
         var holder = table.Add(p.Id + 5, 1, group: p.Id + 5, ignoresTerm: true, unkillable: true);
         var log = new List<string>();
         var s = new RunSupervisor(p, 60, 0, new RunActivity(TimeProvider.System), null, tree: tree,

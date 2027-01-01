@@ -57,9 +57,11 @@ public sealed record RunTreeResult(int Signalled, IReadOnlyList<int> Survivors)
 /// too and stays the run's while one of its recorded members lives, its leader alive or not: its other members
 /// are recorded as they show up. At the end <see cref="Reap"/> SIGTERMs them all (and their groups), waits a grace,
 /// SIGKILLs what is left and reports whatever still runs. Never the core itself, its own group, pid 1, or a process
-/// that started before the run (a pid or group id reused by another process). Those are remembered from the first read,
-/// by pid and start time: start times are the clock's, so once it was set back the run's own new processes carry earlier
-/// ones than the run, and only what was there at the first read can be from before it.
+/// that was there before the run (a pid or group id reused by another process). Those are remembered by pid and start
+/// time, and no start time is ever compared with the run's: it is the clock's, so a clock set back makes an older program
+/// look younger than the run, or the run's own new processes older. What was there is the list read just before the
+/// spawn (<see cref="ListBefore"/>); without it, all there is at the first read but the sandbox's process and what is
+/// below it, so what the run started and orphaned before that read is then left alone too.
 /// </summary>
 public sealed class RunTree
 {
@@ -72,17 +74,27 @@ public sealed class RunTree
     private readonly Dictionary<int, long> _tracked = [];
     private readonly HashSet<int> _groups = [];
     private readonly Lock _lock = new();
-    private readonly Dictionary<int, long> _before = []; // there at the first read and older than the run: pid, start time
+    private readonly IReadOnlyList<ProcessEntry>? _listedBefore;
+    private readonly Dictionary<int, long> _before = []; // there before the run: pid, start time
     private int[] _live = [];
     private long _lastObserved;
     private bool _rootChecked;
     private bool _disabled;
 
-    public RunTree(IProcessTable table, int rootPid, RunTreeOptions? options = null)
+    /// <param name="before">What ran just before the sandbox was spawned (<see cref="ListBefore"/>); null when it is not known.</param>
+    public RunTree(IProcessTable table, int rootPid, RunTreeOptions? options = null, IReadOnlyList<ProcessEntry>? before = null)
     {
         _table = table;
         _root = rootPid;
         _options = options ?? new RunTreeOptions();
+        _listedBefore = before;
+    }
+
+    /// <summary>The processes there now, read just before a run is spawned; null when they cannot be listed.</summary>
+    public static IReadOnlyList<ProcessEntry>? ListBefore(IProcessTable table)
+    {
+        try { return table.List(); }
+        catch (Exception e) when (e is IOException or DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
     /// <summary>The processes recorded so far (pid and start time), the sandbox's own process among them.</summary>
@@ -125,10 +137,8 @@ public sealed class RunTree
                 // else - gone already, or another process's - is not a pid this tree may follow: a later process that got
                 // the same pid is never taken for it.
                 if (!byPid.TryGetValue(_root, out var root) || root.ParentPid != _table.Self) { _disabled = true; return list; }
-                // What started before the run is never the run's (a reused pid or pgid). Start times tell it here, just
-                // after the spawn, and not later: the clock can be set while the run goes.
-                foreach (var p in list)
-                    if (p.StartedAt < root.StartedAt) _before[p.Pid] = p.StartedAt;
+                // What was there before the run is never the run's (a reused pid or pgid).
+                foreach (var p in _listedBefore ?? NotBelow(list, root)) _before[p.Pid] = p.StartedAt;
                 if (!Allowed(root)) { _disabled = true; return list; }
                 Record(root);
             }
@@ -184,6 +194,19 @@ public sealed class RunTree
             }
             return adopted;
         }
+    }
+
+    // Everything in the list but the root and its descendants. macOS gives an orphan a new parent, so a parent pid always
+    // names the parent it has now.
+    private static IEnumerable<ProcessEntry> NotBelow(IReadOnlyList<ProcessEntry> list, ProcessEntry root)
+    {
+        var children = list.ToLookup(p => p.ParentPid, p => p.Pid);
+        var own = new HashSet<int> { root.Pid };
+        var queue = new Queue<int>([root.Pid]);
+        while (queue.TryDequeue(out var parent))
+            foreach (var child in children[parent])
+                if (own.Add(child)) queue.Enqueue(child);
+        return list.Where(p => !own.Contains(p.Pid));
     }
 
     // Caller holds _lock.
@@ -266,7 +289,7 @@ public sealed class RunTree
     private bool IsSame(Dictionary<int, ProcessEntry> byPid, int pid) =>
         byPid.TryGetValue(pid, out var p) && _tracked.TryGetValue(pid, out var s) && s == p.StartedAt;
 
-    // Never pid 0/1, the core itself, or a process that started before the run (its pid or group id reused).
+    // Never pid 0/1, the core itself, or a process that was there before the run (its pid or group id reused).
     private bool Allowed(ProcessEntry p) => p.Pid > 1 && p.Pid != _table.Self
         && !(_before.TryGetValue(p.Pid, out var started) && started == p.StartedAt);
 
