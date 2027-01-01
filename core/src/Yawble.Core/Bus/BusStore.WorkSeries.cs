@@ -141,11 +141,12 @@ public sealed partial class BusStore
         return teams;
     }
 
-    /// <summary>Every deliverable's team and its number in it, by its id here.</summary>
-    public IReadOnlyDictionary<long, (long? Team, long? Number)> DeliverableNumbers()
+    /// <summary>Every deliverable's team and its number in it, or only these deliverables', by its id here. One statement.</summary>
+    public IReadOnlyDictionary<long, (long? Team, long? Number)> DeliverableNumbers(IReadOnlyCollection<long>? only = null)
     {
         var map = new Dictionary<long, (long?, long?)>();
-        using var cmd = Command("SELECT id, team_id, number FROM deliverable_heads;");
+        using var cmd = only is null ? Command("SELECT id, team_id, number FROM deliverable_heads;")
+            : Command("SELECT id, team_id, number FROM deliverable_heads WHERE id IN (SELECT value FROM json_each($ids));", ("$ids", Ids(only)));
         using var r = cmd.ExecuteReader();
         while (r.Read()) map[r.GetInt64(0)] = (r.IsDBNull(1) ? null : r.GetInt64(1), r.IsDBNull(2) ? null : r.GetInt64(2));
         return map;

@@ -225,6 +225,22 @@ public sealed partial class BusScreens
             return _model.DeliverablesOf(store, view.Runs, r => view.ActivityOf(r, now), team, limit, now, time, retros);
         }, ct);
 
+    /// <summary>
+    /// The keys of these deliverables (each with the team it is shown for and its first time), as stats.workSeries' rows give them, by
+    /// id; no entry for one no other computer can have. For the cloud dashboard's summary: one read however many there are, without the gate.
+    /// </summary>
+    public Task<IReadOnlyDictionary<long, string>> DeliverableKeysForScreenAsync(IReadOnlyCollection<(long Id, long TeamId, DateTimeOffset First)> deliverables, CancellationToken ct = default) =>
+        ReadRowsAsync<IReadOnlyDictionary<long, string>>(store =>
+        {
+            var found = new Dictionary<long, string>();
+            if (deliverables.Count == 0) return found;
+            var uids = store.TeamKeys().Where(t => t.Uid.Length > 0).ToDictionary(t => t.TeamId, t => Guid.Parse(t.Uid));
+            var keys = new DeliverableKeys(uids, store.DeliverableNumbers([.. deliverables.Select(d => d.Id)]));
+            foreach (var d in deliverables)
+                if (keys.SharedOf(d.Id, d.TeamId, d.First) is { } key) found[d.Id] = key;
+            return found;
+        }, ct);
+
     /// <summary>The same warnings for a screen (bus.decisions, polled by a team's page): read without the gate.</summary>
     public Task<IReadOnlyDictionary<long, DeliverableExpiryWarning>> ExpiryWarningsForScreenAsync(string team, CancellationToken ct = default) =>
         ReadAsync((store, view) => BusReadModel.ExpiryWarnings(store, view.Runs, team), ct);
