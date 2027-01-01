@@ -15,8 +15,7 @@ public sealed partial class IntegrationService
     private async Task<string?> TeamRepoPathOfAsync(long teamId, string repo, CancellationToken ct)
     {
         if (bus.Repos is not { } repos) return null;
-        var paths = repos.ExtrasOf(teamId).Select(e => e.Path).Prepend(repos.RepoOf(teamId)?.Path);
-        foreach (var path in paths)
+        foreach (var path in TeamRepoPaths(repos, teamId))
             if (path is not null && CommitRules.RepoOfOrigin(await repos.OriginOfAsync(path, ct)) == repo) return path;
         return null;
     }
@@ -52,8 +51,7 @@ public sealed partial class IntegrationService
     /// <summary>Whether no floor refuses the ask's line and the repository it names ("host/owner/repo") is one of its team's.</summary>
     private bool NamesTeamRepoUnfloored(AskRow a, string repo)
     {
-        var entry = CliCatalog.Of(a.Integration) ?? CliCatalog.Generic(a.Integration);
-        if (CliRules.Decide(a.Args, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" }) return false;
+        if (IsFloored(a)) return false;
         try
         {
             return TeamRepoPathOfAsync(a.TeamId, repo, CancellationToken.None).GetAwaiter().GetResult() is not null;

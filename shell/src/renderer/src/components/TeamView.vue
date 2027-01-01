@@ -7,7 +7,7 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, OldDecision, Ident, MoveNotes, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, AskApproveParams, OldDecision, Ident, MoveNotes, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import ReadyChecklist from './ReadyChecklist.vue';
 import MoveNotesBox from './MoveNotes.vue';
@@ -337,8 +337,23 @@ const askScope = ref<Record<number, Scope>>({});
 const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
 // Identical calls that joined one ask: who asked, by member name, the first asker first ("Asked by Ada, Bob, Ada").
 const askedByTitle = (a: IntegrationAsk) => `Asked by ${(a.askedBy?.length ? a.askedBy : [a.member]).map((m) => m.split('/')[1] ?? m).join(', ')}`;
+// Read-only GitHub lookups, allowed as a kind: where. A repository outside the team's leaves only "any".
+type ReadWhere = 'team' | 'any';
+const readWhere = ref<Record<number, ReadWhere>>({});
+const lookupOf = (a: IntegrationAsk) => (a.alwaysReason ? null : a.readOnlyLookup ?? null);
+const whereOf = (a: IntegrationAsk): ReadWhere => (lookupOf(a)?.teamRepo ? readWhere.value[a.id] ?? 'team' : 'any');
+function scopeTitle(a: IntegrationAsk) {
+  const lookup = lookupOf(a);
+  const names = [
+    ...(lookup ? ['Always allow read-only GitHub lookups'] : a.alwaysReason ? [] : ['Always allow']),
+    ...(a.commitShape && !a.alwaysReason ? ['Always allow, any commit'] : []),
+    'Keep asking',
+  ];
+  const title = `Applies to ${names.join(', ')} and Never`;
+  return lookup?.teamRepo ? `${title}. With every team, "the team's repositories" means those of whichever team makes the call` : title;
+}
 // A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
-const approve = (a: IntegrationAsk, remember: 'once' | 'always' | 'always-commit' | 'ask', scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
+const approve = (a: IntegrationAsk, remember: NonNullable<AskApproveParams['remember']>, scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
   const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
   if (r.kind === 'refused') throw new Error(r.text);
 }, remember)();
@@ -619,21 +634,31 @@ defineExpose({ refresh, openDocuments });
     <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">
       <p><strong>{{ a.member.split('/')[1] }} asks to run</strong> <code>{{ a.command }}</code> <span class="muted">in {{ a.repo ?? 'the main repository' }} — {{ a.reason }}</span></p>
       <p v-if="(a.askedCount ?? 1) > 1" class="muted small" data-test="ask-asked-count" :title="askedByTitle(a)">asked {{ a.askedCount }} times: one answer covers every run that asked</p>
-      <p v-if="a.action" class="muted small" data-test="ask-action">remembers as <code>{{ a.action }}</code></p>
-      <div class="row">
+      <p v-if="a.action" class="muted small" data-test="ask-action">{{ lookupOf(a) || a.alwaysReason ? 'Keep asking and Never remember as' : 'remembers as' }} <code>{{ a.action }}</code></p>
+      <div class="row" :class="{ lookups: lookupOf(a) }">
         <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
         <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>
-        <button v-if="a.canAlways !== false" v-change data-test="ask-always" title="Approve, and let this run without asking from now on" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always')" text="Approving…">Always allow</BusyLabel></button>
-        <button v-if="a.commitShape" v-change data-test="ask-always-commit" title="Approve, and from now on run this exact line with any commit of the team's repository without asking (never a forced update)" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always-commit', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always-commit')" text="Approving…">Always allow, any commit</BusyLabel></button>
+        <span v-if="lookupOf(a)" class="read-lookup">
+          <button v-change data-test="ask-always-read" title="Approve, and from now on run read-only GitHub lookups without asking" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, `always-read-${whereOf(a)}`, scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, `always-read-${whereOf(a)}`)" text="Approving…">Always allow read-only GitHub lookups</BusyLabel></button>
+          <span class="read-where" role="radiogroup" aria-label="Where read-only lookups are allowed" data-test="ask-read-where">
+            <label><input type="radio" :name="`read-where-${a.id}`" data-test="ask-read-team" :checked="whereOf(a) === 'team'" :disabled="!lookupOf(a)!.teamRepo" @change="readWhere[a.id] = 'team'" /> the team's repositories</label>
+            <label><input type="radio" :name="`read-where-${a.id}`" data-test="ask-read-any" :checked="whereOf(a) === 'any'" @change="readWhere[a.id] = 'any'" /> any repository your GitHub sign-in can read</label>
+          </span>
+        </span>
+        <button v-else-if="a.canAlways !== false && !a.alwaysReason" v-change data-test="ask-always" title="Approve, and let this run without asking from now on" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always')" text="Approving…">Always allow</BusyLabel></button>
+        <button v-if="a.commitShape && !a.alwaysReason" v-change data-test="ask-always-commit" title="Approve, and from now on run this exact line with any commit of the team's repository without asking (never a forced update)" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always-commit', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always-commit')" text="Approving…">Always allow, any commit</BusyLabel></button>
         <button v-change data-test="ask-keep-asking" title="Approve this one and keep asking each time" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'ask', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'ask')" text="Approving…">Keep asking</BusyLabel></button>
         <button v-change data-test="ask-decline" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a)"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'decline')" text="Declining…">Decline</BusyLabel></button>
         <button v-change data-test="ask-never" title="Decline, and never allow this" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a, 'never', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'never')" text="Declining…">Never</BusyLabel></button>
-        <select :value="scopeOf(a)" data-test="ask-scope" :title="a.commitShape ? 'Applies to Always allow, Always allow, any commit, Keep asking and Never' : 'Applies to Always allow, Keep asking and Never'" @change="askScope[a.id] = ($event.target as HTMLSelectElement).value as Scope">
+        <select :value="scopeOf(a)" data-test="ask-scope" :title="scopeTitle(a)" @change="askScope[a.id] = ($event.target as HTMLSelectElement).value as Scope">
           <option value="team">this team</option>
           <option value="all">every team</option>
         </select>
       </div>
-      <p v-if="a.commitShape" class="muted small" data-test="ask-commit-shape">Any commit remembers as <code>{{ a.commitShape }}</code></p>
+      <p v-if="lookupOf(a) && !lookupOf(a)!.teamRepo" class="small read-note" data-test="ask-read-outside">{{ lookupOf(a)!.repo }} is not one of the team's repositories, so the lookups can only be allowed in any repository your GitHub sign-in can read.</p>
+      <p v-if="lookupOf(a) && whereOf(a) === 'any'" class="small warn read-note" data-test="ask-read-any-warning">Any repository includes your other private repositories: the agents can read what is in them.</p>
+      <p v-if="a.alwaysReason" class="muted small read-note" data-test="ask-always-reason">{{ a.alwaysReason }}</p>
+      <p v-if="a.commitShape && !a.alwaysReason" class="muted small" data-test="ask-commit-shape">Any commit remembers as <code>{{ a.commitShape }}</code></p>
     </div>
     <!-- Header, the plain ask (summary), the answer buttons (+ Discuss), the free-text answer, then a collapsed
          Details (the findings; for an old question everything but the paragraph that asks). -->
@@ -801,6 +826,14 @@ h2 { font-size: 16px; margin: 0; }
 .error { color: var(--bad); }
 .remember label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .remember input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
+.read-lookup { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-width: 0; }
+/* The lookups button and its choice are wide: the row wraps rather than squeezing the note and the other buttons. */
+.decision > .row.lookups { flex-wrap: wrap; }
+.row.lookups > button { white-space: nowrap; }
+.row.lookups > input.grow { min-width: min(16rem, 100%); }
+.read-where { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.read-where label { display: flex; align-items: center; gap: 4px; }
+.decision.ask p.read-note { margin: 6px 0 0; overflow-wrap: anywhere; }
 .decision.ask code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .muted { color: var(--muted); }
 .paused { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; }
@@ -851,6 +884,10 @@ h2 { font-size: 16px; margin: 0; }
     padding: 0 12px; height: 44px; min-height: 44px; flex: none; font-size: 14px; white-space: nowrap; }
   .menu button:hover { background: var(--hover); }
   .actions button, .row button, .row input, .row select, .paused button { min-height: 44px; box-sizing: border-box; }
+  /* The two choices: each label is the 44 px target, the radio keeps its own 22 px box. */
+  .read-where label { min-height: 44px; }
+  .read-where input[type=radio] { min-height: 22px; flex: none; }
+  .read-lookup button { white-space: normal; }
   .row { flex-wrap: wrap; }
   /* Tell the Manager: one row, the box beside the two 44 px icon buttons (its short placeholder fits at 375 px). */
   .tell { flex-wrap: nowrap; gap: 6px; min-height: 44px; }
