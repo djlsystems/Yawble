@@ -1211,7 +1211,8 @@ public https sites that are not on their allowlist, without a network request fo
   - A team that moved to another computer and came back counts once. Its old copy here has to be deleted before it can come
     back, and that copy's deliverables and host runs stay in the log: one of them is not counted when the team has the
     same one itself (the same key, below), and the team's own says when it ended. The Deliverables page, its counts and the
-    completed-today number leave such a deliverable out in the same way. What a deleted team left still counts when no
+    completed-today number leave such a deliverable out in the same way, and so do the Goals page's counts. A question
+    that was open at the move is asked once: the one in the team's own deliverable. What a deleted team left still counts when no
     team came back with it, or when another team has its name.
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
   - Three optional parameters are for a caller that adds up several computers, since two of them hold the same team

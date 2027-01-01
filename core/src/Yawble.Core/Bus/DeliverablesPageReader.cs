@@ -186,13 +186,8 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         if (include is not null) heads = heads.Where(h => include(h.Head.Id)).ToList();
         // A team that moved away and came back has its deliverables twice: the ones its deleted copy left are not shown or counted.
         // Before the other filters: which of the two rows is the one that counts does not depend on them.
-        IReadOnlyDictionary<long, long> replaced = new Dictionary<long, long>();
-        if (heads.Any(h => h.Head is { RowTeam: { } t, Number: not null } && !teamById.ContainsKey(t)))
-        {
-            var uids = store.TeamKeys().Where(t => t.Uid.Length > 0).ToDictionary(t => t.TeamId, t => Guid.Parse(t.Uid));
-            replaced = new DeliverableKeys(uids, heads.Select(h => h.Head)).Replaced([.. heads.Select(h => (h.Head, h.Team.Id))]);
-            heads = heads.Where(h => !replaced.ContainsKey(h.Head.Id)).ToList();
-        }
+        var replaced = ReplacedOf(store, heads, teamById);
+        if (replaced.Count > 0) heads = heads.Where(h => !replaced.ContainsKey(h.Head.Id)).ToList();
         var retroOf = new Dictionary<long, long>();
         foreach (var (h, _, _) in heads)
             if (h.Root is { } root && BusStore.RetroOf(root) is { } of) retroOf[h.Id] = of;

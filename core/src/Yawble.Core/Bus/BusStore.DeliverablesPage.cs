@@ -26,17 +26,19 @@ public sealed partial class BusStore
     /// <summary>
     /// Every deliverable's head, newest activity first. One statement over the deliverables' own rows (deliverable_heads,
     /// kept by Append), with three messages read by seq for each: its root, its first from a member and its newest end.
+    /// With <paramref name="numberedAs"/>: only the deliverables that have the same number in their team as one of these, these too.
     /// </summary>
-    public IReadOnlyList<DeliverableHead> DeliverableHeads()
+    public IReadOnlyList<DeliverableHead> DeliverableHeads(IReadOnlyCollection<long>? numberedAs = null)
     {
         using var cmd = Command(
-            """
+            $"""
             SELECT g.id, g.first_at, g.last_at, g.n, g.max_seq, g.last_end, g.last_instr,
                    r.seq, r.type, r.payload, r.source, r.causation_seq, r.depth, r.occurred_at, f.source, e.type, e.occurred_at, e.payload,
                    g.team_id, g.number
             FROM deliverable_heads g LEFT JOIN messages r ON r.seq = g.id LEFT JOIN messages f ON f.seq = g.first_member LEFT JOIN messages e ON e.seq = g.last_end
+            {(numberedAs is null ? "" : "WHERE g.number IN (SELECT number FROM deliverable_heads WHERE id IN (SELECT value FROM json_each($ids)))")}
             ORDER BY g.max_seq DESC;
-            """);
+            """, numberedAs is null ? [] : [("$ids", Ids(numberedAs))]);
         using var r = cmd.ExecuteReader();
         var list = new List<DeliverableHead>();
         while (r.Read())
