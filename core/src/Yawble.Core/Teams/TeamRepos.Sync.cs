@@ -86,10 +86,13 @@ public sealed partial class TeamRepos
     public Action? SyncNotesChanged { get; set; }
 
     /// <summary>Adds a line to the team's note (a fetch-back that could not bring a clone's work in), once.</summary>
-    private void AddSyncNote(long teamId, string line)
+    internal void AddSyncNote(long teamId, string line)
     {
         var note = SyncNote(teamId);
-        if (note is not null && note.Contains(line, StringComparison.Ordinal)) return;
+        // Whole lines only: an extra repository's line ends with the text of the main one's. The text may be several lines
+        // (git's own error), and a rewrite of the note drops the empty ones.
+        static string Whole(string text) => $"\n{string.Join('\n', text.Split('\n', StringSplitOptions.RemoveEmptyEntries))}\n";
+        if (note is not null && Whole(note).Contains(Whole(line), StringComparison.Ordinal)) return;
         SetSyncNote(teamId, note is null ? line : note + "\n" + line);
     }
 
@@ -100,13 +103,16 @@ public sealed partial class TeamRepos
     public static string BaseNotLandedText(string baseBranch, string baseSha) =>
         $"{baseBranch} not landed: the base moved to {Short7(baseSha)}; merge it into the team branch and move {baseBranch} again";
 
-    private static bool IsBaseNotLandedLine(string line, string baseBranch) =>
-        line.StartsWith(baseBranch + " not landed: the base moved to ", StringComparison.Ordinal);
+    /// <summary>A line about a parked base as the note keeps it: an extra repository's starts with its name; the main one's (<paramref name="repo"/> empty) is as it is.</summary>
+    private static string InRepo(string repo, string line) => repo.Length == 0 ? line : $"{repo}: {line}";
 
-    /// <summary>Replaces the team's base-not-landed line (any earlier sha) with <paramref name="line"/>, or drops it when null.</summary>
-    private void SetBaseNotLanded(long teamId, string baseBranch, string? line)
+    private static bool IsBaseNotLandedLine(string line, string repo, string baseBranch) =>
+        line.StartsWith(InRepo(repo, baseBranch + " not landed: the base moved to "), StringComparison.Ordinal);
+
+    /// <summary>Replaces one repository's base-not-landed line (any earlier sha) with <paramref name="line"/>, or drops it when null.</summary>
+    private void SetBaseNotLanded(long teamId, string repo, string baseBranch, string? line)
     {
-        var kept = (SyncNote(teamId) ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !IsBaseNotLandedLine(l, baseBranch)).ToList();
+        var kept = (SyncNote(teamId) ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(l => !IsBaseNotLandedLine(l, repo, baseBranch)).ToList();
         if (line is not null) kept.Add(line);
         var next = kept.Count == 0 ? null : string.Join('\n', kept);
         if (next != SyncNote(teamId)) SetSyncNote(teamId, next);
@@ -114,47 +120,57 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// The base-not-landed line while the Manager clone's base tip waits at the staging ref and the team repository's base
-    /// is not an ancestor of it (they diverged); null once the base has caught up or nothing is parked.
+    /// is not an ancestor of it (they diverged); null once the base has caught up or nothing is parked. <paramref name="repo"/>
+    /// is the extra repository's name, empty for the main one.
     /// </summary>
-    private async Task<string?> BaseNotLandedLineAsync(string path, string baseBranch, CancellationToken ct)
+    private async Task<string?> BaseNotLandedLineAsync(string path, string baseBranch, CancellationToken ct, string repo = "")
     {
         var parked = await RevAsync(path, FetchStagingPrefix + baseBranch, ct);
         var current = await RevAsync(path, "refs/heads/" + baseBranch, ct);
         if (parked is null || current is null || parked == current) return null;
         if (await IsAncestorAsync(path, parked, current, ct) || await IsAncestorAsync(path, current, parked, ct)) return null;
-        return BaseNotLandedText(baseBranch, current);
+        return InRepo(repo, BaseNotLandedText(baseBranch, current));
     }
 
     // ------------------------------------------------------------------ the note's lines about parked work, looked at again
 
     /// <summary>
     /// A note line about a branch's tip parked at refs/sandbox/fetch/&lt;branch&gt;, by its opening words:
-    /// "&lt;branch&gt; not landed: ", "&lt;branch&gt; is checked out in ", "&lt;branch&gt; moved while ". Any other line is None.
+    /// "&lt;branch&gt; not landed: ", "&lt;branch&gt; is checked out in ", "&lt;branch&gt; moved while ", each after
+    /// "&lt;repository&gt;: " when it is about an extra repository's base. Any other line is None.
     /// </summary>
     private enum ParkedLineKind { None, NotLanded, CheckedOut, MovedWhile }
 
-    private static (ParkedLineKind Kind, string Branch) ParkedLineOf(string line)
+    private static (ParkedLineKind Kind, string Repo, string Branch) ParkedLineOf(string line)
     {
+        var repo = "";
         var space = line.IndexOf(' ');
-        if (space <= 0) return (ParkedLineKind.None, "");
+        // Neither a branch nor a repository's name holds ':', so a first word ending in one names the repository.
+        if (space > 1 && line[space - 1] == ':')
+        {
+            repo = line[..(space - 1)];
+            line = line[(space + 1)..];
+            space = line.IndexOf(' ');
+        }
+        if (space <= 0) return (ParkedLineKind.None, "", "");
         var rest = line.AsSpan(space);
         var kind = rest.StartsWith(" not landed: ", StringComparison.Ordinal) ? ParkedLineKind.NotLanded
             : rest.StartsWith(" is checked out in ", StringComparison.Ordinal) ? ParkedLineKind.CheckedOut
             : rest.StartsWith(" moved while ", StringComparison.Ordinal) ? ParkedLineKind.MovedWhile
             : ParkedLineKind.None;
-        return (kind, line[..space]);
+        return (kind, repo, line[..space]);
     }
 
     /// <summary>
-    /// Drops every line about <paramref name="branch"/>'s parked tip: its work has landed, or the clone's is level with it.
-    /// The caller holds the team lock.
+    /// Drops every line about <paramref name="branch"/>'s parked tip in one repository (<paramref name="repo"/>, empty for
+    /// the main one): its work has landed, or the clone's is level with it. The caller holds the team lock.
     /// </summary>
-    private void DropParkedLines(long teamId, string branch)
+    private void DropParkedLines(long teamId, string repo, string branch)
     {
         var note = SyncNote(teamId);
         if (note is null) return;
         var kept = note.Split('\n', StringSplitOptions.RemoveEmptyEntries)
-            .Where(l => ParkedLineOf(l) is var p && (p.Kind == ParkedLineKind.None || p.Branch != branch)).ToList();
+            .Where(l => ParkedLineOf(l) is var p && (p.Kind == ParkedLineKind.None || p.Branch != branch || p.Repo != repo)).ToList();
         var next = kept.Count == 0 ? null : string.Join('\n', kept);
         if (next != note) SetSyncNote(teamId, next);
     }
@@ -203,14 +219,24 @@ public sealed partial class TeamRepos
     /// </summary>
     private async Task<string?> ReconciledLineAsync(long teamId, string mainPath, string line, CancellationToken ct)
     {
-        var (kind, branch) = ParkedLineOf(line);
+        var (kind, repo, branch) = ParkedLineOf(line);
         if (kind == ParkedLineKind.None) return line;
         try
         {
+            // A named line is its extra repository's only. An unnamed one about the main repository's base is the main
+            // repository's only; about a member's branch, it can be in any of them.
+            IEnumerable<string> paths;
+            if (repo.Length > 0)
+            {
+                if (ExtrasOf(teamId).FirstOrDefault(e => e.Writable && e.Name == repo) is not { } extra) return null;
+                if (!Directory.Exists(extra.Path)) return line;
+                paths = [extra.Path];
+            }
+            else paths = branch == RepoOf(teamId)?.BaseBranch ? [mainPath] : ParkedRepoPaths(teamId, mainPath);
             // The diverged base: the same check as the sync's, with the base's sha as it is now.
-            if (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, branch))
-                return await BaseNotLandedLineAsync(mainPath, branch, ct);
-            foreach (var path in ParkedRepoPaths(teamId, mainPath))
+            if (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, repo, branch))
+                return await BaseNotLandedLineAsync(repo.Length > 0 ? paths.First() : mainPath, branch, ct, repo);
+            foreach (var path in paths)
                 if (await HoldsParkedTipAsync(path, branch, ct)) return line;
             return null;
         }
@@ -244,8 +270,8 @@ public sealed partial class TeamRepos
         var held = new List<string>();
         foreach (var line in (SyncNote(teamId) ?? "").Split('\n', StringSplitOptions.RemoveEmptyEntries))
         {
-            var (kind, branch) = ParkedLineOf(line);
-            if (kind == ParkedLineKind.None || (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, branch))) continue;
+            var (kind, repo, branch) = ParkedLineOf(line);
+            if (kind == ParkedLineKind.None || (kind == ParkedLineKind.NotLanded && IsBaseNotLandedLine(line, repo, branch))) continue;
             if (await ReconciledLineAsync(teamId, path, line, ct) is { } now && !held.Contains(now)) held.Add(now);
         }
         return held;
@@ -351,14 +377,14 @@ public sealed partial class TeamRepos
         }
         ReconcileConflicts(repo.TeamId, snapshot, parkedByRepo, add: true);
         var parked = parkedByRepo.Values.SelectMany(p => p.Select(c => c.Line)).ToList();
-        // The Manager clone's base that could not be landed stays asked while the two still diverge.
-        var baseLine = NoPullRequests(repo.TeamId, null) ? await BaseNotLandedLineAsync(path, baseName, ct) : null;
-        string? Joined(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
+        // The Manager clone's base that could not be landed stays asked while the two still diverge, repository by repository.
+        var baseLines = await BaseNotLandedLinesAsync(repo.TeamId, path, baseName, ct);
+        string? Joined(string? first) => string.Join('\n', new[] { first }.Concat(baseLines).Concat(parked).Where(n => n is not null)) is { Length: > 0 } j ? j : null;
         // The person's other lines about parked work stay while their state holds; the rest of the note is this sync's.
         var held = await HeldParkedLinesAsync(repo.TeamId, path, ct);
-        string? PersonNote(string? first) => string.Join('\n', new[] { first, baseLine }.Concat(held).Where(n => n is not null)) is { Length: > 0 } p ? p : null;
+        string? PersonNote(string? first) => string.Join('\n', new[] { first }.Concat(baseLines).Concat(held).Where(n => n is not null)) is { Length: > 0 } p ? p : null;
 
-        IReadOnlyList<string> remaining = !lookAtClones ? [] : RemainingAfterSync(repo, parkedByRepo, unreadable, baseLine is not null || held.Count > 0);
+        IReadOnlyList<string> remaining = !lookAtClones ? [] : RemainingAfterSync(repo, parkedByRepo, unreadable, baseLines.Count > 0 || held.Count > 0);
         if (teamConflict)
         {
             var note = $"{teamBranch} is {behindTeam} commit{(behindTeam == 1 ? "" : "s")} behind {baseName} and could not be synced automatically "
@@ -378,6 +404,30 @@ public sealed partial class TeamRepos
             Incoming = incoming.Commits, IncomingCount = incoming.Count, IncomingTruncated = incoming.Truncated,
             IncomingRange = new CommitRangeRef(teamBefore, target),
         };
+    }
+
+    /// <summary>
+    /// The base-not-landed line of each repository set to never whose bases diverged: the main one's, then each writable
+    /// extra's. An extra git cannot read keeps the line it has.
+    /// </summary>
+    private async Task<List<string>> BaseNotLandedLinesAsync(long teamId, string mainPath, string mainBase, CancellationToken ct)
+    {
+        var lines = new List<string>();
+        if (NoPullRequests(teamId, null) && await BaseNotLandedLineAsync(mainPath, mainBase, ct) is { } main) lines.Add(main);
+        foreach (var extra in ExtrasOf(teamId).Where(e => e.Writable && NoPullRequests(teamId, e.Name)))
+        {
+            try
+            {
+                if (!Directory.Exists(extra.Path)) throw new IOException($"its folder {extra.Path} is not there");
+                if (await BaseNotLandedLineAsync(extra.Path, extra.BaseBranch, ct, extra.Name) is { } line) lines.Add(line);
+            }
+            catch (Exception e) when (e is GitException or IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                _log?.Invoke($"team {teamId}: the base of {extra.Name} was not looked at: {e.Message}");
+                lines.AddRange((SyncNote(teamId) ?? "").Split('\n').Where(l => IsBaseNotLandedLine(l, extra.Name, extra.BaseBranch)));
+            }
+        }
+        return lines;
     }
 
     private enum SyncStep { InStep, Moved, Conflict, Raced }

@@ -76,7 +76,9 @@ foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_R
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yawble-release-suites-" + [guid]::NewGuid().ToString('N'))
+# A short name: Windows PowerShell 5.1 cannot open a path over 259 characters, and under a deep temp folder (an app's
+# sandbox) a long name here puts a run folder's files past that.
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yrs-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 # A stand-in step: node fake.js <code> <rerun code> [failed names...]. It appends the suite name test-run.mjs gives it
 # to $env:FAKE_MARK, prints a `failed <name> (1s)` result line per name when it fails (indented, which the recorder

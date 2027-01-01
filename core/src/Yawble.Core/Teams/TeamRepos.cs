@@ -774,6 +774,8 @@ public sealed partial class TeamRepos
     /// <summary>
     /// Fetches the member's branch into the team repository (merging is the person's). Never pushes. What lands is
     /// recorded as the Monitor's code events, with <paramref name="deliverableId"/> (the run's deliverable) when known.
+    /// The Manager's run also brings the base branch of each repository set to never open pull requests, the main one and
+    /// each writable extra by its own setting.
     /// </summary>
     public async Task<FetchResult> FetchBackAsync(MemberRef member, CancellationToken ct = default, long? deliverableId = null)
     {
@@ -787,9 +789,10 @@ public sealed partial class TeamRepos
             recordEvents: true, deliverableId);
         // The Manager's clone of a repository set to never open pull requests is where the base branch moves (the
         // Manager merges there); that branch comes back too. With pull requests on auto the base is never fetched back.
+        // Each repository goes by its own setting.
         if (member.Role == MemberRole.Manager && NoPullRequests(member.TeamId, null))
         {
-            var baseError = await FetchBaseAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, ct);
+            var baseError = await FetchBaseAsync(member, repo.Path, repo.BaseBranch, checkout.ClonePath, SharedRepoPath(member.Team), ct);
             if (baseError is not null && result.Error is null) result = result with { Error = baseError };
         }
         // Every note line about parked work is looked at again: one whose branch now has its parked tip goes.
@@ -807,6 +810,9 @@ public sealed partial class TeamRepos
                 sha => UpdateExtraClone(member.Id, extra.Name, "fetched_at = $t, fetched_sha = $s, last_error = NULL", ("$t", Now()), ("$s", sha)), ct,
                 repoName: extra.Name);
             if (r.Error is not null) extraErrors.Add($"{extra.Name}: {r.Error}");
+            if (member.Role == MemberRole.Manager && NoPullRequests(member.TeamId, extra.Name)
+                && await FetchBaseAsync(member, extra.Path, extra.BaseBranch, row.Path, ExtraSharedPath(member.Team, extra.Name), ct, extra.Name) is { } baseError)
+                extraErrors.Add($"{extra.Name}: {baseError}");
         }
         return extraErrors.Count == 0 ? result : result with { Error = string.Join("; ", extraErrors) };
     }
@@ -957,9 +963,11 @@ public sealed partial class TeamRepos
     /// Brings the Manager clone's base branch into the team repository when it is a fast-forward of the team
     /// repository's own (or the team has none yet): the fetched tip waits at the staging ref, then <see cref="LandBaseAsync"/>
     /// moves the branch. A clone that is behind or level changes nothing. A base that is not a fast-forward stays parked at
-    /// the staging ref and the team's sync note says so. Returns an error text or null.
+    /// the staging ref and the team's sync note says so, after "&lt;repository&gt;: " for an extra one
+    /// (<paramref name="repoName"/>). A base that moved is written to the shared view. Returns an error text or null.
     /// </summary>
-    private async Task<string?> FetchBaseAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, CancellationToken ct)
+    private async Task<string?> FetchBaseAsync(MemberRef member, string repoPath, string baseBranch, string clonePath, string sharedPath,
+        CancellationToken ct, string repoName = "")
     {
         var gitDir = Path.Combine(clonePath, ".git");
         if (CloneGitDirProblem(clonePath) is not null) return null; // the branch fetch-back reports it
@@ -976,7 +984,7 @@ public sealed partial class TeamRepos
             if (current == sha)
             {
                 // Level with the Manager's: no line about the base's parked tip holds any more.
-                DropParkedLines(member.TeamId, baseBranch);
+                DropParkedLines(member.TeamId, repoName, baseBranch);
                 return null;
             }
             var staging = FetchStagingPrefix + baseBranch;
@@ -986,16 +994,29 @@ public sealed partial class TeamRepos
             var (error, parked) = await LandBaseAsync(member, repoPath, baseBranch, sha, ct);
             if (error is null)
             {
-                DropParkedLines(member.TeamId, baseBranch);
+                DropParkedLines(member.TeamId, repoName, baseBranch);
+                // The branch fetch-back writes the shared view before the base moves, and not at all for an unchanged branch.
+                if (await RevAsync(repoPath, refName, ct) != current)
+                {
+                    try
+                    {
+                        await UpdateSharedAtAsync(sharedPath, repoPath, baseBranch, ct);
+                    }
+                    catch (Exception e) when (e is GitException or IOException or UnauthorizedAccessException)
+                    {
+                        _log?.Invoke($"team {member.Team}: the shared view of {repoPath} was not updated: {e.Message}");
+                    }
+                }
                 return null;
             }
             if (parked)
             {
                 // The diverged base replaces any earlier line for the same base (its sha may differ); other parked texts are added once.
-                if (IsBaseNotLandedLine(error, baseBranch)) SetBaseNotLanded(member.TeamId, baseBranch, error);
-                else AddSyncNote(member.TeamId, error);
+                var line = InRepo(repoName, error);
+                if (IsBaseNotLandedLine(line, repoName, baseBranch)) SetBaseNotLanded(member.TeamId, repoName, baseBranch, line);
+                else AddSyncNote(member.TeamId, line);
             }
-            Logs.Diag.Warning("teams", $"{member.Qualified}: {error}", ("team", member.Team), ("member", member.Qualified), ("branch", baseBranch), ("repo", repoPath));
+            Logs.Diag.Warning("teams", $"{member.Qualified}: {InRepo(repoName, error)}", ("team", member.Team), ("member", member.Qualified), ("branch", baseBranch), ("repo", repoPath));
             return parked ? null : error;
         }
         finally
@@ -1647,7 +1668,8 @@ public sealed partial class TeamRepos
 
     /// <summary>
     /// Pushes every branch of the member's team repository that origin does not have yet: members' branches and the
-    /// team branch, never the base branch or main/master. A member branch origin has behind the team's copy (its commits
+    /// team branch, never main/master, and the base branch only of a repository set to never open pull requests (the main
+    /// one and each writable extra by its own setting). A member branch origin has behind the team's copy (its commits
     /// reached origin through another branch, a merge into main) is fast-forwarded too. Called after each run's fetch-back (and so after the
     /// Manager's run in which it declared the deliverable complete). The team's own branches that add nothing to origin's
     /// base branch any more (their work is merged) are not pushed, and are deleted on origin
@@ -1664,9 +1686,11 @@ public sealed partial class TeamRepos
         // What reached origin is a Monitor code event (the primary repository's branches).
         if (report.Result is TeamPublishResult.Published or TeamPublishResult.Rejected or TeamPublishResult.PushFailed)
             await RecordPushedAsync(member, repo.Path, report.Result == TeamPublishResult.Published ? report.Branches : report.Published ?? [], deliverableId, ct);
-        // The team's other writable repositories are pushed the same way; their outcome is folded into the report.
+        // The team's other writable repositories are pushed the same way, each by its own setting; their outcome is
+        // folded into the report.
         foreach (var extra in ExtrasOf(member.TeamId).Where(e => e.Writable && Directory.Exists(e.Path)))
-            report = TeamPublishReport.Combine(report, extra.Name, await PublishRepoAsync(member, extra.Path, extra.BaseBranch, ct));
+            report = TeamPublishReport.Combine(report, extra.Name,
+                await PublishRepoAsync(member, extra.Path, extra.BaseBranch, ct, publishBase: NoPullRequests(member.TeamId, extra.Name)));
         return report;
     }
 
