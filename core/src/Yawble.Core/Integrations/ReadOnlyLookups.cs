@@ -130,7 +130,7 @@ public static partial class ReadOnlyLookups
             }
             if (name == "--hostname") hostname = value;
         }
-        return endpoint < 0 ? null : ReadEndpoint(args[endpoint], endpoint, hostname);
+        return endpoint < 0 ? null : ReadEndpoint(args[endpoint] ?? "", endpoint, hostname);
     }
 
     private static Line? ReadEndpoint(string text, int index, string? hostname)
@@ -175,8 +175,29 @@ public static partial class ReadOnlyLookups
     public static IReadOnlyList<string> Fixed(IReadOnlyList<string> args, Line line, string owner, string repo)
     {
         if (line.Owner is not null) return args;
+        return With(args, line, args[line.Endpoint].Replace("{owner}/{repo}", $"{owner}/{repo}", StringComparison.Ordinal));
+    }
+
+    /// <summary>The arguments with the endpoint's %XX decoded, as GitHub reads it. For checks only, never to run.</summary>
+    public static IReadOnlyList<string> Decoded(IReadOnlyList<string> args, Line line) => With(args, line, Uri.UnescapeDataString(args[line.Endpoint]));
+
+    /// <summary>
+    /// The other ways to write a lookup, for the rules that ask or refuse: its address as it is and decoded, whole and from "repos/" on, with the
+    /// line's options, and the plain line "api repos/owner/repo/..." without any. For checks only, never to run.
+    /// </summary>
+    /// <param name="args">The arguments with {owner}/{repo} replaced (<see cref="Fixed"/>), where the repository is known.</param>
+    public static IReadOnlyList<IReadOnlyList<string>> Readings(IReadOnlyList<string> args, Line line)
+    {
+        var whole = args[line.Endpoint];
+        var path = EndpointText().Match(whole) is { Success: true } m ? whole[(m.Groups["owner"].Index - "repos/".Length)..] : whole;
+        string[] addresses = [.. new[] { whole, path }.SelectMany(a => new[] { a, Uri.UnescapeDataString(a) }).Distinct(StringComparer.Ordinal)];
+        return [.. addresses.Select(a => With(args, line, a)), .. new[] { path, Uri.UnescapeDataString(path) }.Distinct(StringComparer.Ordinal).Select(a => new[] { "api", a })];
+    }
+
+    private static IReadOnlyList<string> With(IReadOnlyList<string> args, Line line, string endpoint)
+    {
         var list = args.ToList();
-        list[line.Endpoint] = list[line.Endpoint].Replace("{owner}/{repo}", $"{owner}/{repo}", StringComparison.Ordinal);
+        list[line.Endpoint] = endpoint;
         return list;
     }
 }

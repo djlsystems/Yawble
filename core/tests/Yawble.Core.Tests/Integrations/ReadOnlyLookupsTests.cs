@@ -200,6 +200,60 @@ public class ReadOnlyLookupsTests
         Assert.Null(Decided(true, [R("deny", "api *", moved: true), R("allow", ReadOnlyLookups.TeamPattern)]));
     }
 
+    // ------------------------------------------------------------------ however the line is written
+
+    private const string Plain = "api repos/octo-made/widgets/git/matching-refs/heads/main";
+
+    public static TheoryData<string[]> Spellings() => new(
+        ["api", Refs], ["api", Asked], ["api", "/" + Refs], ["api", "https://api.github.com/" + Refs], ["api", "--paginate", Refs], ["api", "--jq", ".[] | .ref", "/" + Asked],
+        ["api", "repos/octo-made/widgets/git/matching%2Drefs/heads/main"], ["api", "-X", "GET", "https://api.github.com/repos/{owner}/{repo}/git/m%61tching-refs/heads/main"]);
+
+    /// <summary>A call's decision before the rules for lookups, and after them, in the repository octo-made/widgets.</summary>
+    private static (string Text, string? Rule, string? Lookup) Decide(string[] args, CliRule[] team, params CliRule[] all)
+    {
+        var line = Read(args)!;
+        var readings = ReadOnlyLookups.Readings(ReadOnlyLookups.Fixed(args, line, "octo-made", "widgets"), line);
+        var (decision, rule) = CliRules.Decide(args, CliCatalog.Of("gh"), team, all, readings);
+        return (decision, rule?.Pattern, CliRules.DecideLookup(args, true, team, all, readings)?.Decision);
+    }
+
+    [Theory]
+    [MemberData(nameof(Spellings))]
+    public void EverySpelling_MeetsTheRulesAboutThePlainLine(string[] args)
+    {
+        var any = R("allow", ReadOnlyLookups.AnyPattern);
+        foreach (var pattern in new[] { Plain, "api repos/octo-made/*", "*matching-refs*", "*widgets/git*", "api repos/octo-made/widgets/git/matching%2Drefs*" })
+        {
+            Assert.Equal((Decisions.Deny, pattern), (Decide(args, [any, R("deny", pattern)]).Text, Decide(args, [any, R("deny", pattern)]).Rule));
+            Assert.Equal(Decisions.Deny, Decide(args, [any], R("deny", pattern)).Text);
+            Assert.Equal((Decisions.Ask, pattern, (string?)null), Decide(args, [any, R("ask", pattern)]));
+            Assert.Null(Decide(args, [any], R("ask", pattern)).Lookup);
+            // one a team move wrote stops the rules for every team only
+            Assert.Null(Decide(args, [R("ask", pattern, moved: true)], any).Lookup);
+            Assert.Equal("allow", Decide(args, [R("ask", pattern, moved: true), R("allow", ReadOnlyLookups.TeamPattern)]).Lookup);
+        }
+        Assert.Equal((Decisions.Ask, "api *", "allow"), Decide(args, [any])); // the preset's ask gives way
+        Assert.Equal("allow", Decide(args, [any, R("deny", "*branches*"), R("ask", "pr *")]).Lookup);
+    }
+
+    [Fact]
+    public void AnotherSpelling_IsNeverReadForAnAllow_AndTheMostSpecificRuleStillWins()
+    {
+        string[] args = ["api", "--paginate", "repos/{owner}/{repo}/branches"];
+        Assert.Equal(Decisions.Ask, Decide(args, [R("allow", "api repos/octo-made/*")]).Text);
+        Assert.Equal(Decisions.Allow, Decide(args, [R("allow", "api --paginate repos/{owner}/{repo}/branches"), R("deny", "api repos/*")]).Text);
+        // an allow in text does not get an encoded path past a narrower deny
+        Assert.Equal(Decisions.Deny, Decide(["api", "repos/octo-made/widgets/%61ctions/runs"], [R("allow", "api repos/octo-made/*"), R("deny", "api repos/octo-made/widgets/actions*")]).Text);
+    }
+
+    [Fact]
+    public void GhsOwnFloors_ReadALookupsPathDecodedToo()
+    {
+        var (decision, rule) = CliRules.Decide(["api", "repos/octo-made/widgets/contents/a%20-%2Dweb"], CliCatalog.Of("gh"), [R("allow", "*")], []);
+        Assert.Equal((Decisions.Deny, "floor", "*--web*"), (decision, rule!.Layer, rule.Pattern));
+        Assert.Equal(Decisions.Allow, CliRules.Decide(["api", "repos/octo-made/widgets/contents/a%20b"], CliCatalog.Of("gh"), [R("allow", "*")], []).Decision);
+    }
+
     // ------------------------------------------------------------------ a team move
 
     /// <summary>What a gh api lookup does under these rules, as a call decides it.</summary>
