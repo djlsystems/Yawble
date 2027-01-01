@@ -42,6 +42,8 @@ node --test packaging/tests/windows-signing.test.mjs
 node --test packaging/tests/dotnet-runtime.test.mjs
 # The Mac build's signatures: removed under core and bin, then checked file by file (a fake codesign stands in; nothing is signed).
 node --test packaging/tests/mac-signatures.test.mjs
+# The installed-app check's wait for the app's debugging port file (a temp folder and a fake child; no app starts).
+node --test packaging/tests/devtools-port.test.mjs
 
 # The code browser's unit tests (vitest).
 (
