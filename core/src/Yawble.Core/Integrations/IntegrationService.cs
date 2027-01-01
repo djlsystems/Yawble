@@ -621,7 +621,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         string? repo = null, IReadOnlyList<string>? decideOn = null, string? action = null)
     {
         var entry = CliCatalog.Of(row.Name) ?? CliCatalog.Generic(row.Name);
-        var (decision, rule) = CliRules.Decide(decideOn ?? list, entry, Rules(row.Id, run.Member.TeamId), Rules(row.Id, null));
+        var (team, all) = (Rules(row.Id, run.Member.TeamId), Rules(row.Id, null));
+        // A gh api call that only reads meets the ask and deny rules however its address is written
+        var (read, readings) = decideOn is null ? await ReadLookupAsync(run, row, list, repo, team.Concat(all), ct) : (null, null);
+        var (decision, rule) = CliRules.Decide(decideOn ?? list, entry, team, all, readings);
         // The floors are checked on the real arguments too: no row (a built-in's included) loosens them.
         if (decideOn is not null && CliRules.Decide(list, entry, [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" } floor) (decision, rule) = floor;
         // "Always allow, any commit": a call that would ask runs when an allow rule's shape matches it and its commit word is a
@@ -631,8 +634,8 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             (decision, rule, commit) = (Decisions.Allow, byCommit.Rule, byCommit.Sha);
         // "Always allow read-only lookups": the same, for a gh api call that only reads; it runs fixed to the repository that was checked
         Lookup? lookup = null;
-        if (decision == Decisions.Ask && decideOn is null && await LookupRuleAsync(run, row, list, repo, ct) is { } byLookup)
-            (decision, rule, lookup) = (byLookup.Rule.Decision, byLookup.Rule, byLookup.Lookup);
+        if (decision == Decisions.Ask && read is not null && CliRules.DecideLookup(list, read.TeamRepo, team, all, readings) is { } byLookup)
+            (decision, rule, lookup) = (byLookup.Decision, byLookup, read);
         var line = $"{row.Name} {CliRules.Join(list)}{(repo is null ? "" : $" (in {repo})")}";
         switch (decision)
         {

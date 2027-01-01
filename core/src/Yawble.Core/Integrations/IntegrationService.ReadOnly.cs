@@ -77,17 +77,17 @@ public sealed partial class IntegrationService
         CliRules.Decide(a.Args, CliCatalog.Of(a.Integration) ?? CliCatalog.Generic(a.Integration), [], []) is { Decision: Decisions.Deny, Rule.Layer: "floor" };
 
     /// <summary>
-    /// What the rules for read-only lookups say of a gh call that would ask: the rule that lets it run with the lookup to run, or a deny rule of this
-    /// kind, or null (it asks as before). Any other rule the person wrote about the line keeps it asking (<see cref="CliRules.DecideLookup"/>).
+    /// A gh call read as a read-only lookup before the rules decide it: the lookup (null when it is none, or its repository is not known) and the other
+    /// ways to write it, which the asks and denies are checked against too (null when the line is no lookup). With no rule that could matter to
+    /// one (an ask, a deny or a rule of this kind) nothing is read.
     /// </summary>
-    private async Task<(CliRule Rule, Lookup Lookup)?> LookupRuleAsync(RunContext run, IntegrationRow row, IReadOnlyList<string> list, string? repo, CancellationToken ct)
+    private async Task<(Lookup? Lookup, IReadOnlyList<IReadOnlyList<string>>? Readings)> ReadLookupAsync(RunContext run, IntegrationRow row, IReadOnlyList<string> list,
+        string? repo, IEnumerable<CliRule> rules, CancellationToken ct)
     {
-        if (!IsGh(row.Name)) return null;
-        var team = Rules(row.Id, run.Member.TeamId);
-        var all = Rules(row.Id, null);
-        if (!team.Concat(all).Any(r => ReadOnlyLookups.KindOf(r.Pattern) is not null)) return null;
-        if ((await LookupAsync(run.Member.TeamId, list, repo, ct)).Lookup is not { } lookup) return null;
-        return CliRules.DecideLookup(list, lookup.TeamRepo, team, all) is { } rule ? (rule, lookup) : null;
+        if (!IsGh(row.Name) || !rules.Any(r => r.Decision != Decisions.Allow || ReadOnlyLookups.KindOf(r.Pattern) is not null)) return (null, null);
+        if (ReadOnlyLookups.Read(list, out _) is not { } line) return (null, null);
+        var lookup = (await LookupAsync(run.Member.TeamId, list, repo, ct)).Lookup;
+        return (lookup, ReadOnlyLookups.Readings(lookup?.Args ?? list, line));
     }
 
     /// <summary>

@@ -174,6 +174,110 @@ public class ReadOnlyLookupAlwaysTests
         Assert.Contains("gh ran", await rig.Gh(Elsewhere));
     }
 
+    private const string Widgets = "repos/octo-made/widgets";
+
+    [Fact]
+    public async Task AnEncodedCredentialWord_IsRefusedAsThePlainOne_WithTheRuleAndWithNone_AndNeverOffered()
+    {
+        await using var rig = await Rig.Make();
+        string[] paths =
+        [
+            "/actions/secrets", "/actions/s%65crets", "/actions/s%65crets%20", "/secret-scanning/alerts", "/s%65cret-scanning/alerts", "/secret-scanning/alerts/1",
+            "/%73ecret-scanning/alerts/1", "/actions/runners/token", "/actions/runners/t%6fken",
+        ];
+        foreach (var allowed in new[] { false, true })
+        {
+            if (allowed) await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+            foreach (var path in paths)
+            {
+                var said = await rig.Gh(["api", Widgets + path]);
+                Assert.True(said.StartsWith("refused:", StringComparison.Ordinal) && said.Contains("the person's sign-in", StringComparison.Ordinal), $"{path}: {said}");
+            }
+        }
+        Assert.Empty(rig.Pending);
+
+        // one that already waits
+        foreach (var path in new[] { "/actions/s%65crets", "/contents/a%20-%2Dweb" })
+        {
+            var ask = await rig.Ask(rig.InsertAsk("gh", ["api", Widgets + path]));
+            Assert.Null(ask["readOnlyLookup"]);
+            Assert.False(ask["canAlways"]!.GetValue<bool>());
+            Assert.Equal("This reveals or changes a sign-in.", ask["alwaysReason"]!.GetValue<string>());
+            await Assert.ThrowsAsync<RpcException>(() => rig.Approve("always-read-any"));
+            Assert.Single(rig.Pending);
+            rig.Resolve();
+        }
+    }
+
+    [Fact]
+    public async Task ADeny_RefusesEverySpellingOfTheLine_NamingTheRule_AndTheLogKeepsWhatWasTyped()
+    {
+        await using var rig = await Rig.Make();
+        async Task Refused(string rule, string[] args, string? repo = null)
+        {
+            var said = await rig.Gh(args, repo);
+            Assert.True(said.StartsWith("refused:", StringComparison.Ordinal) && said.Contains($"(rule \"{rule}\")", StringComparison.Ordinal), $"{string.Join(' ', args)}: {said}");
+        }
+        const string refs = "api *matching-refs*", gadgets = "api repos/octo-made/gadgets/*", widgets = "*repos/octo-made/widgets*";
+        await rig.Save(rig.Alpha, refs, "deny");
+        await Refused(refs, ["api", Widgets + "/git/matching%2Drefs/heads/main"]); // also with no rule for lookups
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        await Refused(refs, ["api", Widgets + "/git/matching-refs/heads/main"]);
+        await Refused(refs, ["api", Widgets + "/git/matching%2Drefs/heads/main"]);
+        await Refused(refs, ["api", "repos/{owner}/{repo}/git/matching%2Drefs/heads/main"]);
+        Assert.Contains(await rig.Calls(), c => c["decision"]!.GetValue<string>() == "deny" && c["args"]!.GetValue<string>().Contains("{repo}/git/matching%2Drefs", StringComparison.Ordinal));
+
+        await rig.Save(null, gadgets, "deny");
+        await Refused(gadgets, ["api", "repos/octo-made/gadgets/branches"]);
+        await Refused(gadgets, ["api", "/repos/octo-made/gadgets/branches"]);
+        await Refused(gadgets, ["api", "https://api.github.com/repos/octo-made/gadgets/branches"]);
+        await Refused(gadgets, ["api", "--paginate", "repos/octo-made/gadgets/branches"]);
+        await Refused(gadgets, ["api", "repos/{owner}/{repo}/branches"], "gadgets");
+        Assert.Contains("gh ran", await rig.Gh(["api", "repos/{owner}/{repo}/branches"])); // the main repository is not what it is about
+
+        await rig.Save(rig.Alpha, widgets, "deny");
+        await Refused(widgets, ["api", Widgets + "/branches"]);
+        await Refused(widgets, ["api", "repos/{owner}/{repo}/branches"]);
+    }
+
+    [Fact]
+    public async Task AnAskRule_KeepsEverySpellingAsking()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        await rig.Save(rig.Alpha, "*gadgets*", "ask");
+        await rig.Save(null, "api repos/octo-made/widgets/pulls*", "ask");
+        Assert.StartsWith("asked:", await rig.Gh(["api", "repos/octo-made/gadgets/branches"]));
+        Assert.StartsWith("asked:", await rig.Gh(["api", "repos/{owner}/{repo}/branches"], "gadgets"));
+        Assert.StartsWith("asked:", await rig.Gh(["api", "--paginate", "/" + Widgets + "/p%75lls"]));
+        Assert.Contains("gh ran", await rig.Gh(["api", "repos/{owner}/{repo}/branches"]));
+    }
+
+    [Fact]
+    public async Task ARepositoryWhoseOwnNameHoldsAFloorWord_IsNotRefused_WhenTheAppFillsItIn()
+    {
+        await using var rig = await Rig.Make(origin: "https://github.com/octo-made/token-tools.git");
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        Assert.Contains("gh ran api repos/octo-made/token-tools/branches", await rig.Gh(["api", "repos/{owner}/{repo}/branches"]));
+        Assert.StartsWith("refused:", await rig.Gh(["api", "repos/{owner}/{repo}/actions/s%65crets"]));
+    }
+
+    [Fact]
+    public async Task AnEncodedPathNoRuleIsAbout_Runs_AndTheChildGetsItEncoded()
+    {
+        // Windows: a .cmd takes no %, so Node.js stands in for gh
+        var node = OperatingSystem.IsWindows() ? NodeExe() : null;
+        if (OperatingSystem.IsWindows() && node is null) Assert.Skip("Node.js is not installed here (the stand-in for gh)");
+        await using var rig = await Rig.Make(node: node);
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        await rig.Save(rig.Alpha, "*matching-refs*", "deny");
+        Assert.Contains("host github.com gh ran api repos/octo-made/widgets/contents/a%20b.txt", await rig.Gh(["api", Widgets + "/contents/a%20b.txt"]));
+        Assert.Contains("gh ran api repos/Octo-Made/Widgets/contents/a%20b.txt", await rig.Gh(["api", "repos/{owner}/{repo}/contents/a%20b.txt"]));
+    }
+
+    private static string? NodeExe() => (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries)
+        .Select(d => Path.Combine(d.Trim('"'), "node.exe")).FirstOrDefault(File.Exists);
+
     [Fact]
     public async Task WithNoReadableOrigin_ThePlaceholdersAsk()
     {
@@ -231,7 +335,8 @@ public class ReadOnlyLookupAlwaysTests
         private readonly ConcurrentDictionary<int, (object Args, TaskCompletionSource<string> Done)> _calls = new();
         private int _next;
 
-        public static async Task<Rig> Make(string? origin = Origin)
+        /// <param name="node">node.exe to run in gh's place, or null for the script.</param>
+        public static async Task<Rig> Make(string? origin = Origin, string? node = null)
         {
             var r = new Rig();
             r.Repos = new TeamRepos(Path.Combine(r.Db.Dir, "app"), r.Db.ConnectionString);
@@ -243,7 +348,7 @@ public class ReadOnlyLookupAlwaysTests
             await r.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
             await r.Repos.UseExistingRepoAsync(r.Alpha, "Alpha", r.Repository("main-repo", origin), Ct);
             await r.Repos.AddExtraAsync(r.Alpha, "Alpha", "gadgets", r.Repository("gadgets", Extra), null, writable: true, Ct);
-            await r.AddFakeGh();
+            await r.AddFakeGh(node);
             await r.Engine.StartAsync(Ct);
             return r;
         }
@@ -258,10 +363,17 @@ public class ReadOnlyLookupAlwaysTests
             return dir;
         }
 
-        private async Task AddFakeGh()
+        private async Task AddFakeGh(string? node)
         {
             string path;
-            if (OperatingSystem.IsWindows())
+            if (node is not null)
+            {
+                // "node api ..." runs api.js of the folder it starts in: the checkout
+                path = node;
+                foreach (var checkout in new[] { "main-repo", "gadgets" })
+                    File.WriteAllText(Path.Combine(Db.Dir, checkout, "api.js"), "console.log('host', process.env.GH_HOST, 'gh ran api', process.argv.slice(2).join(' '))");
+            }
+            else if (OperatingSystem.IsWindows())
             {
                 path = Path.Combine(Db.Dir, "gh.cmd");
                 File.WriteAllText(path, "@echo off\r\necho host %GH_HOST% gh ran %*\r\n");

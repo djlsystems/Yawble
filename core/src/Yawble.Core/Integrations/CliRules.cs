@@ -35,7 +35,10 @@ public sealed record CliEntry(string Name, string Label, string Description, str
 /// </summary>
 public static class CliRules
 {
-    public static (string Decision, CliRule? Rule) Decide(IReadOnlyList<string> args, CliEntry? entry, IReadOnlyList<CliRule> team, IReadOnlyList<CliRule> global)
+    /// <param name="readings">The other ways to write a read-only lookup (<see cref="ReadOnlyLookups.Readings"/>), or null: an ask or deny that matches
+    /// one of them is about the call too; an allow is only ever matched against the call as typed.</param>
+    public static (string Decision, CliRule? Rule) Decide(IReadOnlyList<string> args, CliEntry? entry, IReadOnlyList<CliRule> team, IReadOnlyList<CliRule> global,
+        IReadOnlyList<IReadOnlyList<string>>? readings = null)
     {
         var line = Join(args);
         // The universal credential floor: every CLI, before anything else; no rule, tick or model answer loosens it.
@@ -43,13 +46,16 @@ public static class CliRules
         if (entry is not null)
         {
             var lines = FloorLines(args, entry.DashDashEndsOptions).ToList();
+            // a lookup's path also as GitHub reads it, decoded; {owner}/{repo} stay as typed: the name the app fills in is not the agent's word
+            if (string.Equals(entry.Name, "gh", StringComparison.OrdinalIgnoreCase) && ReadOnlyLookups.Read(args, out _) is { } lookup)
+                lines.AddRange(FloorLines(ReadOnlyLookups.Decoded(args, lookup), entry.DashDashEndsOptions));
             foreach (var floor in entry.Floors)
                 if (lines.Any(l => Matches(floor, l))) return (Decisions.Deny, new CliRule(floor, Decisions.Deny, "floor"));
             if (entry.ArgsFloor?.Invoke(args) is { } never) return (Decisions.Deny, new CliRule(never, Decisions.Deny, "floor"));
         }
         foreach (var layer in new[] { team, global, (IReadOnlyList<CliRule>)(entry?.Preset.Select(p => new CliRule(p.Pattern, p.Decision, "preset")).ToList() ?? []) })
         {
-            var best = layer.Where(r => MatchesCall(r.Pattern, args, line))
+            var best = layer.Where(r => MatchesCall(r.Pattern, args, line) || (r.Decision != Decisions.Allow && MatchesReading(r.Pattern, readings)))
                 .OrderByDescending(r => r.Pattern.Count(c => c != '*'))
                 .ThenBy(r => r.Decision switch { Decisions.Deny => 0, Decisions.Ask => 1, _ => 2 })
                 .FirstOrDefault();
@@ -67,6 +73,17 @@ public static class CliRules
         !CommitRules.IsCommitPattern(pattern) && ReadOnlyLookups.KindOf(pattern) is null && Matches(pattern, line) && (!CommitRules.IsReadOnlyPattern(pattern) || CommitRules.SameWords(pattern, args));
 
     /// <summary>
+    /// Whether an ask's or deny's pattern matches, as text, one of the other ways to write a lookup; a pattern that is itself written with %XX is read
+    /// decoded too. Never for the patterns that are no text (any commit, read-only lookups).
+    /// </summary>
+    private static bool MatchesReading(string pattern, IReadOnlyList<IReadOnlyList<string>>? readings)
+    {
+        if (readings is null || CommitRules.IsCommitPattern(pattern) || ReadOnlyLookups.KindOf(pattern) is not null) return false;
+        var decoded = Uri.UnescapeDataString(pattern);
+        return readings.Select(Join).Any(l => Matches(pattern, l) || (decoded != pattern && Matches(decoded, l)));
+    }
+
+    /// <summary>
     /// Whether an ask or deny that a team move wrote for the team is about this call, whichever rule decided it: then no commit rule for all teams
     /// may let it run. A shape with &lt;commit&gt; counts when its words match, whatever the commit.
     /// </summary>
@@ -82,10 +99,11 @@ public static class CliRules
     /// (without its *) and whatever way the words are split, since a rule that only asks or refuses can be taken too widely but not too narrowly.
     /// </summary>
     /// <param name="teamRepo">Whether the lookup's repository is one of the calling team's.</param>
-    private static bool HoldOnLookup(CliRule r, IReadOnlyList<string> args, string line, bool teamRepo) =>
+    /// <param name="readings">The other ways to write the lookup, each as good as the typed one.</param>
+    private static bool HoldOnLookup(CliRule r, IReadOnlyList<string> args, string line, bool teamRepo, IReadOnlyList<IReadOnlyList<string>>? readings) =>
         ReadOnlyLookups.KindOf(r.Pattern) is { } kind ? kind == ReadOnlyLookups.Any || teamRepo
-        : CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null
-        : Matches(r.Pattern, line) || Matches(r.Pattern, line.Replace("*", ""));
+        : CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null || readings?.Any(a => CommitRules.Match(r.Pattern, a) is not null) == true
+        : Matches(r.Pattern, line) || Matches(r.Pattern, line.Replace("*", "")) || MatchesReading(r.Pattern, readings);
 
     /// <summary>
     /// The rule for read-only lookups that decides a call already known to be one, which the other rules made ask: an allow (the team's first, then every
@@ -93,10 +111,12 @@ public static class CliRules
     /// asking; one that a team move wrote only stops the allows for every team, as for a commit rule (<see cref="HeldByMove"/>), so the person's
     /// own allow for this team counts again. A plain deny that matches always wins.
     /// </summary>
-    public static CliRule? DecideLookup(IReadOnlyList<string> args, bool teamRepo, IReadOnlyList<CliRule> team, IReadOnlyList<CliRule> global)
+    /// <param name="readings">The other ways to write the lookup (<see cref="ReadOnlyLookups.Readings"/>), for the asks and denies.</param>
+    public static CliRule? DecideLookup(IReadOnlyList<string> args, bool teamRepo, IReadOnlyList<CliRule> team, IReadOnlyList<CliRule> global,
+        IReadOnlyList<IReadOnlyList<string>>? readings = null)
     {
         var line = Join(args);
-        var holds = team.Concat(global).Where(r => r.Decision != Decisions.Allow && HoldOnLookup(r, args, line, teamRepo)).ToList();
+        var holds = team.Concat(global).Where(r => r.Decision != Decisions.Allow && HoldOnLookup(r, args, line, teamRepo, readings)).ToList();
         var own = holds.Where(r => !r.Moved || (r.Decision == Decisions.Deny && ReadOnlyLookups.KindOf(r.Pattern) is null && !CommitRules.IsCommitPattern(r.Pattern))).ToList();
         if (own.Count > 0) return own.FirstOrDefault(r => r.Decision == Decisions.Deny && ReadOnlyLookups.KindOf(r.Pattern) is not null);
         return (holds.Count > 0 ? team : team.Concat(global)).FirstOrDefault(r => r.Decision == Decisions.Allow
