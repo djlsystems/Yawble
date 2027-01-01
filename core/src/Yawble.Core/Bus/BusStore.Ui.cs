@@ -207,13 +207,14 @@ public sealed partial class BusStore
     /// a question is answered by a reply to it, or by a later reply to another question of the same member in the same
     /// deliverable (a second run asking twice). A nudge or any other later tell in the person's name answers nothing.
     /// Only questions in deliverables that have not ended: one in a completed, closed or expired deliverable is an old
-    /// question (<see cref="OldDecisions"/>), not an open one.
+    /// question (<see cref="OldDecisions"/>), not an open one. Nor is one in a deliverable that a deleted copy of the team left
+    /// and the team brought back: the question came back with it, and that one is open.
     /// </summary>
     public IReadOnlyList<Message> OpenDecisions(string team) =>
-        Messages(
+        ReadOpenDecisions(
             """
-            WHERE type = $type AND source LIKE $prefix ESCAPE '\'
-            """ + Unanswered + NotEnded,
+            type = $type AND source LIKE $prefix ESCAPE '\'
+            """,
             ("$type", MessageTypes.NeedsDecision), ("$prefix", TeamPrefix(team)));
 
     /// <summary>
@@ -221,10 +222,44 @@ public sealed partial class BusStore
     /// first within a team. A reader that shows all teams asks once, not once per team.
     /// </summary>
     public IReadOnlyDictionary<string, IReadOnlyList<Message>> OpenDecisionsByTeam() =>
-        Messages("WHERE type = $type AND instr(source, '/') > 1" + Unanswered + NotEnded,
-                ("$type", MessageTypes.NeedsDecision))
+        ReadOpenDecisions("type = $type AND instr(source, '/') > 1", ("$type", MessageTypes.NeedsDecision))
             .GroupBy(m => m.Source[..m.Source.IndexOf('/')], StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<Message>)[.. g], StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// The open questions among these messages, oldest first. One statement, which also says which of them are in a deliverable of a
+    /// deleted team; only when one is, the deliverables that could have replaced it are read, once for all of them.
+    /// </summary>
+    private List<Message> ReadOpenDecisions(string where, params (string, object?)[] args)
+    {
+        var open = new List<Message>();
+        var left = new HashSet<long>();
+        using (var cmd = Command(
+            $"""
+            SELECT seq, type, payload, source, correlation_id, causation_seq, depth, occurred_at,
+                   EXISTS (SELECT 1 FROM deliverable_heads d WHERE d.id = messages.correlation_id AND d.team_id IS NOT NULL AND d.number IS NOT NULL
+                           AND d.team_id NOT IN (SELECT id FROM teams))
+            FROM messages WHERE {where}{Unanswered}{NotEnded} ORDER BY seq;
+            """, args))
+        using (var r = cmd.ExecuteReader())
+            while (r.Read())
+            {
+                var m = new Message(r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetInt64(4),
+                    r.IsDBNull(5) ? null : r.GetInt64(5), r.GetInt32(6), ParseTime(r.GetString(7)));
+                open.Add(m);
+                if (r.GetInt64(8) != 0) left.Add(m.CorrelationId);
+            }
+        if (left.Count == 0) return open;
+        var teams = Teams();
+        var teamById = teams.ToDictionary(t => t.Id);
+        var byQualified = AllMembers().GroupBy(m => m.Qualified, StringComparer.OrdinalIgnoreCase).ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+        // The row that came back has the same number (it is part of the key), so no other deliverable is read.
+        var heads = BusFacts.HeadsOfTeams(DeliverableHeads(numberedAs: left), teamById, teams.ToDictionary(t => t.Name, StringComparer.OrdinalIgnoreCase),
+            byQualified, teamId: null, only: null);
+        var replaced = BusFacts.ReplacedOf(this, heads, teamById);
+        open.RemoveAll(m => replaced.ContainsKey(m.CorrelationId));
+        return open;
+    }
 
     /// <summary>
     /// A team's old questions, oldest first: unanswered (the same <see cref="DecisionAnswers"/> rule) in deliverables that
