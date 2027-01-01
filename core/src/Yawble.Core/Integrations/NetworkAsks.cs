@@ -227,6 +227,20 @@ public sealed class NetworkAskService(string connectionString, INetworkPolicy po
         return Raise(who, host, null, method, Sample(path), null, null, group).Outcome;
     }
 
+    /// <summary>Where the member's ask of a host stands now, raising and counting nothing.</summary>
+    public HostAskOutcome State(string member, string host)
+    {
+        var slash = member.IndexOf('/');
+        if (slash <= 0 || NetworkAskFilter.Problem(host) is not null || Find(member[..slash], member[(slash + 1)..]) is not { } who) return HostAskOutcome.None;
+        var h = NetworkAskFilter.Normalize(host);
+        if (policy.AllowedFor(who.MemberId, h)) return HostAskOutcome.AllowedNextRun;
+        using var c = _asks.Open();
+        if (c.Scalar("SELECT count(*) FROM network_asks WHERE team_id = $t AND member = $m AND state = 'pending' AND host = $h;",
+                ("$t", who.TeamId), ("$m", who.Qualified), ("$h", h)) is not 0L) return HostAskOutcome.Pending;
+        return QuietUntil(c.Scalar("SELECT decided_at FROM network_asks WHERE member_id = $id AND host = $h AND state = 'denied' ORDER BY decided_at DESC LIMIT 1;",
+            ("$id", who.MemberId), ("$h", h)), _clock.GetUtcNow(), DenyQuiet) is null ? HostAskOutcome.None : HostAskOutcome.Denied;
+    }
+
     /// <summary>
     /// What an ask is grouped by in Needs you (network_asks.ask_group, 0080): the card of the instruction that started the
     /// run (its payload's card, the Manager's tell with card), else the member's open card in the deliverable
