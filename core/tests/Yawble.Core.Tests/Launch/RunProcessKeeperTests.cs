@@ -360,10 +360,11 @@ public class RunProcessKeeperTests : IDisposable
         registry.Add(run);
         Assert.Equal([root, child], keeper.Marked()["r-reused"].Select(m => m.Pid));
 
-        // Both end, and both pids come back as the person's programs.
+        // Both end (the tree, read every 250 ms, sees it), and both pids come back as the person's programs.
         var at = FakeRunOs.T0.AddMinutes(10).AddHours(hours);
         table.End(child);
         table.End(root);
+        tree.Track();
         table.Add(root, 1);
         table.Add(child, 1);
         os.Spawn(root, 1, at, "chrome");
