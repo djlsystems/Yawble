@@ -117,7 +117,7 @@ public partial class TeamMoveCreatesTests
         Assert.Equal("moved", await m.Out.FinishAsync(MoveId, Ct));
         Assert.Equal("moved", await m.Out.FinishAsync(MoveId, Ct));
 
-        Assert.Equal(1, m.Source.Count("SELECT count(*) FROM teams WHERE archived = 1"));
+        Assert.Equal(1, m.Source.Count("SELECT count(*) FROM teams WHERE archived_at IS NOT NULL"));
         Assert.Equal(0, Unstarted(m.Source));
         Assert.Equal(messages, m.Source.Count("SELECT count(*) FROM messages"));
         Assert.Equal(
@@ -147,7 +147,7 @@ public partial class TeamMoveCreatesTests
 
         Assert.Equal("not_quiet", refused.Code);
         Assert.Contains("Ada is running", refused.Message);
-        Assert.Equal(0, m.Source.Count("SELECT count(*) FROM teams WHERE archived = 1"));
+        Assert.Equal(0, m.Source.Count("SELECT count(*) FROM teams WHERE archived_at IS NOT NULL"));
         Assert.Equal("uploaded", m.Out.StateOf(MoveId));
         done.SetResult();
     }

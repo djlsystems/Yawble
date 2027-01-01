@@ -115,6 +115,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options)
             {
                 CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
+                PackedSeq = o["packedSeq"] is JsonValue p && p.TryGetValue<long>(out var seq) ? seq : null,
                 MovedAt = o["movedAt"] is JsonValue m && m.TryGetValue<string>(out var text)
                     && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
             };
@@ -144,6 +145,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
             ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(), ["checkCode"] = r.CheckCode,
+            ["packedSeq"] = r.PackedSeq,
             ["movedAt"] = r.MovedAt?.ToString("O", CultureInfo.InvariantCulture),
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
