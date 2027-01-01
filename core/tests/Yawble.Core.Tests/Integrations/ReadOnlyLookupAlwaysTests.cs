@@ -169,7 +169,7 @@ public class ReadOnlyLookupAlwaysTests
         const string signIn = "This reveals or changes a sign-in.";
         Assert.Equal(ReadOnlyLookups.MaySend, await Reason("gh", "api", "-X", "POST", "repos/octo-made/widgets/issues"));
         Assert.Equal(ReadOnlyLookups.NotOneRepository, await Reason("gh", "api", "user"));
-        Assert.Equal(ReadOnlyLookups.UnknownPart, await Reason("gh", "api", "repos/octo-made/widgets", "--jq", "env"));
+        Assert.Equal(ReadOnlyLookups.UnknownPart, await Reason("gh", "api", Path1, "--jq", "env"));
         Assert.Equal("This goes to a host that is neither github.com nor the host of one of the team's repositories.", await Reason("gh", "api", "--hostname", "ghe.example", "repos/o/r"));
         Assert.Equal(signIn, await Reason("gh", "auth", "token"));
         Assert.Equal("The app cannot tell exactly which command this is.", await Reason("gh", "--made-up"));
