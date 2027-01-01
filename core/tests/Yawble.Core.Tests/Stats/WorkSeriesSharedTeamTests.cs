@@ -135,6 +135,9 @@ public sealed partial class WorkSeriesSharedTeamTests : IDisposable
             return (await _rpc.DispatchAsync("stats.workSeries", p, Ct))!.AsObject();
         }
 
+        public async Task<JsonObject> Call(string method, string parameters = "{}") =>
+            (await _rpc.DispatchAsync(method, JsonNode.Parse(parameters)!.AsObject(), Ct))!.AsObject();
+
         public async Task<JsonObject> Rows(string team = "Alpha") =>
             Assert.Single((await Series($$"""{"rows":["{{Uid(team)}}"]}"""))["rows"]!.AsArray())!.AsObject();
 
