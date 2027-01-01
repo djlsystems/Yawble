@@ -21,6 +21,8 @@ public sealed partial class WorkSeriesSharedTeamTests
         pc.Exec("INSERT INTO cursors (subscriber, position) SELECT DISTINCT subscriber, (SELECT max(seq) FROM messages) FROM subscriptions WHERE true ON CONFLICT(subscriber) DO UPDATE SET position = excluded.position;");
         pc.Exec("DELETE FROM pending_deliveries;");
         await pc.Engine.DeleteTeamAsync("Alpha", Ct);
+        // The app's delete removes the team's folder too; this engine has no repositories, so it does not know where that is.
+        foreach (var folder in Directory.GetDirectories(pc.Store.AppDataRoot!, "ALP", SearchOption.AllDirectories)) TestFiles.DeleteTree(folder);
     }
 
     /// <summary>Alpha comes from the one computer to the other, where its old copy is deleted first.</summary>
@@ -58,8 +60,8 @@ public sealed partial class WorkSeriesSharedTeamTests
 
         Assert.Equal(3 * (times + 1), old.Scalar("SELECT count(*) FROM deliverable_heads;")); // what each deleted copy left is still in the log
         var after = await old.Series();
-        foreach (var name in new[] { "agentMs", "busyMs", "scriptMs", "hostMs", "agents", "peakAgents" }) Assert.Equal(Ms(before, name), Ms(after, name));
-        Assert.Equal(Buckets(before), Buckets(after));
+        foreach (var name in new[] { "agentMs", "busyMs", "scriptMs", "hostMs" }) Assert.Equal(Ms(before, name), Ms(after, name));
+        Assert.Equal(Buckets(before), Buckets(after)); // everything: the deliverables, agents and peakAgents too
     }
 
     [Fact]
@@ -76,7 +78,8 @@ public sealed partial class WorkSeriesSharedTeamTests
         Assert.Equal(Buckets(await AlphaSeries(other)), Buckets(await AlphaSeries(old)));
         // The row left behind never ends, and is not an open deliverable of the team that came back.
         Assert.All((await AlphaSeries(old, "open"))["buckets"]!.AsArray(), b => Assert.Equal("""{"open":0,"completed":0,"closed":0}""", b!["deliverables"]!.ToJsonString()));
-        Assert.All(Ms(await AlphaSeries(old, "open"), "hostMs"), ms => Assert.Equal(0, ms));
+        // Nor does its host run count there: only the run tied to no deliverable does, as on the other computer.
+        Assert.Equal(Buckets(await AlphaSeries(other, "open")), Buckets(await AlphaSeries(old, "open")));
         // The rows say the same as on the other computer.
         Assert.Equal((await other.Rows()).ToJsonString(), (await old.Rows()).ToJsonString());
     }
