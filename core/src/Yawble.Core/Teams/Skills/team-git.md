@@ -40,6 +40,7 @@ every added or deleted file belongs to the cards under test. An older commit car
 around.
 
 To list every branch in the shared view: `git bundle list-heads "$env:YAWBLE_TEAM_BUNDLE"`.
+For the commit a branch is at on origin right now, in every repository of the team, call the `repo` tool with `branch` instead of asking the person for `gh`.
 To look at history without fetching: `git --git-dir="$env:YAWBLE_TEAM_REPO" log --oneline -5 members/<team>/developerpriya`.
 
 If the branch you were told about is not there yet, the teammate's run has not ended or it did not commit:
