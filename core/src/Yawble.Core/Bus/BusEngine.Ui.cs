@@ -356,9 +356,10 @@ public sealed partial class BusEngine
         (await WithGate(() => BusReadModel.TeamsOverview(_store, BuildView()), ct)).Teams;
 
     /// <summary>The longest each agent run active now lasts from its start, waits included, by run id (under the gate; a run without a time is left out).</summary>
-    internal Task<IReadOnlyDictionary<long, TimeSpan>> ActiveRunBoundsAsync(CancellationToken ct = default) =>
-        WithGate<IReadOnlyDictionary<long, TimeSpan>>(() => _active.Values.Where(a => a.Context.RunTime is not null)
-            .ToDictionary(a => a.Context.RunId, a => a.Context.RunTime!.Bound), ct);
+    /// <remarks>With each, how long it has gone (elapsed time: a clock change does not count); null while it is still being prepared.</remarks>
+    internal Task<IReadOnlyDictionary<long, (TimeSpan Bound, TimeSpan? Gone)>> ActiveRunBoundsAsync(CancellationToken ct = default) =>
+        WithGate<IReadOnlyDictionary<long, (TimeSpan Bound, TimeSpan? Gone)>>(() => _active.Values.Where(a => a.Context.RunTime is not null)
+            .ToDictionary(a => a.Context.RunId, a => (a.Context.RunTime!.Bound, a.Context.RunTime.Elapsed)), ct);
 
     /// <summary>The host task runs running or queued now (every team's, or one team's), under the gate: the status tools' host runs.</summary>
     /// <summary>The bus's time now (its store's clock: a test's fixed clock).</summary>

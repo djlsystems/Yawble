@@ -191,14 +191,14 @@ public sealed record RateRefusal(int Count, TimeSpan Window, TimeSpan RetryAfter
 
 /// <summary>
 /// Counts each member's bus writes over <see cref="BusLimits.ShortWindow"/> and <see cref="BusLimits.LongWindow"/>
-/// (the times of its last writes, in memory). A write is admitted while both windows hold fewer than their limit;
+/// (the times of its last writes, in memory, as elapsed time: a clock change refuses nobody). A write is admitted while both windows hold fewer than their limit;
 /// a refused write is not counted, so a member that waits is admitted again as its earlier writes leave the window.
 /// </summary>
 public sealed class BusWriteLimiter(TimeProvider clock)
 {
     private sealed class MemberWrites
     {
-        public Queue<DateTimeOffset> Times { get; } = new();
+        public Queue<long> Times { get; } = new();
         public long RunId { get; set; }
         public int Refusals { get; set; }
     }
@@ -209,7 +209,8 @@ public sealed class BusWriteLimiter(TimeProvider clock)
     /// <summary>Counts a write of <paramref name="memberId"/> in <paramref name="runId"/> and returns null, or returns why it is refused.</summary>
     public RateRefusal? Admit(long memberId, long runId)
     {
-        var now = clock.GetUtcNow();
+        var now = clock.GetTimestamp();
+        TimeSpan Age(long t) => clock.GetElapsedTime(t, now);
         lock (_lock)
         {
             if (!_members.TryGetValue(memberId, out var m)) _members[memberId] = m = new MemberWrites { RunId = runId };
@@ -218,13 +219,13 @@ public sealed class BusWriteLimiter(TimeProvider clock)
                 m.RunId = runId;
                 m.Refusals = 0;
             }
-            while (m.Times.Count > 0 && now - m.Times.Peek() >= BusLimits.LongWindow) m.Times.Dequeue();
-            var inShort = m.Times.Count(t => now - t < BusLimits.ShortWindow);
+            while (m.Times.Count > 0 && Age(m.Times.Peek()) >= BusLimits.LongWindow) m.Times.Dequeue();
+            var inShort = m.Times.Count(t => Age(t) < BusLimits.ShortWindow);
             RateRefusal? refusal = null;
             if (m.Times.Count >= BusLimits.WritesPerLongWindow)
-                refusal = new RateRefusal(m.Times.Count, BusLimits.LongWindow, m.Times.Peek() + BusLimits.LongWindow - now, false);
+                refusal = new RateRefusal(m.Times.Count, BusLimits.LongWindow, BusLimits.LongWindow - Age(m.Times.Peek()), false);
             else if (inShort >= BusLimits.WritesPerShortWindow)
-                refusal = new RateRefusal(inShort, BusLimits.ShortWindow, m.Times.First(t => now - t < BusLimits.ShortWindow) + BusLimits.ShortWindow - now, false);
+                refusal = new RateRefusal(inShort, BusLimits.ShortWindow, BusLimits.ShortWindow - Age(m.Times.First(t => Age(t) < BusLimits.ShortWindow)), false);
             if (refusal is null)
             {
                 m.Times.Enqueue(now);

@@ -80,6 +80,7 @@ internal sealed class TriggerSweep
     private void AssertGateHeld() => System.Diagnostics.Debug.Assert(_gateHeld(), "the trigger sweep is called with the bus gate held");
 
     private DateTimeOffset _nextTriggerSweep = DateTimeOffset.MinValue;
+    private DateTimeOffset _lastTriggerSweep = DateTimeOffset.MinValue;
 
     /// <summary>The folder looks being listed outside the gate; null when none is. Under the gate.</summary>
     private Task<IReadOnlyList<FolderLook>>? _folderLooks;
@@ -101,7 +102,10 @@ internal sealed class TriggerSweep
             ApplyFolderLooks(listed.Result);
         }
         var now = TriggerClock();
-        if (now < _nextTriggerSweep) return;
+        // A clock set back since the last sweep does not hold the sweeps until it is that late again. The due times
+        // themselves are clock times and stay as they are.
+        if (now < _nextTriggerSweep && now >= _lastTriggerSweep) return;
+        _lastTriggerSweep = now;
         _nextTriggerSweep = now + TriggerSweepInterval;
         SweepTriggers(now);
         // One listing pass at a time: while a slow folder is being listed, the due folders wait for the next sweep.

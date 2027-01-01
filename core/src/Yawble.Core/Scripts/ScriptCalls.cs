@@ -188,7 +188,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
         if (!wait) return new JsonObject { ["deliverable"] = deliverable };
 
         using var waiting = waits.Waiting();
-        var deadline = _clock.GetUtcNow() + timeout;
+        var given = new ElapsedWait(_clock, timeout);
         while (true)
         {
             if (await bus.OutcomeAsync(deliverable, $"{team}/{member}", ct) is { } outcome)
@@ -197,7 +197,7 @@ public sealed class ScriptCalls(IScriptTellBus bus, ScriptStore store, IScriptAp
                     throw new ScriptRefusal($"{member} of {team} did not finish deliverable {deliverable} ({outcome.Outcome}): {outcome.Text ?? "no reason given"}");
                 return Reply(outcome.Text ?? "", shape);
             }
-            if (_clock.GetUtcNow() >= deadline) throw new ScriptRefusal($"{member} of {team} did not finish deliverable {deliverable} within {(int)timeout.TotalSeconds} s");
+            if (given.Over) throw new ScriptRefusal($"{member} of {team} did not finish deliverable {deliverable} within {(int)timeout.TotalSeconds} s");
             await Task.Delay(PollEvery, ct);
         }
     }

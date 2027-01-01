@@ -23,6 +23,14 @@ public sealed class CloudPacer(TimeProvider time, int startingLimit = 60, TimeSp
 
     private readonly object _gate = new();
     private readonly TimeSpan _window = window ?? DefaultWindow;
+    private readonly DateTimeOffset _start = time.GetUtcNow();
+    private readonly long _startStamp = time.GetTimestamp();
+
+    /// <summary>
+    /// The time the windows and waits go by: the time at the start plus what has passed since, so setting the computer's
+    /// clock neither holds the calls nor lets them go early.
+    /// </summary>
+    private DateTimeOffset Now => _start + time.GetElapsedTime(_startStamp);
     private readonly List<(string Run, TaskCompletionSource Go)> _waiters = [];
     private readonly Dictionary<string, int> _grants = new();
     private readonly HashSet<string> _runs = new();
@@ -43,7 +51,7 @@ public sealed class CloudPacer(TimeProvider time, int startingLimit = 60, TimeSp
             lock (_gate)
             {
                 var waiting = _waiters.Count;
-                var resumes = waiting == 0 ? (DateTimeOffset?)null : Later(_blockedUntil, _windowEnd);
+                var resumes = waiting == 0 ? (DateTimeOffset?)null : time.GetUtcNow() + (Later(_blockedUntil, _windowEnd) - Now); // people read it: the clock's time
                 return new(waiting, _waiters.Select(w => w.Run).Distinct().Count(), resumes, Math.Max(1, _runs.Count));
             }
         }
@@ -95,7 +103,7 @@ public sealed class CloudPacer(TimeProvider time, int startingLimit = 60, TimeSp
     {
         lock (_gate)
         {
-            var now = time.GetUtcNow();
+            var now = Now;
             if (now >= _windowEnd) StartWindow(now);
             if (limit is > 0) _limit = limit.Value;
             if (remaining is >= 0)
@@ -132,7 +140,7 @@ public sealed class CloudPacer(TimeProvider time, int startingLimit = 60, TimeSp
     // Under _gate: hand out tokens to the least-served runs, then set a timer for the next refill.
     private void Pump()
     {
-        var now = time.GetUtcNow();
+        var now = Now;
         if (now >= _windowEnd && now >= _blockedUntil) StartWindow(now);
         else if (now >= _windowEnd) { _windowEnd = _blockedUntil; }
         if (now >= _blockedUntil)
