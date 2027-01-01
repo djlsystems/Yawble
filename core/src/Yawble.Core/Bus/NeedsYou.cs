@@ -172,8 +172,9 @@ internal static partial class NeedsYouRules
     /// The stall's reason in one sentence for the person: why nothing moves and what was done about it. It names no time:
     /// the entry's nudgedAt and stalledSince carry the instants, which a screen shows in the viewer's own zone.
     /// </summary>
-    public static string StalledWhy(IReadOnlyList<Message> thread)
+    public static string StalledWhy(IReadOnlyList<Message> thread, string? cannotReceive = null)
     {
+        if (cannotReceive is not null) return cannotReceive + ".";
         var sentence = "Nobody is working it: every member finished, nothing is queued and no wake is set";
         if (thread.Any(DeliverableStallRules.IsNudge)) sentence += "; the Manager was nudged and did not act";
         return sentence + ".";

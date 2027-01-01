@@ -516,7 +516,7 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
     public void SetCursor(long seq) =>
         Exec("INSERT INTO board_cursor (id, seq) VALUES (1, $s) ON CONFLICT(id) DO UPDATE SET seq = excluded.seq;", ("$s", seq));
 
-    private const string ImportedKey = "board.importedMessages";
+    internal const string ImportedKey = "board.importedMessages";
 
     /// <summary>
     /// The messages numbered <paramref name="first"/> to <paramref name="last"/> came in with an imported team, whose cards
