@@ -6,7 +6,7 @@ namespace Yawble.Core.Tests.Teams;
 
 /// <summary>
 /// Publishing a team's work to the team repository's origin: every branch not yet on origin,
-/// by refspec, never forced, never main/master/HEAD or the base branch (except the main repository's base when its
+/// by refspec, never forced, never main/master/HEAD or the base branch (except the base of a repository set to never open pull requests when its
 /// Pull requests setting is Never, only as a fast-forward), from the host (never from a sandbox).
 /// </summary>
 public class TeamPublishTests

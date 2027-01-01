@@ -68,7 +68,7 @@ branch the team started from. The one exception is the **Never** setting below.
 | Setting | What it does |
 |---|---|
 | **Pause and archive > Pushing** | Turn it off and nothing is pushed after a run: the work stays on this computer until you push it. |
-| **Repositories > Pull requests** | Set it to **Never** and no pull request is opened. The team then merges into the base branch itself, and Yawble also pushes the main repository's base branch (never forced). |
+| **Repositories > Pull requests** | Set it to **Never** and no pull request is opened. The team then merges into the base branch itself, and Yawble also pushes that repository's base branch (never forced). |
 
 A repository with no origin keeps every branch on your computer.
 

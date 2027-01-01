@@ -136,7 +136,7 @@ async function load() {
   }
 }
 
-// The team's sync note (teams.syncToBase; the main repository only, as Sync now is). Each read lets the core drop the
+// The team's sync note (teams.syncToBase; Sync now is the main repository's, and another repository's line starts with its name). Each read lets the core drop the
 // lines whose state is gone; while one still shows, Sync now is offered even when the team branch is level.
 const syncNote = ref<string | null>(null);
 // The latest load's read of the note: Sync now waits for it before it says what is left.
