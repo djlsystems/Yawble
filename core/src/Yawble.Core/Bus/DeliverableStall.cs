@@ -47,6 +47,12 @@ public sealed record StallFacts
     /// <summary>Every run slot is taken (by other teams): the team could not start a run now anyway.</summary>
     public bool NoFreeSlot { get; init; }
 
+    /// <summary>
+    /// The sentence naming the team's members whose read position is past the end of the message log; null when none is.
+    /// Not a blocker (nothing is in motion): it makes the stall a raise to the person instead of a nudge.
+    /// </summary>
+    public string? CannotReceive { get; init; }
+
     /// <summary>The names of the blockers that hold, in a fixed order; empty at a dead end.</summary>
     public IReadOnlyList<string> Blockers()
     {
@@ -72,7 +78,7 @@ public sealed record StallFacts
     public string Words() =>
         $"waitsOnPerson={B(WaitsOnPerson)} memberRunning={B(MemberRunning)} runQueued={B(RunQueued)} memberWakeSet={B(MemberWakeSet)} pendingAsk={B(PendingAsk)} " +
         $"hostTaskApproval={B(HostTaskApproval)} hostRun={B(HostRun)} scriptRun={B(ScriptRun)} wakeDue={B(WakeDue)} resumeDue={B(ResumeDue)} " +
-        $"teamPaused={B(TeamPaused)} noFreeSlot={B(NoFreeSlot)}";
+        $"teamPaused={B(TeamPaused)} noFreeSlot={B(NoFreeSlot)}" + (CannotReceive is null ? "" : "; " + CannotReceive);
 
     private static string B(bool b) => b ? "yes" : "no";
 }
@@ -153,6 +159,12 @@ internal static class DeliverableStallRules
 
     public static string RaiseTitle(string team, long deliverable) => $"Team {team}: deliverable {deliverable} stalled";
 
+    /// <summary>What the log and Needs you say of members that cannot receive (without the full stop).</summary>
+    public static string CannotReceiveWords(IReadOnlyList<string> members) =>
+        members.Count == 1
+            ? $"{members[0]} cannot receive messages because its read position is past the end of the message log, and restarting Yawble corrects it"
+            : $"{string.Join(", ", members.Take(members.Count - 1))} and {members[^1]} cannot receive messages because their read positions are past the end of the message log, and restarting Yawble corrects it";
+
     public static bool IsNudge(Message m) =>
         m.Source == MessageTypes.HostSource && m.Payload.Contains($"\"{NudgeMarker}\":true", StringComparison.Ordinal);
 
@@ -221,6 +233,13 @@ internal static class DeliverableStallRules
         var kept = clock ?? new StallClock(now, now);
         if (StandingRaise(thread, manager) is { } raise)
             return new(StallAction.None, kept, $"raised at {Iso(raise.OccurredAt)}; nothing moved since");
+        // A nudge would be passed over like everything else sent to that member: after the grace period, the person.
+        if (facts.CannotReceive is not null)
+        {
+            return now - kept.GraceFrom < grace
+                ? new(StallAction.None, kept, $"stalled since {Iso(kept.Since)}, within the grace period")
+                : new(StallAction.Raise, kept, $"stalled since {Iso(kept.Since)}; no nudge, a member cannot receive it");
+        }
         if (AnsweredNudge(thread, manager) is { } answered)
             return new(StallAction.Raise, kept, $"the Manager's run after the nudge at {Iso(answered.OccurredAt)} left the same dead end");
         if (now - kept.GraceFrom < grace) return new(StallAction.None, kept, $"stalled since {Iso(kept.Since)}, within the grace period");

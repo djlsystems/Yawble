@@ -236,6 +236,13 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   raised to the person once: a "Team X: deliverable N stalled" entry in Needs you (and its notification) that stays until
   something moves in the deliverable. A deliverable a trigger started is left to the trigger's wake choice. Every nudge and
   raise is written to the app log with the conditions seen. A wake whose delivery fails is tried once more, then given up.
+  A member whose read position is past the end of the message log (a team import could leave it so) cannot receive
+  anything, a nudge included. Its team's stalled deliverables are not nudged: after the grace period each is raised to the
+  person once, and the Needs you entry and the log say "<member> cannot receive messages because its read position is past
+  the end of the message log, and restarting Yawble corrects it". At start the app puts such a position back to the end of
+  the log, with a log line for each member, and delivers what it passed over since the import, in deliverables that have
+  not ended. Imported history is never delivered, and nothing is when the app has no record of the import. Of the automatic
+  nudges passed over, at most the newest one in a deliverable is delivered, and none where an instruction is.
   **A Manager blocked on the person.** A Manager's own blocked report that names no request reaches Needs you after 15
   minutes with nothing of that deliverable in motion: only its own runs, queued or pending instructions and cards In
   Progress count (a card waiting in Needs You, such as the Manager's own blocked card, does not), never what the rest of

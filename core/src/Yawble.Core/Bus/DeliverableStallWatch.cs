@@ -17,7 +17,7 @@ namespace Yawble.Core.Bus;
 /// Called with the bus gate held, by the engine's pump pass and by its CheckStallsAsync. It never takes the gate and
 /// calls nothing of the engine but what it is given. A debug build asserts that the gate is taken.
 /// </summary>
-internal sealed class DeliverableStallWatch
+internal sealed partial class DeliverableStallWatch
 {
     private readonly BusStore _store;
     private readonly Func<NewMessage, Message> _publish;
@@ -111,6 +111,7 @@ internal sealed class DeliverableStallWatch
                 foreach (var id in _clocks.Keys.Concat(_raised.Keys)) open.Add(id);
                 continue;
             }
+            teamFacts = WithCursorsPastEnd(teamFacts, members, open);
             var teamMoving = !teamFacts.DeadEnd;
             foreach (var id in _store.OpenDeliverablesOf(team.Name))
             {
@@ -147,7 +148,7 @@ internal sealed class DeliverableStallWatch
                 }
                 // The Needs you entry stands while the raise does: until something moves in the deliverable.
                 if (StandingRaise(thread, manager?.Qualified) is { } raise)
-                    _raised.TryAdd(id, MakeRaise(team.Id, team.Name, id, thread, raise.OccurredAt, now));
+                    _raised.TryAdd(id, MakeRaise(team.Id, team.Name, id, thread, raise.OccurredAt, now, teamFacts.CannotReceive));
                 else if (decision.Action != StallAction.Raise) _raised.Remove(id);
                 // What the screens show of it: read again from the thread when a nudge or raise was just added to it.
                 if (_clocks.ContainsKey(id) || _raised.ContainsKey(id))
@@ -271,7 +272,7 @@ internal sealed class DeliverableStallWatch
                 ["stalledSince"] = decision.Clock is { } c ? Iso(c.Since) : null, [RaiseMarker] = true,
             }),
             MessageTypes.HostSource, thread[^1].Seq));
-        var raise = MakeRaise(teamId, team, correlation, _store.Deliverable(correlation), m.OccurredAt, now);
+        var raise = MakeRaise(teamId, team, correlation, _store.Deliverable(correlation), m.OccurredAt, now, facts.CannotReceive);
         _raised[correlation] = raise;
         Snapshot(); // the screens told next see it
         Fired("raised to the person", team, correlation, "Needs you", facts, decision);
@@ -280,13 +281,14 @@ internal sealed class DeliverableStallWatch
     }
 
     /// <summary>A raise with what the Needs you entry shows: the deliverable's title, why it stalled, when it expires.</summary>
-    private StallRaise MakeRaise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, DateTimeOffset at, DateTimeOffset now)
+    private StallRaise MakeRaise(long teamId, string team, long correlation, IReadOnlyList<Message> thread, DateTimeOffset at, DateTimeOffset now,
+        string? cannotReceive)
     {
         // At a dead end nothing runs, is queued or is due, so the idle clock is the thread's own (plus any Extend).
         var idle = DeliverableIdleness.IdleOf(correlation, thread, [], now, [], () => 0, () => _store.DeliverableExpiry(correlation),
             () => DeliverableIdleness.ExpiryDaysOf(_store, teamId));
         return new StallRaise(teamId, team, correlation, at, RaiseTitle(team, correlation),
-            thread.Count > 0 ? MessageFields.TitleOf(thread[0]) : "", NeedsYouRules.StalledWhy(thread), idle?.ExpiresAt,
+            thread.Count > 0 ? MessageFields.TitleOf(thread[0]) : "", NeedsYouRules.StalledWhy(thread, cannotReceive), idle?.ExpiresAt,
             thread.LastOrDefault(IsNudge)?.OccurredAt);
     }
 

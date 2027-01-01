@@ -234,6 +234,47 @@ public class CursorRepairTests
     }
 
     [Fact]
+    public async Task TheStallCheck_RaisesAMemberThatCannotReceive_WithoutANudge_AndNudgesAHealthyTeamAsBefore()
+    {
+        using var rig = new Rig();
+        await using var engine = await rig.SetupAsync();
+        await engine.CreateTeamAsync("Beta", ct: Ct);
+        await engine.StartAsync(Ct);
+        rig.Stale(ManagerName); // after the start, so the repair has not seen it
+        var passedOver = await engine.PersonTellAsync("Alpha", "Manager", "never arrives", ct: Ct);
+        var healthy = await engine.PersonTellAsync("Beta", "Manager", "plan the work", ct: Ct);
+        await Quiet(engine);
+
+        var first = DateTimeOffset.UtcNow;
+        Assert.Equal(0, await engine.CheckStallsAsync(first, Ct));
+        var due = first + DeliverableStallRules.DefaultGrace;
+        Assert.Equal(2, await engine.CheckStallsAsync(due, Ct));
+        await Quiet(engine);
+
+        const string words = "Manager cannot receive messages because its read position is past the end of the message log, and restarting Yawble corrects it";
+        using (var store = rig.Db.OpenStore())
+        {
+            Assert.Single(store.Deliverable(passedOver.Seq), DeliverableStallRules.IsRaise);
+            Assert.DoesNotContain(store.Deliverable(passedOver.Seq), DeliverableStallRules.IsNudge);
+            Assert.Single(store.Deliverable(healthy.Seq), DeliverableStallRules.IsNudge);
+        }
+        var raise = Assert.Single(engine.StallRaises(), r => r.Team == "Alpha");
+        Assert.Equal(words + ".", raise.Why);
+        Assert.Contains(rig.Log, l => l.StartsWith($"deliverable {passedOver.Seq} of Alpha: stalled, raised to the person", StringComparison.Ordinal)
+            && l.EndsWith("noFreeSlot=no; " + words, StringComparison.Ordinal));
+        Assert.DoesNotContain(rig.Log, l => l.Contains("of Beta", StringComparison.Ordinal) && l.Contains("cannot receive", StringComparison.Ordinal));
+
+        await engine.CheckStallsAsync(due + DeliverableStallRules.DefaultGrace, Ct);
+        using var after = rig.Db.OpenStore();
+        Assert.Single(after.Deliverable(passedOver.Seq), DeliverableStallRules.IsRaise); // once
+    }
+
+    [Fact]
+    public void TheWordsForTwoMembersThatCannotReceive_NameBoth() =>
+        Assert.StartsWith("Manager and Dev cannot receive messages because their read positions are past",
+            DeliverableStallRules.CannotReceiveWords(["Manager", "Dev"]), StringComparison.Ordinal);
+
+    [Fact]
     public async Task WithTheNewestRowsDeleted_AHealthyPositionStays_AStaleOneIsCorrected_AndTheNextInstructionWakes()
     {
         using var rig = new Rig();
