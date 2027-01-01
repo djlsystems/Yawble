@@ -58,7 +58,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
         var codexFromHost = run.Credential == CredentialMode.CodexGatewaySignIn;
         if (codexFromHost) vhosts.Add(Vhosts.Codex);
         // Counted by the run's gateway, told by its bus server, named in its verdict.
-        var refused = new RefusedHostTally($"{run.Team}/{run.Member}", () => host.Refusals);
+        var refused = new RefusedHostTally($"{run.Team}/{run.Member}", () => host.Refusals, activity.Clock);
         var spec = new RunGatewaySpec(run.RunNumber, $"{run.Team}/{run.Member}", vhosts,
             run.AllowHosts.ToList(), run.TokenLifetime)
         {

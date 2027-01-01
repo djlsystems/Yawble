@@ -516,7 +516,7 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     denied, allowed from the next run (hand back), or a host you are never asked about. It is said once per host and
     run, and once more if the host is allowed meanwhile. An agent inside a command that never returns makes no tool
     call, so it reads the notice only when the command ends or gives control back. Hosts no allow list can open (model
-    vendors, the run's sign-in floor) and a port that is not allowed are not counted. An idle end names the host
+    vendors, the run's sign-in floor) and a port that is not allowed are not counted. An idle end soon after such refusals names the host
     (run-limits.md, Timeouts).
   - **One item per card**: a member's waiting requests from the same card (or, with no card, the same deliverable)
     are one item, whatever their domains: "For card 12: api.nuget.org, registry.npmjs.org (2 hosts)". This

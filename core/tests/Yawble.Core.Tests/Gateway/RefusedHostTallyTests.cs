@@ -8,7 +8,7 @@ public sealed class RefusedHostTallyTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private static RefusedHostTally Tally() => new("Alpha/m1", () => null);
+    private static RefusedHostTally Tally(TimeProvider? clock = null) => new("Alpha/m1", () => null, clock ?? TimeProvider.System);
 
     private static void Count(RefusedHostTally tally, string host, int times)
     {
@@ -35,6 +35,28 @@ public sealed class RefusedHostTallyTests
         Assert.Contains("h1.example.com", second);
         Assert.Contains("a.example.com", second);
         Assert.Null(tally.TakeNotice());
+    }
+
+    [Fact]
+    public void AHostIsNamedAtTheEndOnlyWithinFiveMinutesOfItsLastRefusal_InElapsedTime()
+    {
+        var clock = new SteppedTimeProvider();
+        var tally = Tally(clock);
+        Count(tally, "old.example.com", 30);
+        clock.Advance(TimeSpan.FromSeconds(200));
+        Count(tally, "late.example.com", 10);
+        clock.Advance(TimeSpan.FromSeconds(100));
+        Assert.Equal([("old.example.com", 30), ("late.example.com", 10)], Refused(tally)); // 300 s and 100 s ago
+
+        clock.JumpWall(TimeSpan.FromDays(1));
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal([("late.example.com", 10)], Refused(tally));
+        Assert.Contains("old.example.com", tally.TakeNotice()); // the agent is still told
+        clock.Advance(TimeSpan.FromSeconds(200));
+        Assert.Empty(Refused(tally));
+
+        tally.Count("old.example.com"); // refused again: its whole count is said
+        Assert.Equal([("old.example.com", 31)], Refused(tally));
     }
 
     [Fact]
