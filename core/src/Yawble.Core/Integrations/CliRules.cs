@@ -60,11 +60,11 @@ public static class CliRules
 
     /// <summary>
     /// Whether a rule's pattern matches a call as text (<paramref name="line"/>: its words joined). A shape with &lt;commit&gt; never does (a line
-    /// holding "&lt;commit&gt;" itself must not hit it): see <see cref="CommitRules"/>. A read-only passthrough line ("Always allow this exact line")
+    /// holding "&lt;commit&gt;" itself must not hit it): see <see cref="CommitRules"/>; nor does a rule for read-only lookups (<see cref="ReadOnlyLookups"/>). A read-only passthrough line ("Always allow this exact line")
     /// matches only the very same words, never a longer or reworded line.
     /// </summary>
     private static bool MatchesCall(string pattern, IReadOnlyList<string> args, string line) =>
-        !CommitRules.IsCommitPattern(pattern) && Matches(pattern, line) && (!CommitRules.IsReadOnlyPattern(pattern) || CommitRules.SameWords(pattern, args));
+        !CommitRules.IsCommitPattern(pattern) && ReadOnlyLookups.KindOf(pattern) is null && Matches(pattern, line) && (!CommitRules.IsReadOnlyPattern(pattern) || CommitRules.SameWords(pattern, args));
 
     /// <summary>
     /// Whether an ask or deny that a team move wrote for the team is about this call, whichever rule decided it: then no commit rule for all teams
@@ -75,6 +75,32 @@ public static class CliRules
         var line = Join(args);
         return team.Any(r => r.Moved && r.Decision != Decisions.Allow
             && (CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null : MatchesCall(r.Pattern, args, line)));
+    }
+
+    /// <summary>
+    /// Whether an ask or deny is about a read-only lookup. Read as widely as it can be: as text, also against the line as an exact rule is saved
+    /// (without its *) and whatever way the words are split, since a rule that only asks or refuses can be taken too widely but not too narrowly.
+    /// </summary>
+    /// <param name="teamRepo">Whether the lookup's repository is one of the calling team's.</param>
+    private static bool HoldOnLookup(CliRule r, IReadOnlyList<string> args, string line, bool teamRepo) =>
+        ReadOnlyLookups.KindOf(r.Pattern) is { } kind ? kind == ReadOnlyLookups.Any || teamRepo
+        : CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null
+        : Matches(r.Pattern, line) || Matches(r.Pattern, line.Replace("*", ""));
+
+    /// <summary>
+    /// The rule for read-only lookups that decides a call already known to be one, which the other rules made ask: an allow (the team's first, then every
+    /// team's), a deny of this kind the person wrote, or null (it asks). An ask or deny the person wrote about the line, in either layer, keeps it
+    /// asking; one that a team move wrote only stops the allows for every team, as for a commit rule (<see cref="HeldByMove"/>), so the person's
+    /// own allow for this team counts again. A plain deny that matches always wins.
+    /// </summary>
+    public static CliRule? DecideLookup(IReadOnlyList<string> args, bool teamRepo, IReadOnlyList<CliRule> team, IReadOnlyList<CliRule> global)
+    {
+        var line = Join(args);
+        var holds = team.Concat(global).Where(r => r.Decision != Decisions.Allow && HoldOnLookup(r, args, line, teamRepo)).ToList();
+        var own = holds.Where(r => !r.Moved || (r.Decision == Decisions.Deny && ReadOnlyLookups.KindOf(r.Pattern) is null && !CommitRules.IsCommitPattern(r.Pattern))).ToList();
+        if (own.Count > 0) return own.FirstOrDefault(r => r.Decision == Decisions.Deny && ReadOnlyLookups.KindOf(r.Pattern) is not null);
+        return (holds.Count > 0 ? team : team.Concat(global)).FirstOrDefault(r => r.Decision == Decisions.Allow
+            && ReadOnlyLookups.KindOf(r.Pattern) is { } kind && (kind == ReadOnlyLookups.Any || teamRepo));
     }
 
     /// <summary>
