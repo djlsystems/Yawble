@@ -214,14 +214,12 @@ public static class TeamPackage
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
                     // The end of the log and the rows of the messages are read in one view of the database.
-                    var messages = t.Name == TeamPackageSchema.Messages;
-                    if (messages)
-                    {
-                        c.Exec("BEGIN;");
-                        packedSeq = LogEnd();
-                    }
+                    // The connection is pooled: the transaction ends with the block, also when the writing fails. Deferred,
+                    // as the connection is read-only.
+                    using var view = t.Name == TeamPackageSchema.Messages ? c.BeginTransaction(deferred: true) : null;
+                    if (view is not null) packedSeq = LogEnd();
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
-                    if (messages) c.Exec("COMMIT;");
+                    view?.Commit();
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                     if (t.Name == "backlog_items")
                         carriedItems = c.Query($"SELECT id FROM \"backlog_items\" WHERE {where} ORDER BY id;", r => r.GetInt64(0),

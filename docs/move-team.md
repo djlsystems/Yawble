@@ -132,6 +132,8 @@ When the move is done:
   Deleting it leaves its scripts on that computer's Scripts page as **Unassigned**. To remove them, tick the box to delete
   them too when you delete the team, or open each one on the Scripts page and choose **Delete** in its **⋯** menu.
   The Connections and integrations stay there too: a move deletes nothing on the old computer.
+  Finishing the move takes the waiting instructions off the old team, so they do not start there if someone unarchives
+  it; their text stays in its history.
 - Each team writes the move in its own audit: **moved out to <computer>** on the old computer, **moved in from
   <computer>** on the new one. When the move creates, the new computer's line also says, by name, which entries were
   created, reused or not created, and the old computer's says whose settings were put into the package. A move that is refused is written with the refusal sentence. The cloud's
