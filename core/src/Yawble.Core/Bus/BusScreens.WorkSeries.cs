@@ -75,13 +75,19 @@ public sealed partial class BusScreens
 
         private Guid? UidOf(long team) => _teams.TryGetValue(team, out var t) ? t.Uid : null;
 
-        /// <summary>The deliverable's team and number as its own row has them; a row of no team counts with the page's team for it, and has no number.</summary>
-        private (long Team, long? Number) RowOf(MatchedDeliverable m) =>
-            _numbers.TryGetValue(m.Head.Id, out var n) && n.Team is { } team && _teams.ContainsKey(team) ? (team, n.Number) : (m.TeamId, null);
+        /// <summary>
+        /// The deliverable's team and number as its own row has them. A row whose team was deleted here counts with the team the page shows it
+        /// for (one of the same name) and keeps its number: when that is the same team, come back by a move, the row is a second copy of a piece
+        /// the team brought with it, and has its key. A row that never had a team has no number (an export carries none).
+        /// </summary>
+        /// <returns>Own: the row is the team's own, not one a deleted team left.</returns>
+        private (long Team, long? Number, bool Own) RowOf(MatchedDeliverable m) =>
+            !_numbers.TryGetValue(m.Head.Id, out var n) || n.Team is not { } team ? (m.TeamId, null, false)
+            : _teams.ContainsKey(team) ? (team, n.Number, true) : (m.TeamId, n.Number, false);
 
         private string? KeyOf(MatchedDeliverable m)
         {
-            var (team, number) = RowOf(m);
+            var (team, number, _) = RowOf(m);
             return UidOf(team) is { } uid ? WorkKeys.Of(uid, WorkKeys.Deliverable, number, m.Head.Id, m.Head.First) : null;
         }
 
@@ -123,7 +129,8 @@ public sealed partial class BusScreens
             var h = hosts.Where(x => asked.ContainsKey(x.TeamId) && Touches(x.Start, x.End)).ToLookup(x => x.TeamId);
             if (d.Sum(g => g.Count()) + r.Sum(g => g.Count()) + s.Sum(g => g.Count()) + h.Sum(g => g.Count()) > WorkSeriesAsk.MaxRows) return null;
             return [.. asked.Select(t => new SeriesTeamRows(t.Value,
-                [.. d[t.Key].OrderBy(x => x.Head.First).Select(x => new SeriesPiece(KeyOf(x)!, x.Head.Ended ? x.Head.EndAt : null))],
+                // Each piece once: the team's own row before one a deleted copy of the team left.
+                [.. d[t.Key].OrderByDescending(x => RowOf(x).Own).DistinctBy(KeyOf).OrderBy(x => x.Head.First).Select(x => new SeriesPiece(KeyOf(x)!, x.Head.Ended ? x.Head.EndAt : null))],
                 // A run whose deliverable's team has no uid has no key, and no other computer can have it.
                 [.. r[t.Key].OrderBy(x => x.Start).Select(x => KeyOf(x) is { } key ? new SeriesRunPiece(key, MemberKeyOf(x)!, x.Start, x.End) : null).OfType<SeriesRunPiece>()],
                 [.. s[t.Key].OrderBy(x => x.Start).Select(x => new SeriesPiece(KeyOf(x)!, x.End))],

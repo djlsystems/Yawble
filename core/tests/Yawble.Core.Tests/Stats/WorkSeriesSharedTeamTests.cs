@@ -153,10 +153,13 @@ public sealed class WorkSeriesSharedTeamTests : IDisposable
         return c;
     }
 
-    private async Task<string> ExportAsync(Computer from, string team = "Alpha")
+    /// <summary>A file of Alpha. It is archived meanwhile: an export waits for a host run of any other team to end, and one here is still going.</summary>
+    private async Task<string> ExportAsync(Computer from)
     {
         var file = Path.Combine(_dir, Guid.NewGuid().ToString("N") + ".yawble-team");
-        await from.Engine.ExportTeamAsync(from.TeamId(team), file, Ct, ExportOptions.Everything);
+        from.Exec("UPDATE teams SET archived_at = $a WHERE name = 'Alpha';", ("$a", T(_clock.Now)));
+        await from.Engine.ExportTeamAsync(from.TeamId("Alpha"), file, Ct, ExportOptions.Everything);
+        from.Exec("UPDATE teams SET archived_at = NULL WHERE name = 'Alpha';");
         return file;
     }
 
@@ -184,7 +187,7 @@ public sealed class WorkSeriesSharedTeamTests : IDisposable
         old.ScriptRun("Alpha", Start.AddHours(8), Start.AddHours(8.5));
         old.HostRun("Alpha", Start.AddHours(1), Start.AddHours(2), done);
         old.HostRun("Alpha", Start.AddHours(9), null);
-        if (item) old.Exec("INSERT INTO backlog_items (team_id, title, body, created_at, updated_at) VALUES ($t, 'An item', '', $a, $a);", ("$t", old.TeamId("Alpha")), ("$a", T(_clock.Now)));
+        if (item) old.Exec("INSERT INTO backlog_items (team_id, title, body, position, created_at, updated_at) VALUES ($t, 'An item', '', 1, $a, $a);", ("$t", old.TeamId("Alpha")), ("$a", T(_clock.Now)));
 
         var other = NewComputer("new");
         await other.Engine.CreateTeamAsync("Beta", ct: Ct);
@@ -224,6 +227,10 @@ public sealed class WorkSeriesSharedTeamTests : IDisposable
         var here = await old.Rows();
         var there = await other.Rows();
 
+        var answer = await other.Series($$"""{"teams":true,"rows":["{{other.Uid("Alpha")}}"]}""");
+        answer.Remove("buckets");
+        TestContext.Current.TestOutputHelper?.WriteLine(answer.ToJsonString());
+
         Assert.NotEqual(old.Deliverable("Alpha", 1), other.Deliverable("Alpha", 1)); // the row ids did change
         Assert.Equal(here.ToJsonString(), there.ToJsonString());
         Assert.Equal([3, 3, 2, 2], Kinds.Select(k => Keys(here, k).Count));
@@ -249,11 +256,20 @@ public sealed class WorkSeriesSharedTeamTests : IDisposable
         await other.Engine.ImportTeamAsync(await ExportAsync(old), null, Ct);
         // The team leaves its run records behind, so the one that comes back gets new run keys.
         old.Exec("UPDATE host_task_runs SET state = 'done', ended_at = started_at WHERE ended_at IS NULL;");
+        // Nobody read the instructions (no engine runs here), and a team with one waiting is not deleted.
+        old.Exec("INSERT INTO cursors (subscriber, position) SELECT DISTINCT subscriber, (SELECT max(seq) FROM messages) FROM subscriptions WHERE true ON CONFLICT(subscriber) DO UPDATE SET position = excluded.position;");
         await old.Engine.DeleteTeamAsync("Alpha", Ct);
         await old.Engine.ImportTeamAsync(await ExportAsync(other), null, Ct);
 
         Assert.NotEqual(runKeys, old.Text("SELECT group_concat(r.run_key) FROM run_records r JOIN runs b ON b.id = r.bus_run_id WHERE b.team_id = $t;", ("$t", old.TeamId("Alpha"))));
-        Assert.Equal(before, (await old.Rows()).ToJsonString());
+        // The deleted team's deliverables are still in the log and shown for the team of the same name: each piece is listed once,
+        // and leaving it out leaves out both.
+        var back = await old.Rows();
+        Assert.Equal(before, back.ToJsonString());
+        Assert.Equal(6, old.Scalar("SELECT count(*) FROM deliverable_heads;"));
+        var without = await old.Series(ExceptOf(back, Kinds));
+        Assert.All(without["buckets"]!.AsArray(), b => Assert.Equal("""{"open":0,"completed":0,"closed":0}""", b!["deliverables"]!.ToJsonString()));
+        foreach (var name in new[] { "agentMs", "scriptMs", "hostMs" }) Assert.All(Ms(without, name), ms => Assert.Equal(0, ms));
     }
 
     [Fact]
