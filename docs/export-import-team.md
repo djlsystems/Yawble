@@ -218,8 +218,9 @@ has no field of its own: its description uses the note of its Connection.
   - **What scripts reported and told in their runs**: it belongs to runs that happened on this computer;
   - **Script debugging and code chat**: breakpoints, explanations and the chat about a script's code stay with the
     original script;
-  - **Run queue and wakes**: nothing is waiting or resumed on another computer, so the team starts paused with an
-    empty queue;
+  - **Run queue and wakes**: no run is queued or resumed on another computer, so the team starts paused. The work that
+    still waited for a member is in the file and starts when you resume the team (see
+    [Import a team](#import-a-team));
   - **Members' working copies**: they are rebuilt from the team's repositories;
   - **Folder bindings and program approvals**: folders are chosen again, and each host program is checked before its
     first run;
@@ -280,6 +281,11 @@ still needs you (the Team page lists it, see [Ready on this computer](#ready-on-
 - switch what uses Grok 2.x (the **Grok (unified)** agent), which Yawble does not offer yet, to **Grok Build (xAI)**.
 
 The imported team is **paused** until you resume it, so nothing runs before you have checked it.
+
+**Waiting work comes with the team.** An instruction or a report that still waited for a member when the file was written
+is delivered once after you resume the team; an import as a copy gets it too, like its original. What was already done,
+and anything of a deliverable that has ended, starts nothing. A file made by an earlier version may hold no waiting work:
+send the instruction again.
 
 **Cards arrive as they stood** on the other computer: the same lane, status and history. The export brings the Board up
 to date with the team's messages before it writes the file, and the import never applies those messages to the cards
