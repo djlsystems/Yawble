@@ -27,7 +27,7 @@ public class BranchOnOriginTests
         var path = Path.Combine(f.Db.Dir, name);
         Directory.CreateDirectory(path);
         AgentGit.Host(path, "init", "-q", "-b", "main");
-        AgentGit.Host(path, "commit", "-q", "--allow-empty", "-m", "first");
+        AgentGit.Host(path, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "first");
         await f.Repos.AddExtraAsync(teamId, "Alpha", name, path, null, writable, Ct);
         if (origin is not null) AgentGit.Host(path, "config", "remote.origin.url", origin);
         return path;
