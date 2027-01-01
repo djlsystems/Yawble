@@ -189,6 +189,7 @@ public sealed partial class BusEngine : IAsyncDisposable
         {
             NormalizeTeamNames();
             SeedStatusLines();
+            RepairCursorsPastTheEnd(); // before Recover appends and before the first pump
             cutOffDeclarations = Recover();
             ResumeDrains();
             Pump();
