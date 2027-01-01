@@ -231,12 +231,12 @@ public class RunTreeTests
         var root = table.Add(500, table.Self);
         var shell = table.Add(502, root, group: 502);
         var build = table.Add(503, shell, group: 502, ignoresTerm: true);
-        var tree = new RunTree(table, root, Fast);
-        tree.Track();
-        table.End(shell);
         // An unrelated process from before the run that has the same group id (and one with a ppid in the tree).
         var old = table.Add(700, 1, group: 502, startedAt: 0);
         var oldChild = table.Add(701, build, group: 701, startedAt: 0);
+        var tree = new RunTree(table, root, Fast);
+        tree.Track();
+        table.End(shell);
         tree.Observe();
 
         var result = tree.Reap();
@@ -303,9 +303,9 @@ public class RunTreeTests
     {
         var table = new FakeProcessTable();
         var root = table.Add(500, table.Self);
+        var old = table.Add(900, 1, group: 900, startedAt: 0);
         var tree = new RunTree(table, root, Fast);
         tree.Track();
-        var old = table.Add(900, 1, group: 900, startedAt: 0);
         table.Add(1, 0, group: 1, startedAt: 0);
         table.Add(table.Self, 1, group: table.SelfGroup, startedAt: 0);
         // A process of the run's age in the core's own group: taken alone, its group never.
@@ -323,6 +323,74 @@ public class RunTreeTests
         Assert.True(table.IsAlive(table.Self));
         Assert.False(table.IsAlive(inCoreGroup));
         Assert.DoesNotContain(table.Log, e => e.Pid is 900 or 1 || e.Pid == table.Self || e.Group && e.Pid == table.SelfGroup);
+    }
+
+    // macOS's start times: microseconds of the clock as it was set when the process started.
+    private const long Start = 1_800_000_000_000_000;
+    private const long Minute = 60_000_000;
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(5)]
+    public void ClockSet_WhatTheRunStartsAfterwardsIsTrackedEndedAndReported_AndWhatWasThereBeforeIsNot(int hours)
+    {
+        var table = new FakeProcessTable();
+        var root = table.Add(500, table.Self, startedAt: Start);
+        // From an hour before the run: by the clock set back, younger than all the run starts from then on. One has a
+        // group id the run gets, one a parent pid the run gets, one a pid that is free again later.
+        var oldInGroup = table.Add(700, 1, group: 600, startedAt: Start - 60 * Minute);
+        var oldChild = table.Add(701, 601, group: 701, startedAt: Start - 60 * Minute);
+        var oldPid = table.Add(603, 1, startedAt: Start - 60 * Minute);
+        var tree = new RunTree(table, root, Fast);
+        tree.Track();
+        table.End(oldPid);
+
+        var at = Start + 10 * Minute + hours * 60 * Minute;
+        var shell = table.Add(600, root, group: 600, startedAt: at);
+        var build = table.Add(601, shell, group: 600, ignoresTerm: true, startedAt: at + 1);
+        var stuck = table.Add(602, shell, group: 602, ignoresTerm: true, unkillable: true, startedAt: at + 2);
+        var reused = table.Add(603, shell, group: 603, startedAt: at + 3);
+        tree.Observe();
+        // Started and orphaned between two reads: only its group says it is the run's.
+        var orphan = table.Add(604, 1, group: 600, startedAt: at + 4);
+        tree.Observe();
+        Assert.Equal([root, shell, build, stuck, reused, orphan], tree.Tracked.Keys.Order());
+        table.End(root);
+
+        var result = tree.Reap();
+
+        Assert.Equal([stuck], result.Survivors);
+        Assert.Equal([shell, build, stuck, reused, orphan], result.SignalledPids);
+        Assert.All(new[] { shell, build, reused, orphan }, pid => Assert.False(table.IsAlive(pid), $"{pid} outlived the run"));
+        Assert.True(table.IsAlive(oldInGroup));
+        Assert.True(table.IsAlive(oldChild));
+        Assert.DoesNotContain(table.Log, e => e.Pid is 700 or 701 || e.Group && e.Pid == 600);
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(5)]
+    public void ClockSet_TheBackstopTakesAProcessStartedAfterwards_AndNeverOneFromBeforeTheRun(int hours)
+    {
+        var table = new FakeProcessTable();
+        var root = table.Add(500, table.Self, startedAt: Start);
+        var old = table.Add(900, 1, startedAt: Start - 60 * Minute);
+        table.Add(1, 0, group: 1, startedAt: 0);
+        table.Add(table.Self, 1, group: table.SelfGroup, startedAt: Start - 90 * Minute);
+        var tree = new RunTree(table, root, Fast);
+        tree.Track();
+        var holder = table.Add(800, 1, group: 800, ignoresTerm: true, startedAt: Start + 10 * Minute + hours * 60 * Minute);
+        tree.Observe();
+        Assert.False(tree.Tracked.ContainsKey(holder));
+
+        Assert.Equal(1, tree.Adopt([holder, old, 1, table.Self]));
+        table.End(root);
+        var result = tree.Reap();
+
+        Assert.Empty(result.Survivors);
+        Assert.Equal([holder], result.SignalledPids);
+        Assert.False(table.IsAlive(holder));
+        Assert.True(table.IsAlive(old) && table.IsAlive(1) && table.IsAlive(table.Self));
     }
 
     [Fact]

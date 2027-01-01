@@ -14,7 +14,7 @@ namespace Yawble.Core.Tests.Launch;
 internal sealed class FakeRunOs : IRunProcessOs
 {
     private readonly Lock _lock = new();
-    private readonly Dictionary<int, (DateTimeOffset Started, string Name, long Memory, int Parent)> _alive = [];
+    private readonly Dictionary<int, (DateTimeOffset Started, string Name, long Memory, int Parent, string? Key)> _alive = [];
 
     public static readonly DateTimeOffset T0 = new(2026, 12, 6, 9, 0, 0, TimeSpan.Zero);
 
@@ -26,9 +26,9 @@ internal sealed class FakeRunOs : IRunProcessOs
     /// <summary>Every End that ended a process, in order.</summary>
     public List<int> Ended { get; } = [];
 
-    public void Spawn(int pid, int parent, DateTimeOffset started, string name = "node", long memoryMb = 100)
+    public void Spawn(int pid, int parent, DateTimeOffset started, string name = "node", long memoryMb = 100, string? key = null)
     {
-        lock (_lock) _alive[pid] = (started, name, memoryMb * 1024 * 1024, parent);
+        lock (_lock) _alive[pid] = (started, name, memoryMb * 1024 * 1024, parent, key);
     }
 
     public void Gone(int pid)
@@ -43,20 +43,12 @@ internal sealed class FakeRunOs : IRunProcessOs
 
     public RunOsProcess? Find(int pid)
     {
-        lock (_lock) return _alive.TryGetValue(pid, out var p) ? new RunOsProcess(pid, p.Started, p.Name, p.Memory) : null;
+        lock (_lock) return _alive.TryGetValue(pid, out var p) ? new RunOsProcess(pid, p.Started, p.Name, p.Memory, p.Key) : null;
     }
 
-    public IReadOnlyList<int> Descendants(int pid)
+    public IReadOnlyList<RunOsEntry> List()
     {
-        lock (_lock)
-        {
-            var found = new List<int>();
-            var queue = new Queue<int>([pid]);
-            while (queue.TryDequeue(out var next))
-                foreach (var (child, p) in _alive.Where(a => a.Value.Parent == next && a.Key != pid))
-                    if (!found.Contains(child)) { found.Add(child); queue.Enqueue(child); }
-            return found;
-        }
+        lock (_lock) return [.. _alive.Select(a => new RunOsEntry(a.Key, a.Value.Parent, (a.Value.Started - DateTimeOffset.UnixEpoch).Ticks / 10))];
     }
 
     public bool End(int pid, DateTimeOffset startedAt)
@@ -95,9 +87,9 @@ public class RunProcessKeeperTests : IDisposable
     private RunProcessKeeper Keeper(RunRegistry registry, FakeRunOs os, TimeProvider? clock = null) =>
         new(registry, MarkerPath, os, clock ?? new QuotaClock(), line => { lock (_log) _log.Add(line); });
 
-    private static LiveRun Live(string runKey, FakeProcess process, long? runId = 12, string team = "alpha", string member = "dev1") =>
+    private static LiveRun Live(string runKey, ISandboxProcess process, long? runId = 12, string team = "alpha", string member = "dev1", RunTree? tree = null) =>
         new(runKey, runId, team, member, RunKind.Headless, process,
-            new RunSupervisor(process, 60, 0, new RunActivity(TimeProvider.System), null), new RunOutputBuffer());
+            new RunSupervisor(process, 60, 0, new RunActivity(TimeProvider.System), null), new RunOutputBuffer(), tree);
 
     // ------------------------------------------------------------------ a run's end, however it ends
 
@@ -265,6 +257,160 @@ public class RunProcessKeeperTests : IDisposable
         var left = Assert.Single(next.Leftovers());
         Assert.Equal(("wxc-exec", process.Id, "alpha", "dev1"), (left.Name, left.Pid, left.Team, left.Member));
         lock (_log) Assert.Contains(_log, l => l.Contains("could not be ended") && l.Contains("stays marked"));
+    }
+
+    // ------------------------------------------------------------------ the clock set while a run goes
+
+    public enum ListedBy { Job, ParentPids, Tree }
+
+    private sealed class FakeJob : IRunJob
+    {
+        public List<int> Pids { get; } = [];
+        public IReadOnlyList<int>? ProcessIds() => [.. Pids];
+    }
+
+    [Theory]
+    [InlineData(ListedBy.Job, -5)]
+    [InlineData(ListedBy.Job, 5)]
+    [InlineData(ListedBy.ParentPids, -5)]
+    [InlineData(ListedBy.ParentPids, 5)]
+    [InlineData(ListedBy.Tree, -5)]
+    [InlineData(ListedBy.Tree, 5)]
+    public void ClockSet_AProcessTheRunStartsAfterwards_IsMarkedCountedAndEnded_AndOneFromBeforeTheRunIsNot(ListedBy by, int hours)
+    {
+        var registry = new RunRegistry();
+        var os = new FakeRunOs();
+        using var keeper = Keeper(registry, os);
+        var process = new FakeProcess(RunKind.Headless);
+        var (root, child, grandchild, old) = (process.Id, process.Id + 100000, process.Id + 200000, process.Id + 300000);
+        os.Spawn(root, 1, FakeRunOs.T0, "wxc-exec", 10);
+        // There an hour before the run, under a parent whose pid the run's process has now.
+        os.Spawn(old, root, FakeRunOs.T0.AddHours(-1), "explorer", 5000);
+        var job = new FakeJob();
+        job.Pids.Add(root);
+        var table = new FakeProcessTable();
+        table.Add(root, table.Self, startedAt: 1000);
+        var tree = by == ListedBy.Tree ? new RunTree(table, root, new RunTreeOptions { ObserveEvery = TimeSpan.Zero }) : null;
+        tree?.Track();
+        var run = Live("r-clock", by == ListedBy.Job ? new JobSandboxProcess(process, job) : process, tree: tree);
+        registry.Add(run);
+        Assert.Equal([root], keeper.Marked()["r-clock"].Select(m => m.Pid));
+
+        // Ten minutes into the run, after the clock was set. What only the tree knows is launchd's by now.
+        var at = FakeRunOs.T0.AddMinutes(10).AddHours(hours);
+        os.Spawn(child, by == ListedBy.Tree ? 1 : root, at, "claude", 200);
+        os.Spawn(grandchild, by == ListedBy.Tree ? 1 : child, at.AddSeconds(1), "dotnet", 900);
+        job.Pids.AddRange([child, grandchild]);
+        table.Add(child, root, startedAt: 2000);
+        table.Add(grandchild, child, startedAt: 2001);
+        tree?.Track();
+
+        Assert.Equal([root, child, grandchild], keeper.Refresh(run).Select(p => p.Pid));
+        Assert.Equal(1110.0, Assert.Single(keeper.Usage()).MemoryMb);
+        Assert.Equal([root, child, grandchild], keeper.Marked()["r-clock"].Select(m => m.Pid));
+
+        os.Gone(root);
+        registry.Remove(run);
+        Assert.Equal([child, grandchild], os.Ended.Order());
+        Assert.True(os.Alive(old), "a process from before the run is never ended");
+    }
+
+    [Fact]
+    public void ClockSetBack_AnotherProgramsChildWhoseParentPidTheRunGotLater_IsNotTheRuns()
+    {
+        var registry = new RunRegistry();
+        var os = new FakeRunOs();
+        using var keeper = Keeper(registry, os);
+        var process = new FakeProcess(RunKind.Headless);
+        var (root, reused, stranger) = (process.Id, process.Id + 100000, process.Id + 200000);
+        os.Spawn(root, 1, FakeRunOs.T0, "wxc-exec");
+        var run = Live("r-stale", process);
+        registry.Add(run);
+        // While the run goes the person starts a program, and its launcher (the pid `reused`) ends.
+        os.Spawn(stranger, reused, FakeRunOs.T0.AddMinutes(5), "code");
+        keeper.Refresh(run);
+        // The clock goes back 5 h; then the run starts a process that gets the launcher's pid. By the clock the program is the younger.
+        os.Spawn(reused, root, FakeRunOs.T0.AddMinutes(10).AddHours(-5), "node");
+
+        Assert.Equal([root, reused], keeper.Refresh(run).Select(p => p.Pid));
+        registry.Remove(run);
+        Assert.Equal([root, reused], os.Ended.Order());
+        Assert.True(os.Alive(stranger));
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(0)]
+    [InlineData(5)]
+    public void ClockSet_APidTheRunHadThatAnotherProgramHasNow_IsNotMarkedNorEnded(int hours)
+    {
+        var registry = new RunRegistry();
+        var os = new FakeRunOs();
+        using var keeper = Keeper(registry, os);
+        var process = new FakeProcess(RunKind.Headless);
+        var (root, child) = (process.Id, process.Id + 100000);
+        os.Spawn(root, 1, FakeRunOs.T0, "sandbox-exec");
+        os.Spawn(child, root, FakeRunOs.T0.AddSeconds(1), "node");
+        var table = new FakeProcessTable();
+        table.Add(root, table.Self);
+        table.Add(child, root);
+        var tree = new RunTree(table, root, new RunTreeOptions { ObserveEvery = TimeSpan.Zero });
+        tree.Track();
+        var run = Live("r-reused", process, tree: tree);
+        registry.Add(run);
+        Assert.Equal([root, child], keeper.Marked()["r-reused"].Select(m => m.Pid));
+
+        // Both end, and both pids come back as the person's programs.
+        var at = FakeRunOs.T0.AddMinutes(10).AddHours(hours);
+        table.End(child);
+        table.End(root);
+        table.Add(root, 1);
+        table.Add(child, 1);
+        os.Spawn(root, 1, at, "chrome");
+        os.Spawn(child, 1, at, "code");
+        tree.Track();
+
+        Assert.Empty(keeper.Refresh(run));
+        registry.Remove(run);
+        Assert.Empty(os.Ended);
+    }
+
+    [Theory]
+    [InlineData(-5)]
+    [InlineData(5)]
+    public void ClockSet_BeforeTheAppStartsAgain_LeftoversAreKnownByTheirStartKey_WhereTheirTimeOfDayMoved(int hours)
+    {
+        var os = new FakeRunOs();
+        var first = new RunRegistry();
+        var crashed = Keeper(first, os);
+        var process = new FakeProcess(RunKind.Headless);
+        var (root, child, reused) = (process.Id, process.Id + 100000, process.Id + 200000);
+        os.Spawn(root, 1, FakeRunOs.T0, "bwrap", key: "boot-a:100");
+        os.Spawn(child, root, FakeRunOs.T0.AddSeconds(1), "node", key: "boot-a:200");
+        os.Spawn(reused, root, FakeRunOs.T0.AddSeconds(2), "python", key: "boot-a:300");
+        first.Add(Live("r-linux", process));
+        Assert.Equal(3, crashed.Marked()["r-linux"].Count);
+
+        // The app is killed, the clock is set, the app starts: Linux now gives every process another time of day.
+        os.Gone(root);
+        os.Spawn(child, 1, FakeRunOs.T0.AddSeconds(1).AddHours(hours), "node", key: "boot-a:200");
+        // A pid that is another program now, though its time of day happens to be the marked one.
+        os.Spawn(reused, 1, FakeRunOs.T0.AddSeconds(2), "notepad", key: "boot-a:99999");
+
+        using var next = Keeper(new RunRegistry(), os);
+        Assert.Equal(1, next.CleanUpEarlierSession());
+        Assert.Equal([child], os.Ended);
+        Assert.True(os.Alive(reused));
+        Assert.Empty(next.Marked());
+    }
+
+    [Fact]
+    public void ThisComputersList_HasThisProcess_AndOnlyLinuxGivesAStartKey()
+    {
+        var os = SystemRunProcessOs.Instance;
+        var self = Assert.Single(os.List(), p => p.Pid == os.Self);
+        Assert.True(self.StartOrder > 0);
+        Assert.Equal(OperatingSystem.IsLinux(), os.Find(os.Self)!.Value.StartKey is not null);
     }
 
     // ------------------------------------------------------------------ the sweep
