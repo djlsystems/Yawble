@@ -182,17 +182,32 @@ public static partial class ReadOnlyLookups
     public static IReadOnlyList<string> Decoded(IReadOnlyList<string> args, Line line) => With(args, line, Uri.UnescapeDataString(args[line.Endpoint]));
 
     /// <summary>
-    /// The other ways to write a lookup, for the rules that ask or refuse: its address as it is and decoded, whole and from "repos/" on, with the
-    /// line's options, and the plain line "api repos/owner/repo/..." without any. For checks only, never to run.
+    /// The other ways to write a lookup, for the rules that ask or refuse: a rule is about the lookup however it and the line write the address.
+    /// The repository by name and, for one of the team's, as the placeholders; after "repos/", "/repos/" and the full URL of the host's API; the
+    /// path as typed and decoded; each with the line's options and without any. For checks only, never to run.
     /// </summary>
-    /// <param name="args">The arguments with {owner}/{repo} replaced (<see cref="Fixed"/>), where the repository is known.</param>
-    public static IReadOnlyList<IReadOnlyList<string>> Readings(IReadOnlyList<string> args, Line line)
+    /// <param name="args">The arguments as typed.</param>
+    /// <param name="host">The host the lookup goes to, or null when its repository could not be resolved.</param>
+    /// <param name="repository">The repository ("owner/repo") it reads, or null when it could not be resolved: then it is read as typed.</param>
+    /// <param name="teamRepo">Whether that is one of the team's: each of them is what the placeholders stand for in its own checkout.</param>
+    public static IReadOnlyList<IReadOnlyList<string>> Readings(IReadOnlyList<string> args, Line line, string? host, string? repository, bool teamRepo)
     {
         var whole = args[line.Endpoint];
-        var path = EndpointText().Match(whole) is { Success: true } m ? whole[(m.Groups["owner"].Index - "repos/".Length)..] : whole;
-        string[] addresses = [.. new[] { whole, path }.SelectMany(a => new[] { a, Uri.UnescapeDataString(a) }).Distinct(StringComparer.Ordinal)];
-        return [.. addresses.Select(a => With(args, line, a)), .. new[] { path, Uri.UnescapeDataString(path) }.Distinct(StringComparer.Ordinal).Select(a => new[] { "api", a })];
+        if (EndpointText().Match(whole) is not { Success: true } m) return [args];
+        var (owner, repo) = (m.Groups["owner"], m.Groups["repo"]);
+        string[] names = repository is null ? [$"{owner.Value}/{repo.Value}"] : teamRepo ? [repository, "{owner}/{repo}", ":owner/:repo"] : [repository];
+        string[] starts = [whole[..owner.Index], "repos/", "/repos/", .. host is null ? [] : ApiAddresses(host).Select(a => a + "repos/")];
+        var rest = whole[(repo.Index + repo.Length)..];
+        var addresses = (from start in starts from name in names from end in new[] { rest, Uri.UnescapeDataString(rest) } select start + name + end)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList(); // patterns match in any letter case
+        return [.. addresses.Select(a => With(args, line, a)), .. addresses.Select(a => new[] { "api", a })];
     }
+
+    /// <summary>The address of a host's API: github.com's own, another host's /api/v3/, and for a company's own part of ghe.com also api.(its name).</summary>
+    private static string[] ApiAddresses(string host) =>
+        host == "github.com" ? ["https://api.github.com/"]
+        : host.EndsWith(".ghe.com", StringComparison.OrdinalIgnoreCase) ? [$"https://{host}/api/v3/", $"https://api.{host}/"]
+        : [$"https://{host}/api/v3/"];
 
     private static IReadOnlyList<string> With(IReadOnlyList<string> args, Line line, string endpoint)
     {

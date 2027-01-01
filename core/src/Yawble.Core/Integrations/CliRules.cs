@@ -103,7 +103,8 @@ public static class CliRules
     private static bool HoldOnLookup(CliRule r, IReadOnlyList<string> args, string line, bool teamRepo, IReadOnlyList<IReadOnlyList<string>>? readings) =>
         ReadOnlyLookups.KindOf(r.Pattern) is { } kind ? kind == ReadOnlyLookups.Any || teamRepo
         : CommitRules.IsCommitPattern(r.Pattern) ? CommitRules.Match(r.Pattern, args) is not null || readings?.Any(a => CommitRules.Match(r.Pattern, a) is not null) == true
-        : Matches(r.Pattern, line) || Matches(r.Pattern, line.Replace("*", "")) || MatchesReading(r.Pattern, readings);
+        : Matches(r.Pattern, line) || Matches(r.Pattern, line.Replace("*", "")) || MatchesReading(r.Pattern, readings)
+            || readings?.Any(a => Matches(r.Pattern, Join(a).Replace("*", ""))) == true;
 
     /// <summary>
     /// The rule for read-only lookups that decides a call already known to be one, which the other rules made ask: an allow (the team's first, then every
