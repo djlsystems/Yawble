@@ -102,6 +102,41 @@ public class ReadOnlyLookupAlwaysTests
     }
 
     [Fact]
+    public async Task TheChecklistsOtherRules_SayWhichKindARuleIs_AndOneIsRemovedByItsId()
+    {
+        await using var rig = await Rig.Make();
+        const string commit = "api repos/octo-made/widgets/commits/<commit>";
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        await rig.Save(null, ReadOnlyLookups.AnyPattern, "allow");
+        await rig.Save(rig.Alpha, commit, "allow");
+        await rig.Save(rig.Alpha, "pr *", "ask");
+
+        foreach (var view in new long?[] { rig.Alpha, null })
+        {
+            var rules = await rig.OtherRules(view);
+            JsonObject Of(string pattern) => Assert.Single(rules, x => x["pattern"]!.GetValue<string>() == pattern);
+            Assert.Equal("team", Of(ReadOnlyLookups.TeamPattern)["readOnly"]!.GetValue<string>());
+            Assert.Equal("any", Of(ReadOnlyLookups.AnyPattern)["readOnly"]!.GetValue<string>());
+            Assert.True(Of(commit)["commit"]!.GetValue<bool>());
+            // a field that does not apply is absent, not null
+            Assert.False(Of(ReadOnlyLookups.TeamPattern).ContainsKey("commit"));
+            Assert.False(Of(ReadOnlyLookups.AnyPattern).ContainsKey("commit"));
+            Assert.False(Of(commit).ContainsKey("readOnly"));
+            Assert.Equal(["id", "teamId", "pattern", "decision"], Of("pr *").Select(f => f.Key));
+        }
+
+        foreach (var pattern in new[] { ReadOnlyLookups.TeamPattern, ReadOnlyLookups.AnyPattern })
+        {
+            Assert.Contains("gh ran", await rig.Gh(Real));
+            var rule = Assert.Single(await rig.OtherRules(rig.Alpha), x => x["pattern"]!.GetValue<string>() == pattern);
+            await rig.Integrations.DispatchAsync("integrations.deleteRule", new JsonObject { ["id"] = rule["id"]!.GetValue<long>() }, Ct);
+            Assert.DoesNotContain(await rig.OtherRules(rig.Alpha), x => x["pattern"]!.GetValue<string>() == pattern);
+        }
+        Assert.StartsWith("asked:", await rig.Gh(Real));
+        Assert.Equal(2, (await rig.OtherRules(rig.Alpha)).Count);
+    }
+
+    [Fact]
     public async Task TheOffer_IsRefused_WhereItDoesNotApply_AndTheRequestKeepsWaiting()
     {
         await using var rig = await Rig.Make();
@@ -314,6 +349,10 @@ public class ReadOnlyLookupAlwaysTests
             var list = (await Integrations.DispatchAsync("integrations.list", null, Ct))!["integrations"]!.AsArray();
             return list.First(i => i!["name"]!.GetValue<string>() == "gh")!["rules"]!.AsArray().Select(x => x!.AsObject()).ToList();
         }
+
+        /// <summary>The checklist's other rules as the app gets them: a team's view, or every team's (null).</summary>
+        public async Task<IReadOnlyList<JsonObject>> OtherRules(long? team) =>
+            (await Integrations.DispatchAsync("integrations.checklist", new JsonObject { ["name"] = "gh", ["teamId"] = team }, Ct))!["otherRules"]!.AsArray().Select(x => x!.AsObject()).ToList();
 
         public async Task<IReadOnlyList<JsonObject>> Calls() =>
             (await Integrations.DispatchAsync("integrations.calls", new JsonObject { ["limit"] = 100 }, Ct))!.AsArray().Select(x => x!.AsObject()).ToList();

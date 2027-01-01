@@ -711,7 +711,11 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             ["suggested"] = n.Suggested, ["defaultDecision"] = n.DefaultDecision, ["teamDecision"] = n.TeamDecision, ["effective"] = n.Effective, ["origin"] = n.Origin,
             ["tag"] = n.Tag, ["method"] = n.Method, ["route"] = n.Route,
         }).ToArray()),
-        ["otherRules"] = new JsonArray(c.OtherRules.Select(r => (JsonNode?)new JsonObject { ["id"] = r.Id, ["teamId"] = r.TeamId, ["pattern"] = r.Pattern, ["decision"] = r.Decision }).ToArray()),
+        ["otherRules"] = new JsonArray(c.OtherRules.Select(r =>
+        {
+            var o = new JsonObject { ["id"] = r.Id, ["teamId"] = r.TeamId, ["pattern"] = r.Pattern, ["decision"] = r.Decision };
+            return (JsonNode?)(c.Kind == "cli" ? IntegrationService.WithRuleKind(o, c.Cli, r.Pattern) : o);
+        }).ToArray()),
     };
 
     public static JsonNode ToJson(DiscoverJob? j) => j is null ? new JsonObject { ["state"] = "idle" } : new JsonObject

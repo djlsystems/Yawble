@@ -55,6 +55,17 @@ public sealed partial class IntegrationService
 
     private static bool IsGh(string name) => string.Equals(name, "gh", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// A CLI's rule as the app shows it, marked with its kind: commit (true) on "any commit", readOnly ("team" or "any") on "read-only lookups".
+    /// Neither field is there on any other rule. For every answer that lists CLI rules.
+    /// </summary>
+    internal static JsonObject WithRuleKind(JsonObject rule, string cli, string pattern)
+    {
+        if (CommitRules.IsCommitPattern(pattern)) rule["commit"] = true;
+        if (IsGh(cli) && ReadOnlyLookups.KindOf(pattern) is { } kind) rule["readOnly"] = kind;
+        return rule;
+    }
+
     /// <summary>The lookup an ask may be remembered as, or null and why not: a gh ask of a CLI still set up, that no floor refuses.</summary>
     private (Lookup? Lookup, string? Why) LookupOf(AskRow a)
     {

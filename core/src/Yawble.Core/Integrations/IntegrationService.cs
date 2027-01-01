@@ -213,17 +213,11 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 ["configured"] = row is not null, ["id"] = row?.Id, ["setupNote"] = row is null ? "" : SetupNoteOf("integrations", row.Id),
                 ["counts"] = row is null ? null : CountsJson(() => Discover.GetChecklist(name, null)),
                 ["preset"] = new JsonArray(entry.Preset.Select(x => (JsonNode?)new JsonObject { ["pattern"] = x.Pattern, ["decision"] = x.Decision }).ToArray()),
-                ["rules"] = row is null ? new JsonArray() : new JsonArray(Rules(row.Id).Select(r =>
+                ["rules"] = row is null ? new JsonArray() : new JsonArray(Rules(row.Id).Select(r => (JsonNode?)WithRuleKind(new JsonObject
                 {
-                    var o = new JsonObject
-                    {
-                        ["id"] = r.Rule.Id, ["teamId"] = r.TeamId, ["team"] = teams.FirstOrDefault(t => t.Id == r.TeamId)?.Name,
-                        ["pattern"] = r.Rule.Pattern, ["decision"] = r.Rule.Decision,
-                    };
-                    if (CommitRules.IsCommitPattern(r.Rule.Pattern)) o["commit"] = true; // "Always allow, any commit"
-                    if (IsGh(name) && ReadOnlyLookups.KindOf(r.Rule.Pattern) is { } kind) o["readOnly"] = kind; // "Always allow read-only lookups"
-                    return (JsonNode?)o;
-                }).ToArray()),
+                    ["id"] = r.Rule.Id, ["teamId"] = r.TeamId, ["team"] = teams.FirstOrDefault(t => t.Id == r.TeamId)?.Name,
+                    ["pattern"] = r.Rule.Pattern, ["decision"] = r.Rule.Decision,
+                }, name, r.Rule.Pattern)).ToArray()),
             });
         }
         return new JsonObject { ["integrations"] = list, ["pendingAsks"] = PendingCount() };
