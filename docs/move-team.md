@@ -104,6 +104,7 @@ when an Org Admin ticks Include secrets."
    - **Receiving on the new computer**: each part is checked as it arrives. A damaged part is fetched again.
    - **Unpacking**: the same import as Import team. The new computer makes the entries of the move here too.
    - **Checking the copy**: the team must be there and paused.
+     Instructions still waiting for a member go with the team and start on the new computer when you resume it there.
    - **Moved: the copy is the team now**, **Switching the new team on**, **Archiving the old team**,
      **Cleaning up**, **Done**.
 5. You may close the dialog with **Hide**. The move goes on without it. A tap outside the dialog and the Esc key do not

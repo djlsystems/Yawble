@@ -127,6 +127,9 @@ public sealed record ExportResult(string Path, long Bytes, string TeamKey, strin
 {
     /// <summary>The names of the Connections and integrations whose settings the package holds (<see cref="ExportOptions.WithSetup"/>); empty for every other export.</summary>
     public IReadOnlyList<string> Settings { get; init; } = [];
+
+    /// <summary>The number of the last message of the log when the package's messages were read: a later one is not in the package.</summary>
+    public long PackedSeq { get; init; }
 }
 
 /// <summary>
@@ -187,6 +190,7 @@ public static class TeamPackage
             var leftOut = new JsonArray();
             var repoList = new JsonArray();
             SetupFile? setup = null;
+            var packedSeq = 0L;
 
             using (var stream = new FileStream(partial, FileMode.Create, FileAccess.ReadWrite, FileShare.None))
             using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: false))
@@ -197,6 +201,8 @@ public static class TeamPackage
                 var carriedItems = new List<long>();
                 var startedAt = (clock ?? TimeProvider.System).GetUtcNow();
                 var left = TeamExportProfile.LeftOutDeliverables(options, startedAt) is { } deliverables ? TeamPackageSchema.LeftOut(tables, deliverables) : PackageLeftOut.None;
+                long LogEnd() => c.Query("SELECT coalesce(max(seq), 0) FROM messages;", r => r.GetInt64(0))[0];
+                packedSeq = LogEnd();
                 foreach (var t in tables)
                 {
                     ct.ThrowIfCancellationRequested();
@@ -207,7 +213,15 @@ public static class TeamPackage
                     if (t.Name == "goals" && left.Rows.TryGetValue("deliverable_goals", out var leftOutGoals)) where = TeamPackageSchema.GoalsWhere(leftOutGoals);
                     using (var count = c.Command($"SELECT 1 FROM \"{t.Name}\" WHERE {where} LIMIT 1;", ("$t", team.Id), ("$name", team.Name), ("$prefix", TeamPackageSchema.AddressPrefix(team.Name))))
                         if (count.ExecuteScalar() is null) continue;
+                    // The end of the log and the rows of the messages are read in one view of the database.
+                    var messages = t.Name == TeamPackageSchema.Messages;
+                    if (messages)
+                    {
+                        c.Exec("BEGIN;");
+                        packedSeq = LogEnd();
+                    }
                     var (sha, rows) = WriteEntry(zip, "db/" + t.Name + ".jsonl", w => WriteRows(c, t, where, team, w, left), hooks?.Bytes);
+                    if (messages) c.Exec("COMMIT;");
                     tableList.Add(new JsonObject { ["name"] = t.Name, ["rows"] = rows, ["sha256"] = sha });
                     if (t.Name == "backlog_items")
                         carriedItems = c.Query($"SELECT id FROM \"backlog_items\" WHERE {where} ORDER BY id;", r => r.GetInt64(0),
@@ -434,7 +448,7 @@ public static class TeamPackage
 
             ct.ThrowIfCancellationRequested();
             File.Move(partial, destFile, overwrite: true);
-            return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count) { Settings = setup?.Names ?? [] };
+            return new ExportResult(destFile, new FileInfo(destFile).Length, team.Key, team.Name, tableList.Count, fileList.Count, source.Repos.Count) { Settings = setup?.Names ?? [], PackedSeq = packedSeq };
         }
         catch
         {
