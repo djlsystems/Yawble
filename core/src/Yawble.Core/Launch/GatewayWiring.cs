@@ -57,9 +57,12 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
         if (copilotFromHost) vhosts.Add(Vhosts.Copilot);
         var codexFromHost = run.Credential == CredentialMode.CodexGatewaySignIn;
         if (codexFromHost) vhosts.Add(Vhosts.Codex);
+        // Counted by the run's gateway, told by its bus server, named in its verdict.
+        var refused = new RefusedHostTally($"{run.Team}/{run.Member}", () => host.Refusals);
         var spec = new RunGatewaySpec(run.RunNumber, $"{run.Team}/{run.Member}", vhosts,
             run.AllowHosts.ToList(), run.TokenLifetime)
         {
+            RefusedHosts = refused,
             HostSignIn = AgentPresets.IsHostSignIn(run.Credential),
             RunKey = run.RunKey,
             ClaudeFromHost = run.Credential == CredentialMode.ClaudeGatewaySignIn,
@@ -71,7 +74,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             ReadWeb = readWebSetting,
             NeverConnect = AgentPresets.NeverConnectHosts(run.Credential),
         };
-        IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus));
+        IBusEndpoint bus = run.Tools ?? (run.Bus is null ? new NoBusEndpoint() : new McpBusServer(run.Bus, refused));
         var since = host.Log.Now;
         var gateway = host.Start(spec, new TouchingBusEndpoint(bus, activity));
         return Task.FromResult<IRunGateway>(new GatewayAdapter(gateway, host.Log, spec, since, readWebTrust));
@@ -100,7 +103,8 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             if (extraVhosts.Count > 0) throw new InvalidOperationException("the compiled request uses vhosts the gateway does not serve: " + string.Join(", ", extraVhosts));
         }
 
-        public GatewayVerdict Verdict() => GatewayVerdicts.From(log.Read(spec.RunId).Where(e => e.At >= since).ToList());
+        public GatewayVerdict Verdict() =>
+            GatewayVerdicts.From(log.Read(spec.RunId).Where(e => e.At >= since).ToList()) with { RefusedOften = spec.RefusedHosts?.Refused() ?? [] };
 
         public ValueTask DisposeAsync() => gateway.DisposeAsync(); // revokes the run token
     }
