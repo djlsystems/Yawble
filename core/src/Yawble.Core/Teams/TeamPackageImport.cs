@@ -1432,6 +1432,7 @@ public static class TeamPackageImport
             RenumberCardItems(main, tx, offsets.GetValueOrDefault("board_cards"), offsets.GetValueOrDefault("backlog_items"), old);
             var newTeamId = sourceTeamId + offsets["teams"];
             WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow(), old);
+            PlaceCursors(main, tx, newTeamId);
             // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
             // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
             var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
@@ -1456,6 +1457,23 @@ public static class TeamPackageImport
         {
             try { main.Exec("DETACH DATABASE stg;"); } catch (SqliteException) { }
         }
+    }
+
+    /// <summary>
+    /// Puts every subscriber of the imported team at the end of this computer's log, as a new member starts: the file's position is the
+    /// head of another computer's log, and one past the end here would pass over every message until the log got there. Only the
+    /// team's own addresses: the file is not trusted to move another team's place.
+    /// </summary>
+    private static void PlaceCursors(SqliteConnection main, SqliteTransaction tx, long teamId)
+    {
+        var prefix = TeamPackageSchema.AddressPrefix(main.ScalarString(tx, "SELECT name FROM main.teams WHERE id = $t;", ("$t", teamId))!);
+        main.Exec(tx, """
+            INSERT INTO main.cursors (subscriber, position)
+            SELECT subscriber, (SELECT coalesce(max(seq), 0) FROM main.messages)
+            FROM (SELECT subscriber FROM stg.subscriptions UNION SELECT subscriber FROM stg.cursors)
+            WHERE subscriber LIKE $prefix ESCAPE '\'
+            ON CONFLICT(subscriber) DO UPDATE SET position = excluded.position;
+            """, ("$prefix", prefix));
     }
 
     /// <summary>
