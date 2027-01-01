@@ -221,6 +221,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                         ["pattern"] = r.Rule.Pattern, ["decision"] = r.Rule.Decision,
                     };
                     if (CommitRules.IsCommitPattern(r.Rule.Pattern)) o["commit"] = true; // "Always allow, any commit"
+                    if (IsGh(name) && ReadOnlyLookups.KindOf(r.Rule.Pattern) is { } kind) o["readOnly"] = kind; // "Always allow read-only lookups"
                     return (JsonNode?)o;
                 }).ToArray()),
             });
@@ -634,6 +635,10 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         string? commit = null;
         if (decision == Decisions.Ask && decideOn is null && await CommitAllowAsync(run, row, list, ct) is { } byCommit)
             (decision, rule, commit) = (Decisions.Allow, byCommit.Rule, byCommit.Sha);
+        // "Always allow read-only lookups": the same, for a gh api call that only reads; it runs fixed to the repository that was checked
+        Lookup? lookup = null;
+        if (decision == Decisions.Ask && decideOn is null && await LookupRuleAsync(run, row, list, repo, ct) is { } byLookup)
+            (decision, rule, lookup) = (byLookup.Rule.Decision, byLookup.Rule, byLookup.Lookup);
         var line = $"{row.Name} {CliRules.Join(list)}{(repo is null ? "" : $" (in {repo})")}";
         switch (decision)
         {
@@ -646,7 +651,7 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
                 Log(row.Name, run, list, "asked", rule, null);
                 return $"asked: `{line}` waits for the person's approval (request {id}){JoinedText(joined)}. You will be woken with the result in this deliverable. Do other work or end your turn; do not ask again.";
             default:
-                var output = await RunAsync(row, list, run.Member.TeamId, ct, repo);
+                var output = await RunAsync(row, lookup?.Args ?? list, run.Member.TeamId, ct, repo, lookup?.Env);
                 Log(row.Name, run, list, Decisions.Allow, rule, output, commit);
                 return Show(output);
         }
@@ -724,7 +729,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         RememberChoice.Always => RememberChoice.Always,
         RememberChoice.Ask => RememberChoice.Ask,
         RememberChoice.AlwaysCommit => RememberChoice.AlwaysCommit,
-        var r => throw new RpcException("bad_params", $"'{r}' is not something an approval remembers (once, always, always-commit or ask)"),
+        RememberChoice.AlwaysReadTeam => RememberChoice.AlwaysReadTeam,
+        RememberChoice.AlwaysReadAny => RememberChoice.AlwaysReadAny,
+        var r => throw new RpcException("bad_params", $"'{r}' is not something an approval remembers (once, always, always-commit, always-read-team, always-read-any or ask)"),
     };
 
     private static string? DeclineRemember(JsonObject? p) => OptStr(p, "remember") switch
@@ -760,6 +767,15 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             ? CommitShapeOf(ask) ?? throw new ArgumentException($"request {id} cannot be allowed for any commit: only a passthrough line (api, rest, graphql) of one of the team's repositories " +
                                                                "whose only changing part is one commit sha, that does not force, can")
             : null;
+        // "Always allow read-only lookups" only for an ask that is one, and for the team's own repositories only when it reads one of them; as above
+        Lookup? lookup = null;
+        if (remember is RememberChoice.AlwaysReadTeam or RememberChoice.AlwaysReadAny)
+        {
+            lookup = LookupOf(ask).Lookup ?? throw new ArgumentException($"request {id} cannot be allowed as a read-only lookup: only a gh api line that the app knows " +
+                                                                         "only reads one GitHub repository can; approve it once instead");
+            if (remember == RememberChoice.AlwaysReadTeam && !lookup.TeamRepo)
+                throw new ArgumentException($"request {id} reads {lookup.Repo}, which is not one of the team's repositories: allow lookups in any repository, or approve it once");
+        }
         if (ask.Integration.StartsWith("task:", StringComparison.Ordinal))
         {
             // Host tasks keep their own "always" (scope does not apply)
@@ -851,15 +867,17 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         // Remembered first, so a refusal (a row that reveals a sign-in) leaves the request waiting. No row (a flag first): the exact line.
         // "Always allow, any commit": the shape as an allow rule at the scope.
         var path = commitShape is not null ? Discover.RememberCommit(row.Name, scope, commitShape)
+            : lookup is not null ? Discover.RememberLookups(row.Name, scope, remember == RememberChoice.AlwaysReadTeam ? ReadOnlyLookups.TeamPattern : ReadOnlyLookups.AnyPattern)
             : decision is null ? null : Discover.Remember(row.Name, scope, ask.Args, ask.Action, decision);
         Exec("UPDATE integration_asks SET state = 'approved', decided_by = $by, decided_at = $now WHERE id = $id AND state = 'pending';",
             ("$by", who.User), ("$now", Now()), ("$id", id));
         AsksChanged?.Invoke();
         var note = commitShape is not null ? $" and allowed `{commitShape}` with any commit of the team's repository for {(all ? "every team" : "your team")} from now on"
+            : lookup is not null ? $" and allowed every read-only `gh api` lookup in {(remember == RememberChoice.AlwaysReadTeam ? "the team's own repositories" : "any repository")} for {(all ? "every team" : "your team")} from now on"
             : decision is null ? "" : RememberedText(decision, path ?? CliRules.Join(ask.Args), all);
         // The decision is recorded; the call itself runs in the background (an image build takes minutes), so the person's
         // click returns at once. The agent is told the result in its deliverable when it ends.
-        _ = RunApprovedAsync(row, ask, note, who);
+        _ = RunApprovedAsync(row, ask, note, who, lookup);
         return new JsonObject { ["ok"] = true, ["started"] = true, ["remembered"] = path };
     }
 
@@ -880,12 +898,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     /// <param name="remembered">What the approval remembered, as the agent reads it (" and allowed `pr lock` for your team from now on"), or "".</param>
-    private async Task RunApprovedAsync(IntegrationRow row, AskRow ask, string remembered, Provenance.Actor who)
+    /// <param name="lookup">The read-only lookup it was approved as: run fixed to the repository the person was shown, as the later ones are.</param>
+    private async Task RunApprovedAsync(IntegrationRow row, AskRow ask, string remembered, Provenance.Actor who, Lookup? lookup = null)
     {
         string text;
         try
         {
-            var output = await RunAsync(row, ask.Args, ask.TeamId, CancellationToken.None, ask.Repo);
+            var output = await RunAsync(row, lookup?.Args ?? ask.Args, ask.TeamId, CancellationToken.None, ask.Repo, lookup?.Env);
             LogFor(ask, "approved", output, who);
             text = $"The person approved your call `{ask.Integration} {CliRules.Join(ask.Args)}` (request {ask.Id}){remembered}. It ran:\n\n{Show(output)}";
         }
@@ -982,16 +1001,23 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
     }
 
     private JsonNode AsksJson(IReadOnlyList<AskRow> asks) => new JsonArray(asks.Select(a => a.Integration.StartsWith("task:", StringComparison.Ordinal) && HostTasks?.Service.Store.Ask(a.Id) is { } t
-        ? HostTasks.AskJson(t) : new JsonObject
+        ? HostTasks.AskJson(t) : AskJson(a)).ToArray());
+
+    private JsonObject AskJson(AskRow a)
     {
-        ["id"] = a.Id, ["at"] = a.At, ["integration"] = a.Integration, ["teamId"] = a.TeamId, ["member"] = a.Member,
-        ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
-            : a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) ? $"{a.Integration[EmailIntegrationPrefix.Length..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
-            : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
-        ["action"] = ShownAction(a), ["canAlways"] = CanAlways(a), ["commitShape"] = CommitShapeOf(a),
-        // identical calls that joined this ask while it waited: one answer covers them all
-        ["askedCount"] = a.AskedCount, ["askedBy"] = new JsonArray((a.JoinedBy ?? []).Prepend(a.Member).Select(m => (JsonNode?)m).ToArray()),
-    }).ToArray());
+        var o = new JsonObject
+        {
+            ["id"] = a.Id, ["at"] = a.At, ["integration"] = a.Integration, ["teamId"] = a.TeamId, ["member"] = a.Member,
+            ["command"] = a.Integration.StartsWith("mcp:", StringComparison.Ordinal) || a.Integration.StartsWith("api:", StringComparison.Ordinal) ? $"{a.Integration[4..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
+                : a.Integration.StartsWith(EmailIntegrationPrefix, StringComparison.Ordinal) ? $"{a.Integration[EmailIntegrationPrefix.Length..]} › {a.Args[0]} {(a.Args.Count > 1 ? a.Args[1] : "")}"
+                : $"{a.Integration} {CliRules.Join(a.Args)}", ["reason"] = a.Reason, ["deliverable"] = a.Deliverable, ["repo"] = a.Repo,
+            ["action"] = ShownAction(a),
+            // identical calls that joined this ask while it waited: one answer covers them all
+            ["askedCount"] = a.AskedCount, ["askedBy"] = new JsonArray((a.JoinedBy ?? []).Prepend(a.Member).Select(m => (JsonNode?)m).ToArray()),
+        };
+        AddOffers(o, a);
+        return o;
+    }
 
     /// <summary>The row the card says it remembers as: a CLI ask's stored action only while it still holds (an older ask's group or short guess is the exact line).</summary>
     private string? ShownAction(AskRow a)
@@ -1021,15 +1047,19 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
 
     // ------------------------------------------------------------------ running and logging
 
-    private async Task<CliOutput> RunAsync(IntegrationRow row, IReadOnlyList<string> args, long teamId, CancellationToken ct, string? repo = null)
+    /// <param name="env">More environment for the child, over the CLI's own (the host a read-only lookup is fixed to), or null.</param>
+    private async Task<CliOutput> RunAsync(IntegrationRow row, IReadOnlyList<string> args, long teamId, CancellationToken ct, string? repo = null,
+        IReadOnlyDictionary<string, string>? env = null)
     {
         var path = row.Path ?? CliRunner.Find(row.Name) ?? throw new ArgumentException(CliLookup.NotFoundSentence(row.Name));
         var entry = CliCatalog.Of(row.Name);
         // In the person's checkout of the team's repository (the one named, else the main one), so a CLI that reads the
         // git remote (gh) knows which repository it is, and one that uploads the folder (az acr build .) sends merged work.
         var cwd = RepoFolder(teamId, repo).Path;
+        var vars = new Dictionary<string, string>(entry?.Env ?? new Dictionary<string, string>());
+        foreach (var (k, v) in env ?? new Dictionary<string, string>()) vars[k] = v;
         // az prints app settings, container env and deployment outputs in the clear: their values are blanked (CliRunner.RedactValues)
-        return await CliRunner.RunAsync(path, args, cwd, entry?.Env, null, ct, redactValues: string.Equals(row.Name, "az", StringComparison.OrdinalIgnoreCase));
+        return await CliRunner.RunAsync(path, args, cwd, vars, null, ct, redactValues: string.Equals(row.Name, "az", StringComparison.OrdinalIgnoreCase));
     }
 
     private static string Show(CliOutput o)
