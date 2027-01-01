@@ -93,7 +93,11 @@ public sealed partial class BusScreens
 
         private string? KeyOf(ScriptRunSpan s) => UidOf(s.TeamId) is { } uid ? WorkKeys.Of(uid, WorkKeys.Script, s.Number, s.Id, s.Start) : null;
 
-        private string? KeyOf(HostRunSeriesSpan h) => UidOf(h.TeamId) is { } uid ? WorkKeys.Of(uid, WorkKeys.Host, h.Number, h.Id, h.Start) : null;
+        /// <summary>A host run's team; of one a deleted team left, which counts through its deliverable, that deliverable's.</summary>
+        private long TeamOf(HostRunSeriesSpan h) =>
+            !_teams.ContainsKey(h.TeamId) && h.Deliverable is { } d && _matched.TryGetValue(d, out var m) ? RowOf(m).Team : h.TeamId;
+
+        private string? KeyOf(HostRunSeriesSpan h) => UidOf(TeamOf(h)) is { } uid ? WorkKeys.Of(uid, WorkKeys.Host, h.Number, h.Id, h.Start) : null;
 
         private string? MemberKeyOf(DeliverableRunSpan r) =>
             UidOf(r.TeamId) is { } uid ? WorkKeys.Of(uid, WorkKeys.Member, r.MemberNumber, r.Member, r.MemberCreated) : null;
@@ -111,7 +115,7 @@ public sealed partial class BusScreens
             var with = matched.Where(Touches).Select(m => RowOf(m).Team)
                 .Concat(agent.Where(r => Touches(r.Start, r.End)).Select(r => r.TeamId))
                 .Concat(scripts.Where(s => Touches(s.Start, s.End)).Select(s => s.TeamId))
-                .Concat(hosts.Where(h => Touches(h.Start, h.End)).Select(h => h.TeamId)).ToHashSet();
+                .Concat(hosts.Where(h => Touches(h.Start, h.End)).Select(TeamOf)).ToHashSet();
             return [.. _teams.Where(t => with.Contains(t.Key)).OrderBy(t => t.Key).Select(t => t.Value)];
         }
 
@@ -126,7 +130,7 @@ public sealed partial class BusScreens
             var d = matched.Where(m => asked.ContainsKey(RowOf(m).Team) && Touches(m)).ToLookup(m => RowOf(m).Team);
             var r = agent.Where(x => asked.ContainsKey(x.TeamId) && Touches(x.Start, x.End)).ToLookup(x => x.TeamId);
             var s = scripts.Where(x => asked.ContainsKey(x.TeamId) && Touches(x.Start, x.End)).ToLookup(x => x.TeamId);
-            var h = hosts.Where(x => asked.ContainsKey(x.TeamId) && Touches(x.Start, x.End)).ToLookup(x => x.TeamId);
+            var h = hosts.Where(x => asked.ContainsKey(TeamOf(x)) && Touches(x.Start, x.End)).ToLookup(TeamOf);
             if (d.Sum(g => g.Count()) + r.Sum(g => g.Count()) + s.Sum(g => g.Count()) + h.Sum(g => g.Count()) > WorkSeriesAsk.MaxRows) return null;
             return [.. asked.Select(t => new SeriesTeamRows(t.Value,
                 // Each piece once: the team's own row before one a deleted copy of the team left.
@@ -134,7 +138,7 @@ public sealed partial class BusScreens
                 // A run whose deliverable's team has no uid has no key, and no other computer can have it.
                 [.. r[t.Key].OrderBy(x => x.Start).Select(x => KeyOf(x) is { } key ? new SeriesRunPiece(key, MemberKeyOf(x)!, x.Start, x.End) : null).OfType<SeriesRunPiece>()],
                 [.. s[t.Key].OrderBy(x => x.Start).Select(x => new SeriesPiece(KeyOf(x)!, x.End))],
-                [.. h[t.Key].OrderBy(x => x.Start).Select(x => new SeriesPiece(KeyOf(x)!, x.End))]))];
+                [.. h[t.Key].OrderByDescending(x => x.TeamId == t.Key).DistinctBy(KeyOf).OrderBy(x => x.Start).Select(x => new SeriesPiece(KeyOf(x)!, x.End))]))];
         }
 
         /// <summary>The pieces without the ones named, each list on its own.</summary>
@@ -142,11 +146,11 @@ public sealed partial class BusScreens
             Without(IReadOnlyDictionary<Guid, SeriesExcept> except)
         {
             bool Out(long team, Func<SeriesExcept, HashSet<string>> list, Func<string?> key) =>
-                UidOf(team) is { } uid && except.TryGetValue(uid, out var x) && list(x) is { Count: > 0 } keys && key() is { } k && keys.Contains(k);
+                UidOf(team) is { } uid && except.TryGetValue(uid, out var lists) && list(lists) is { Count: > 0 } keys && key() is { } k && keys.Contains(k);
             return ([.. matched.Where(m => !Out(RowOf(m).Team, x => x.Deliverables, () => KeyOf(m)))],
                 [.. agent.Where(r => !Out(r.TeamId, x => x.Runs, () => KeyOf(r)))],
                 [.. scripts.Where(s => !Out(s.TeamId, x => x.Scripts, () => KeyOf(s)))],
-                [.. hosts.Where(h => !Out(h.TeamId, x => x.Hosts, () => KeyOf(h)))]);
+                [.. hosts.Where(h => !Out(TeamOf(h), x => x.Hosts, () => KeyOf(h)))]);
         }
     }
 }
