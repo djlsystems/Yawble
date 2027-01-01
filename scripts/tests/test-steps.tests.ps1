@@ -78,7 +78,7 @@ $env:YAWBLE_RUN_LINES_BY_CALLER = $null
 $on = Test-YawbleLinesOn
 $env:YAWBLE_RUN_LINES_BY_CALLER = $savedLinesVar
 Check 'Test-YawbleLinesOn: off when the caller reports the run' "$off $on" 'False True'
-$countsDir = Join-Path ([IO.Path]::GetTempPath()) ("yawble-counts-" + [guid]::NewGuid().ToString('N'))
+$countsDir = Join-Path ([IO.Path]::GetTempPath()) ("ytc-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $countsDir | Out-Null
 try {
     Check 'Get-RunStepCounts: no events file, not known' ($null -eq (Get-RunStepCounts -RunDir $countsDir -Suites @('a'))) 'True'
@@ -241,7 +241,9 @@ foreach ($name in 'YAWBLE_TEST_RUN_DIR', 'YAWBLE_TEST_RUN_SUITE', 'YAWBLE_TEST_R
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
     [Environment]::SetEnvironmentVariable($name, $null)
 }
-$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yawble-test-steps-" + [guid]::NewGuid().ToString('N'))
+# A short name: Windows PowerShell 5.1 cannot open a path over 259 characters, and under a deep temp folder (an app's
+# sandbox) a long name here puts a run folder's files past that.
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("yts-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 # A stand-in step: appends its name to $env:FAKE_MARK, prints a line, exits with the code.

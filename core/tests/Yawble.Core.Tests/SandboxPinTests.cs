@@ -61,4 +61,40 @@ public class SandboxPinTests
         var report = await ReleaseGate.RunAsync(root, offline: true, new HttpClient());
         Assert.False(report.Failed, string.Join("\n", report.Lines.Select(l => $"{l.Level} {l.Text}")));
     }
+
+    [Fact]
+    public async Task ARefusedProxyOnNuGetIsReportedWithoutItsSignIn() =>
+        await AssertProxySignInHidden("api.nuget.org", "could not read NuGet metadata:");
+
+    [Fact]
+    public async Task ARefusedProxyOnGitHubIsReportedWithoutItsSignIn() =>
+        await AssertProxySignInHidden("api.github.com", "could not read GitHub release ");
+
+    private static async Task AssertProxySignInHidden(string refusedHost, string failure)
+    {
+        var root = ReleaseGate.FindRepoRoot(AppContext.BaseDirectory)!;
+        using var http = new HttpClient(new RefusingProxy(refusedHost));
+
+        var report = await ReleaseGate.RunAsync(root, offline: false, http,
+            _ => new NativeSandbox.Outcome(NativeSandbox.StatusSuccess, 0, null), () => 0);
+
+        Assert.All(report.Lines, l =>
+        {
+            Assert.DoesNotContain("made-up-user", l.Text);
+            Assert.DoesNotContain("made-up-password", l.Text);
+        });
+        var line = Assert.Single(report.Lines, l => l.Text.StartsWith(failure, StringComparison.Ordinal));
+        Assert.Equal(Level.Fail, line.Level);
+        Assert.Contains("'http://***@proxy.invalid:8080/'", line.Text);
+        Assert.Contains("status code '403'", line.Text);
+    }
+
+    /// <summary>Fails the requests to one host the way .NET does when the proxy refuses the tunnel; answers the rest with an empty object.</summary>
+    private sealed class RefusingProxy(string refusedHost) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            request.RequestUri!.Host == refusedHost
+                ? throw new HttpRequestException("The proxy tunnel request to proxy 'http://made-up-user:made-up-password@proxy.invalid:8080/' failed with status code '403'.")
+                : Task.FromResult(new HttpResponseMessage { Content = new StringContent("""{"versions":[],"prerelease":false,"draft":false}""") });
+    }
 }

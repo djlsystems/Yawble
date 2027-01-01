@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text.Json;
 using System.Xml.Linq;
 using Yawble.Core.Sandboxing;
+using Yawble.Core.Teams;
 
 namespace Yawble.SandboxCheck;
 
@@ -90,7 +91,8 @@ public static class ReleaseGate
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException)
         {
-            report.Add(Level.Fail, $"could not read NuGet metadata: {e.Message}");
+            // .NET puts the proxy's full address, sign-in included, in a refused tunnel's message.
+            report.Add(Level.Fail, $"could not read NuGet metadata: {PersonGitPush.Redact(e.Message)}");
         }
 
         try
@@ -110,7 +112,7 @@ public static class ReleaseGate
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException or JsonException or KeyNotFoundException)
         {
-            report.Add(Level.Fail, $"could not read GitHub release {tag}: {e.Message}");
+            report.Add(Level.Fail, $"could not read GitHub release {tag}: {PersonGitPush.Redact(e.Message)}");
         }
     }
 
