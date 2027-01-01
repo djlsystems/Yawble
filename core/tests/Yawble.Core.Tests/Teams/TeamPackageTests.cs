@@ -77,17 +77,17 @@ public partial class TeamPackageTests : IDisposable
         }
     }
 
-    private Task<Computer> NewComputer(string name)
+    private Task<Computer> NewComputer(string name, bool pooled = false)
     {
         NoNetworkReach.Answer();
-        return NewComputerCore(name);
+        return NewComputerCore(name, pooled);
     }
 
-    private async Task<Computer> NewComputerCore(string name)
+    private async Task<Computer> NewComputerCore(string name, bool pooled)
     {
         var root = Path.Combine(_dir, name);
         Directory.CreateDirectory(root);
-        var db = new TempDb();
+        var db = new TempDb(pooled);
         var git = new FakeBundler();
         var engine = new BusEngine(new BusStore(db.ConnectionString) { AppDataRoot = root }, new ScriptedRunner(),
             new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false })
@@ -104,9 +104,9 @@ public partial class TeamPackageTests : IDisposable
     }
 
     /// <summary>Alpha with a member, a message, a deliverable, a card, a document, a sign-in file and a repository.</summary>
-    private async Task<(Computer Source, long TeamId)> SourceWithAlpha()
+    private async Task<(Computer Source, long TeamId)> SourceWithAlpha(bool pooled = false)
     {
-        var pc = await NewComputer("source");
+        var pc = await NewComputer("source", pooled);
         var id = await pc.Engine.CreateTeamAsync("Alpha", ct: Ct);
         await pc.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
         await pc.Engine.PersonTellAsync("Alpha", "Ada", "please start", ct: Ct);

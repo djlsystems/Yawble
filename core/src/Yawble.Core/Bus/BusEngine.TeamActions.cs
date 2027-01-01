@@ -71,6 +71,40 @@ public sealed partial class BusEngine
             return true;
         }, ct);
 
+    /// <summary>
+    /// Archives a team whose move ended: the new computer has it. Refused as <see cref="ArchiveTeamAsync"/> refuses, except that instructions still
+    /// waiting do not refuse it. They went with the team, so they are taken off this one in the same step: taken out of the archive it does them
+    /// again otherwise. Their messages stay in the history.
+    /// </summary>
+    /// <param name="packedSeq">The last message the package holds, or null when that is not known.</param>
+    /// <returns>How many waiting instructions were removed, and how many of them were told after the package was made.</returns>
+    internal Task<(int Removed, int After)> ArchiveMovedTeamAsync(string team, long? packedSeq, CancellationToken ct = default) =>
+        WithGate(() =>
+        {
+            var id = TeamId(team);
+            if (_store.DrainOf(id) is { State: Draining })
+                throw new BusRefusal("draining", $"'{team}' is still pausing; cancel that first. Nothing was changed.");
+            var quiet = Quiet(id, waitingToo: false);
+            if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(team, quiet));
+            var removed = _store.InTransaction(() =>
+            {
+                var members = _store.TeamMembers(id);
+                var names = members.Select(m => m.Qualified).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var waiting = _store.Pending(started: false).Where(p => names.Contains(p.Subscriber)).ToList();
+                foreach (var m in members) _store.DropWaiting(m.Id, m.Qualified);
+                _store.SetArchived(id, true);
+                _store.SetDrain(id, null);
+                _store.DequeueTeamRuns(id);
+                return (waiting.Count, waiting.Count(p => p.Seq > packedSeq));
+            });
+            Log($"team {team}: archived");
+            return removed;
+        }, ct);
+
+    /// <summary>Whether the team is paused and nobody in it is working; instructions may wait.</summary>
+    internal Task<bool> TeamPausedAndIdleAsync(string team, CancellationToken ct = default) =>
+        WithGate(() => TeamRow(team).Paused && Quiet(TeamId(team), waitingToo: false).Quiet, ct);
+
     /// <summary>Unarchives a team. It comes back paused: nothing starts until the person resumes it.</summary>
     public Task UnarchiveTeamAsync(string team, CancellationToken ct = default) =>
         WithGate(() =>
@@ -115,7 +149,8 @@ public sealed partial class BusEngine
 
     /// <summary>
     /// Deletes a team as <see cref="DeleteTeamAsync"/> does, but only when it is still the very team the caller looked at: the check and the delete are one
-    /// hold of the gate, so nothing can happen to the team in between. The check comes before the quiet check.
+    /// hold of the gate, so nothing can happen to the team in between. The check comes before the quiet check, which
+    /// here lets instructions wait: they came with the team, which is still on the computer it was to leave.
     /// </summary>
     /// <param name="samePause">Also only when it is not archived and still in the pause of <paramref name="pausedAt"/>; without a value there it is never deleted.</param>
     /// <param name="pausedAt">The pause exactly as <see cref="TeamPauseAsync"/> gave it.</param>
@@ -126,17 +161,17 @@ public sealed partial class BusEngine
             if (_store.Team(teamId) is not { } row || !Guid.TryParse(_store.TeamKey(teamId)?.Uid, out var has) || has != uid) return null;
             if (samePause && (pausedAt is null || row.Archived || !string.Equals(row.PausedAt, pausedAt, StringComparison.Ordinal))) return null;
             return row;
-        }, ct) is not null;
+        }, ct, waitingToo: false) is not null;
 
     /// <summary>The delete itself.</summary>
     /// <param name="find">Under the gate, in the same hold as the delete: the team to delete, or null to change nothing.</param>
     /// <returns>What could not be removed from disk; null when <paramref name="find"/> gave no team.</returns>
-    private async Task<IReadOnlyList<string>?> DeleteFoundTeamAsync(Func<TeamRow?> find, CancellationToken ct)
+    private async Task<IReadOnlyList<string>?> DeleteFoundTeamAsync(Func<TeamRow?> find, CancellationToken ct, bool waitingToo = true)
     {
         var found = await WithGate<(string Name, string? Folder)?>(() =>
         {
             if (find() is not { } row) return null;
-            var quiet = Quiet(row.Id);
+            var quiet = Quiet(row.Id, waitingToo);
             if (!quiet.Quiet) throw new BusRefusal("not_quiet", NotQuiet(row.Name, quiet));
             foreach (var m in _store.TeamMembers(row.Id)) _statusLines.TryRemove(m.Id, out _);
             var root = Repos?.TeamRoot(row.Name);
@@ -297,8 +332,11 @@ public sealed partial class BusEngine
             ?? throw new BusRefusal("no_such_team", TeamNames.NotFound(team, teams.Select(t => t.Name)));
     }
 
-    /// <summary>Running, in a session, or with instructions not yet started: each member named (the archive's check).</summary>
-    private TeamQuiet Quiet(long teamId)
+    /// <summary>
+    /// Who in the team is working (running, in a session, being reset) and, unless <paramref name="waitingToo"/> is false, who has instructions
+    /// not yet started: each member named (the archive's check).
+    /// </summary>
+    private TeamQuiet Quiet(long teamId, bool waitingToo = true)
     {
         Pump(); // an instruction just told, not yet handed to its member, is work waiting too
         var working = new List<string>();
@@ -310,7 +348,7 @@ public sealed partial class BusEngine
             if (HasSession(m.Id)) what.Add("has a terminal session");
             if (_membersResetting.Contains(m.Id)) what.Add("is being reset");
             var waiting = unstarted.Count(p => string.Equals(p.Subscriber, m.Qualified, StringComparison.OrdinalIgnoreCase));
-            if (waiting > 0) what.Add($"has {waiting} instruction{(waiting == 1 ? "" : "s")} waiting");
+            if (waitingToo && waiting > 0) what.Add($"has {waiting} instruction{(waiting == 1 ? "" : "s")} waiting");
             if (what.Count > 0) working.Add($"{m.Name} {string.Join(" and ", what)}");
         }
         var team = _store.Teams().Single(t => t.Id == teamId).Name;

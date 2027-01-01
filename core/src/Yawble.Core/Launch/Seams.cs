@@ -111,11 +111,13 @@ public interface ICredentialModes
 /// lease's queue (the watchdog then sees no idle time); resumed with a full window when the wait ends.
 /// It also keeps the run's quiet stretches for the board's time accounting: each gap between two signs of
 /// activity (a bus call, or a model request going out or streaming back: <see cref="Saw"/>) of at least <see cref="Bus.RunActivitySpans.StallAfter"/> (Stalled, from the last sign of activity), and each
-/// hold (Waiting for a slot).
+/// hold (Waiting for a slot). Those are clock times, for people to read; the idle time is measured in elapsed time, so
+/// setting the computer's clock does not touch it.
 /// </summary>
 public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
 {
-    private long _lastTicks = clock.GetUtcNow().UtcTicks;
+    /// <summary>The clock's timestamp at the last bus call (or resume): what the idle time is measured from.</summary>
+    private long _lastCall = clock.GetTimestamp();
 
     /// <summary>The last sign of any activity, model requests included: what Stalled is measured from.</summary>
     private long _signTicks = clock.GetUtcNow().UtcTicks;
@@ -124,7 +126,8 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
     private readonly List<Bus.ActivitySpan> _stalls = [], _holds = [];
     private DateTimeOffset _heldSince;
 
-    public DateTimeOffset Last => _held ? clock.GetUtcNow() : new(Interlocked.Read(ref _lastTicks), TimeSpan.Zero);
+    /// <summary>The time that has passed since the last bus call; none while the run is held.</summary>
+    public TimeSpan Idle => _held ? TimeSpan.Zero : clock.GetElapsedTime(Interlocked.Read(ref _lastCall));
 
     public bool Held => _held;
 
@@ -134,7 +137,7 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
         {
             var now = clock.GetUtcNow();
             NoteGap(now);
-            Interlocked.Exchange(ref _lastTicks, now.UtcTicks);
+            Interlocked.Exchange(ref _lastCall, clock.GetTimestamp());
             _signTicks = now.UtcTicks;
         }
     }
@@ -173,7 +176,7 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
             var now = clock.GetUtcNow();
             if (_held) _holds.Add(new(_heldSince, now));
             else NoteGap(now);
-            Interlocked.Exchange(ref _lastTicks, now.UtcTicks);
+            Interlocked.Exchange(ref _lastCall, clock.GetTimestamp());
             _signTicks = now.UtcTicks;
             _held = false;
         }

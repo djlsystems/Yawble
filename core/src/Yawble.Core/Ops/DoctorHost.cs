@@ -137,6 +137,8 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
     /// Runs still "running" after longer than their allowance plus <see cref="StuckSlack"/>. The allowance is the run's own bound
     /// (<see cref="RunTimeRules.Bound(TimeSpan)"/> of its limit, a member's override included) while the core runs it, else the bound of the
     /// global wall-clock limit (<paramref name="globalWallSec"/>, default 2 h). A <c>watchdog</c> given to the constructor replaces both.
+    /// How long a run has gone is the elapsed time its own limits go by, so a clock change reports no healthy run and hides no
+    /// stuck one; a run the core does not hold (or is still preparing) has only its start time, a clock time.
     /// </summary>
     private async Task<Dictionary<long, IReadOnlyList<StuckMember>>> StuckAsync(CancellationToken ct)
     {
@@ -150,8 +152,9 @@ public sealed class DoctorHostTeams(BusEngine bus, string connectionString, Time
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
         {
-            var running = now - DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture);
-            var limit = watchdog ?? (bounds.TryGetValue(reader.GetInt64(3), out var own) ? own + StuckSlack : fallback);
+            var held = bounds.TryGetValue(reader.GetInt64(3), out var own);
+            var running = (held ? own.Gone : null) ?? now - DateTimeOffset.Parse(reader.GetString(2), System.Globalization.CultureInfo.InvariantCulture);
+            var limit = watchdog ?? (held ? own.Bound + StuckSlack : fallback);
             if (running <= limit) continue;
             if (!rows.TryGetValue(reader.GetInt64(0), out var list)) rows[reader.GetInt64(0)] = list = [];
             list.Add(new StuckMember(reader.GetString(1), running));

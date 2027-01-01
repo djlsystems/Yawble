@@ -131,6 +131,43 @@ public sealed class TriggerSweepAloneTests : IDisposable
     }
 
     [Fact]
+    public void ClockSet_back_the_sweep_goes_on_and_a_wake_asked_for_then_fires_at_its_time()
+    {
+        _sweep.TriggerClock = () => _clock.Now;
+        _sweep.SweepTriggersIfDue();
+        _clock.Now = Start.AddHours(-5);
+        var root = _store.Append(new NewMessage(MessageTypes.Instruction(_dev), BatchText.InstructionPayload("Build"), MessageTypes.PersonSource));
+        _store.AddWake(_dev.Id, root.Seq, _clock.Now.AddMinutes(10), "look at the deploy");
+
+        _clock.Advance(TimeSpan.FromMinutes(9));
+        _sweep.SweepTriggersIfDue();
+        Assert.Empty(_published);
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        _sweep.SweepTriggersIfDue();
+        Assert.Single(_published);
+    }
+
+    [Fact]
+    public void ClockSet_forward_what_falls_due_by_it_fires_once_and_is_not_missed()
+    {
+        _sweep.TriggerClock = () => _clock.Now;
+        var root = _store.Append(new NewMessage(MessageTypes.Instruction(_dev), BatchText.InstructionPayload("Build"), MessageTypes.PersonSource));
+        _store.AddWake(_dev.Id, root.Seq, Start.AddHours(1), "look at the deploy");
+        var daily = Every(_dev, 86_400, Start.AddHours(2));
+        _sweep.SweepTriggersIfDue();
+        Assert.Empty(_published);
+
+        foreach (var hours in new[] { 5, -5, 5 }) // set forward, put right, and the hours then really pass
+        {
+            _clock.Now = _clock.Now.AddHours(hours);
+            _sweep.SweepTriggersIfDue();
+            Assert.Equal(2, _published.Count);
+        }
+        var row = _store.Trigger(daily)!;
+        Assert.Equal(("fired", 0, (DateTimeOffset?)Start.AddHours(26)), (row.LastOutcome, row.MissedCount, row.NextDueAt));
+    }
+
+    [Fact]
     public void A_script_members_fire_goes_to_the_script_runner_and_publishes_nothing()
     {
         var host = new ScriptHost(_dev.Id);

@@ -17,6 +17,9 @@ public sealed record ScriptServices(ScriptStore Store, ScriptFolders Folders, Sc
     /// <summary>How long script_test_run and script_run wait for the run they started before they answer "still going".</summary>
     public TimeSpan RunWait { get; init; } = TimeSpan.FromMinutes(3);
 
+    /// <summary>What <see cref="RunWait"/> is measured on (tests set their own).</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// Whether a turn of a script's code concierge runs now (by the script's id). While it does, the working files are
     /// that turn's: script_write is refused, as the window's own file changes are.
@@ -548,8 +551,8 @@ public sealed class ScriptChatTools(BusEngine bus, Func<string, JsonObject?, Can
                 ? $"refused: {script.Name} is running on {script.Team} now; one run of a script goes at a time on a team. Read it with script_runs. Nothing was started."
                 : $"refused: {script.Name} did not start: {start.Reason}");
         var store = Services.Store;
-        var until = DateTime.UtcNow + Services.RunWait;
-        while (store.Run(runId) is { Status: ScriptRunStatus.Running } && DateTime.UtcNow < until)
+        var wait = new ElapsedWait(Services.Clock, Services.RunWait);
+        while (store.Run(runId) is { Status: ScriptRunStatus.Running } && !wait.Over)
             await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
         return Outcome(script.Name, store.Run(runId)!, waited: true);
     }

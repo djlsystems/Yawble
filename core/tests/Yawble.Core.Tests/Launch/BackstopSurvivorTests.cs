@@ -31,6 +31,7 @@ public class BackstopSurvivorTests
     {
         var table = new FakeProcessTable();
         var p = new FakeProcess(RunKind.Headless);
+        var before = RunTree.ListBefore(table); // as the launcher reads it, just before the spawn
         var root = table.Add(p.Id, table.Self);
         var shell = table.Add(25720, root, group: 25720);
         var build = table.Add(25723, shell, group: 25720, ignoresTerm: true);
@@ -39,7 +40,7 @@ public class BackstopSurvivorTests
         var sleep = table.Add(25735, exec, group: 25720, ignoresTerm: true, unkillable: true);
         table.End(shell);
 
-        var tree = new RunTree(table, root, Fast);
+        var tree = new RunTree(table, root, Fast, before);
         var holders = new FakeRunFolderHolders(table, RunFolder, exec);
         var log = new List<string>();
         var s = new RunSupervisor(p, 60, 0, new RunActivity(TimeProvider.System), null, tree: tree,

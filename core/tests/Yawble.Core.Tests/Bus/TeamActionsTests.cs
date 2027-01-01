@@ -154,9 +154,11 @@ public class TeamActionsTests
         Assert.True(File.Exists(file));
         Assert.Empty(store.PendingKeyDeletes());
 
-        // The very team: now its waiting work counts, as for any delete.
-        Assert.Equal("not_quiet", (await Assert.ThrowsAsync<BusRefusal>(() => engine.DeleteTeamIfSameAsync(id, uid, true, pausedAt, Ct))).Code);
+        // The person's delete is refused for the waiting work; the delete of the very team is not.
+        Assert.Equal("not_quiet", (await Assert.ThrowsAsync<BusRefusal>(() => engine.DeleteTeamAsync("Alpha", Ct))).Code);
         Assert.True(File.Exists(file));
+        Assert.True(await engine.DeleteTeamIfSameAsync(id, uid, true, pausedAt, Ct));
+        Assert.False(File.Exists(file));
     }
 
     [Theory]

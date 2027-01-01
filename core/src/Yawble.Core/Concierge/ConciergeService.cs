@@ -51,8 +51,8 @@ public sealed class ConciergeService
     private readonly ConciergeWatcher _watcher;
     private readonly ConciergePlans _plans;
     private readonly TimeSpan _followUpAfter;
-    /// <summary>Conversations whose updates asked for a review turn, and when it may start (updates settle first).</summary>
-    private readonly ConcurrentDictionary<string, DateTimeOffset> _followUps = new();
+    /// <summary>Conversations whose updates asked for a review turn, and the wait until it may start (updates settle first).</summary>
+    private readonly ConcurrentDictionary<string, ElapsedWait> _followUps = new();
     /// <summary>Conversations whose next review turn follows a program's result: it may ask for the next program.</summary>
     private readonly ConcurrentDictionary<string, byte> _carryOn = new();
     /// <summary>How many turns in a row each conversation carried on since the person last wrote there.</summary>
@@ -636,19 +636,18 @@ public sealed class ConciergeService
             });
             // What happens in the deliverable the chat's plan waits for gives one turn, and the plan says when.
             if (hit.FollowUp && hit.Deliverable is { } about && _plans.AwaitedIn(hit.ConversationId) == about) continue;
-            if (hit.FollowUp) _followUps[hit.ConversationId] = _clock.GetUtcNow() + _followUpAfter; // settle: later updates push it back
+            if (hit.FollowUp) _followUps[hit.ConversationId] = new ElapsedWait(_clock, _followUpAfter); // settle: later updates push it back
         }
         foreach (var news in await _plans.PollAsync(_watcher, upTo, ct)) TurnFollows(news);
         // A due step is tried at every tick, also in a chat parked after a refusal: an agent that becomes ready starts it by itself.
         var dueSteps = _plans.ToOffer().ToHashSet();
         foreach (var id in dueSteps)
-            if (!_turns.ContainsKey(id)) _followUps.TryAdd(id, _clock.GetUtcNow() + _followUpAfter);
+            if (!_turns.ContainsKey(id)) _followUps.TryAdd(id, new ElapsedWait(_clock, _followUpAfter));
         foreach (var id in _agentWaits.Keys)
             if (!dueSteps.Contains(id)) _agentWaits.TryRemove(id, out _);
-        var now = _clock.GetUtcNow();
-        foreach (var (id, due) in _followUps)
+        foreach (var (id, settle) in _followUps)
         {
-            if (due > now || _turns.ContainsKey(id)) continue;
+            if (!settle.Over || _turns.ContainsKey(id)) continue;
             if (_store.Get(id) is not { } conversation)
             {
                 _followUps.TryRemove(id, out _);
@@ -709,7 +708,7 @@ public sealed class ConciergeService
     private void TurnFollows(PlanNews news)
     {
         if (news.CarryOn) _carryOn[news.ConversationId] = 0;
-        _followUps[news.ConversationId] = _clock.GetUtcNow() + _followUpAfter;
+        _followUps[news.ConversationId] = new ElapsedWait(_clock, _followUpAfter);
     }
 
     /// <summary>
@@ -790,7 +789,7 @@ public sealed class ConciergeService
             // After a plan's own step only its failure is carried on from: what was agreed is the plan, and it has ended.
             if (entry.PlanId is not { } planId || (entry.State == ConciergeApprovals.State.Failed && _plans.Get(planId) is { State: "failed" }))
                 _carryOn[conversationId] = 0;
-            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+            _followUps[conversationId] = new ElapsedWait(_clock, _followUpAfter);
         }
     }
 
@@ -839,7 +838,7 @@ public sealed class ConciergeService
         {
             // The run of a plan that ended before it (the person stopped it): the result is reviewed, nothing more is run.
             if (ofPlan is null) _carryOn[conversationId] = 0;
-            _followUps[conversationId] = _clock.GetUtcNow() + _followUpAfter;
+            _followUps[conversationId] = new ElapsedWait(_clock, _followUpAfter);
         }
         return true;
     }
@@ -956,13 +955,13 @@ public sealed class ConciergeService
         if (carriesOn && state != "stopped" && PlanEndedEventfully(turn.ConversationId, tools))
         {
             _retroDue[turn.ConversationId] = 0;
-            _followUps[turn.ConversationId] = _clock.GetUtcNow() + _followUpAfter;
+            _followUps[turn.ConversationId] = new ElapsedWait(_clock, _followUpAfter);
         }
         // A retrospective that stood back for the plan's turn follows it.
-        if (plan is not null && _retroDue.ContainsKey(turn.ConversationId)) _followUps.TryAdd(turn.ConversationId, _clock.GetUtcNow() + _followUpAfter);
+        if (plan is not null && _retroDue.ContainsKey(turn.ConversationId)) _followUps.TryAdd(turn.ConversationId, new ElapsedWait(_clock, _followUpAfter));
         // Notes the prompt found too long: a compaction turn follows (stopped by the person: not now).
         if (state == "stopped") _compactDue.TryRemove(turn.ConversationId, out _);
-        else if (_compactDue.ContainsKey(turn.ConversationId)) _followUps.TryAdd(turn.ConversationId, _clock.GetUtcNow() + _followUpAfter);
+        else if (_compactDue.ContainsKey(turn.ConversationId)) _followUps.TryAdd(turn.ConversationId, new ElapsedWait(_clock, _followUpAfter));
     }
 
     /// <summary>A compaction turn may start: none yet, or the notes changed since the last one and <see cref="CompactEvery"/> passed.</summary>

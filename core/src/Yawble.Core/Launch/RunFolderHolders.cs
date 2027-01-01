@@ -7,7 +7,7 @@ namespace Yawble.Core.Launch;
 /// The backstop: the processes that still hold a run folder (their working directory, or a file they have open, is in
 /// it). A process that left the run's tree and group - reparented to launchd, a group of its own - is still found by the
 /// files it holds, e.g. MSBuild's temp files under yr-*. Only finds them: the caller adopts them into the run's tree
-/// (which applies its own start-time guard) and reaps.
+/// (which refuses what was there before the run) and reaps.
 /// </summary>
 public interface IRunFolderHolders
 {
@@ -131,7 +131,8 @@ internal sealed class LibprocPaths : IProcessPaths
         var capacity = Math.Max(1024, proc_listallpids(null, 0) + 256);
         var pids = new int[capacity];
         var n = proc_listallpids(pids, capacity * sizeof(int));
-        if (n < 0) throw new IOException($"proc_listallpids failed (errno {Marshal.GetLastPInvokeError()})");
+        // libproc gives 0, not -1, when the call fails; a real list is never empty.
+        if (n <= 0) throw new IOException($"proc_listallpids failed (errno {Marshal.GetLastPInvokeError()})");
         return [.. pids.Take(Math.Min(n, pids.Length)).Where(p => p > 0)];
     }
 

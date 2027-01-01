@@ -17,7 +17,7 @@ public sealed class HiddenDesktopTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
-    private sealed class FakeDesktopApi : IDesktopApi
+    internal sealed class FakeDesktopApi : IDesktopApi
     {
         private nint _next = 100;
         public List<string> Calls { get; } = [];
@@ -321,6 +321,26 @@ public sealed class HiddenDesktopTests
         // A released desktop is never read.
         Assert.Null(process.WindowsShown());
         Assert.Equal(0, api.WindowReads);
+    }
+
+    private sealed class FakeJob(IReadOnlyList<int>? pids) : IRunJob
+    {
+        public IReadOnlyList<int>? ProcessIds() => pids;
+    }
+
+    [Fact]
+    public void TheRunsProcessesAreListedThroughItsDesktop_AndNotKnownWhereTheProcessInsideCannotListThem()
+    {
+        var desktops = Desktops(new FakeDesktopApi());
+        IReadOnlyList<int>? Listed(ISandboxProcess inner)
+        {
+            using var process = new DesktopSandboxProcess(inner, desktops.For(RunOwner.Member)!);
+            return Assert.IsAssignableFrom<IRunProcessSource>(process).RunProcessIds();
+        }
+
+        Assert.Equal([41, 42], Listed(new JobSandboxProcess(new FakeProcess(RunKind.Headless), new FakeJob([41, 42]))));
+        Assert.Null(Listed(new JobSandboxProcess(new FakeProcess(RunKind.Headless), new FakeJob(null))));
+        Assert.Null(Listed(new FakeProcess(RunKind.Headless)));
     }
 
     [Fact]

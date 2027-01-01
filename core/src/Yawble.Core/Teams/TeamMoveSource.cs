@@ -58,6 +58,9 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         /// <summary>The package's code (<see cref="TeamMoveCheck.PackageCode"/>) once the package is made; null before, and in a record of an older version.</summary>
         public string? CheckCode { get; init; }
 
+        /// <summary>The last message the package holds (<see cref="ExportResult.PackedSeq"/>); null before it is made, and in a record of an older version.</summary>
+        public long? PackedSeq { get; init; }
+
         /// <summary>When the team was recorded as moved away; null before, and in a record of an older version.</summary>
         public DateTimeOffset? MovedAt { get; init; }
     }
@@ -112,6 +115,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
                 o["target"]!.GetValue<string>(), o["state"]!.GetValue<string>(), options)
             {
                 CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
+                PackedSeq = o["packedSeq"] is JsonValue p && p.TryGetValue<long>(out var seq) ? seq : null,
                 MovedAt = o["movedAt"] is JsonValue m && m.TryGetValue<string>(out var text)
                     && DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var at) ? at : null,
             };
@@ -141,6 +145,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             ["teamId"] = r.TeamId, ["team"] = r.TeamName, ["uid"] = r.Uid, ["target"] = r.Target, ["state"] = r.State,
             ["profile"] = r.Options.Profile, ["parts"] = r.Options.ManifestParts(), ["checkCode"] = r.CheckCode,
+            ["packedSeq"] = r.PackedSeq,
             ["movedAt"] = r.MovedAt?.ToString("O", CultureInfo.InvariantCulture),
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
@@ -364,7 +369,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var hash = await HashAsync(package, ct).ConfigureAwait(false);
             var key = TeamMoveParts.NewKey();
             // Kept with the move, so it is still there once the team is archived and after a restart. No message to the cloud carries it.
-            rec = SetState(rec with { CheckCode = TeamMoveCheck.PackageCode(rec.MoveId, secretsKey, Convert.FromHexString(hash)) }, Uploading);
+            rec = SetState(rec with { PackedSeq = exported.PackedSeq, CheckCode = TeamMoveCheck.PackageCode(rec.MoveId, secretsKey, Convert.FromHexString(hash)) }, Uploading);
 
             var missing = await cloud.BeginTransferAsync(rec.MoveId, stored, parts, ct).ConfigureAwait(false);
             long sent = Enumerable.Range(1, parts).Except(missing).Sum(n => (long)TeamMoveParts.StoredSize(plain, n));
@@ -497,12 +502,16 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         var rec = Load(moveId) ?? throw new MoveRefusal("not_legal", "this computer has no such move");
         if (rec.State == Moved) return Moved;
         if (rec.State != Uploaded) throw new MoveRefusal("not_legal", $"the move is {rec.State}, not uploaded");
-        try { await engine.ArchiveTeamAsync(rec.TeamName, ct).ConfigureAwait(false); }
+        (int Removed, int After) waiting;
+        try { waiting = await engine.ArchiveMovedTeamAsync(rec.TeamName, rec.PackedSeq, ct).ConfigureAwait(false); }
         catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
         SetState(rec with { MovedAt = Clock.GetUtcNow() }, Moved);
         DropUploaded(moveId);
         DropKeyCheck(moveId);
-        MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", "moved out to " + rec.Target);
+        var line = "moved out to " + rec.Target;
+        if (waiting.Removed > 0) line += $"; removed {waiting.Removed} waiting instruction{(waiting.Removed == 1 ? "" : "s")}";
+        if (waiting.After > 0) line += $", {waiting.After} of them told after the team was packed, which the new team does not have";
+        MoveAudit.Record(engine, rec.TeamName, "teams.movedOut", line);
         DeletePackage(moveId);
         return Moved;
     }

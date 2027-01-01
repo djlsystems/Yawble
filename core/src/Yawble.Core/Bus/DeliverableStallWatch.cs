@@ -63,7 +63,11 @@ internal sealed partial class DeliverableStallWatch
     /// <summary>The raises standing now (nothing moved since), by deliverable: the Needs you entries.</summary>
     private readonly Dictionary<long, StallRaise> _raised = [];
 
-    private DateTimeOffset _nextCheck = DateTimeOffset.MinValue;
+    /// <summary>What the time between two checks is measured on (tests set their own).</summary>
+    internal TimeProvider ElapsedClock { get; set; } = TimeProvider.System;
+
+    /// <summary>The wait for the next check; null before the first.</summary>
+    private ElapsedWait? _untilNext;
     private bool _runEnded;
 
     [System.Diagnostics.Conditional("DEBUG")]
@@ -76,10 +80,9 @@ internal sealed partial class DeliverableStallWatch
     internal bool CheckIfDue()
     {
         AssertGateHeld();
-        var wall = DateTimeOffset.UtcNow;
-        if (!_runEnded && wall < _nextCheck) return false;
+        if (!_runEnded && _untilNext is { Over: false }) return false;
         _runEnded = false;
-        _nextCheck = wall + CheckInterval;
+        _untilNext = new ElapsedWait(ElapsedClock, CheckInterval);
         try { return Check(_store.Clock.GetUtcNow()) > 0; }
         catch (Exception ex)
         {
@@ -89,10 +92,30 @@ internal sealed partial class DeliverableStallWatch
         }
     }
 
+    /// <summary>The time of day and the elapsed time at the last check; null before the first.</summary>
+    private (DateTimeOffset Wall, long Stamp)? _lastLook;
+
+    /// <summary>
+    /// The computer's clock was set since the last check (the time of day moved by another amount than the time that
+    /// passed): the grace periods going on move with it, so a stall is neither nudged at once nor hours late. When a stall
+    /// was first seen (<see cref="StallClock.Since"/>, what people read) stays the time it was seen at.
+    /// </summary>
+    private void FollowClockSet()
+    {
+        var (wall, stamp) = (ElapsedClock.GetUtcNow(), ElapsedClock.GetTimestamp());
+        var last = _lastLook;
+        _lastLook = (wall, stamp);
+        if (last is not { } l) return;
+        var set = wall - l.Wall - ElapsedClock.GetElapsedTime(l.Stamp, stamp);
+        if (set.Duration() < TimeSpan.FromSeconds(1)) return;
+        foreach (var id in _clocks.Keys.ToList()) _clocks[id] = _clocks[id] with { GraceFrom = _clocks[id].GraceFrom + set };
+    }
+
     /// <summary>Checks every team's open deliverables as of <paramref name="now"/>. The number of nudges and raises.</summary>
     internal int Check(DateTimeOffset now)
     {
         AssertGateHeld();
+        FollowClockSet();
         var grace = Grace;
         var fired = 0;
         var open = new HashSet<long>();

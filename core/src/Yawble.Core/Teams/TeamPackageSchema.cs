@@ -40,7 +40,6 @@ internal static class TeamPackageSchema
         ["member_clones"] = "member clones are rebuilt on the target",
         ["member_extra_clones"] = "member clones are rebuilt on the target",
         ["run_queue"] = "nothing is queued after the team is paused",
-        ["pending_deliveries"] = "nothing is waiting after the team is paused",
         ["sessions"] = "agent sessions are not resumed on another computer",
         ["wakes"] = "wakes are made again by the target",
         ["script_tells"] = "the tells of a script run are run history",

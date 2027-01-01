@@ -516,8 +516,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var failed = new List<string>();
             var landed = Guid.TryParse(teamUid, out var uid) ? await engine.FindTeamByUidAsync(uid, ct).ConfigureAwait(false) : null;
             if (landed is null) failed.Add("team");
-            var quiet = landed is { } h && (await engine.TeamQuietAsync(h.Name, ct).ConfigureAwait(false)).Quiet;
-            if (!quiet) failed.Add("paused");
+            var idle = landed is { } h && await engine.TeamPausedAndIdleAsync(h.Name, ct).ConfigureAwait(false);
+            if (!idle) failed.Add("paused");
             cloud.Progress(rec.MoveId, "verifying", 2, 2, null);
             if (failed.Count == 0 && !Stage(rec, result.TeamId)) failed.Add("team");
             if (failed.Count > 0) throw new MoveRefusal("verify_failed", "the imported team did not check out: " + string.Join(", ", failed));

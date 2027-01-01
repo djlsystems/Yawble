@@ -285,6 +285,31 @@ public sealed class ScriptChatToolsTests : IAsyncLifetime
         Assert.Contains("succeeded", await Ok("script_run_get", new JsonObject { ["id"] = _r.Store.Runs(_r.Use(script).Id, 10).Last().Id }));
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_TheConciergeWaitsForItsRunAsLongAsTheWaitIs(int hours)
+    {
+        await _r.NewScript();
+        var clock = new SteppedTimeProvider();
+        _r.Bus.ScriptServices = _r.Bus.ScriptServices! with { RunWait = TimeSpan.FromMinutes(3), Clock = clock };
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _r.Launcher.Run = async (_, _) => { await release.Task; return ScriptChatRig.FakeLauncher.Completed; };
+        try
+        {
+            var call = Ok("script_test_run", Of());
+            await clock.PolledAfterAsync(2);
+            clock.Advance(TimeSpan.FromMinutes(2));
+            clock.JumpWall(TimeSpan.FromHours(hours));
+            await Task.WhenAny(call, clock.PolledAfterAsync(2));
+            Assert.False(call.IsCompleted);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.Contains("is still going after the wait", await call.WaitAsync(TimeSpan.FromSeconds(8), Ct));
+        }
+        finally { release.TrySetResult(); }
+        await _r.Runner.WhenIdleAsync();
+    }
+
     // ------------------------------------------------------------------ changes that need the person's yes
 
     [Fact]

@@ -32,10 +32,16 @@ public class AgentTestSessionReleaseTests
     {
         private readonly Lock _lock = new();
         private readonly List<Timer> _timers = [];
-        private DateTimeOffset _now = now;
+        private DateTimeOffset _now = now; // the elapsed time; the timers run on it
+        private TimeSpan _wallOffset;
 
-        public DateTimeOffset Now { get { lock (_lock) return _now; } }
+        public DateTimeOffset Now { get { lock (_lock) return _now + _wallOffset; } }
         public override DateTimeOffset GetUtcNow() => Now;
+        public override long GetTimestamp() { lock (_lock) return _now.UtcTicks; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        /// <summary>The computer's clock is set: only the wall time moves.</summary>
+        public void JumpWall(TimeSpan by) { lock (_lock) _wallOffset += by; }
 
         public bool Armed { get { lock (_lock) return _timers.Any(t => t.Due is not null); } }
 
@@ -247,6 +253,32 @@ public class AgentTestSessionReleaseTests
         await Wait.UntilAsync(() => Replay(hub, channel).Contains("\x1b[2m■ ended after 30 minutes with no activity\x1b[0m"), "the line");
         await Wait.UntilAsync(() => tests.Sessions().Count == 0, "dropped");
         await Wait.UntilAsync(() => Has(changes, "claude", live: false), "ended pushed");
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AnOpenSessionEndsAfterThirtyMinutesWithNoActivity_NotBeforeAndNotHoursLater(int hours)
+    {
+        await using var kit = await LaunchKit.StartAsync(wallSec: 3600);
+        var hub = new TerminalHub(new AppEvents());
+        using var bridge = new RunTerminalBridge(kit.Registry, hub, (_, _) => null, AgentTestSessions.ChannelFor);
+        kit.Backend.Script = (_, _) => Task.CompletedTask;
+        var clock = new ManualClock(DateTimeOffset.Parse("2026-11-12T09:00:00Z"));
+        // Its own tick is a day away: only this test's calls look.
+        var tests = new AgentTestSessions(kit.Launcher, null, hub, kit.Clis, clock: clock, idleCheck: TimeSpan.FromDays(1));
+        var channel = AgentTestSessions.Channel("claude");
+        await tests.StartAsync("claude", diagnostic: false, Ct);
+        await Wait.UntilAsync(() => hub.SessionOf(channel) is { Ended: false, InputEnabled: true }, "terminal session live");
+
+        clock.Advance(TimeSpan.FromMinutes(10));
+        clock.JumpWall(TimeSpan.FromHours(hours));
+        Assert.False(await tests.EndIfIdleAsync("claude"));
+        clock.Advance(TimeSpan.FromMinutes(19));
+        Assert.False(await tests.EndIfIdleAsync("claude"));
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(await tests.EndIfIdleAsync("claude"));
+        await Wait.UntilAsync(() => tests.Sessions().Count == 0, "dropped");
     }
 
     [Fact]

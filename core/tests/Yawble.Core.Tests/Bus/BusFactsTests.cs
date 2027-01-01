@@ -150,7 +150,7 @@ public sealed class BusFactsTests
     [Fact]
     public void A_members_place_in_the_lease_is_read_from_the_holders_and_the_queue()
     {
-        LeaseHold Hold(long runId, MemberRef member, string what) => new(Run(runId, member), what, T0, new LeaseUse(runId, 1, member.Name, what, T0));
+        LeaseHold Hold(long runId, MemberRef member, string what) => new(Run(runId, member), what, T0, 0, new LeaseUse(runId, 1, member.Name, what, T0));
         LeaseHold[] holders = [Hold(7, Dev, "build")];
         LeaseHold[] queue = [Hold(8, Manager, "tests")];
 
