@@ -86,10 +86,13 @@ public sealed partial class TeamRepos
     public Action? SyncNotesChanged { get; set; }
 
     /// <summary>Adds a line to the team's note (a fetch-back that could not bring a clone's work in), once.</summary>
-    private void AddSyncNote(long teamId, string line)
+    internal void AddSyncNote(long teamId, string line)
     {
         var note = SyncNote(teamId);
-        if (note is not null && note.Contains(line, StringComparison.Ordinal)) return;
+        // Whole lines only: an extra repository's line ends with the text of the main one's. The text may be several lines
+        // (git's own error), and a rewrite of the note drops the empty ones.
+        static string Whole(string text) => $"\n{string.Join('\n', text.Split('\n', StringSplitOptions.RemoveEmptyEntries))}\n";
+        if (note is not null && Whole(note).Contains(Whole(line), StringComparison.Ordinal)) return;
         SetSyncNote(teamId, note is null ? line : note + "\n" + line);
     }
 

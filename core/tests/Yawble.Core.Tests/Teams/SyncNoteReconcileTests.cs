@@ -193,6 +193,45 @@ public class SyncNoteReconcileTests
         Assert.Equal(TeamRepos.BaseNotLandedText("main", main), f.Repos.SyncNote(ada.TeamId));
     }
 
+    [Fact]
+    public void TheMainRepositorysLine_IsAdded_WhenAnExtrasLineEndsWithTheSameText()
+    {
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        var main = $"main moved while the Manager's was being brought in; it is at {Staging("main")}";
+        var extra = "cloud: " + main;
+
+        f.Repos.AddSyncNote(ada.TeamId, extra);
+        f.Repos.AddSyncNote(ada.TeamId, main);
+        Assert.Equal(extra + "\n" + main, f.Repos.SyncNote(ada.TeamId));
+
+        f.Repos.AddSyncNote(ada.TeamId, extra);
+        f.Repos.AddSyncNote(ada.TeamId, main);
+        Assert.Equal(extra + "\n" + main, f.Repos.SyncNote(ada.TeamId));
+    }
+
+    [Fact]
+    public void ATextOfSeveralLines_IsAddedOnce_AlsoAfterItsEmptyLineWasDropped()
+    {
+        using var f = new TeamsFixture();
+        var (_, ada, _) = f.Team();
+        // Git's own error text is part of some lines, and it has line breaks.
+        var text = "main is checked out in x and the fast-forward failed (error: it would be overwritten\n\nAborting), so the app did not update it";
+        var extra = "cloud: " + text;
+
+        f.Repos.AddSyncNote(ada.TeamId, extra);
+        f.Repos.AddSyncNote(ada.TeamId, text);
+        f.Repos.AddSyncNote(ada.TeamId, extra);
+        f.Repos.AddSyncNote(ada.TeamId, text);
+        Assert.Equal(extra + "\n" + text, f.Repos.SyncNote(ada.TeamId));
+
+        // Replacing a base's line rewrites the note without its empty lines.
+        var rewritten = (extra + "\n" + text).Replace("\n\n", "\n");
+        SeedNote(f, ada.TeamId, rewritten);
+        f.Repos.AddSyncNote(ada.TeamId, text);
+        Assert.Equal(rewritten, f.Repos.SyncNote(ada.TeamId));
+    }
+
     // ------------------------------------------------------------------ through a real fetch-back (git's local transport)
 
     private static async Task<(TeamsFixture F, MemberRef Manager, MemberRef Ada, string Picked)> NeverPullRequestsTeamAsync()
