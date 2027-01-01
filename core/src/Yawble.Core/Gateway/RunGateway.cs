@@ -261,8 +261,10 @@ public sealed partial class RunGateway : IAsyncDisposable
             // Only a real outside host is told to use https: a gateway virtual host (*.yawble.internal) has no https address.
             var outside = IsOutsideHost(vhost);
             var bare = vhost.TrimEnd('.'); // a trailing dot names the same host: it must not slip past the virtual-host test
-            var told = bare.Length > 0 && !Vhosts.HostAllowed(vhost, _spec.AllowHosts) && !bare.EndsWith("." + Policy.FloorRules.ReservedSuffix, StringComparison.OrdinalIgnoreCase)
-                       && !bare.Equals(Policy.FloorRules.ReservedSuffix, StringComparison.OrdinalIgnoreCase)
+            var miss = bare.Length > 0 && !Vhosts.HostAllowed(vhost, _spec.AllowHosts) && !bare.EndsWith("." + Policy.FloorRules.ReservedSuffix, StringComparison.OrdinalIgnoreCase)
+                       && !bare.Equals(Policy.FloorRules.ReservedSuffix, StringComparison.OrdinalIgnoreCase);
+            if (miss) CountRefused(vhost);
+            var told = miss
                 ? $"{vhost} is not reachable from this agent: {await AllowlistRefusalAsync(vhost, head.Method, path, ct)}"
                 : $"{vhost} is not reachable from this agent";
             if (outside) told += $". {PlainHttpNote}";
@@ -888,6 +890,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         if (!allowed)
         {
+            CountRefused(host);
             await Refuse(NotOnAllowlist, await AllowlistRefusalAsync(host, "CONNECT", null, ct));
             return;
         }
@@ -1137,6 +1140,17 @@ public sealed partial class RunGateway : IAsyncDisposable
 
     /// <summary>The gateway log's detail for an allowlist miss (GatewayVerdicts and the Logs dialog read it).</summary>
     public const string NotOnAllowlist = "host not on this agent's allowlist";
+
+    /// <summary>
+    /// Counts an allowlist miss for the run (<see cref="RefusedHostTally"/>). A host the floor or the run's sign-in mode
+    /// closes, which no allow list opens, is not counted, nor is the doctor's quiet self-test.
+    /// </summary>
+    private void CountRefused(string host, bool readOnly = false)
+    {
+        if (_spec.Quiet || _spec.RefusedHosts is not { } tally) return;
+        var name = host.TrimEnd('.').ToLowerInvariant();
+        if (!Vhosts.IsNeverConnect(name) && !Vhosts.OnRunFloor(name, _spec.NeverConnect)) tally.Count(name, readOnly);
+    }
 
     /// <summary>
     /// Reports an allowlist miss to the network asks (never for the doctor's quiet self-test) and returns what the agent is

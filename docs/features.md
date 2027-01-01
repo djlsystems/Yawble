@@ -509,6 +509,15 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
   was refused: the method and a short path, without its query), how many times it was refused since when, and what a
   package registry is for (api.nuget.org: NuGet; registry.npmjs.org: npm; pypi.org and files.pythonhosted.org: pip).
   The strip is one scrolling box at most half the window high (40% on a phone), so the view below stays usable.
+  - **An agent that is refused the same host again and again is told**: a program can swallow the refusal's words and
+    retry without end. Once a run has been refused a host 10 times because it is not on the agent's allowlist, the
+    answer to the agent's next Yawble tool call starts with a notice: the host, how many times, and to stop the command
+    that keeps asking, go on without the site, or ask for it with `request_host`. The words follow the request: waiting,
+    denied, allowed from the next run (hand back), or a host you are never asked about. It is said once per host and
+    run, and once more if the host is allowed meanwhile. An agent inside a command that never returns makes no tool
+    call, so it reads the notice only when the command ends or gives control back. Hosts no allow list can open (model
+    vendors, the run's sign-in floor) and a port that is not allowed are not counted. An idle end soon after such refusals names the host
+    (run-limits.md, Timeouts).
   - **One item per card**: a member's waiting requests from the same card (or, with no card, the same deliverable)
     are one item, whatever their domains: "For card 12: api.nuget.org, registry.npmjs.org (2 hosts)". This
     covers the refusals of the member's run going, its `request_host` calls and the card's named hosts. Two cards'

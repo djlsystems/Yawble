@@ -382,6 +382,7 @@ public sealed partial class RunGateway
     /// <summary>The network ask for a host whose non-read request was refused: once per host and run, through the existing ask path.</summary>
     private async Task<string> ReadWebAskAsync(string host, string method, string? path, CancellationToken ct)
     {
+        CountRefused(host, readOnly: true); // every refusal, not only the one that asks
         bool first;
         lock (_readWebAsked) first = _readWebAsked.Add(host);
         return first

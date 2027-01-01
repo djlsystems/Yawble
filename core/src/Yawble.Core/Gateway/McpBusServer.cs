@@ -25,10 +25,14 @@ public sealed class McpBusServer : IBusEndpoint
 
     private readonly RunContext run;
 
+    private readonly RefusedHostTally? refusedHosts;
+
     /// <summary>From here on the run knows its agent is offered the bus's tools; each request marks whether it reached them.</summary>
-    public McpBusServer(RunContext run)
+    /// <param name="refusedHosts">The run's refusals per host, told in a tool answer once there are many; null: nothing to tell.</param>
+    public McpBusServer(RunContext run, RefusedHostTally? refusedHosts = null)
     {
         this.run = run;
+        this.refusedHosts = refusedHosts;
         run.BusToolsServed();
     }
 
@@ -146,17 +150,20 @@ public sealed class McpBusServer : IBusEndpoint
                 _ when run.Engine.Integrations?.IsTool(name) == true => await CallIntegrationAsync(name, args, img => png = img, ct),
                 _ => throw new RpcError(-32602, $"unknown tool: {name}"),
             };
-            return ToolResult(WithLeaseNotice(name, text), isError: false, png);
+            return ToolResult(WithLeaseNotice(name, WithRefusedHosts(text)), isError: false, png);
         }
         catch (BusRefusal refusal)
         {
-            return ToolResult(WithLeaseNotice(name, $"refused ({refusal.Code}): {refusal.Message}"), isError: true);
+            return ToolResult(WithLeaseNotice(name, WithRefusedHosts($"refused ({refusal.Code}): {refusal.Message}")), isError: true);
         }
         catch (ArgumentException e)
         {
-            return ToolResult(e.Message, isError: true);
+            return ToolResult(WithRefusedHosts(e.Message), isError: true);
         }
     }
+
+    /// <summary>A host refused many times is told in the reply to the run's next tool call (<see cref="RefusedHostTally"/>).</summary>
+    private string WithRefusedHosts(string text) => refusedHosts?.TakeNotice() is { } notice ? $"{notice}\n\n{text}" : text;
 
     /// <summary>
     /// tell: the instruction, and for the Manager's tell with a card that names hosts (board plan/edit hosts), those not

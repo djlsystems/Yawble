@@ -214,6 +214,12 @@ public interface IHostRefusals
     /// <param name="method">CONNECT, or the plain-http request's method.</param>
     /// <param name="path">A plain-http request's path without its query; null for CONNECT.</param>
     HostAskOutcome Refused(string member, string host, string method, string? path);
+
+    /// <summary>
+    /// Where the host's ask stands now, raising nothing: Pending, Denied, AllowedNextRun, or None when no ask of it
+    /// waits or quiets.
+    /// </summary>
+    HostAskOutcome State(string member, string host) => HostAskOutcome.None;
 }
 
 /// <summary>What one run's gateway serves. Only the vhosts the run's CLI and mode need are on (least exposure).</summary>
@@ -231,6 +237,9 @@ public sealed record RunGatewaySpec(
     /// already hold. The bus vhost still requires the run token.
     /// </summary>
     public bool HostSignIn { get; init; }
+
+    /// <summary>Where the gateway counts the run's allowlist refusals per host; null counts nothing.</summary>
+    public RefusedHostTally? RefusedHosts { get; init; }
 
     /// <summary>The doctor's self-test gateway: its denials are not written to the gateway log (they are not a run's).</summary>
     public bool Quiet { get; init; }

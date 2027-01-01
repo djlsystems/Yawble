@@ -1336,7 +1336,7 @@ public sealed class SandboxLauncher(
                     if (refusal is not null && refusal.Code.RefusedBeforeLaunch()) end = RunEnd.StartFailed;
                     // grok -p exits 0 on a revoked credential: the gateway's log decides, not the exit code.
                     if (end is RunEnd.Completed or RunEnd.Failed && refusal is null && exit.Limit is null && verdict.CredentialRejected) end = RunEnd.Credential;
-                    var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason);
+                    var reason = ExplainRefusal(refusal) ?? refusal?.Describe() ?? ReasonFor(end, exit, compiled.Compute with { WallTimeoutSec = wall }, verdict.Reason, verdict.RefusedOften);
                     // A usage limit the gateway already recorded keeps its time and the reason above. A transcript that
                     // ends on a rate limit, and only that, sets the same instant on the record and the bus before Finish.
                     DateTimeOffset? limitedUntil = null;
@@ -1411,7 +1411,8 @@ public sealed class SandboxLauncher(
         return new LaunchOutcome(runKey, end, reason, exit, guardrails) { Refusal = refusal };
     }
 
-    internal static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null)
+    internal static string? ReasonFor(RunEnd end, SupervisedExit exit, ComputeLimits limits, string? credentialReason = null,
+        IReadOnlyList<Gateway.RefusedHost>? refused = null)
     {
         // A hard limit (the backend's, or the disk quota) is the run's end reason, word for word.
         var reason = exit.Limit is { } limit ? limit.Reason : end switch
@@ -1419,7 +1420,8 @@ public sealed class SandboxLauncher(
             RunEnd.Completed => null,
             RunEnd.Failed => $"the agent CLI exited with code {exit.ExitCode}",
             RunEnd.Timeout => RunTimeTexts.Timeout(limits.WallTimeoutSec, exit.TimeHit),
-            RunEnd.Idle => $"idle: no progress for {limits.IdleTimeoutSec} s",
+            // The words up to the seconds are read back by the board's time accounting: anything more goes after them.
+            RunEnd.Idle => $"idle: no progress for {limits.IdleTimeoutSec} s{Gateway.RefusedHostTally.Reason(refused ?? [])}",
             RunEnd.Stopped => "stopped by the person",
             RunEnd.Interrupted => "interrupted: the core stopped while this run was running",
             RunEnd.Credential => credentialReason ?? GatewayVerdict.CredentialReason,
