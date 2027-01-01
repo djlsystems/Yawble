@@ -499,6 +499,26 @@ public sealed class NetworkAskTests : IDisposable
         Assert.Contains("2 time(s)", line);
     }
 
+    [Fact]
+    public async Task TheStateOfAnAsk_IsReadWithoutRaisingOrCounting()
+    {
+        Assert.Equal(HostAskOutcome.None, _asks.State("Alpha/Bo", "registry.npmjs.org"));
+        Assert.Empty(_asks.Asks(pendingOnly: false));
+
+        _asks.Refused("Alpha/Bo", "registry.npmjs.org", "CONNECT", null);
+        _asks.Refused("Alpha/Bo", "pypi.org", "CONNECT", null);
+        Assert.Equal(HostAskOutcome.Pending, _asks.State("Alpha/Bo", "registry.npmjs.org"));
+        Assert.Equal(HostAskOutcome.None, _asks.State("Alpha/Priya", "registry.npmjs.org")); // another member's ask is not this one's
+        Assert.Equal(HostAskOutcome.None, _asks.State("Alpha/Bo", "localhost"));
+        Assert.Equal(HostAskOutcome.None, _asks.State("Alpha/Nobody", "pypi.org"));
+        Assert.All(_asks.Asks(), a => Assert.Equal(1, a.Count));
+
+        await _asks.AnswerAsync(_asks.Asks().Single(a => a.Host == "pypi.org").Id, NetworkAskChoices.Deny, null, Ct);
+        Assert.Equal(HostAskOutcome.Denied, _asks.State("Alpha/Bo", "pypi.org"));
+        await _asks.AnswerAsync(_asks.Asks().Single().Id, NetworkAskChoices.Agent, null, Ct);
+        Assert.Equal(HostAskOutcome.AllowedNextRun, _asks.State("Alpha/Bo", "registry.npmjs.org"));
+    }
+
     // ------------------------------------------------------------------ the gateway
 
     [Fact]
