@@ -230,6 +230,15 @@ async function poll() {
   if (watched) { watched = false; emit('discovered'); }
 }
 
+type OtherRule = DiscoverChecklistData['otherRules'][number];
+/** A read-only lookups rule in plain words, with where; null for any other rule. Its pattern is never shown. */
+function readOnlyText(r: OtherRule) {
+  const where = r.readOnly ?? (r.pattern === 'api <read-only:team>' ? 'team' : r.pattern === 'api <read-only:any>' ? 'any' : null);
+  if (where === null) return null;
+  if (where === 'any') return 'Read-only GitHub lookups in any repository your GitHub sign-in can read';
+  return `Read-only GitHub lookups in ${r.teamId === null ? "each team's own repositories" : "the team's repositories"}`;
+}
+
 /** Removes a rule the checklist has no row for (a group's prefix, a second rule for a row, a typed pattern), then reloads. */
 async function removeRule(id: number) {
   if (removingRule.value !== null) return;
@@ -382,12 +391,12 @@ defineExpose({ dirtyCount, start, save });
     </template>
     <template v-if="data && data.otherRules.length">
       <h4>Other rules</h4>
-      <ul class="small mono other" data-test="discover-other">
+      <ul class="small other" data-test="discover-other">
         <li v-for="r in data.otherRules" :key="r.id" :data-test="`other-${r.id}`">
-          <span :class="r.decision" :data-test="`other-pattern-${r.id}`">{{ r.pattern }} &rarr; {{ r.decision }}</span>
+          <span :class="[r.decision, { mono: !readOnlyText(r) }]" :data-test="`other-pattern-${r.id}`">{{ readOnlyText(r) ?? r.pattern }} &rarr; {{ r.decision }}</span>
           <span v-if="r.commit" class="muted" :data-test="`other-commit-${r.id}`">any commit of the team's repository</span>
           <span class="muted" :data-test="`other-scope-${r.id}`">{{ r.teamId === null ? 'every team' : (teams.find((t) => t.id === r.teamId)?.name ?? `team ${r.teamId}`) }}</span>
-          <button class="mini" :data-test="`other-remove-${r.id}`" :aria-label="`Remove rule ${r.pattern}`" :disabled="removingRule !== null" @click="removeRule(r.id)"><BusyLabel :busy="removingRule === r.id" text="Removing…">Remove</BusyLabel></button>
+          <button class="mini" :data-test="`other-remove-${r.id}`" :aria-label="`Remove rule ${readOnlyText(r) ?? r.pattern}`" :disabled="removingRule !== null" @click="removeRule(r.id)"><BusyLabel :busy="removingRule === r.id" text="Removing…">Remove</BusyLabel></button>
         </li>
       </ul>
     </template>
@@ -428,5 +437,5 @@ defineExpose({ dirtyCount, start, save });
 .check { display: flex; gap: 4px; align-items: center; }
 h4 { margin: 8px 0 4px; font-size: 13px; }
 .other { list-style: none; margin: 0; padding: 0; }
-.other li { display: flex; gap: 8px; align-items: center; }
+.other li { display: flex; flex-wrap: wrap; gap: 2px 8px; align-items: center; overflow-wrap: anywhere; }
 </style>

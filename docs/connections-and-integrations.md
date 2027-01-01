@@ -558,15 +558,42 @@ A call that asks first shows on the team's page with the agent's reason and the 
 |---|---|
 | **Approve once** | Runs this call only. |
 | **Always allow** | Runs it and allows this command from now on. |
+| **Always allow read-only GitHub lookups** | Runs it and allows `gh api` lookups that only read from now on. Shown in place of **Always allow** for such a lookup. |
 | **Always allow, any commit** | Runs it and allows this exact line from now on with any commit of the team's repository in place of its commit sha. Offered only for the pass-through lines described below. |
 | **Keep asking** | Runs it and keeps asking each time. |
 | **Decline** | Does not run it. You can add a note for the agent. |
 | **Never** | Does not run it and turns this command off. |
 
-**Always allow**, **Always allow, any commit**, **Keep asking** and **Never** apply to **this team** or **every team**,
-as you choose. They save an ordinary rule, which you can edit or remove later. An approval is remembered for the command
-you saw, never for a whole family of commands. Pass-through commands (`gh api`, `az rest`, anything named `api`, `rest`
-or `graphql`) are remembered only as the exact line. A tool that reveals a sign-in cannot be always allowed.
+**Always allow**, **Always allow read-only GitHub lookups**, **Always allow, any commit**, **Keep asking** and **Never**
+apply to **this team** or **every team**, as you choose. They save an ordinary rule, which you can edit or remove later. Apart
+from the read-only lookups below, an approval is remembered for the command you saw, never for a whole family of
+commands. Pass-through commands (`gh api`, `az rest`, anything named `api`, `rest` or `graphql`) are otherwise
+remembered only as the exact line. A tool that reveals a sign-in cannot be always allowed. When nothing can be always
+allowed, the request shows why and has no Always button.
+
+**Always allow read-only GitHub lookups** is for a `gh api` line that only reads something in a repository. Beside it
+you choose where the lookups may run:
+
+- **the team's repositories** (the choice it starts on). With **every team**, this means the repositories of whichever
+  team makes the call.
+- **any repository your GitHub sign-in can read**. This includes your other private repositories, and the agents can read
+  what is in them. It is the only choice when the repository in the request is not one of the team's, and the request
+  says so.
+
+A line counts as read-only when all of these hold:
+
+- it is `gh api` with one address under `repos/<owner>/<repo>` (a path or a full `https` address), on github.com or the
+  host of one of the team's repositories;
+- every option is on a short list that cannot change anything, such as `--method GET`, `--paginate`, `--include`,
+  `--jq` or `--template` with a harmless expression, and the `Accept` or `X-GitHub-Api-Version` header.
+
+Everything else still asks as before: another method (`POST`, `PATCH`, `DELETE`), a field or body (`-f`, `-F`,
+`--input`), `graphql`, an address outside `repos/`, an unknown option, and a `--jq` or `--template` expression that reads
+anything outside the answer, such as an environment variable. A deny rule still wins. Every call the rule allows is
+logged with that rule.
+
+To take it back, open the `gh` integration's checklist. The rule is listed under **Other rules** in plain words, with
+where it applies, and has a **Remove** button.
 
 **Always allow, any commit** is for a pass-through line whose only changing part is a commit, such as moving a branch to
 a new commit: `gh api -X PATCH repos/<owner>/<repo>/git/refs/heads/master -f sha=<sha> -F force=false`. The rule saved
