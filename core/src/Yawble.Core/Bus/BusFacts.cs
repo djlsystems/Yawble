@@ -152,4 +152,16 @@ internal static class BusFacts
         }
         return heads;
     }
+
+    /// <summary>
+    /// The deliverables among these that a deleted copy of a team left and the team brought back, each with the row that came back
+    /// (<see cref="DeliverableKeys.Replaced"/>). The teams' uids are read only when a deleted team left one of them.
+    /// </summary>
+    internal static IReadOnlyDictionary<long, long> ReplacedOf(BusStore store, IReadOnlyList<(DeliverableHead Head, TeamRow Team, MemberRef? Owner)> heads,
+        IReadOnlyDictionary<long, TeamRow> teamById)
+    {
+        if (!heads.Any(h => h.Head is { RowTeam: { } t, Number: not null } && !teamById.ContainsKey(t))) return new Dictionary<long, long>();
+        var uids = store.TeamKeys().Where(t => t.Uid.Length > 0).ToDictionary(t => t.TeamId, t => Guid.Parse(t.Uid));
+        return new DeliverableKeys(uids, heads.Select(h => h.Head)).Replaced([.. heads.Select(h => (h.Head, h.Team.Id))]);
+    }
 }

@@ -1208,7 +1208,33 @@ public https sites that are not on their allowlist, without a network request fo
     union: two runs over the same hour count 1 hour), at most the bucket's real length (23 or 25 hours on a DST day)
     and at most agentMs; **agents** the distinct members with a run in it; **peakAgents** the most runs going at one
     moment (a run ending as another starts does not overlap it).
+  - A team that moved to another computer and came back counts once. Its old copy here has to be deleted before it can come
+    back, and that copy's deliverables and host runs stay in the log: one of them is not counted when the team has the
+    same one itself (the same key, below), and the team's own says when it ended. The Deliverables page, its counts and the
+    completed-today number leave such a deliverable out in the same way, and so do the Goals page's counts. A question
+    that was open at the move is asked once: the one in the team's own deliverable. What a deleted team left still counts when no
+    team came back with it, or when another team has its name.
   - A bad bucket, date, zone or filter, from after to, or more than 1,000 buckets is a bad-request error.
+  - Three optional parameters are for a caller that adds up several computers, since two of them hold the same team
+    after a move or an import of a team file. Left out or null, the answer is as above.
+    - **teams** `true` adds `teams`: `[{ uid, movedAway, arrived }]`, every team with work in the buckets' range,
+      archived ones too. **movedAway**: the team is archived here because this computer moved it to another one.
+      **arrived**: when the team was imported here (UTC), or null when that is not known: an import leaves its time
+      only beside the team's backlog items, so a team that had none then, a team imported as a copy and a team made
+      here all have null.
+    - **rows** `[uid, ...]` adds `rows`: for each of these teams that is here `{ team, deliverables: [[key, endMs]],
+      runs: [[key, memberKey, startMs, endMs]], scripts: [[key, endMs]], hosts: [[key, endMs]] }`, its work that
+      touches the buckets' range (from the first bucket's start to the last one's end, which can be wider than from and
+      to). Times are Unix milliseconds; null means not ended. A deliverable's endMs is when it was ended; an expired one
+      still counts in the buckets up to its last activity, which is earlier. More than 50,000 rows in all: no `rows`,
+      but `rowsTooMany: true`.
+    - **except** `{ uid: { deliverables, runs, scripts, hosts } }`, each a list of keys, gives the buckets without
+      exactly those pieces. Each list stands alone: leaving out a deliverable does not leave out its runs. Uids and keys
+      not known here are ignored. It does not change `teams` and `rows`.
+    - A **key** is the same on every computer that holds the piece, and says nothing about it: a hash of the team's uid,
+      the kind, the piece's number in the team and when it began. Work done later in two copies of a team has different
+      keys, even under the same number. A team **imported as a copy** is a new team with its own uid, so none of its
+      keys match the original's.
   - Over the Cloud Link every viewer reads it, a Workgroup Visitor too, as a Workgroup Visitor reads the Deliverables
     page. Reading them is not in the audit log.
 - **Documents**: each team has a shared documents folder for reports, specs and plans. The list shows each entry's

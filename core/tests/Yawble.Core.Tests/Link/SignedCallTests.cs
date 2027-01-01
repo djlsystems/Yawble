@@ -280,6 +280,9 @@ public class SignedCallTests
         // The site's reads run as they did, stats.workSeries too.
         foreach (var m in new[] { "org.summary", "org.summary.watch", "org.summary.unwatch", "logs.tail", "logs.untail", "stats.workSeries" })
             Assert.Null((await fx.AnswerAsync(fx.Call(m, null, "org dashboard", "read", session: CloudLink.HubSession)))["error"]);
+        // With every parameter it takes for teams that two computers hold.
+        var shared = JsonNode.Parse("""{"from":"2026-11-01","to":"2026-11-30","teams":true,"rows":["0193a000-0000-7000-8000-000000000001"],"except":{"0193a000-0000-7000-8000-000000000001":{"runs":["abcdefghijklmnop"]}}}""")!.AsObject();
+        Assert.Null((await fx.AnswerAsync(fx.Call("stats.workSeries", shared, "org dashboard", "read", session: CloudLink.HubSession)))["error"]);
 
         // Only with read access, only those methods, only in the site's own session.
         Assert.Equal("remote_unsigned", Code(await fx.AnswerAsync(fx.Call("org.summary", null, "org dashboard", "full", session: CloudLink.HubSession))));
