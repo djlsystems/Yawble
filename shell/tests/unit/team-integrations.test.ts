@@ -161,6 +161,69 @@ describe('remember-choice approvals', () => {
     await flushPromises();
   });
 
+  const lookup = (teamRepo = true, o: Record<string, unknown> = {}) => ask({ command: 'gh api repos/acme-lab/widgets/commits', action: 'api repos/acme-lab/widgets/commits', readOnlyLookup: { repo: 'acme-lab/widgets', teamRepo }, alwaysReason: null, ...o });
+  const approved = (calls: { method: string; params: any }[]) => calls.filter((c) => c.method === 'integrations.approve').map((c) => c.params);
+  const radio = (w: any, which: 'team' | 'any') => w.get(`[data-test=ask-read-${which}]`).element as HTMLInputElement;
+
+  it('a read-only lookup offers the lookups button in place of Always allow, on the team\'s repositories', async () => {
+    const { w, calls } = mountView(lookup());
+    await flushPromises();
+    expect(w.get('[data-test=ask-always-read]').text()).toBe('Always allow read-only GitHub lookups');
+    expect(w.find('[data-test=ask-always]').exists()).toBe(false);
+    expect(w.findAll('[data-test=ask-read-where] label').map((l) => l.text())).toEqual(["the team's repositories", 'any repository your GitHub sign-in can read']);
+    expect(radio(w, 'team').checked).toBe(true);
+    expect(radio(w, 'team').disabled).toBe(false);
+    expect(w.find('[data-test=ask-read-outside]').exists()).toBe(false);
+    expect(w.find('[data-test=ask-read-any-warning]').exists()).toBe(false);
+    expect(w.get('[data-test=ask-action]').text()).toBe('Keep asking and Never remember as api repos/acme-lab/widgets/commits');
+    expect(w.get('[data-test=ask-scope]').attributes('title')).toContain('Applies to Always allow read-only GitHub lookups, Keep asking and Never');
+    await w.get('[data-test=ask-always-read]').trigger('click');
+    await flushPromises();
+    expect(approved(calls)).toEqual([{ id: 12, remember: 'always-read-team', scope: 'team' }]);
+  });
+
+  it('any repository warns what it includes and sends always-read-any with the chosen scope', async () => {
+    const { w, calls } = mountView(lookup());
+    await flushPromises();
+    await w.get('[data-test=ask-read-any]').setValue(true);
+    expect(w.get('[data-test=ask-read-any-warning]').text()).toBe('Any repository includes your other private repositories: the agents can read what is in them.');
+    await w.get('[data-test=ask-scope]').setValue('all');
+    await w.get('[data-test=ask-always-read]').trigger('click');
+    await flushPromises();
+    expect(approved(calls)).toEqual([{ id: 12, remember: 'always-read-any', scope: 'all' }]);
+  });
+
+  it('a repository outside the team leaves only any repository and says why', async () => {
+    const { w, calls } = mountView(lookup(false, { canAlways: false }));
+    await flushPromises();
+    expect(radio(w, 'team').disabled).toBe(true);
+    expect(radio(w, 'team').checked).toBe(false);
+    expect(radio(w, 'any').checked).toBe(true);
+    expect(w.get('[data-test=ask-read-outside]').text()).toBe("acme-lab/widgets is not one of the team's repositories, so the lookups can only be allowed in any repository your GitHub sign-in can read.");
+    expect(w.find('[data-test=ask-read-any-warning]').exists()).toBe(true);
+    await w.get('[data-test=ask-always-read]').trigger('click');
+    await flushPromises();
+    expect(approved(calls)).toEqual([{ id: 12, remember: 'always-read-any', scope: 'team' }]);
+  });
+
+  it('a reason why nothing can be always allowed shows, with no Always button', async () => {
+    const reason = 'This line sends a file, so it is asked every time.';
+    const { w } = mountView(ask({ canAlways: false, readOnlyLookup: null, alwaysReason: reason }));
+    await flushPromises();
+    expect(w.get('[data-test=ask-always-reason]').text()).toBe(reason);
+    for (const id of ['ask-always', 'ask-always-read', 'ask-always-commit']) expect(w.find(`[data-test=${id}]`).exists()).toBe(false);
+    for (const id of ['ask-approve', 'ask-keep-asking', 'ask-decline', 'ask-never']) expect(w.find(`[data-test=${id}]`).exists()).toBe(true);
+    expect(w.get('[data-test=ask-scope]').attributes('title')).toBe('Applies to Keep asking and Never');
+  });
+
+  it('an older core without the new fields leaves the card as it was', async () => {
+    const { w } = mountView(ask());
+    await flushPromises();
+    expect(w.find('[data-test=ask-always]').exists()).toBe(true);
+    for (const id of ['ask-always-read', 'ask-read-where', 'ask-read-outside', 'ask-read-any-warning', 'ask-always-reason']) expect(w.find(`[data-test=${id}]`).exists()).toBe(false);
+    expect(w.get('[data-test=ask-action]').text()).toBe('remembers as pr merge');
+  });
+
   it('always allow is hidden when the ask cannot be always-allowed', async () => {
     const { w } = mountView(ask({ canAlways: false }));
     await flushPromises();
