@@ -84,11 +84,11 @@ reads the same clock as `Stopwatch`), so each system decides whether the time th
 | --- | --- | --- |
 | Windows | [`QueryPerformanceCounter`](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) | Counts, toward every limit above. |
 | Linux | [`CLOCK_MONOTONIC`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html) | Does not count. |
-| macOS | [`CLOCK_UPTIME_RAW`](https://manp.gs/mac/3/clock_settime) | Does not count. |
+| macOS | [`CLOCK_UPTIME_RAW`](https://raw.githubusercontent.com/apple-oss-distributions/Libc/main/gen/clock_gettime.3) | Does not count. |
 
 So on Windows a run can reach a limit while the computer sleeps, and ends when it wakes. On Linux and macOS a run goes on
-after sleep with the time it had left. Which clock .NET reads on Linux and macOS is described in
-[dotnet/runtime issue 77945](https://github.com/dotnet/runtime/issues/77945).
+after sleep with the time it had left. Which clock .NET 10 reads on each system is in its source,
+[`minipal_hires_ticks`](https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/src/native/minipal/time.c).
 
 ## Run slots
 
