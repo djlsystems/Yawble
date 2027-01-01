@@ -123,9 +123,12 @@ public sealed class RefusedHostRunTests
         for (var i = 0; i < times; i++) await cli.RefusedAsync(host);
     }
 
-    private static async Task IdleEndAsync(Rig rig, FakeProcess p)
+    /// <summary>Moves to the idle end; <paramref name="stillRefused"/> are refused once more 5 minutes before it.</summary>
+    private static async Task IdleEndAsync(Rig rig, Cli cli, FakeProcess p, params string[] stillRefused)
     {
-        rig.Clock.Advance(TimeSpan.FromSeconds(1800));
+        rig.Clock.Advance(TimeSpan.FromSeconds(1500));
+        foreach (var host in stillRefused) await cli.RefusedAsync(host);
+        rig.Clock.Advance(TimeSpan.FromSeconds(300));
         await Wait.UntilAsync(() => p.TryWait() is not null, "the idle end");
     }
 
@@ -174,12 +177,12 @@ public sealed class RefusedHostRunTests
             // A call refused for its arguments carries the notice too: it is not lost there.
             notice = await ToolAsync(cli, "blocked", new JsonObject { ["reason"] = "no", ["requests"] = "host:1" });
             after = await ProgressAsync(cli);
-            await IdleEndAsync(rig, p);
+            await IdleEndAsync(rig, cli, p, "a.example.com", "b.example.com");
         });
 
         Assert.StartsWith($"[refused website] a.example.com: refused 14 times in this run. {Pending}\nb.example.com: refused 11 times in this run. {Pending}\n\nrequests is a list", notice);
         Assert.StartsWith("ok: ", after);
-        Assert.Equal("idle: no progress for 1800 s; possible cause: a.example.com (refused 14 times) and b.example.com (refused 11 times) are not allowed for this agent", reason);
+        Assert.Equal("idle: no progress for 1800 s; possible cause: a.example.com (refused 15 times) and b.example.com (refused 12 times) are not allowed for this agent", reason);
     }
 
     [Fact]
@@ -197,14 +200,14 @@ public sealed class RefusedHostRunTests
             await cli.RefusedAsync("api.iconify.design"); // this run's list is the one it started with
             allowed = await ProgressAsync(cli);
             then = await ProgressAsync(cli);
-            await IdleEndAsync(rig, p);
+            await IdleEndAsync(rig, cli, p, "api.iconify.design");
         });
 
         Assert.StartsWith($"[refused website] api.iconify.design: refused 12 times in this run. {Pending}\n\nok: ", first);
         Assert.StartsWith("[refused website] api.iconify.design: refused 13 times in this run. It is allowed now, but only from your next run: it stays refused in this one. " +
                           "Stop the command that keeps asking for it and hand back blocked on api.iconify.design, so the work is retried in a new run.\n\nok: ", allowed);
         Assert.StartsWith("ok: ", then);
-        Assert.Equal("idle: no progress for 1800 s; possible cause: api.iconify.design was not allowed for this run and was refused 13 times", reason);
+        Assert.Equal("idle: no progress for 1800 s; possible cause: api.iconify.design was not allowed for this run and was refused 14 times", reason);
     }
 
     [Fact]
@@ -217,10 +220,27 @@ public sealed class RefusedHostRunTests
         {
             await RefusedAsync(cli, "api.iconify.design", 9);
             answer = await ProgressAsync(cli);
-            await IdleEndAsync(rig, p);
+            await IdleEndAsync(rig, cli, p);
         });
 
         Assert.StartsWith("ok: ", answer);
+        Assert.Equal("idle: no progress for 1800 s", reason);
+    }
+
+    [Fact]
+    public async Task ManyRefusalsThatStoppedBeforeTheLastFiveMinutes_KeepTheIdleWords()
+    {
+        await using var rig = await Rig.StartAsync();
+
+        var (_, reason) = await rig.RunAsync(async (cli, p) =>
+        {
+            rig.Clock.Advance(TimeSpan.FromSeconds(1230));
+            await RefusedAsync(cli, "api.iconify.design", 169);
+            Assert.Null(p.TryWait());
+            rig.Clock.Advance(TimeSpan.FromSeconds(570));
+            await Wait.UntilAsync(() => p.TryWait() is not null, "the idle end");
+        });
+
         Assert.Equal("idle: no progress for 1800 s", reason);
     }
 

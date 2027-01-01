@@ -3,7 +3,10 @@ using Yawble.Core.Integrations;
 
 namespace Yawble.Core.Gateway;
 
-/// <summary>A host one run was refused <see cref="RefusedHostTally.Many"/> times or more, as the run's end reason names it.</summary>
+/// <summary>
+/// A host one run was refused <see cref="RefusedHostTally.Many"/> times or more, the last time no longer than
+/// <see cref="RefusedHostTally.Recent"/> ago, as the run's end reason names it.
+/// </summary>
 /// <param name="AllowedSince">It has been allowed since the run started (from the next run on).</param>
 public sealed record RefusedHost(string Host, int Count, bool AllowedSince);
 
@@ -11,15 +14,20 @@ public sealed record RefusedHost(string Host, int Count, bool AllowedSince);
 /// How often one run was refused each host because it is not on the run's allowlist (any port; CONNECT, plain http and
 /// Read the web). A program retrying one can keep a run busy until the idle limit ends it, and its tool may swallow the
 /// 403's words, so a host refused <see cref="Many"/> times is told to the agent in its next bus tool answer
-/// (<see cref="TakeNotice"/>) and named in an idle end's reason (<see cref="Reason"/>). The run's gateway counts; its bus
+/// (<see cref="TakeNotice"/>). An idle end's reason names it (<see cref="Reason"/>) only when it was still being refused
+/// close to the end: a run that went on after the refusals stopped did not end on them. The run's gateway counts; its bus
 /// server and verdict read. Safe to use from parallel requests.
 /// </summary>
 /// <param name="member">The run's member, "Team/Name".</param>
 /// <param name="asks">Where the host's network ask stands (read when it is said, not when it was refused).</param>
-public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks)
+/// <param name="clock">Times the refusals as elapsed time, so a change of the computer's clock does not matter.</param>
+public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks, TimeProvider clock)
 {
     /// <summary>Refusals of one host from which the agent is told, and an idle end names it.</summary>
     public const int Many = 10;
+
+    /// <summary>How long after its last refusal a host is still named in an end reason.</summary>
+    public static readonly TimeSpan Recent = TimeSpan.FromMinutes(5);
 
     /// <summary>The most hosts one notice names; the rest come with the next answers.</summary>
     public const int MaxHostsPerNotice = 5;
@@ -30,6 +38,8 @@ public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks)
     private sealed class Entry
     {
         public int Count;
+        /// <summary>The clock's timestamp at the last refusal.</summary>
+        public long Last;
         public bool ReadOnly;
         // Under _telling only: what the agent was already told of this host.
         public bool Told, ToldAllowed;
@@ -49,6 +59,7 @@ public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks)
         {
             if (!_hosts.TryGetValue(host, out var entry)) _hosts[host] = entry = new Entry();
             entry.Count++;
+            entry.Last = clock.GetTimestamp();
             entry.ReadOnly |= readOnly;
         }
     }
@@ -59,6 +70,12 @@ public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks)
         lock (_lock)
             return [.. _hosts.Where(h => h.Value.Count >= Many).OrderByDescending(h => h.Value.Count).ThenBy(h => h.Key, StringComparer.Ordinal)
                 .Select(h => (h.Key, h.Value.Count, h.Value.ReadOnly, h.Value))];
+    }
+
+    private TimeSpan SinceLast(Entry entry)
+    {
+        lock (_lock)
+            return clock.GetElapsedTime(entry.Last);
     }
 
     private HostAskOutcome State(string host)
@@ -74,8 +91,9 @@ public sealed class RefusedHostTally(string member, Func<IHostRefusals?> asks)
         }
     }
 
+    /// <summary>The hosts an end reason names, asked at the run's end: refused often, and still <see cref="Recent"/>ly.</summary>
     public IReadOnlyList<RefusedHost> Refused() =>
-        [.. ManyNow().Select(h => new RefusedHost(h.Host, h.Count, State(h.Host) == HostAskOutcome.AllowedNextRun))];
+        [.. ManyNow().Where(h => SinceLast(h.Entry) <= Recent).Select(h => new RefusedHost(h.Host, h.Count, State(h.Host) == HostAskOutcome.AllowedNextRun))];
 
     /// <summary>
     /// What the agent is told now, or null: each host that reached <see cref="Many"/> once, and once more if it has been

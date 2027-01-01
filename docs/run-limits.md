@@ -71,12 +71,13 @@ Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress 
 
 **An idle end after many refused requests names the website.** A program that retries a website its run is refused can
 keep a run busy until the idle limit ends it: a refused request is not a progress call. When the run was refused a host
-10 times or more because it is not on the agent's allowlist (any port; HTTPS, plain http and Read the web), the idle
-reason goes on after the usual words: `idle: no progress for 1800 s; possible cause: api.iconify.design is not allowed
-for this agent and was refused 169 times`. Several hosts are listed most refused first, at most three, then `and N
+10 times or more because it is not on the agent's allowlist (any port; HTTPS, plain http and Read the web), and the
+last of those refusals was within 5 minutes before the end, the
+idle reason goes on after the usual words: `idle: no progress for 1800 s; possible cause: api.iconify.design is not
+allowed for this agent and was refused 169 times`. Several hosts are listed most refused first, at most three, then `and N
 more`. When a listed host, or one counted in `N more`, was allowed while the run went on, the words are `was not
 allowed for this run`. The agent is also told during the run (features.md, Network requests). No command is ended, and
-the limit is the same.
+the limit is the same. A host whose refusals stopped earlier is not named: the run went on after them.
 
 A run that ended at its limit after waiting in the queue says so: `timeout: ended at the N s wall-clock limit; it also waited 1 h 45 min for the heavy-work lease`. Which limit ended the run, and the time it waited, are fixed when the core decides to end the run. When both limits are reached at the same poll, the reason names the work-time limit.
 

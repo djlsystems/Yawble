@@ -87,7 +87,10 @@ public sealed record GatewayVerdict(bool CredentialRejected, int DeniedConnects,
     /// <summary>A limit with no time to wait for (Yawble Cloud's monthly usage limit): held until a person acts or the cloud accepts calls.</summary>
     public bool UsageUntimed { get; init; }
 
-    /// <summary>The hosts off the allowlist the run was refused many times (<see cref="Gateway.RefusedHostTally"/>).</summary>
+    /// <summary>
+    /// The hosts off the allowlist the run was refused many times and until shortly before now
+    /// (<see cref="Gateway.RefusedHostTally"/>).
+    /// </summary>
     public IReadOnlyList<Gateway.RefusedHost> RefusedOften { get; init; } = [];
 
     public static GatewayVerdict Clean { get; } = new(false, 0, []);
@@ -133,6 +136,9 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
     public TimeSpan Idle => _held ? TimeSpan.Zero : clock.GetElapsedTime(Interlocked.Read(ref _lastCall));
 
     public bool Held => _held;
+
+    /// <summary>The clock the idle time is measured with.</summary>
+    public TimeProvider Clock => clock;
 
     public void Touch()
     {
