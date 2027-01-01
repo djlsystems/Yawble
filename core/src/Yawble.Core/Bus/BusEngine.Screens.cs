@@ -56,8 +56,8 @@ public sealed partial class BusEngine
         Screens.DeliverablesPageAsync(teamId, q, state, limit, include, retros, ct, zone);
 
     public Task<WorkSeriesPage> WorkSeriesAsync(long? teamId, string? q, string? state, Func<long, bool>? include, bool retros,
-        DateTimeOffset from, DateTimeOffset to, string? bucket, TimeZoneInfo zone, CancellationToken ct) =>
-        Screens.WorkSeriesAsync(teamId, q, state, include, retros, from, to, bucket, zone, ct);
+        DateTimeOffset from, DateTimeOffset to, string? bucket, TimeZoneInfo zone, CancellationToken ct, Stats.WorkSeriesAsk? ask = null) =>
+        Screens.WorkSeriesAsync(teamId, q, state, include, retros, from, to, bucket, zone, ct, ask);
 
     public Task<DeliverableRow?> DeliverableRowAsync(long deliverable, CancellationToken ct = default) => Screens.DeliverableRowAsync(deliverable, ct);
 
