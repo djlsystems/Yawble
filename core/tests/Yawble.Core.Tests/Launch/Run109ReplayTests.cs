@@ -33,6 +33,7 @@ public class Run109ReplayTests
     {
         var table = new FakeProcessTable();
         var p = new FakeProcess(RunKind.Headless);
+        var before = RunTree.ListBefore(table); // as the launcher reads it, just before the spawn
         var root = table.Add(p.Id, table.Self);
         // All before the first Observe: the shell starts the build in its group and exits; launchd adopts the build.
         var shell = table.Add(25720, root, group: 25720);
@@ -44,7 +45,7 @@ public class Run109ReplayTests
         Assert.Equal(1, table.Get(build).ParentPid);
         int[] run = [build, wrapper, exec, sleep];
 
-        var tree = new RunTree(table, root, Fast);
+        var tree = new RunTree(table, root, Fast, before);
         // The exec.cmd's cwd is under yr-283eebe3/MSBuildTemp.
         var holders = new FakeRunFolderHolders(table, RunFolder, exec);
         int[]? aliveAtTreeGone = null;

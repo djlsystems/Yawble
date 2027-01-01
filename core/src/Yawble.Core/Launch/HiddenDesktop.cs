@@ -247,9 +247,14 @@ public static class ShownWindows
         string.IsNullOrWhiteSpace(s) ? "" : string.Join(' ', s.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 }
 
-/// <summary>A member run's process with its hidden desktop: the desktop is released after the process is disposed.</summary>
-internal sealed class DesktopSandboxProcess(ISandboxProcess inner, RunDesktop desktop) : ISandboxProcess, IShownWindows
+/// <summary>
+/// A member run's process with its hidden desktop: the desktop is released after the process is disposed. The run's
+/// processes are listed by the process inside (its job), where that can.
+/// </summary>
+internal sealed class DesktopSandboxProcess(ISandboxProcess inner, RunDesktop desktop) : ISandboxProcess, IShownWindows, IRunProcessSource
 {
+    public IReadOnlyList<int>? RunProcessIds() => (inner as IRunProcessSource)?.RunProcessIds();
+
     public int Id => inner.Id;
     public Stream? Output => inner.Output;
     public Stream? Error => inner.Error;

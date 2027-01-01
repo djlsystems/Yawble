@@ -65,6 +65,36 @@ public sealed class ScriptHostTaskTests : IDisposable
         return ask!;
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AnApprovedTaskIsGivenItsThirtySecondsToAppear(int hours)
+    {
+        await _f.SaveAsync(_f.Def());
+        var clock = new SteppedTimeProvider();
+        var runs = new HostTaskScriptRuns(_f.Svc, _store) { PollEvery = TimeSpan.FromMilliseconds(20), Clock = clock };
+        var calls = new ScriptCalls(new NoTells(), _store, null, _ => null, () => true, _ => []) { HostTasks = Task.FromResult<IScriptHostTasks?>(runs) };
+        var call = calls.CallAsync(Run(), "hostTask.run", Task_(), _waits, Ct);
+        var ask = await WaitingAsk();
+        using (var c = new Microsoft.Data.Sqlite.SqliteConnection(_f.Db.ConnectionString))
+        {
+            // Approved, and its run is not recorded yet (here it never is).
+            c.Open();
+            using var cmd = c.CreateCommand();
+            cmd.CommandText = "UPDATE integration_asks SET state = 'approved' WHERE id = $id;";
+            cmd.Parameters.AddWithValue("$id", ask.Id);
+            Assert.Equal(1, cmd.ExecuteNonQuery());
+        }
+        await clock.PolledAfterAsync(2);
+        clock.Advance(TimeSpan.FromSeconds(15));
+        clock.JumpWall(TimeSpan.FromHours(hours));
+        await Task.WhenAny(call, clock.PolledAfterAsync(3));
+        Assert.False(call.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(15));
+        var refused = await Assert.ThrowsAsync<ScriptRefusal>(() => call.WaitAsync(TimeSpan.FromSeconds(8), Ct));
+        Assert.Contains("but it did not start", refused.Message);
+    }
+
     [Fact]
     public async Task UnderAStandingApproval_TheTaskStartsAtOnce_AndTheCallReturnsItsOutcome()
     {

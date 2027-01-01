@@ -92,7 +92,7 @@ public sealed class RunSupervisor
     private readonly TimeProvider _clock;
     private readonly SupervisorOptions _options;
     private volatile bool _stopRequested;
-    private readonly Func<DateTimeOffset?>? _answeredAt;
+    private readonly Func<long?>? _answeredAt;
     private readonly RunTree? _tree;
     private readonly Action? _treeGone;
     private readonly IRunFolderHolders? _holders;
@@ -101,6 +101,7 @@ public sealed class RunSupervisor
     private readonly DiskQuota? _disk;
     private readonly Bus.IRunTime? _runTime;
 
+    /// <param name="answeredAt">When the final answer was seen, as a timestamp of <paramref name="clock"/> (<see cref="FinalAnswer.At"/>); null until then.</param>
     /// <param name="runTime">
     /// The run's time: with it the wall limit counts work time (the time since the start minus the time queued for the
     /// heavy-work lease) and the run ends at its bound at the latest; without it the limit counts from the start.
@@ -113,7 +114,7 @@ public sealed class RunSupervisor
     /// <param name="disk">The run's disk quota: over it, the run's tree is killed and the run ends with the disk limit; measured once more when the run ends on its own.</param>
     public RunSupervisor(ISandboxProcess process, int wallTimeoutSec, int idleTimeoutSec, RunActivity activity,
         IRunOutput? output, TimeProvider? clock = null, SupervisorOptions? options = null, IRunOutput? errorOutput = null,
-        Func<DateTimeOffset?>? answeredAt = null, RunTree? tree = null, Action? treeGone = null,
+        Func<long?>? answeredAt = null, RunTree? tree = null, Action? treeGone = null,
         IRunFolderHolders? holders = null, string? runFolder = null, Action<string>? log = null, DiskQuota? disk = null,
         Bus.IRunTime? runTime = null)
     {
@@ -242,9 +243,10 @@ public sealed class RunSupervisor
 
     private SupervisedExit Supervise(CancellationToken shutdown, long started)
     {
-        var begun = _clock.GetUtcNow();
-        var deadline = begun + _wall;
-        _runTime?.Begin(begun);
+        // Every limit here is measured in elapsed time, never between two clock times: setting the computer's clock
+        // forward ends no run, and setting it back gives none more time.
+        var begun = _clock.GetTimestamp();
+        _runTime?.Begin();
         while (true)
         {
             _tree?.Observe();
@@ -255,21 +257,20 @@ public sealed class RunSupervisor
                 var limit = d.TimedOut ? null : d.Limit ?? _disk?.Final();
                 var end = d.TimedOut ? RunEnd.Timeout : limit is not null ? RunEnd.Failed : d.ExitCode == 0 ? RunEnd.Completed : RunEnd.Failed;
                 // The sandbox's own timeout is the run's bound: it ended the run itself, and the limit is named now.
-                var sandboxHit = d.TimedOut && _runTime is { } sandboxTime ? TimeLimitHit.Decide(sandboxTime, _clock.GetUtcNow(), sandboxEnded: true) : null;
+                var sandboxHit = d.TimedOut && _runTime is { } sandboxTime ? TimeLimitHit.Decide(sandboxTime, sandboxEnded: true) : null;
                 return new SupervisedExit(end, d.TimedOut ? null : d.ExitCode, d.TimedOut, _clock.GetElapsedTime(started), null, false, Limit: limit, TimeHit: sandboxHit);
             }
 
-            var now = _clock.GetUtcNow();
             RunEnd? kill = null;
             TimeLimitHit? hit = null;
             if (shutdown.IsCancellationRequested) kill = RunEnd.Interrupted;
             else if (_stopRequested) kill = RunEnd.Stopped;
-            else if (_runTime is { } time ? (hit = TimeLimitHit.Decide(time, now)) is not null : now >= deadline) kill = RunEnd.Timeout;
-            else if (_idle != Timeout.InfiniteTimeSpan && now - _activity.Last >= _idle) kill = RunEnd.Idle;
+            else if (_runTime is { } time ? (hit = TimeLimitHit.Decide(time)) is not null : _clock.GetElapsedTime(begun) >= _wall) kill = RunEnd.Timeout;
+            else if (_idle != Timeout.InfiniteTimeSpan && _activity.Idle >= _idle) kill = RunEnd.Idle;
             if (kill is { } reason) return KillAndReap(reason, started) with { TimeHit = hit };
             if (_disk?.Check() is { } over) return KillAndReap(RunEnd.Failed, started) with { Limit = over };
             // The CLI gave its final answer but is still running (waiting on a leftover process): its work is done.
-            if (_answeredAt?.Invoke() is { } answered && now - answered >= _options.AfterAnswer)
+            if (_answeredAt?.Invoke() is { } answered && _clock.GetElapsedTime(answered) >= _options.AfterAnswer)
                 return KillAndReap(RunEnd.Completed, started) with { End = RunEnd.Completed, EndedAfterAnswer = true };
 
             Thread.Sleep(_options.Poll);

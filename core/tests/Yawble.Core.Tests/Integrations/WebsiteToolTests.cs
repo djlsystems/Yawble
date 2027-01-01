@@ -36,8 +36,14 @@ public class WebsiteToolTests
     private sealed class StepClock : TimeProvider
     {
         private DateTimeOffset _now = DateTimeOffset.UtcNow;
-        public override DateTimeOffset GetUtcNow() => _now;
+        private TimeSpan _wallOffset;
+        public override DateTimeOffset GetUtcNow() => _now + _wallOffset;
+        public override long GetTimestamp() => _now.UtcTicks;
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
         public void Advance(TimeSpan by) => _now += by;
+
+        /// <summary>The computer's clock is set: only the wall time moves.</summary>
+        public void JumpWall(TimeSpan by) => _wallOffset += by;
     }
 
     private sealed class Rig : IAsyncDisposable
@@ -327,6 +333,32 @@ public class WebsiteToolTests
         r.Clock.Advance(TimeSpan.FromMinutes(11));
         Assert.StartsWith("asked:", await r.CallInDeliverableText(ask.CausationSeq));
         Assert.Empty(r.Host.Seen());
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AnApprovedScreenshotIsGrantedForTenMinutes(int hours)
+    {
+        await using (var r = await Rig.Make())
+        {
+            var ask = await AskForScreenshot(r);
+            await r.Rpc("integrations.approve", new JsonObject { ["id"] = ask.Id });
+            await Wait.UntilAsync(() => r.Told(ask.Deliverable, "within 10 minutes"), "Ada told");
+            r.Host.Script = _ => new WebsiteReply(true, null, "https://example.com/app/", "Home", null, Png, null);
+            r.Clock.Advance(TimeSpan.FromMinutes(9));
+            r.Clock.JumpWall(TimeSpan.FromHours(hours));
+            Assert.Equal(1, (await r.CallInDeliverable(ask.CausationSeq)).Images);
+        }
+        await using (var r = await Rig.Make())
+        {
+            var ask = await AskForScreenshot(r);
+            await r.Rpc("integrations.approve", new JsonObject { ["id"] = ask.Id });
+            await Wait.UntilAsync(() => r.Told(ask.Deliverable, "within 10 minutes"), "Ada told");
+            r.Clock.JumpWall(TimeSpan.FromHours(hours));
+            r.Clock.Advance(TimeSpan.FromMinutes(11));
+            Assert.StartsWith("asked:", await r.CallInDeliverableText(ask.CausationSeq));
+        }
     }
 
     [Fact]

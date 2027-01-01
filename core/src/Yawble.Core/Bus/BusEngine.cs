@@ -131,8 +131,15 @@ public sealed partial class BusEngine : IAsyncDisposable
     private readonly CancellationTokenSource _stop = new();
     private readonly Dictionary<long, ActiveRun> _active = [];
 
-    /// <summary>Members whose last run did not start its agent: their deliveries wait until this time (UTC), then go again.</summary>
-    private readonly Dictionary<long, DateTime> _notStartedUntil = [];
+    /// <summary>Members whose last run did not start its agent: their deliveries wait until this wait is over, then go again.</summary>
+    private readonly Dictionary<long, ElapsedWait> _notStartedUntil = [];
+
+    /// <summary>What the pump's own waits are measured on: a run's next try, the stall check (tests set their own).</summary>
+    internal TimeProvider ElapsedClock
+    {
+        get => _stall.ElapsedClock;
+        set => _stall.ElapsedClock = value;
+    }
 
     /// <summary>
     /// Members whose run ended while queued for the heavy-work lease, with the instructions (seqs) put back on their queue:
@@ -1037,7 +1044,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             if (_membersResetting.Contains(member.Id)) continue; // and while a reset clears its folders
             if (_notStartedUntil.TryGetValue(member.Id, out var until))
             {
-                if (DateTime.UtcNow < until) continue; // a run that could not start waits a moment before it goes again
+                if (!until.Over) continue; // a run that could not start waits a moment before it goes again
                 _notStartedUntil.Remove(member.Id);
             }
             if (HeldForUsageLimit(member)) continue; // a rate or usage hold: the work stays queued, unstarted
@@ -1248,7 +1255,7 @@ public sealed partial class BusEngine : IAsyncDisposable
             _store.UnstartPendingOfRun(run.RunId);
         });
         var delay = _options.NotStartedRetryDelay;
-        _notStartedUntil[run.Member.Id] = DateTime.UtcNow + delay;
+        _notStartedUntil[run.Member.Id] = new ElapsedWait(ElapsedClock, delay);
         Log($"run {Shown(run.Member.TeamId, Teams.IdentKind.BusRun, run.RunId)} of {run.Member.Qualified} did not start ({result.Reason}); its {run.Items.Count} item(s) go again in {delay.TotalSeconds:0}s (try {tries + 2} of {_options.NotStartedRetries + 1})");
         _ = Task.Delay(delay, _stop.Token).ContinueWith(_ => Signal(), TaskScheduler.Default);
         Signal();

@@ -6,9 +6,17 @@ namespace Yawble.Core.Launch;
 
 /// <summary>
 /// One live process as the core reads it: <c>StartedAt</c> is its creation time, which tells a reused pid from the
-/// process a run had; <c>MemoryBytes</c> its committed (private) memory.
+/// process a run had; <c>MemoryBytes</c> its committed (private) memory. <c>StartKey</c> says the same as <c>StartedAt</c>
+/// where the OS gives no fixed creation time (Linux counts it from the boot, so its time of day moves when the clock is
+/// set and the app starts again); null where <c>StartedAt</c> is a stamp the OS made once and keeps.
 /// </summary>
-public readonly record struct RunOsProcess(int Pid, DateTimeOffset StartedAt, string Name, long MemoryBytes);
+public readonly record struct RunOsProcess(int Pid, DateTimeOffset StartedAt, string Name, long MemoryBytes, string? StartKey = null);
+
+/// <summary>
+/// One process in the OS's list. <c>StartOrder</c>: when it started, in microseconds, comparable only with the others in
+/// the same list (and only while the clock was not set between the two starts, except on Linux).
+/// </summary>
+public readonly record struct RunOsEntry(int Pid, int ParentPid, long StartOrder);
 
 /// <summary>The OS's processes as the run marker needs them, behind a seam so the tests never touch a real process.</summary>
 public interface IRunProcessOs
@@ -19,8 +27,8 @@ public interface IRunProcessOs
     /// <summary>The process with this pid now, or null when there is none (or it cannot be read).</summary>
     RunOsProcess? Find(int pid);
 
-    /// <summary>Every live descendant of <paramref name="pid"/> (by parent pid, each started no earlier than its parent), not the pid itself.</summary>
-    IReadOnlyList<int> Descendants(int pid);
+    /// <summary>Every live process that can be read, with its parent pid and when it started relative to the others.</summary>
+    IReadOnlyList<RunOsEntry> List();
 
     /// <summary>
     /// Ends the process only while it is still the one that started at <paramref name="startedAt"/>; true when it is
@@ -83,7 +91,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     private readonly Dictionary<string, MarkedRun> _runs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, double> _measuredMb = new(StringComparer.Ordinal); // by run key, at its last refresh
     private readonly CancellationTokenSource _stop = new();
-    private DateTimeOffset _nextSweep;
+    private long _sweptAt; // the clock's timestamp at the last sweep (at first, at the start)
     private int _disposed;
 
     public RunProcessKeeper(RunRegistry registry, string markerPath, IRunProcessOs os, TimeProvider? clock = null, Action<string>? log = null)
@@ -93,7 +101,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         _os = os;
         _clock = clock ?? TimeProvider.System;
         _log = log;
-        _nextSweep = _clock.GetUtcNow() + SweepEvery;
+        _sweptAt = _clock.GetTimestamp();
         _registry.Added += OnAdded;
         _registry.Removed += OnRemoved;
     }
@@ -145,12 +153,12 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     {
         RefreshAll();
         Measured?.Invoke();
-        var now = _clock.GetUtcNow();
+        var now = _clock.GetTimestamp();
         bool sweep;
         lock (_lock)
         {
-            sweep = now >= _nextSweep;
-            if (sweep) _nextSweep = now + SweepEvery;
+            sweep = _clock.GetElapsedTime(_sweptAt, now) >= SweepEvery;
+            if (sweep) _sweptAt = now;
         }
         if (sweep) Sweep();
     }
@@ -164,11 +172,12 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
     /// <summary>
     /// Marks the run's processes now: the job's list where the sandbox gives one, else its process and every descendant
     /// (and what the macOS tree follows). A marked process that left the tree but still runs stays marked; one that is
-    /// gone is dropped. Nothing that started before the run is ever marked (a reused pid). Returns the marked processes alive now.
+    /// gone is dropped. Nothing that started before the run is ever marked (a reused pid), and that is never decided by
+    /// comparing its creation time with the run's: a clock set back makes the run's own new processes look older than it.
+    /// Returns the marked processes alive now.
     /// </summary>
     public IReadOnlyList<RunOsProcess> Refresh(LiveRun run)
     {
-        var pids = PidsOf(run);
         lock (_lock)
         {
             // A run that has just ended is not marked again: its end already took its processes.
@@ -188,12 +197,12 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             var alive = new List<RunOsProcess>();
             if (entry.RunStart is { } runStart)
             {
-                foreach (var pid in pids)
+                foreach (var pid in PidsOf(run, entry, runStart))
                 {
-                    if (_os.Find(pid) is not { } p || p.StartedAt < runStart - SameStart) continue;
-                    if (!entry.Processes.TryGetValue(pid, out var known) || !Same(known.StartedAt, p.StartedAt))
+                    if (_os.Find(pid) is not { } p) continue;
+                    if (!entry.Processes.TryGetValue(pid, out var known) || !IsMarked(p, known))
                     {
-                        entry.Processes[pid] = new MarkedProcess(pid, p.StartedAt, p.Name);
+                        entry.Processes[pid] = new MarkedProcess(pid, p.StartedAt, p.Name, p.StartKey);
                         changed = true;
                     }
                     alive.Add(p);
@@ -202,7 +211,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             foreach (var known in entry.Processes.Values.ToList())
             {
                 if (alive.Any(a => a.Pid == known.Pid)) continue;
-                if (_os.Find(known.Pid) is { } p && Same(p.StartedAt, known.StartedAt)) alive.Add(p);
+                if (_os.Find(known.Pid) is { } p && IsMarked(p, known)) alive.Add(p);
                 else
                 {
                     entry.Processes.Remove(known.Pid);
@@ -248,7 +257,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             {
                 foreach (var m in run.Processes.Values)
                 {
-                    if (_os.Find(m.Pid) is not { } p || !Same(p.StartedAt, m.StartedAt) || p.Pid == _os.Self) continue;
+                    if (_os.Find(m.Pid) is not { } p || !IsMarked(p, m) || p.Pid == _os.Self) continue;
                     list.Add(new LeftoverRunProcess(p.Name, p.Pid, Mb(p.MemoryBytes), RunningFor(now, p.StartedAt), run.Team, run.Member,
                         m.StartedAt, run.RunKey, run.RunId));
                 }
@@ -378,14 +387,15 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             run.Processes.Remove(m.Pid);
             return false;
         }
-        if (!Same(p.StartedAt, m.StartedAt))
+        if (!IsMarked(p, m))
         {
             _log?.Invoke($"{run.Team}/{run.Member}: pid {Num(m.Pid)} is another process now ({p.Name}, started {Iso(p.StartedAt)}, not {Iso(m.StartedAt)}); left alone");
             run.Processes.Remove(m.Pid);
             return false;
         }
         var ranFor = _clock.GetUtcNow() - p.StartedAt;
-        if (!_os.End(m.Pid, m.StartedAt))
+        // Its creation time as it reads now: the marked one can be from before the clock was set (the start key matched).
+        if (!_os.End(m.Pid, p.StartedAt))
         {
             _log?.Invoke($"{run.Team}/{run.Member}: {p.Name} (pid {Num(p.Pid)}, {Mb(p.MemoryBytes).ToString("0.#", CultureInfo.InvariantCulture)} MB, ran {Duration(ranFor)}) could not be ended ({why}); it stays marked");
             return false;
@@ -395,20 +405,23 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         return true;
     }
 
-    private IReadOnlyList<int> PidsOf(LiveRun run)
+    // Caller holds _lock. Each source tells by itself that a process is the run's, not by comparing creation times with the
+    // run's: the job or cgroup holds only what the run started, the macOS tree knows what was there before the run, and the
+    // walk by parent pid goes by the order the processes were first seen in (its limits: RunProcessWalk).
+    private IReadOnlyList<int> PidsOf(LiveRun run, MarkedRun entry, DateTimeOffset runStart)
     {
         var pids = new HashSet<int>();
         IReadOnlyList<int>? fromJob = null;
         try { fromJob = (run.Process as IRunProcessSource)?.RunProcessIds(); }
         catch (Exception e) when (e is ObjectDisposedException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
         if (fromJob is not null) pids.UnionWith(fromJob);
-        else
+        else if (_os.Find(run.SandboxPid) is { } root && Same(root.StartedAt, runStart)) // not a program that got its pid
         {
             pids.Add(run.SandboxPid);
-            try { pids.UnionWith(_os.Descendants(run.SandboxPid)); }
+            try { pids.UnionWith(entry.Walk.Descendants(_os.List(), run.SandboxPid, _os.Self)); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or DllNotFoundException) { }
         }
-        if (run.Tree is { } tree) pids.UnionWith(tree.Tracked.Keys);
+        if (run.Tree is { } tree) pids.UnionWith(tree.Live);
         pids.Remove(_os.Self);
         pids.RemoveWhere(p => p <= 4);
         return [.. pids.Order()];
@@ -436,6 +449,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
                     ["pid"] = p.Pid,
                     ["startedAt"] = Iso(p.StartedAt),
                     ["name"] = p.Name,
+                    ["startKey"] = p.StartKey,
                 })]),
             })]),
         };
@@ -471,7 +485,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
                 foreach (var p in (r["processes"] as JsonArray ?? []).OfType<JsonObject>())
                 {
                     if (p["pid"]?.GetValue<int>() is not { } pid || ParseTime(p["startedAt"]) is not { } started) continue;
-                    run.Processes[pid] = new MarkedProcess(pid, started, p["name"]?.GetValue<string>() ?? "?");
+                    run.Processes[pid] = new MarkedProcess(pid, started, p["name"]?.GetValue<string>() ?? "?", p["startKey"]?.GetValue<string>());
                 }
                 list.Add(run);
             }
@@ -491,6 +505,10 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
 
     internal static bool Same(DateTimeOffset a, DateTimeOffset b) => (a - b).Duration() <= SameStart;
 
+    /// <summary>Whether the process with the marked pid is the marked one: by its start key where both have one, else by its creation time.</summary>
+    private static bool IsMarked(RunOsProcess p, MarkedProcess m) =>
+        p.StartKey is { } now && m.StartKey is { } marked ? now == marked : Same(p.StartedAt, m.StartedAt);
+
     private static double Mb(long bytes) => Math.Round(bytes / (1024.0 * 1024.0), 1);
 
     private static long RunningFor(DateTimeOffset now, DateTimeOffset started) => Math.Max(0, (long)(now - started).TotalSeconds);
@@ -507,7 +525,7 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
             : $"{(int)t.TotalSeconds} s";
     }
 
-    private sealed record MarkedProcess(int Pid, DateTimeOffset StartedAt, string Name);
+    private sealed record MarkedProcess(int Pid, DateTimeOffset StartedAt, string Name, string? StartKey);
 
     private sealed class MarkedRun(string runKey, long? runId, string team, string member)
     {
@@ -518,5 +536,6 @@ public sealed class RunProcessKeeper : IDisposable, Ops.ILeftoverRunProcesses
         public DateTimeOffset? RunStart { get; set; }
         public bool Ended { get; set; }
         public Dictionary<int, MarkedProcess> Processes { get; } = [];
+        public RunProcessWalk Walk { get; } = new();
     }
 }

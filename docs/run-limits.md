@@ -71,6 +71,26 @@ Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress 
 
 A run that ended at its limit after waiting in the queue says so: `timeout: ended at the N s wall-clock limit; it also waited 1 h 45 min for the heavy-work lease`. Which limit ended the run, and the time it waited, are fixed when the core decides to end the run. When both limits are reached at the same poll, the reason names the work-time limit.
 
+**A change of the computer's clock does not touch the limits.** They are measured in elapsed time, not between two times
+of day: setting the clock forward ends no run early, and setting it back gives no run more time. The same holds for the
+wait after an agent's final answer, the 30 minutes of the heavy-work lease, the life of the run's gateway token, the
+time between two measures of the disk quota, a script's timeout, and the checks for a stuck run and a stalled
+deliverable. Times that people read ("since 09:00 UTC", the times on the board and in the
+run's record) stay times of day, so they follow the clock.
+
+**Sleep and hibernation.** The elapsed time is the operating system's own (.NET's `TimeProvider.GetTimestamp`, which
+reads the same clock as `Stopwatch`), so each system decides whether the time the computer sleeps counts:
+
+| System | The clock | Sleep |
+| --- | --- | --- |
+| Windows | [`QueryPerformanceCounter`](https://learn.microsoft.com/en-us/windows/win32/sysinfo/acquiring-high-resolution-time-stamps) | Counts, toward every limit above. |
+| Linux | [`CLOCK_MONOTONIC`](https://man7.org/linux/man-pages/man2/clock_gettime.2.html) | Does not count. |
+| macOS | [`CLOCK_UPTIME_RAW`](https://raw.githubusercontent.com/apple-oss-distributions/Libc/main/gen/clock_gettime.3) | Does not count. |
+
+So on Windows a run can reach a limit while the computer sleeps, and ends when it wakes. On Linux and macOS a run goes on
+after sleep with the time it had left. Which clock .NET 10 reads on each system is in its source,
+[`minipal_hires_ticks`](https://raw.githubusercontent.com/dotnet/runtime/v10.0.0/src/native/minipal/time.c).
+
 ## Run slots
 
 `app.maxConcurrentAgents` (1 to 64, default 8; a value the person already set stays) is how many sandboxed runs go at once, over every team. A run past it

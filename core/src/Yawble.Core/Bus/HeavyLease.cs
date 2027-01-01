@@ -36,6 +36,8 @@ public sealed record LeaseSnapshot(int Limit, IReadOnlyList<LeaseEntry> Holders,
 ///   the same places and waits in the same queue, in order with the agents' runs. It is not told by a notice: its
 ///   call waits until the lease is its own. It gives the lease back when its heavy work ends or its run does.
 /// The state lives in memory: runs do not survive a restart either.
+/// How long a holder has had the lease is measured in elapsed time (the clock's timestamps), so setting the computer's clock
+/// neither lapses a lease nor makes it last. The times people read (since, the history) are clock times.
 ///
 /// The lease owns its holders, its queue, its notices, its history and its reading of app.heavyWorkAtOnce; nothing else
 /// changes them. Of the engine it asks one thing: whether an agent's run is still active.
@@ -176,7 +178,7 @@ internal sealed class HeavyLease
                 // Whatever the run was about to be told (a lapsed lease) is out of date: this answer is the news.
                 _leaseNotices.TryRemove(run.RunId, out _);
                 var (hold, place) = Join(run, what, now);
-                return hold is not null ? Granted(hold, now) : QueuedText(run, place, now);
+                return hold is not null ? Granted(hold) : QueuedText(run, place);
             }
             case "release":
             {
@@ -186,7 +188,7 @@ internal sealed class HeavyLease
                 EndWait(run.RunId, ended: false); // a wait of the same run still going answers now: it has no place to wait in
                 _leaseNotices.TryRemove(run.RunId, out _);
                 if (queued > 0) run.IdleClock?.Resume();
-                if (queued > 0) run.RunTime?.QueueLeft(now);
+                if (queued > 0) run.RunTime?.QueueLeft();
                 if (held + queued > 0)
                 {
                     Logs.Diag.Debug("lease", $"lease: {run.Member.Qualified} {(held > 0 ? "released it" : "left the queue")}",
@@ -200,8 +202,8 @@ internal sealed class HeavyLease
             {
                 // A pending notice is said once, here or on the next tool call, never both.
                 var pending = _leaseNotices.TryRemove(run.RunId, out var n) ? n : null;
-                if (_leaseHolders.FirstOrDefault(h => h.Run.RunId == run.RunId) is { } mine) return Granted(mine, now);
-                return pending is null ? LeaseStatusText(now, run.RunId) : $"{pending} Now: {LeaseStatusText(now, run.RunId)}";
+                if (_leaseHolders.FirstOrDefault(h => h.Run.RunId == run.RunId) is { } mine) return Granted(mine);
+                return pending is null ? LeaseStatusText(run.RunId) : $"{pending} Now: {LeaseStatusText(run.RunId)}";
             }
             default:
                 throw new BusRefusal("bad_params", "action is acquire, wait, release or status");
@@ -220,7 +222,7 @@ internal sealed class HeavyLease
         var step = NormalizeWhat(what);
         if (_leaseQueue.Count == 0 && _leaseHolders.Count < HeavyAtOnce)
         {
-            var hold = new LeaseHold(run, step, now, NewLeaseUse(run, step, now));
+            var hold = new LeaseHold(run, step, now, _clock.GetTimestamp(), NewLeaseUse(run, step, now));
             hold.Use.GrantedAt = now;
             _leaseHolders.Add(hold);
             Logs.Diag.Debug("lease", $"lease: {run.Member.Qualified} holds it for \"{step}\"",
@@ -228,10 +230,10 @@ internal sealed class HeavyLease
             LeaseChanged?.Invoke();
             return (hold, -1);
         }
-        _leaseQueue.Add(new LeaseHold(run, step, now, NewLeaseUse(run, step, now)));
+        _leaseQueue.Add(new LeaseHold(run, step, now, _clock.GetTimestamp(), NewLeaseUse(run, step, now)));
         place = _leaseQueue.Count - 1;
         run.IdleClock?.Hold();
-        run.RunTime?.QueueJoined(now);
+        run.RunTime?.QueueJoined();
         Logs.Diag.Debug("lease", $"lease: {run.Member.Qualified} queued for \"{step}\" at position {place + 1}",
             ("team", run.Member.Team), ("member", run.Member.Qualified), ("run", run.RunId), ("step", step));
         LeaseChanged?.Invoke();
@@ -246,30 +248,30 @@ internal sealed class HeavyLease
     /// <summary>
     /// The warning for a run with little time left, or null (a run with no run time too). While the run is queued only the
     /// upper bound runs down, so only it is named; holding the lease, the shorter of the work time and the bound is.
-    /// Read under the gate with the <paramref name="now"/> the answer uses.
+    /// Read under the gate.
     /// </summary>
-    private static string? LittleTimeNote(RunContext run, DateTimeOffset now, bool queued)
+    private static string? LittleTimeNote(RunContext run, bool queued)
     {
-        if (run.RunTime is not { } time) return null;
-        var bound = time.BoundLeft(now);
+        if (run.RunTime?.Read() is not { } time) return null;
+        var bound = time.BoundLeft;
         if (queued)
             return bound > LittleTimeLeft ? null
                 : $"Only {Launch.RunTimeTexts.Length(bound)} are left before this run reaches its upper bound, and waiting uses them up.";
-        var work = time.WorkLeft(now);
+        var work = time.WorkLeft;
         if (Math.Min(work.Ticks, bound.Ticks) > LittleTimeLeft.Ticks) return null;
         return work <= bound
             ? $"Only {Launch.RunTimeTexts.Length(work)} of work time are left; the run ends then."
             : $"Only {Launch.RunTimeTexts.Length(bound)} are left before this run reaches its upper bound; the run ends then.";
     }
 
-    private static string GrantNotice(RunContext run, string what, DateTimeOffset now) =>
+    private static string GrantNotice(RunContext run, string what) =>
         $"You now hold the heavy-work lease for \"{what}\"; run it, then release." +
-        (LittleTimeNote(run, now, queued: false) is { } note ? $" {note} {HandBackAdvice}" : "");
+        (LittleTimeNote(run, queued: false) is { } note ? $" {note} {HandBackAdvice}" : "");
 
-    private string QueuedText(RunContext run, int place, DateTimeOffset now) =>
-        LittleTimeNote(run, now, queued: true) is { } note
-            ? $"queued, position {place + 1}; {HoldersText(now)}. {note} {HandBackAdvice} If it fits, call lease with action wait."
-            : $"queued, position {place + 1}; {HoldersText(now)}. Call lease with action wait (repeat it until you hold the lease); " +
+    private string QueuedText(RunContext run, int place) =>
+        LittleTimeNote(run, queued: true) is { } note
+            ? $"queued, position {place + 1}; {HoldersText()}. {note} {HandBackAdvice} If it fits, call lease with action wait."
+            : $"queued, position {place + 1}; {HoldersText()}. Call lease with action wait (repeat it until you hold the lease); " +
               "do not end your turn or start a timer.";
 
     // ------------------------------------------------------------------ an agent run's wait
@@ -300,7 +302,7 @@ internal sealed class HeavyLease
         TidyLease(now);
         _leaseNotices.TryRemove(run.RunId, out _);
         var (hold, _) = Join(run, what, now);
-        if (hold is not null) return new LeaseWaitStart(Granted(hold, now), null);
+        if (hold is not null) return new LeaseWaitStart(Granted(hold), null);
         if (!_turns.TryGetValue(run.RunId, out var turn))
             _turns[run.RunId] = turn = new LeaseTurn(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), null);
         return new LeaseWaitStart(null, turn.Turn.Task);
@@ -314,25 +316,24 @@ internal sealed class HeavyLease
     internal string WaitAnswer(RunContext run, bool cutOff)
     {
         AssertGateHeld();
-        var now = _clock.GetUtcNow();
-        TidyLease(now);
+        TidyLease(_clock.GetUtcNow());
         var hadTurn = _turns.Remove(run.RunId, out var turn);
         var mine = _leaseHolders.FirstOrDefault(h => h.Run.RunId == run.RunId);
         if (cutOff)
         {
             // Given the lease while the call was going, with nobody to read the answer: the notice says it.
             if (mine is not null && hadTurn && turn!.Turn.Task.IsCompletedSuccessfully)
-                _leaseNotices[run.RunId] = GrantNotice(run, mine.What, now);
+                _leaseNotices[run.RunId] = GrantNotice(run, mine.What);
             return "";
         }
         _leaseNotices.TryRemove(run.RunId, out _);
-        if (mine is not null) return Granted(mine, now);
+        if (mine is not null) return Granted(mine);
         var place = _leaseQueue.FindIndex(q => q.Run.RunId == run.RunId);
         return place >= 0
-            ? (LittleTimeNote(run, now, queued: true) is { } note
-                ? $"still queued, position {place + 1}; {HoldersText(now)}. {note} {HandBackAdvice} If it fits, call lease with action wait again."
-                : $"still queued, position {place + 1}; {HoldersText(now)}. Call lease with action wait again; do not end your turn or start a timer.")
-            : $"you are not in the queue: {LeaseStatusText(now, run.RunId)}";
+            ? (LittleTimeNote(run, queued: true) is { } note
+                ? $"still queued, position {place + 1}; {HoldersText()}. {note} {HandBackAdvice} If it fits, call lease with action wait again."
+                : $"still queued, position {place + 1}; {HoldersText()}. Call lease with action wait again; do not end your turn or start a timer.")
+            : $"you are not in the queue: {LeaseStatusText(run.RunId)}";
     }
 
     /// <summary>
@@ -346,14 +347,15 @@ internal sealed class HeavyLease
         else turn.Turn.TrySetResult();
     }
 
-    private static string Granted(LeaseHold hold, DateTimeOffset now) =>
+    private static string Granted(LeaseHold hold) =>
         $"ok: you hold the heavy-work lease for \"{hold.What}\" (since {hold.Since.UtcDateTime:HH:mm} UTC, at most {LeaseLimit.TotalMinutes:0} minutes). " +
         "Run it, then call lease with action release as soon as it finishes." +
-        (LittleTimeNote(hold.Run, now, queued: false) is { } note ? $" {note} {HandBackAdvice}" : "");
+        (LittleTimeNote(hold.Run, queued: false) is { } note ? $" {note} {HandBackAdvice}" : "");
 
     /// <summary>
     /// Drops holders whose run ended or whose time is up, and queue entries whose run ended, then gives free places to
     /// the queue in order. Called under the gate: by every lease call, at a run's end, and by every pump pass.
+    /// <paramref name="now"/> is the clock time the changes are recorded at; a holder's time is measured from its timestamp.
     /// </summary>
     internal void TidyLease(DateTimeOffset now)
     {
@@ -361,14 +363,14 @@ internal sealed class HeavyLease
         foreach (var gone in _leaseQueue.Where(q => !LeaseRunGoes(q.Run.RunId)))
         {
             gone.Use.EndedAt ??= now;
-            gone.Run.RunTime?.QueueLeft(now);
+            gone.Run.RunTime?.QueueLeft();
             EndWait(gone.Run.RunId, ended: true); // its run's wait, if one is going, ends with it
         }
         var changed = _leaseQueue.RemoveAll(q => !LeaseRunGoes(q.Run.RunId)) > 0;
         foreach (var h in _leaseHolders.ToArray())
         {
             var ended = !LeaseRunGoes(h.Run.RunId);
-            if (!ended && now - h.Since <= LeaseLimit) continue;
+            if (!ended && _clock.GetElapsedTime(h.SinceStamp) <= LeaseLimit) continue;
             _leaseHolders.Remove(h);
             h.Use.EndedAt ??= now;
             changed = true;
@@ -390,14 +392,14 @@ internal sealed class HeavyLease
         {
             var next = _leaseQueue[0];
             _leaseQueue.RemoveAt(0);
-            _leaseHolders.Add(next with { Since = now });
+            _leaseHolders.Add(next with { Since = now, SinceStamp = _clock.GetTimestamp() });
             next.Use.GrantedAt = now;
             next.Run.IdleClock?.Resume(); // a full idle window from now
-            next.Run.RunTime?.QueueLeft(now);
+            next.Run.RunTime?.QueueLeft();
             // A script run's call, or an agent run's lease wait, waits for its turn; an agent's run that is not waiting
             // is told on its next tool call.
             if (_turns.TryGetValue(next.Run.RunId, out var turn)) turn.Turn.TrySetResult();
-            else _leaseNotices[next.Run.RunId] = GrantNotice(next.Run, next.What, now);
+            else _leaseNotices[next.Run.RunId] = GrantNotice(next.Run, next.What);
             Logs.Diag.Debug("lease", $"lease: handed to {next.Run.Member.Qualified} for \"{next.What}\"",
                 ("team", next.Run.Member.Team), ("member", next.Run.Member.Qualified), ("run", next.Run.RunId), ("step", next.What));
             changed = true;
@@ -453,7 +455,7 @@ internal sealed class HeavyLease
         var run = _scriptRun(key, member);
         var party = new LeaseTurn(new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), lapsed);
         _turns[key] = party;
-        var hold = new LeaseHold(run, step, now, NewLeaseUse(run, step, now));
+        var hold = new LeaseHold(run, step, now, _clock.GetTimestamp(), NewLeaseUse(run, step, now));
         if (_leaseQueue.Count == 0 && _leaseHolders.Count < HeavyAtOnce)
         {
             hold.Use.GrantedAt = now;
@@ -489,15 +491,15 @@ internal sealed class HeavyLease
     /// <summary>The notice a run must read on its next tool call, taken once (no gate: the gateway calls it per tool call).</summary>
     internal string? TakeLeaseNotice(long runId) => _leaseNotices.TryRemove(runId, out var notice) ? notice : null;
 
-    private string HoldersText(DateTimeOffset now) =>
+    private string HoldersText() =>
         _leaseHolders.Count == 0
             ? "nobody holds it"
-            : string.Join("; ", _leaseHolders.Select(h => $"{h.Run.Member.Qualified} holds it for \"{h.What}\" since {h.Since.UtcDateTime:HH:mm} UTC ({(int)(now - h.Since).TotalMinutes} min)"));
+            : string.Join("; ", _leaseHolders.Select(h => $"{h.Run.Member.Qualified} holds it for \"{h.What}\" since {h.Since.UtcDateTime:HH:mm} UTC ({(int)_clock.GetElapsedTime(h.SinceStamp).TotalMinutes} min)"));
 
-    private string LeaseStatusText(DateTimeOffset now, long? self = null)
+    private string LeaseStatusText(long? self = null)
     {
         var limit = HeavyAtOnce;
-        var head = _leaseHolders.Count == 0 ? $"free ({limit} at once)" : $"{HoldersText(now)} ({_leaseHolders.Count} of {limit} at once)";
+        var head = _leaseHolders.Count == 0 ? $"free ({limit} at once)" : $"{HoldersText()} ({_leaseHolders.Count} of {limit} at once)";
         if (_leaseQueue.Count == 0) return head + "; nobody waiting.";
         var queue = string.Join(", ", _leaseQueue.Select((q, i) =>
             $"{i + 1}. {q.Run.Member.Qualified}{(q.Run.RunId == self ? " (you)" : "")} for \"{q.What}\" since {q.Since.UtcDateTime:HH:mm} UTC"));
@@ -517,9 +519,8 @@ internal sealed class HeavyLease
     internal string LeaseStatusTextNow()
     {
         AssertGateHeld();
-        var now = _clock.GetUtcNow();
-        TidyLease(now);
-        return LeaseStatusText(now);
+        TidyLease(_clock.GetUtcNow());
+        return LeaseStatusText();
     }
 
     /// <summary>"holding" / "waiting" for a member's card (null: neither), with what for and the queue position.</summary>

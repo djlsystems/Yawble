@@ -23,6 +23,10 @@ public class ConciergeWatchTests
     {
         public DateTimeOffset Now { get; set; } = now;
         public override DateTimeOffset GetUtcNow() => Now;
+
+        /// <summary>Time a test lets pass on top of the real time: what elapsed time is measured by, whatever <see cref="Now"/> is set to.</summary>
+        public TimeSpan Passed { get; set; }
+        public override long GetTimestamp() => base.GetTimestamp() + (long)(Passed.TotalSeconds * TimestampFrequency);
     }
 
     private sealed class Rig : IAsyncDisposable
@@ -37,7 +41,7 @@ public class ConciergeWatchTests
         public ManualClock Clock { get; } = new(DateTimeOffset.UtcNow);
         private IDisposable? _subscription;
 
-        public static async Task<Rig> StartAsync()
+        public static async Task<Rig> StartAsync(TimeSpan? followUpAfter = null)
         {
             var rig = new Rig();
             // The Managers' runs the bus starts for a failure just sit there: a run that failed to start would post "failed"
@@ -56,7 +60,7 @@ public class ConciergeWatchTests
                     lock (rig.Launched) rig.Launched.Add(request);
                     return Task.FromResult(new LaunchOutcome("r-x", RunEnd.StartFailed, "no agents in this test", null, []));
                 },
-                new RunRegistry(), events, rig.UiAsync, _ => Task.FromResult("claude"), agentResolver: null, rig.Clock, followUpAfter: TimeSpan.Zero);
+                new RunRegistry(), events, rig.UiAsync, _ => Task.FromResult("claude"), agentResolver: null, rig.Clock, followUpAfter: followUpAfter ?? TimeSpan.Zero);
             return rig;
         }
 
@@ -164,6 +168,28 @@ public class ConciergeWatchTests
         Assert.Contains("no watch", await CallAsync(rig.Tools("c3"), "unwatch", new JsonObject { ["id"] = id }));
         Assert.True((await rig.Service.DispatchAsync("concierge.unwatch", new JsonObject { ["id"] = "c2", ["watchId"] = id }, Ct))!["stopped"]!.GetValue<bool>());
         Assert.Empty(rig.Store.ActiveWatches("c2"));
+    }
+
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_TheReviewTurnComesOnceTheUpdatesHaveSettled(int hours)
+    {
+        await using var rig = await Rig.StartAsync(followUpAfter: TimeSpan.FromMinutes(10));
+        rig.Store.Create("c2", "Keep an eye on beta", "claude", null);
+        await CallAsync(rig.Tools("c2"), "watch", new JsonObject { ["team"] = "beta", ["what"] = "anything that breaks", ["follow_up"] = true, ["hours"] = 48 });
+        rig.Post(MessageTypes.Failed, new { reason = "tests failed", failureClass = "timeout" }, "beta/dev");
+        await rig.Service.TickAsync(Ct);
+        Assert.Equal(0, Launches(rig));
+
+        rig.Clock.Now += TimeSpan.FromHours(hours);
+        await rig.Service.TickAsync(Ct);
+        await Task.Delay(300, Ct); // a turn begun too early would have launched by now
+        Assert.Equal(0, Launches(rig));
+        rig.Clock.Now += TimeSpan.FromMinutes(10);
+        rig.Clock.Passed += TimeSpan.FromMinutes(10);
+        await rig.Service.TickAsync(Ct);
+        await Wait.UntilAsync(() => Launches(rig) == 1, "the review turn", TimeSpan.FromSeconds(8));
     }
 
     [Fact]

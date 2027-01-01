@@ -25,7 +25,8 @@ namespace Yawble.Core.Scripts;
 /// <param name="script">The script of the turn.</param>
 /// <param name="runAs">The team's use the turn test-runs as; null for a script no team uses.</param>
 /// <param name="copy">The turn's copy of the working files.</param>
-public sealed class ScriptCodeTools(ScriptStore store, ScriptRunner runner, ScriptRow script, ScriptUse? runAs, string copy, TimeSpan wait) : IBusEndpoint
+/// <param name="clock">What the wait is measured on (tests give their own).</param>
+public sealed class ScriptCodeTools(ScriptStore store, ScriptRunner runner, ScriptRow script, ScriptUse? runAs, string copy, TimeSpan wait, TimeProvider? clock = null) : IBusEndpoint
 {
     public const string TestRun = "script_test_run";
 
@@ -143,8 +144,8 @@ public sealed class ScriptCodeTools(ScriptStore store, ScriptRunner runner, Scri
     /// <summary>Waits for the run up to the wait and says how it stands: its outcome, its result and the last lines of its output.</summary>
     private async Task<string> OutcomeAsync(ScriptUse use, long runId, CancellationToken ct)
     {
-        var until = DateTime.UtcNow + wait;
-        while (store.Run(runId) is { Status: ScriptRunStatus.Running } && DateTime.UtcNow < until)
+        var given = new ElapsedWait(clock ?? TimeProvider.System, wait);
+        while (store.Run(runId) is { Status: ScriptRunStatus.Running } && !given.Over)
             await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
         if (store.Run(runId) is not { } run) return $"Test run {runId} is no longer kept.";
         var sb = new StringBuilder();

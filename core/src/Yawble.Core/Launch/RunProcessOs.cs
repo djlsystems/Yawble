@@ -30,7 +30,7 @@ public sealed class SystemRunProcessOs : IRunProcessOs
             var started = new DateTimeOffset(p.StartTime.ToUniversalTime(), TimeSpan.Zero);
             var memory = p.PrivateMemorySize64;
             if (memory <= 0) memory = p.WorkingSet64;
-            return new RunOsProcess(pid, started, p.ProcessName, memory);
+            return new RunOsProcess(pid, started, p.ProcessName, memory, OperatingSystem.IsLinux() ? LinuxStartKey(pid) : null);
         }
         catch (Exception e) when (e is ArgumentException or InvalidOperationException or Win32Exception or NotSupportedException)
         {
@@ -38,30 +38,19 @@ public sealed class SystemRunProcessOs : IRunProcessOs
         }
     }
 
-    public IReadOnlyList<int> Descendants(int pid)
+    /// <summary>
+    /// Windows and macOS: the creation time the OS stamped on each process from the clock as it was then, and never
+    /// changes. Linux: the time since the boot, which no clock change touches.
+    /// </summary>
+    public IReadOnlyList<RunOsEntry> List()
     {
-        IEnumerable<(int Pid, int Parent)> table;
-        if (OperatingSystem.IsWindows()) table = WindowsProcesses.Snapshot();
-        else if (OperatingSystem.IsMacOS()) table = MacProcessTable.Instance.List().Select(p => (p.Pid, p.ParentPid));
-        else table = LinuxTable();
-        var children = table.ToLookup(p => p.Parent, p => p.Pid);
-        var found = new List<int>();
-        var seen = new HashSet<int> { pid };
-        var queue = new Queue<(int Pid, DateTimeOffset Started)>();
-        if (Find(pid) is { } root) queue.Enqueue((pid, root.StartedAt));
-        while (queue.TryDequeue(out var parent))
-        {
-            foreach (var child in children[parent.Pid])
-            {
-                if (!seen.Add(child) || child == Self) continue;
-                // A child that started before its parent is not its child: the parent's pid was reused.
-                if (Find(child) is not { } c || c.StartedAt < parent.Started - RunProcessKeeper.SameStart) continue;
-                found.Add(child);
-                queue.Enqueue((child, c.StartedAt));
-            }
-        }
-        return found;
+        if (OperatingSystem.IsWindows()) return WindowsProcesses.List();
+        if (OperatingSystem.IsMacOS()) return [.. MacProcessTable.Instance.List().Select(p => new RunOsEntry(p.Pid, p.ParentPid, p.StartedAt))];
+        return LinuxTable();
     }
+
+    /// <summary>Every live descendant of <paramref name="pid"/> in one look at the list, not the pid itself.</summary>
+    public IReadOnlyList<int> Descendants(int pid) => new RunProcessWalk().Descendants(List(), pid, Self);
 
     public bool End(int pid, DateTimeOffset startedAt)
     {
@@ -85,18 +74,32 @@ public sealed class SystemRunProcessOs : IRunProcessOs
         }
     }
 
-    private static IEnumerable<(int Pid, int Parent)> LinuxTable()
+    private static readonly Lazy<string?> LinuxBootId = new(() => ReadText("/proc/sys/kernel/random/boot_id")?.Trim());
+
+    // The boot and the clock ticks from it to the start: the same for the process's whole life. The runtime's StartTime
+    // adds those ticks to a boot time it works out once per app start from the clock, so it differs after a clock change.
+    private static string? LinuxStartKey(int pid) =>
+        LinuxBootId.Value is { Length: > 0 } boot && Integrations.IntegrationProcesses.ParseStat(ReadText($"/proc/{pid}/stat")) is { } s
+            ? string.Create(CultureInfo.InvariantCulture, $"{boot}:{s.StartTime}") : null;
+
+    private static string? ReadText(string path)
     {
-        var list = new List<(int, int)>();
+        try { return File.ReadAllText(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    private static List<RunOsEntry> LinuxTable()
+    {
+        const long MicrosecondsPerTick = 10_000; // USER_HZ is 100
+        var list = new List<RunOsEntry>();
         try
         {
             foreach (var dir in Directory.EnumerateDirectories("/proc"))
             {
                 if (!int.TryParse(Path.GetFileName(dir), NumberStyles.None, CultureInfo.InvariantCulture, out var p)) continue;
-                string? stat;
-                try { stat = File.ReadAllText(dir + "/stat"); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
-                if (ProcStat.Parent(stat) is { } parent) list.Add((p, parent));
+                var stat = ReadText(dir + "/stat");
+                if (ProcStat.Parent(stat) is { } parent && Integrations.IntegrationProcesses.ParseStat(stat) is { } s)
+                    list.Add(new RunOsEntry(p, parent, s.StartTime * MicrosecondsPerTick));
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
@@ -137,7 +140,21 @@ internal static class WindowsProcesses
         return true;
     }
 
-    public static IEnumerable<(int Pid, int Parent)> Snapshot()
+    /// <summary>Every process whose creation time can be read, with its parent pid.</summary>
+    public static IReadOnlyList<RunOsEntry> List()
+    {
+        var list = new List<RunOsEntry>();
+        foreach (var (pid, parent) in Snapshot())
+        {
+            if (pid <= 0) continue;
+            using var h = OpenProcess(ProcessQueryLimitedInformation, false, pid);
+            if (!h.IsInvalid && CreationTime(h) is { } started)
+                list.Add(new RunOsEntry(pid, parent, (started - DateTimeOffset.UnixEpoch).Ticks / TimeSpan.TicksPerMicrosecond));
+        }
+        return list;
+    }
+
+    private static IEnumerable<(int Pid, int Parent)> Snapshot()
     {
         var list = new List<(int, int)>();
         using var snap = CreateToolhelp32Snapshot(Th32csSnapProcess, 0);

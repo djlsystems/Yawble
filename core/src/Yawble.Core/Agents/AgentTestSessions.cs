@@ -139,14 +139,15 @@ public sealed class AgentTestSessions(
     /// and not a newer one of the same CLI), when anything last happened on it, and whether a stop was asked before
     /// its sandbox had begun (then it is stopped as soon as it begins).
     /// </summary>
-    private sealed class Live(string cli, string agent, string kind, DateTimeOffset startedAt, string token)
+    private sealed class Live(string cli, string agent, string kind, DateTimeOffset startedAt, long startStamp, string token)
     {
         public string Cli { get; } = cli;
         public string Agent { get; } = agent;
         public string Kind { get; } = kind;
         public DateTimeOffset StartedAt { get; } = startedAt;
         public string Token { get; } = token;
-        public long LastActivityTicks = startedAt.UtcTicks;
+        /// <summary>A timestamp of the clock (elapsed time), not a time of day: setting the computer's clock does not end a session.</summary>
+        public long LastActivity = startStamp;
         public volatile bool StopRequested;
         public Task? Run;
     }
@@ -180,7 +181,7 @@ public sealed class AgentTestSessions(
         Live? l;
         lock (_live) _live.TryGetValue(cliId, out l);
         if (l is null) return false;
-        var idle = _clock.GetUtcNow() - new DateTimeOffset(Interlocked.Read(ref l.LastActivityTicks), TimeSpan.Zero);
+        var idle = _clock.GetElapsedTime(Interlocked.Read(ref l.LastActivity));
         if (idle < _idleLimit) return false;
         var channel = Channel(cliId);
         if (!hub.IsLive(channel)) return false;
@@ -219,10 +220,10 @@ public sealed class AgentTestSessions(
         // its gateway answers it as an MCP server with no tools, so initialize succeeds and nothing prints an error.
         var request = new LaunchRequest(Team, cliId, RunKind.Interactive, prompt, null, PtySize.Default, Subject: subject, Tools: NoToolsBus.Instance);
         var token = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(8)).ToLowerInvariant();
-        var live = new Live(cliId, name, diagnostic ? "test" : "terminal", _clock.GetUtcNow(), token);
+        var live = new Live(cliId, name, diagnostic ? "test" : "terminal", _clock.GetUtcNow(), _clock.GetTimestamp(), token);
         void Active(string activeChannel)
         {
-            if (string.Equals(activeChannel, channel, StringComparison.Ordinal)) Interlocked.Exchange(ref live.LastActivityTicks, _clock.GetUtcNow().UtcTicks);
+            if (string.Equals(activeChannel, channel, StringComparison.Ordinal)) Interlocked.Exchange(ref live.LastActivity, _clock.GetTimestamp());
         }
         // A stop asked while the sandbox was still starting (nothing on the channel to stop yet) takes effect as soon
         // as the session begins; off the launcher's thread (Begin runs inside its registration).

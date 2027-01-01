@@ -83,8 +83,8 @@ public sealed class ScriptTools(ScriptStore store, ScriptFolders folders, Script
         run.IdleClock?.Hold();
         try
         {
-            var deadline = _clock.GetUtcNow() + RunWait;
-            while (store.Run(runId) is { Status: ScriptRunStatus.Running } && _clock.GetUtcNow() < deadline)
+            var wait = new ElapsedWait(_clock, RunWait);
+            while (store.Run(runId) is { Status: ScriptRunStatus.Running } && !wait.Over)
                 await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
         }
         finally { run.IdleClock?.Resume(); }

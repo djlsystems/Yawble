@@ -81,6 +81,27 @@ public sealed class ScriptCallsTests : IDisposable
         Assert.Equal(0, _waits.Open);
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AWaitingTellIsGivenItsWholeTimeoutAndNoMore(int hours)
+    {
+        var clock = new SteppedTimeProvider();
+        var calls = new ScriptCalls(_bus, _store, _api, _ => _docs, () => _otherTeams, _ => [_photos], clock) { PollEvery = TimeSpan.FromMilliseconds(10) };
+        _bus.Outcomes[100] = [];
+        var tell = Tell(calls, Run(), new JsonObject { ["member"] = "ImageDetector", ["text"] = "x", ["wait"] = true, ["timeoutSec"] = 60.0 });
+        await Wait.UntilAsync(() => _waits.Open == 1, "the tell to wait");
+        await clock.PolledAfterAsync(2);
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        clock.JumpWall(TimeSpan.FromHours(hours));
+        await Task.WhenAny(tell, clock.PolledAfterAsync(3));
+        Assert.False(tell.IsCompleted);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        var late = await Assert.ThrowsAsync<ScriptRefusal>(() => tell.WaitAsync(TimeSpan.FromSeconds(8), Ct));
+        Assert.Contains("did not finish deliverable 100 within 60 s", late.Message);
+    }
+
     [Fact]
     public async Task WhoMayBeTold_AnAgentOfTheTeam_OrAnotherTeamsManagerWhereTheSettingAllows()
     {

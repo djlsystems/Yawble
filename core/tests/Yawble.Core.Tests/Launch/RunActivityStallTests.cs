@@ -65,7 +65,7 @@ public class RunActivityStallTests
         activity.Touch();
         clock.Advance(TimeSpan.FromMinutes(5));
         activity.Saw();
-        Assert.Equal(T0, activity.Last);
+        Assert.Equal(TimeSpan.FromMinutes(5), activity.Idle);
     }
 
     [Fact]
