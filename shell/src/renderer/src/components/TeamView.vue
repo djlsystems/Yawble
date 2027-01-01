@@ -635,7 +635,7 @@ defineExpose({ refresh, openDocuments });
       <p><strong>{{ a.member.split('/')[1] }} asks to run</strong> <code>{{ a.command }}</code> <span class="muted">in {{ a.repo ?? 'the main repository' }} — {{ a.reason }}</span></p>
       <p v-if="(a.askedCount ?? 1) > 1" class="muted small" data-test="ask-asked-count" :title="askedByTitle(a)">asked {{ a.askedCount }} times: one answer covers every run that asked</p>
       <p v-if="a.action" class="muted small" data-test="ask-action">{{ lookupOf(a) || a.alwaysReason ? 'Keep asking and Never remember as' : 'remembers as' }} <code>{{ a.action }}</code></p>
-      <div class="row">
+      <div class="row" :class="{ lookups: lookupOf(a) }">
         <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
         <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>
         <span v-if="lookupOf(a)" class="read-lookup">
@@ -827,6 +827,10 @@ h2 { font-size: 16px; margin: 0; }
 .remember label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .remember input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
 .read-lookup { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-width: 0; }
+/* The lookups button and its choice are wide: the row wraps rather than squeezing the note and the other buttons. */
+.decision > .row.lookups { flex-wrap: wrap; }
+.row.lookups > button { white-space: nowrap; }
+.row.lookups > input.grow { min-width: min(16rem, 100%); }
 .read-where { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; }
 .read-where label { display: flex; align-items: center; gap: 4px; }
 .decision.ask p.read-note { margin: 6px 0 0; overflow-wrap: anywhere; }
