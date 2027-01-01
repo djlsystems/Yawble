@@ -211,8 +211,7 @@ public class ReadOnlyLookupsTests
     /// <summary>A call's decision before the rules for lookups, and after them, in the repository octo-made/widgets.</summary>
     private static (string Text, string? Rule, string? Lookup) Decide(string[] args, CliRule[] team, params CliRule[] all)
     {
-        var line = Read(args)!;
-        var readings = ReadOnlyLookups.Readings(ReadOnlyLookups.Fixed(args, line, "octo-made", "widgets"), line);
+        var readings = ReadOnlyLookups.Readings(args, Read(args)!, "github.com", "octo-made/widgets", true);
         var (decision, rule) = CliRules.Decide(args, CliCatalog.Of("gh"), team, all, readings);
         return (decision, rule?.Pattern, CliRules.DecideLookup(args, true, team, all, readings)?.Decision);
     }
@@ -222,7 +221,12 @@ public class ReadOnlyLookupsTests
     public void EverySpelling_MeetsTheRulesAboutThePlainLine(string[] args)
     {
         var any = R("allow", ReadOnlyLookups.AnyPattern);
-        foreach (var pattern in new[] { Plain, "api repos/octo-made/*", "*matching-refs*", "*widgets/git*", "api repos/octo-made/widgets/git/matching%2Drefs*" })
+        foreach (var pattern in new[]
+                 {
+                     Plain, "api repos/octo-made/*", "*matching-refs*", "*widgets/git*", "api repos/octo-made/widgets/git/matching%2Drefs*",
+                     "api " + Asked, "api /" + Asked, "api https://api.github.com/" + Asked, "api /" + Refs, "api https://api.github.com/" + Refs,
+                     "api repos/{owner}/{repo}/git/matching%2Drefs*", "api repos/:owner/:repo/git/*",
+                 })
         {
             Assert.Equal((Decisions.Deny, pattern), (Decide(args, [any, R("deny", pattern)]).Text, Decide(args, [any, R("deny", pattern)]).Rule));
             Assert.Equal(Decisions.Deny, Decide(args, [any], R("deny", pattern)).Text);
@@ -234,6 +238,26 @@ public class ReadOnlyLookupsTests
         }
         Assert.Equal((Decisions.Ask, "api *", "allow"), Decide(args, [any])); // the preset's ask gives way
         Assert.Equal("allow", Decide(args, [any, R("deny", "*branches*"), R("ask", "pr *")]).Lookup);
+    }
+
+    [Fact]
+    public void Readings_NameThePlaceholdersForATeamRepositoryOnly_AndTheLookupsOwnHost()
+    {
+        static List<string> Of(string endpoint, string? host, string? repository, bool teamRepo) =>
+            [.. ReadOnlyLookups.Readings(["api", endpoint], Read("api", endpoint)!, host, repository, teamRepo).Select(CliRules.Join).Distinct()];
+        Assert.DoesNotContain(Of("repos/o/r/pulls", "github.com", "o/r", false), l => l.Contains("owner", StringComparison.Ordinal));
+        Assert.Contains("api repos/{owner}/{repo}/pulls", Of("repos/o/r/pulls", "github.com", "o/r", true));
+
+        var own = Of("repos/{owner}/{repo}/pulls", "ghe.example", "o/r", true);
+        Assert.Contains("api https://ghe.example/api/v3/repos/o/r/pulls", own);
+        Assert.DoesNotContain(own, l => l.Contains("github.com", StringComparison.Ordinal));
+        Assert.Contains("api https://api.made.ghe.com/repos/o/r/pulls", Of("repos/o/r/pulls", "made.ghe.com", "o/r", true));
+
+        // a repository that could not be resolved: as typed, with no name or host made up
+        var unknown = Of("repos/{owner}/{repo}/p%75lls", null, null, false);
+        Assert.Contains("api repos/{owner}/{repo}/p%75lls", unknown);
+        Assert.Contains("api repos/{owner}/{repo}/pulls", unknown);
+        Assert.DoesNotContain(unknown, l => l.Contains("https:", StringComparison.Ordinal));
     }
 
     [Fact]

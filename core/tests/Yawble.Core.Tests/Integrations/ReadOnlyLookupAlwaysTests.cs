@@ -253,6 +253,68 @@ public class ReadOnlyLookupAlwaysTests
         Assert.Contains("gh ran", await rig.Gh(["api", "repos/{owner}/{repo}/branches"]));
     }
 
+    private const string Asked = "repos/{owner}/{repo}";
+
+    /// <summary>The ways an agent writes the lookup of the main repository's pull requests.</summary>
+    private static readonly string[][] PullLines =
+    [
+        ["api", Asked + "/pulls"], ["api", Widgets + "/pulls"], ["api", "/" + Widgets + "/pulls"], ["api", "https://api.github.com/" + Widgets + "/pulls"],
+        ["api", "/" + Asked + "/pulls"], ["api", "https://api.github.com/" + Asked + "/pulls"], ["api", Asked + "/p%75lls"], ["api", "--paginate", Asked + "/pulls"],
+    ];
+
+    [Fact]
+    public async Task ARuleAboutALookup_IsMet_HoweverTheRuleAndTheLineWriteItsAddress()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        var missed = new List<string>();
+        foreach (var rule in new[] { $"api {Asked}/pulls*", $"api {Asked}/pulls", $"api {Widgets}/pulls", $"api /{Widgets}/pulls", $"api https://api.github.com/{Widgets}/pulls" })
+        {
+            foreach (var (decision, answer) in new[] { ("deny", "refused:"), ("ask", "asked:") })
+            {
+                await rig.Save(rig.Alpha, rule, decision);
+                foreach (var line in PullLines)
+                    if (!(await rig.Gh(line)).StartsWith(answer, StringComparison.Ordinal)) missed.Add($"{decision} \"{rule}\": {string.Join(' ', line)}");
+                Assert.Contains("gh ran", await rig.Gh(["api", Asked + "/branches"])); // not what the rule is about
+            }
+            rig.Scalar("DELETE FROM integration_rules WHERE pattern = $p;", ("$p", rule));
+        }
+        Assert.True(missed.Count == 0, "ran without asking, or asked under a deny:\n" + string.Join('\n', missed));
+        Assert.Contains("gh ran", await rig.Gh(PullLines[0])); // no rule left
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData(".[0].number * 2")] // the rule is saved without the *
+    public async Task KeepAsking_OnALineWithPlaceholders_KeepsItsOtherFormsAsking(string? jq)
+    {
+        await using var rig = await Rig.Make();
+        string[] options = jq is null ? [] : ["--jq", jq];
+        Assert.StartsWith("asked:", await rig.Gh(["api", Asked + "/pulls", .. options]));
+        await rig.Approve("ask");
+        Assert.Contains(await rig.Rules(), r => r["decision"]!.GetValue<string>() == "ask" && r["pattern"]!.GetValue<string>().StartsWith($"api {Asked}/pulls", StringComparison.Ordinal));
+        await rig.Save(rig.Alpha, ReadOnlyLookups.TeamPattern, "allow");
+        foreach (var line in PullLines)
+        {
+            string[] args = [.. line, .. options];
+            if (jq is not null && line.Contains("--paginate")) continue; // a rule that names options is about a line with those options
+            var said = await rig.Gh(args);
+            Assert.True(said.StartsWith("asked:", StringComparison.Ordinal), $"{string.Join(' ', args)}: {said}");
+        }
+        Assert.Contains("gh ran", await rig.Gh(["api", Asked + "/branches"]));
+    }
+
+    [Fact]
+    public async Task APlaceholderRule_IsAboutEachOfTheTeamsRepositories_AndNoOther()
+    {
+        await using var rig = await Rig.Make();
+        await rig.Save(null, ReadOnlyLookups.AnyPattern, "allow");
+        await rig.Save(rig.Alpha, $"api {Asked}/branches*", "deny");
+        Assert.StartsWith("refused:", await rig.Gh(["api", "repos/octo-made/gadgets/branches"]));
+        Assert.StartsWith("refused:", await rig.Gh(["api", "--paginate", "/" + Asked + "/br%61nches"], "gadgets"));
+        Assert.Contains("gh ran", await rig.Gh(Elsewhere)); // somebody else's repository
+    }
+
     [Fact]
     public async Task ARepositoryWhoseOwnNameHoldsAFloorWord_IsNotRefused_WhenTheAppFillsItIn()
     {

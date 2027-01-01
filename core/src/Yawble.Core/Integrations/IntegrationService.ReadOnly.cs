@@ -87,7 +87,7 @@ public sealed partial class IntegrationService
         if (!IsGh(row.Name) || !rules.Any(r => r.Decision != Decisions.Allow || ReadOnlyLookups.KindOf(r.Pattern) is not null)) return (null, null);
         if (ReadOnlyLookups.Read(list, out _) is not { } line) return (null, null);
         var lookup = (await LookupAsync(run.Member.TeamId, list, repo, ct)).Lookup;
-        return (lookup, ReadOnlyLookups.Readings(lookup?.Args ?? list, line));
+        return (lookup, ReadOnlyLookups.Readings(list, line, lookup?.Env["GH_HOST"], lookup?.Repo, lookup?.TeamRepo == true));
     }
 
     /// <summary>
