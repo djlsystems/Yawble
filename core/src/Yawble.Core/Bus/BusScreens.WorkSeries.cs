@@ -37,18 +37,25 @@ public sealed partial class BusScreens
         return ReadAsync((store, view) =>
         {
             var now = store.Clock.GetUtcNow();
-            var matched = _page.MatchAll(store, view, teamId, q, state, include, retros);
+            var (matched, replaced) = _page.MatchAll(store, view, teamId, q, state, include, retros);
             var ids = matched.Select(m => m.Head.Id).ToHashSet();
-            var agent = store.AgentRunSpans(ids);
+            // A row a deleted copy of a team left is not counted when the team came back with its own; a run tied to it is the own row's.
+            long? Counted(long? deliverable) => deliverable is { } d && replaced.TryGetValue(d, out var own) ? own : deliverable;
+            IReadOnlyList<DeliverableRunSpan> agent = store.AgentRunSpans([.. ids, .. replaced.Where(r => ids.Contains(r.Value)).Select(r => r.Key)]);
+            if (replaced.Count > 0) agent = [.. agent.Select(r => r with { Deliverable = Counted(r.Deliverable)!.Value })];
             // A script run tied to a deliverable counts with it (when the filter keeps it); one tied to none, with its team.
-            var teams = teamId is { } t ? new HashSet<long> { t } : store.Teams().Select(x => x.Id).ToHashSet();
-            IReadOnlyList<ScriptRunSpan> scripts = [.. store.ScriptRunSpans()
+            var here = store.Teams().Select(x => x.Id).ToHashSet();
+            var teams = teamId is { } t ? new HashSet<long> { t } : here;
+            IReadOnlyList<ScriptRunSpan> scripts = [.. store.ScriptRunSpans().Select(s => s with { Deliverable = Counted(s.Deliverable) })
                 .Where(s => s.Deliverable is { } d ? ids.Contains(d) : teams.Contains(s.TeamId))];
             // Host task runs are attributed the same way as script runs.
-            IReadOnlyList<HostRunSeriesSpan> hosts = [.. store.HostRunSeriesSpans()
-                .Where(h => h.Deliverable is { } d ? ids.Contains(d) : teams.Contains(h.TeamId))];
+            IReadOnlyList<HostRunSeriesSpan> every = [.. store.HostRunSeriesSpans().Select(h => h with { Deliverable = Counted(h.Deliverable) })];
+            IReadOnlyList<HostRunSeriesSpan> hosts = [.. every.Where(h => h.Deliverable is { } d ? ids.Contains(d) : teams.Contains(h.TeamId))];
 
-            var pieces = ask is null ? null : new SeriesPieces(store, matched, agent, scripts, hosts, bounds[0], bounds[^1], now);
+            SeriesPieces PiecesOf(IReadOnlyList<HostRunSeriesSpan> of) => new(store, matched, agent, scripts, of, bounds[0], bounds[^1], now);
+            // Host runs stay when their team is deleted: one that came back with the team counts once too.
+            if (hosts.Any(h => !here.Contains(h.TeamId))) hosts = PiecesOf(hosts).HostsOnce(every);
+            var pieces = ask is null ? null : PiecesOf(hosts);
             if (pieces is not null && ask?.Except is { Count: > 0 } except) (matched, agent, scripts, hosts) = pieces.Without(except);
 
             var deliverables = matched.Select(m => new SeriesDeliverable(m.Head.Id, m.Head.First,
@@ -70,26 +77,16 @@ public sealed partial class BusScreens
         IReadOnlyList<ScriptRunSpan> scripts, IReadOnlyList<HostRunSeriesSpan> hosts, DateTimeOffset lo, DateTimeOffset hi, DateTimeOffset now)
     {
         private readonly Dictionary<long, SeriesTeam> _teams = store.SeriesTeams();
-        private readonly IReadOnlyDictionary<long, (long? Team, long? Number)> _numbers = store.DeliverableNumbers();
         private readonly Dictionary<long, MatchedDeliverable> _matched = matched.ToDictionary(m => m.Head.Id);
+        private DeliverableKeys? _keys;
+
+        private DeliverableKeys Keys => _keys ??= new(_teams.ToDictionary(t => t.Key, t => t.Value.Uid), matched.Select(m => m.Head));
 
         private Guid? UidOf(long team) => _teams.TryGetValue(team, out var t) ? t.Uid : null;
 
-        /// <summary>
-        /// The deliverable's team and number as its own row has them. A row whose team was deleted here counts with the team the page shows it
-        /// for (one of the same name) and keeps its number: when that is the same team, come back by a move, the row is a second copy of a piece
-        /// the team brought with it, and has its key. A row that never had a team has no number (an export carries none).
-        /// </summary>
-        /// <returns>Own: the row is the team's own, not one a deleted team left.</returns>
-        private (long Team, long? Number, bool Own) RowOf(MatchedDeliverable m) =>
-            !_numbers.TryGetValue(m.Head.Id, out var n) || n.Team is not { } team ? (m.TeamId, null, false)
-            : _teams.ContainsKey(team) ? (team, n.Number, true) : (m.TeamId, n.Number, false);
+        private (long Team, long? Number, bool Own) RowOf(MatchedDeliverable m) => Keys.RowOf(m.Head.Id, m.TeamId);
 
-        private string? KeyOf(MatchedDeliverable m)
-        {
-            var (team, number, _) = RowOf(m);
-            return UidOf(team) is { } uid ? WorkKeys.Of(uid, WorkKeys.Deliverable, number, m.Head.Id, m.Head.First) : null;
-        }
+        private string? KeyOf(MatchedDeliverable m) => Keys.Of(m.Head.Id, m.TeamId, m.Head.First);
 
         private string? KeyOf(ScriptRunSpan s) => UidOf(s.TeamId) is { } uid ? WorkKeys.Of(uid, WorkKeys.Script, s.Number, s.Id, s.Start) : null;
 
@@ -98,6 +95,15 @@ public sealed partial class BusScreens
             !_teams.ContainsKey(h.TeamId) && h.Deliverable is { } d && _matched.TryGetValue(d, out var m) ? RowOf(m).Team : h.TeamId;
 
         private string? KeyOf(HostRunSeriesSpan h) => UidOf(TeamOf(h)) is { } uid ? WorkKeys.Of(uid, WorkKeys.Host, h.Number, h.Id, h.Start) : null;
+
+        /// <summary>The host runs without those a deleted team left of which the team they count for has its own row among <paramref name="every"/>.</summary>
+        public IReadOnlyList<HostRunSeriesSpan> HostsOnce(IReadOnlyList<HostRunSeriesSpan> every)
+        {
+            bool Left(HostRunSeriesSpan h) => !_teams.ContainsKey(h.TeamId);
+            var counted = hosts.Where(Left).Select(TeamOf).ToHashSet();
+            var own = every.Where(h => !Left(h) && counted.Contains(h.TeamId)).Select(KeyOf).OfType<string>().ToHashSet();
+            return [.. hosts.Where(h => !Left(h) || KeyOf(h) is not { } key || !own.Contains(key))];
+        }
 
         private string? MemberKeyOf(DeliverableRunSpan r) =>
             UidOf(r.TeamId) is { } uid ? WorkKeys.Of(uid, WorkKeys.Member, r.MemberNumber, r.Member, r.MemberCreated) : null;

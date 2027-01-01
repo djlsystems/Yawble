@@ -18,7 +18,7 @@ namespace Yawble.Core.Tests.Stats;
 /// stats.workSeries for a team two computers hold: the keys of its work are the same on both after a real export and import, and
 /// teams, rows and except let a caller count each piece once. Two databases, a shared fake clock, a fake git; no engine is started.
 /// </summary>
-public sealed class WorkSeriesSharedTeamTests : IDisposable
+public sealed partial class WorkSeriesSharedTeamTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly DateTimeOffset Start = new(2026, 11, 18, 9, 0, 0, TimeSpan.Zero);
@@ -134,6 +134,9 @@ public sealed class WorkSeriesSharedTeamTests : IDisposable
             foreach (var (k, v) in JsonNode.Parse(more)!.AsObject()) p[k] = v?.DeepClone();
             return (await _rpc.DispatchAsync("stats.workSeries", p, Ct))!.AsObject();
         }
+
+        public async Task<JsonObject> Call(string method, string parameters = "{}") =>
+            (await _rpc.DispatchAsync(method, JsonNode.Parse(parameters)!.AsObject(), Ct))!.AsObject();
 
         public async Task<JsonObject> Rows(string team = "Alpha") =>
             Assert.Single((await Series($$"""{"rows":["{{Uid(team)}}"]}"""))["rows"]!.AsArray())!.AsObject();
