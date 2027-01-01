@@ -90,10 +90,13 @@ public sealed class RunTree
         _listedBefore = before;
     }
 
-    /// <summary>The processes there now, read just before a run is spawned; null when they cannot be listed.</summary>
+    /// <summary>
+    /// The processes there now, read just before a run is spawned; null when they cannot be listed, or when the list lacks
+    /// the core's own process: it always runs, so such a list is empty or cut off.
+    /// </summary>
     public static IReadOnlyList<ProcessEntry>? ListBefore(IProcessTable table)
     {
-        try { return table.List(); }
+        try { return table.List() is var list && list.Any(p => p.Pid == table.Self) ? list : null; }
         catch (Exception e) when (e is IOException or DllNotFoundException or EntryPointNotFoundException) { return null; }
     }
 
@@ -315,7 +318,8 @@ internal sealed class MacProcessTable : IProcessTable
         var capacity = Math.Max(1024, proc_listallpids(null, 0) + 256);
         var pids = new int[capacity];
         var n = proc_listallpids(pids, capacity * sizeof(int));
-        if (n < 0) throw new IOException($"proc_listallpids failed (errno {Marshal.GetLastPInvokeError()})");
+        // libproc gives 0, not -1, when the call fails; a real list is never empty.
+        if (n <= 0) throw new IOException($"proc_listallpids failed (errno {Marshal.GetLastPInvokeError()})");
         var list = new List<ProcessEntry>(n);
         var info = new byte[BsdInfoSize];
         for (var i = 0; i < Math.Min(n, pids.Length); i++)

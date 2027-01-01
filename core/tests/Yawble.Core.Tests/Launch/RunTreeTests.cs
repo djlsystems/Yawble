@@ -445,6 +445,37 @@ public class RunTreeTests
         Assert.True(table.IsAlive(older));
     }
 
+    [Theory]
+    [InlineData(-5, false)]
+    [InlineData(0, false)]
+    [InlineData(5, false)]
+    [InlineData(-5, true)]
+    [InlineData(0, true)]
+    [InlineData(5, true)]
+    public void AnOlderProgramHoldingTheRunsFolderIsLeftAlone_WhenTheListFromBeforeTheSpawnIsEmptyOrLacksTheCore(int hours, bool cutOff)
+    {
+        var table = new FakeProcessTable();
+        var older = table.Add(900, 1, startedAt: Start - 60 * Minute - hours * 60 * Minute);
+        var listed = table.Add(899, 1, startedAt: Start - 60 * Minute);
+        // The read before the spawn gives nothing, or a part without the core (which always runs); the next ones are whole.
+        table.Listed = p => cutOff && p.Pid == listed;
+        var before = RunTree.ListBefore(table);
+        table.Listed = null;
+        var root = table.Add(500, table.Self, startedAt: Start);
+        var child = table.Add(501, root, startedAt: Start + 1);
+        var tree = new RunTree(table, root, Fast, before);
+        tree.Track();
+        Assert.Equal([root, child], tree.Tracked.Keys.Order());
+        table.End(root);
+
+        Assert.Equal(0, tree.Adopt([older]));
+        var result = tree.Reap();
+
+        Assert.Equal([child], result.SignalledPids);
+        Assert.True(table.IsAlive(older));
+        Assert.DoesNotContain(table.Log, e => e.Pid == older);
+    }
+
     [Fact]
     public void AdoptOnATreeThatIsNotFollowedTakesNothing()
     {
@@ -659,7 +690,8 @@ internal sealed class FakeRunFolderHolders(FakeProcessTable table, string folder
 
 /// <summary>
 /// A process table with no OS behind it. SIGTERM ends a process unless it ignores it; SIGKILL ends it unless it is
-/// unkillable; an ended parent's children go to pid 1, as launchd adopts them.
+/// unkillable; an ended parent's children go to pid 1, as launchd adopts them. The core's own process is in it from the
+/// start, as in the OS's list.
 /// </summary>
 internal sealed class FakeProcessTable : IProcessTable
 {
@@ -677,9 +709,14 @@ internal sealed class FakeProcessTable : IProcessTable
         public bool Unkillable { get; init; }
     }
 
+    public FakeProcessTable() => Add(Self, 1, group: SelfGroup, startedAt: 0);
+
     public int Self => 1000;
     public int SelfGroup => 1000;
     public List<Entry> Log { get; } = [];
+
+    /// <summary>Which processes <see cref="List"/> gives; null: all.</summary>
+    public Func<ProcessEntry, bool>? Listed { get; set; }
 
     /// <param name="startedAt">Its start time; by default one after the last process added (0: before any run).</param>
     public int Add(int pid, int parent, int? group = null, bool ignoresTerm = false, bool unkillable = false, long? startedAt = null)
@@ -702,9 +739,10 @@ internal sealed class FakeProcessTable : IProcessTable
         lock (_lock) return _procs.ContainsKey(pid);
     }
 
+    /// <summary>How many are alive, the core's own process not counted.</summary>
     public int AliveCount
     {
-        get { lock (_lock) return _procs.Count; }
+        get { lock (_lock) return _procs.Keys.Count(pid => pid != Self); }
     }
 
     public void End(int pid)
@@ -718,7 +756,7 @@ internal sealed class FakeProcessTable : IProcessTable
 
     public IReadOnlyList<ProcessEntry> List()
     {
-        lock (_lock) return [.. _procs.Values.Select(p => p.Info)];
+        lock (_lock) return [.. _procs.Values.Select(p => p.Info).Where(p => Listed?.Invoke(p) ?? true)];
     }
 
     public void Signal(int pid, int signal)
