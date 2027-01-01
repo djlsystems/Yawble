@@ -18,7 +18,7 @@ namespace Yawble.Core.Tests.Stats;
 /// stats.workSeries for a team two computers hold: the keys of its work are the same on both after a real export and import, and
 /// teams, rows and except let a caller count each piece once. Two databases, a shared fake clock, a fake git; no engine is started.
 /// </summary>
-public sealed class WorkSeriesSharedTeamTests : IDisposable
+public sealed partial class WorkSeriesSharedTeamTests : IDisposable
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly DateTimeOffset Start = new(2026, 11, 18, 9, 0, 0, TimeSpan.Zero);

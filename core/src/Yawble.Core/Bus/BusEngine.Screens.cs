@@ -42,6 +42,9 @@ public sealed partial class BusEngine
     public Task<IReadOnlyList<DeliverableSummary>> DeliverablesForScreenAsync(string team, int limit = 30, CancellationToken ct = default, bool time = true, bool retros = true) =>
         Screens.DeliverablesForScreenAsync(team, limit, ct, time, retros);
 
+    public Task<IReadOnlyDictionary<long, string>> DeliverableKeysForScreenAsync(IReadOnlyCollection<(long Id, long TeamId, DateTimeOffset First)> deliverables, CancellationToken ct = default) =>
+        Screens.DeliverableKeysForScreenAsync(deliverables, ct);
+
     public Task<IReadOnlyDictionary<long, DeliverableExpiryWarning>> ExpiryWarningsForScreenAsync(string team, CancellationToken ct = default) =>
         Screens.ExpiryWarningsForScreenAsync(team, ct);
 

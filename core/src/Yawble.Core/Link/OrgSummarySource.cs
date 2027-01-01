@@ -33,6 +33,7 @@ public sealed class AppOrgSummarySource(
             System.Runtime.InteropServices.RuntimeInformation.OSDescription, startedAt, slots.Running, slots.Limit, slots.Queued);
         var teams = new List<OrgTeam>();
         var deliverables = new List<OrgDeliverable>();
+        var shownFor = new List<(long Id, long TeamId, DateTimeOffset First)>();
         var asks = new List<OrgAsk>();
         // A script is a member of its team, not an agent: it is left out of the team's agents and counted as a script.
         var scriptMembers = await bus.ScriptMemberIdsForScreenAsync(ct).ConfigureAwait(false);
@@ -60,6 +61,7 @@ public sealed class AppOrgSummarySource(
             var failedOwners = cards.Where(c => c.State != "running" && c.LastRunFailed).Select(c => c.Member.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
             foreach (var w in await bus.DeliverablesForScreenAsync(t.Name, 50, ct, retros: false).ConfigureAwait(false))
             {
+                shownFor.Add((w.Id, t.Id, w.StartedAt));
                 var page = statuses.TryGetValue(w.Id, out var s) ? s : default;
                 var state = StateOf(w, decisions.Any(d => d.CorrelationId == w.Id),
                     reports.Values.Any(r => r.CorrelationId == w.Id && r.Type == MessageTypes.Blocked), w.Owner is { } o && failedOwners.Contains(o), page.Status);
@@ -79,7 +81,9 @@ public sealed class AppOrgSummarySource(
             if (bus.FolderAsks is { } folderAsks)
                 asks.AddRange(folderAsks.Asks(openOnly: true, teamId: t.Id).Select(a => new OrgAsk("folder", t.Name, $"{a.MemberName}: folder {FolderName(a.Path)}")));
         }
-        return new OrgSummaryFacts(computer, teams, deliverables, asks, Problems());
+        // Their keys, read once for all of them.
+        var workKeys = await bus.DeliverableKeysForScreenAsync(shownFor, ct).ConfigureAwait(false);
+        return new OrgSummaryFacts(computer, teams, [.. deliverables.Select(d => d with { WorkKey = workKeys.GetValueOrDefault(d.Id) })], asks, Problems());
     }
 
     /// <summary>A folder ask's title on the org dashboard: the folder's own name only, never the full path (it can name the person's account).</summary>
