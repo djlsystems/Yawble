@@ -57,7 +57,9 @@ public sealed record RunTreeResult(int Signalled, IReadOnlyList<int> Survivors)
 /// too and stays the run's while one of its recorded members lives, its leader alive or not: its other members
 /// are recorded as they show up. At the end <see cref="Reap"/> SIGTERMs them all (and their groups), waits a grace,
 /// SIGKILLs what is left and reports whatever still runs. Never the core itself, its own group, pid 1, or a process
-/// that started before the run (a pid or group id reused by another process).
+/// that started before the run (a pid or group id reused by another process). Those are remembered from the first read,
+/// by pid and start time: start times are the clock's, so once it was set back the run's own new processes carry earlier
+/// ones than the run, and only what was there at the first read can be from before it.
 /// </summary>
 public sealed class RunTree
 {
@@ -70,7 +72,8 @@ public sealed class RunTree
     private readonly Dictionary<int, long> _tracked = [];
     private readonly HashSet<int> _groups = [];
     private readonly Lock _lock = new();
-    private long _runStart = long.MinValue;
+    private readonly Dictionary<int, long> _before = []; // there at the first read and older than the run: pid, start time
+    private int[] _live = [];
     private long _lastObserved;
     private bool _rootChecked;
     private bool _disabled;
@@ -86,6 +89,12 @@ public sealed class RunTree
     public IReadOnlyDictionary<int, long> Tracked
     {
         get { lock (_lock) return new Dictionary<int, long>(_tracked); }
+    }
+
+    /// <summary>The recorded processes that still ran, as the same process, at the last read of the list.</summary>
+    public IReadOnlyList<int> Live
+    {
+        get { lock (_lock) return _live; }
     }
 
     /// <summary>While the run is live (each supervisor poll): reads the list at most every <see cref="RunTreeOptions.ObserveEvery"/>.</summary>
@@ -116,8 +125,10 @@ public sealed class RunTree
                 // else - gone already, or another process's - is not a pid this tree may follow: a later process that got
                 // the same pid is never taken for it.
                 if (!byPid.TryGetValue(_root, out var root) || root.ParentPid != _table.Self) { _disabled = true; return list; }
-                // The run's start: nothing that started before it is ever the run's (a reused pid or pgid).
-                _runStart = root.StartedAt;
+                // What started before the run is never the run's (a reused pid or pgid). Start times tell it here, just
+                // after the spawn, and not later: the clock can be set while the run goes.
+                foreach (var p in list)
+                    if (p.StartedAt < root.StartedAt) _before[p.Pid] = p.StartedAt;
                 if (!Allowed(root)) { _disabled = true; return list; }
                 Record(root);
             }
@@ -145,6 +156,7 @@ public sealed class RunTree
                 if (frontier.Count == 0) break;
             }
             Prune(list, byPid);
+            _live = [.. list.Where(IsTrackedAlive).Select(p => p.Pid)];
             return list;
         }
     }
@@ -152,7 +164,7 @@ public sealed class RunTree
     /// <summary>
     /// The backstop: processes found to be the run's some other way (they hold its folder) are tracked too, and
     /// their groups recorded, so the next <see cref="Reap"/> ends them. The same guard as the tree's own: only a process
-    /// that started at or after the run, never the core, its group or pid 1. Returns how many it took on.
+    /// that was not there before the run, never the core, its group or pid 1. Returns how many it took on.
     /// </summary>
     public int Adopt(IEnumerable<int> pids)
     {
@@ -255,7 +267,8 @@ public sealed class RunTree
         byPid.TryGetValue(pid, out var p) && _tracked.TryGetValue(pid, out var s) && s == p.StartedAt;
 
     // Never pid 0/1, the core itself, or a process that started before the run (its pid or group id reused).
-    private bool Allowed(ProcessEntry p) => p.Pid > 1 && p.Pid != _table.Self && p.StartedAt >= _runStart;
+    private bool Allowed(ProcessEntry p) => p.Pid > 1 && p.Pid != _table.Self
+        && !(_before.TryGetValue(p.Pid, out var started) && started == p.StartedAt);
 
     private bool GroupAllowed(int pgid) => pgid > 1 && pgid != _table.SelfGroup && pgid != _table.Self;
 }
