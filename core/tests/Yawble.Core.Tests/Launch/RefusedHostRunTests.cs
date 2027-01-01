@@ -1,5 +1,6 @@
 using System.Text;
 using System.Text.Json.Nodes;
+using Yawble.Core.Bus;
 using Yawble.Core.Gateway;
 using Yawble.Core.Integrations;
 using Yawble.Core.Launch;
@@ -60,7 +61,10 @@ public sealed class RefusedHostRunTests
                 }
             };
             await Launch.Bus.PersonTellAsync("alpha", "dev1", "build the site", ct: Ct);
-            var outcome = await Launch.OutcomeAsync("dev1");
+            // Longer than the usual wait: a script makes a couple of hundred requests through the gateway, one by one.
+            await Wait.UntilAsync(() => Launch.Messages().Any(m => m.Source == "alpha/dev1" && m.Type is MessageTypes.Completed or MessageTypes.Failed),
+                "dev1's run to end", TimeSpan.FromMinutes(3));
+            var outcome = Launch.Outcome("dev1");
             Assert.True(failed is null, failed?.ToString());
             return (outcome.Type, Payload.Field(outcome, "reason"));
         }
