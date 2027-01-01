@@ -923,7 +923,7 @@ public sealed partial class BusEngine : IAsyncDisposable
     /// (WakeManagerPolicy) passes over the Manager, the only subscriber of the run-ending types, and so does a member's run
     /// that ended queued for the lease or with a wake set (its row's managerNotWoken).
     /// </summary>
-    private static bool CanDeliver(string subscriber, Message message)
+    internal static bool CanDeliver(string subscriber, Message message)
     {
         if (message.Type.StartsWith(MessageTypes.InstructionPrefix, StringComparison.Ordinal)) return true;
         if (string.Equals(message.Source, subscriber, StringComparison.OrdinalIgnoreCase)) return false;

@@ -686,6 +686,7 @@ public static class TeamPackageImport
             var sourcePart = SourceBranchPart(manifest);
             var freshPart = renamed || (asCopy && !string.Equals(sourcePart, TeamRepos.SlugOf(finalName), StringComparison.Ordinal));
             var branchPart = PrepareStaging(stagingCs, connectionString, sourceId, finalName, renamed, key, folder, ctx.Clock, transcriptsRoot, copyUid, freshPart);
+            PrepareWaitingWork(stagingCs, sourceId);
 
             Step("files", 45);
             created.Note(teamRoot, Path.Combine(ctx.DataDir, "transcripts"), transcriptsRoot, Path.Combine(Path.GetFullPath(ctx.AppRoot), "teams"));
@@ -1065,6 +1066,8 @@ public static class TeamPackageImport
                 while (r.Read()) have.Add(r.GetString(0));
             if (have.Count == 0) continue;
             using var reader = new StreamReader(entry.Open());
+            // Waiting work is checked row by row: a row the table refuses is left out, and the import goes on.
+            var waiting = name == "pending_deliveries";
             SqliteCommand? insert = null;
             List<string>? columns = null;
             try
@@ -1074,7 +1077,7 @@ public static class TeamPackageImport
                     using var doc = JsonDocument.Parse(line);
                     if (insert is null)
                     {
-                        columns = doc.RootElement.EnumerateObject().Select(p => p.Name).Where(have.Contains).ToList();
+                        columns = waiting ? ["subscriber", "seq", "started"] : doc.RootElement.EnumerateObject().Select(p => p.Name).Where(have.Contains).ToList();
                         insert = c.CreateCommand();
                         insert.Transaction = tx;
                         // A row of the old-to-new list that breaks the table's own rules (a duplicate, a value it refuses) is left out: the file is not trusted for it.
@@ -1082,9 +1085,13 @@ public static class TeamPackageImport
                         insert.CommandText = $"INSERT {or}INTO \"{name}\" ({string.Join(", ", columns.Select(n => "\"" + n + "\""))}) VALUES ({string.Join(", ", columns.Select((_, i) => "$p" + i))});";
                         for (var i = 0; i < columns.Count; i++) insert.Parameters.Add(new SqliteParameter("$p" + i, null));
                     }
-                    for (var i = 0; i < columns!.Count; i++)
-                        insert.Parameters[i].Value = doc.RootElement.TryGetProperty(columns[i], out var v) ? ToValue(v) : DBNull.Value;
-                    insert.ExecuteNonQuery();
+                    try
+                    {
+                        for (var i = 0; i < columns!.Count; i++)
+                            insert.Parameters[i].Value = doc.RootElement.TryGetProperty(columns[i], out var v) ? ToValue(v) : DBNull.Value;
+                        insert.ExecuteNonQuery();
+                    }
+                    catch (Exception e) when (waiting && e is SqliteException or InvalidOperationException or FormatException) { }
                 }
             }
             finally { insert?.Dispose(); }
@@ -1151,6 +1158,36 @@ public static class TeamPackageImport
             c.Exec("UPDATE transcripts SET path = $p WHERE run_id = $id;", ("$p", Path.Combine(transcriptsRoot, parts[^2], parts[^1])), ("$id", id));
         }
         return c.ScalarString("SELECT branch_name FROM teams WHERE id = $id;", ("$id", teamId)) ?? TeamRepos.SlugOf(finalName);
+    }
+
+    /// <summary>
+    /// What still waits for a member, in the staging database, while its cursors are the source's: a message the export read
+    /// before the source gave it out (after the member's cursor) becomes a pending delivery, as the engine would have made it.
+    /// Then only deliveries that have not started stay, each of a message in the file, for a member of this team, of a
+    /// deliverable that has not ended: a started one belonged to a run on the source and is never run again, and the file is
+    /// not trusted for the rest. A subscriber with no cursor gets nothing from the log, which would be all of its history.
+    /// </summary>
+    private static void PrepareWaitingWork(string stagingCs, long teamId)
+    {
+        using var c = Db.OpenBare(stagingCs);
+        c.Exec("PRAGMA foreign_keys=OFF;");
+        var read = c.Query("SELECT subscriber FROM cursors;", r => r.GetString(0)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        using (var store = new BusStore(stagingCs))
+        {
+            var members = store.TeamMembers(teamId).Select(m => m.Qualified).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var end = store.MaxSeq();
+            foreach (var behind in store.Behind(end).Where(b => members.Contains(b.Subscriber) && read.Contains(b.Subscriber)))
+                foreach (var message in store.MessagesAfter(behind.Position, end, [.. behind.Types]))
+                    if (BusEngine.CanDeliver(behind.Subscriber, message)) store.AddPending(behind.Subscriber, message.Seq);
+        }
+        c.Exec("""
+            DELETE FROM pending_deliveries WHERE started <> 0
+                OR seq NOT IN (SELECT seq FROM messages)
+                OR subscriber NOT IN (SELECT t.name || '/' || m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE t.id = $t)
+                OR seq IN (SELECT m.seq FROM messages m JOIN deliverable_heads h ON h.id = m.correlation_id
+                           WHERE h.last_end IS NOT NULL AND (h.last_instr IS NULL OR h.last_instr < h.last_end));
+            """, ("$t", teamId));
+        c.Exec("UPDATE pending_deliveries SET run_id = NULL;");
     }
 
     /// <summary>
@@ -1433,6 +1470,7 @@ public static class TeamPackageImport
             var newTeamId = sourceTeamId + offsets["teams"];
             WriteItemNumbers(main, tx, newTeamId, offsets.GetValueOrDefault("backlog_items"), originalUid, ctx.Clock.GetUtcNow(), old);
             PlaceCursors(main, tx, newTeamId);
+            ReserveNamedNumbers(main, tx, tables, offsets.GetValueOrDefault(TeamPackageSchema.Messages));
             // The imported messages are already told on the imported cards, so the board passes over them: by their numbers
             // (a board with messages of its own still to read, or none read yet), and a board at the head moves past them.
             var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
@@ -1474,6 +1512,30 @@ public static class TeamPackageImport
             WHERE subscriber LIKE $prefix ESCAPE '\'
             ON CONFLICT(subscriber) DO UPDATE SET position = excluded.position;
             """, ("$prefix", prefix));
+    }
+
+    /// <summary>The most numbers an import holds back past its newest message, so that a made-up one cannot use up the log's numbers.</summary>
+    private const long MaxReservedNumbers = 1_000_000_000;
+
+    /// <summary>
+    /// An imported row may name a message that is not in the file (a deliverable's end in a file of an earlier version, a message
+    /// written while the file was). Moved, such a number can lie past the end of this computer's log, where a later message of any
+    /// team would take it and be read as the one named. The log's next number is put past every one the rows name.
+    /// </summary>
+    private static void ReserveNamedNumbers(SqliteConnection main, SqliteTransaction tx, IReadOnlyList<PackageTable> tables, long offset)
+    {
+        long named = 0;
+        foreach (var t in tables)
+            foreach (var (column, space) in t.Spaces)
+                // A cursor is a place in the log, not a message: it is set to the log's end here, whatever the file says.
+                if (space == TeamPackageSchema.Messages && t.Name != "cursors")
+                    named = Math.Max(named, main.ScalarLong(tx, $"SELECT coalesce(max(\"{column}\"), 0) FROM stg.\"{t.Name}\";"));
+        if (named <= 0) return;
+        var newest = main.ScalarLong(tx, "SELECT coalesce(max(seq), 0) FROM main.messages;");
+        var last = offset + Math.Min(named, newest - offset + MaxReservedNumbers);
+        if (last <= newest) return;
+        main.Exec(tx, "INSERT INTO main.sqlite_sequence (name, seq) SELECT 'messages', 0 WHERE NOT EXISTS (SELECT 1 FROM main.sqlite_sequence WHERE name = 'messages');");
+        main.Exec(tx, "UPDATE main.sqlite_sequence SET seq = $n WHERE name = 'messages' AND seq < $n;", ("$n", last));
     }
 
     /// <summary>
