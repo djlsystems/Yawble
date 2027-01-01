@@ -45,6 +45,9 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
     /// <summary>How long an approved request is given to show its run.</summary>
     public TimeSpan RunAppears { get; init; } = TimeSpan.FromSeconds(30);
 
+    /// <summary>What <see cref="RunAppears"/> is measured on (tests set their own).</summary>
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>Why a request a script run left waiting is closed.</summary>
     public const string RunEnded = "the script run that asked for it ended";
     public const string AppRestarted = "the app restarted, and the script run that asked for it is gone";
@@ -123,11 +126,11 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
         }
 
         // Approved: its run is recorded an instant after the request is closed.
-        var until = DateTime.UtcNow + RunAppears;
+        var given = new ElapsedWait(Clock, RunAppears);
         TaskRunRow? started;
         while ((started = tasks.Store.RunOfAsk(askId)) is null)
         {
-            if (DateTime.UtcNow > until) throw new ScriptRefusal($"the person approved the host task {name} (request {askId}), but it did not start");
+            if (given.Over) throw new ScriptRefusal($"the person approved the host task {name} (request {askId}), but it did not start");
             await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
         }
         return await OutcomeAsync(started.Id, ct);
@@ -138,12 +141,12 @@ public sealed class HostTaskScriptRuns(HostTaskService tasks, ScriptStore script
     /// <summary>The fresh request that replaces one closed as changed (it is made an instant after the old one is closed); null when none comes.</summary>
     private async Task<TaskAskRow?> ReplacementAsync(TaskAskRow closed, string requester, CancellationToken ct)
     {
-        var until = DateTime.UtcNow + RunAppears;
+        var given = new ElapsedWait(Clock, RunAppears);
         while (true)
         {
             var fresh = tasks.Store.PendingAsks(closed.TeamId)
                 .FirstOrDefault(a => a.TaskId == closed.TaskId && a.Id > closed.Id && string.Equals(a.Member, requester, StringComparison.OrdinalIgnoreCase));
-            if (fresh is not null || DateTime.UtcNow > until) return fresh;
+            if (fresh is not null || given.Over) return fresh;
             await Task.Delay(TimeSpan.FromMilliseconds(50), ct);
         }
     }

@@ -151,6 +151,30 @@ public sealed class ScriptToolsTests : IAsyncLifetime
         Assert.Equal("no_such_run", Assert.Throws<BusRefusal>(() => _tools.Result(_tester, 999)).Code);
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AnAgentWaitsForItsScriptAsLongAsTheWaitIs(int hours)
+    {
+        await NewScript("Build and check");
+        var clock = new SteppedTimeProvider();
+        var tools = new ScriptTools(_store, _folders, _runner, _proposals, clock) { RunWait = TimeSpan.FromMinutes(10) };
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _launcher.Run = async (_, _) => { await gate.Task; return Done(RunEnd.Completed); };
+        try
+        {
+            var call = tools.RunAsync(Run(_tester), "Build and check", null, Ct);
+            await clock.PolledAfterAsync(2);
+            clock.Advance(TimeSpan.FromMinutes(5));
+            clock.JumpWall(TimeSpan.FromHours(hours));
+            await Task.WhenAny(call, clock.PolledAfterAsync(2));
+            Assert.False(call.IsCompleted);
+            clock.Advance(TimeSpan.FromMinutes(5));
+            Assert.Contains("run 1 is still going", await call.WaitAsync(TimeSpan.FromSeconds(8), Ct));
+        }
+        finally { gate.TrySetResult(); }
+    }
+
     [Fact]
     public async Task OnlyTheManagerProposes_OneAtATime_AndNeverWhatThePersonDeclined()
     {

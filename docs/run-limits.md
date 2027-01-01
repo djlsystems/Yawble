@@ -73,8 +73,9 @@ A run that ended at its limit after waiting in the queue says so: `timeout: ende
 
 **A change of the computer's clock does not touch the limits.** They are measured in elapsed time, not between two times
 of day: setting the clock forward ends no run early, and setting it back gives no run more time. The same holds for the
-wait after an agent's final answer, the 30 minutes of the heavy-work lease, the life of the run's gateway token and the
-time between two measures of the disk quota. Times that people read ("since 09:00 UTC", the times on the board and in the
+wait after an agent's final answer, the 30 minutes of the heavy-work lease, the life of the run's gateway token, the
+time between two measures of the disk quota, a script's timeout, and the checks for a stuck run and a stalled
+deliverable. Times that people read ("since 09:00 UTC", the times on the board and in the
 run's record) stay times of day, so they follow the clock.
 
 **Sleep and hibernation.** The elapsed time is the operating system's own (.NET's `TimeProvider.GetTimestamp`, which

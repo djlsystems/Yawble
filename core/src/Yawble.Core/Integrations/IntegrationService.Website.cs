@@ -463,8 +463,8 @@ public sealed partial class IntegrationService
         return await SendWebsiteAsync(api, request, ct);
     }
 
-    /// <summary>One-time permission for a direct screenshot after the person approved an ask for it: (website, team, deliverable) to when it ends and the request.</summary>
-    private readonly Dictionary<(long Api, long Team, long Deliverable), (DateTimeOffset Until, long AskId)> _screenshotGrants = [];
+    /// <summary>One-time permission for a direct screenshot after the person approved an ask for it: (website, team, deliverable) to its life and the request.</summary>
+    private readonly Dictionary<(long Api, long Team, long Deliverable), (ElapsedWait Life, long AskId)> _screenshotGrants = [];
     private readonly Lock _screenshotGate = new();
     private static readonly TimeSpan ScreenshotGrantLife = TimeSpan.FromMinutes(10);
 
@@ -473,7 +473,7 @@ public sealed partial class IntegrationService
         // every deliverable whose call joined the ask gets the picture too
         var deliverables = JoinsOf(ask.Id).Select(j => j.Deliverable).Prepend(ask.Deliverable).Distinct().ToList();
         lock (_screenshotGate)
-            foreach (var d in deliverables) _screenshotGrants[(apiId, ask.TeamId, d)] = (_clock.GetUtcNow() + ScreenshotGrantLife, ask.Id);
+            foreach (var d in deliverables) _screenshotGrants[(apiId, ask.TeamId, d)] = (new ElapsedWait(_clock, ScreenshotGrantLife), ask.Id);
     }
 
     private long? TakeScreenshotGrant(long apiId, long teamId, long deliverable)
@@ -481,7 +481,7 @@ public sealed partial class IntegrationService
         lock (_screenshotGate)
         {
             if (!_screenshotGrants.Remove((apiId, teamId, deliverable), out var g)) return null;
-            return g.Until >= _clock.GetUtcNow() ? g.AskId : null;
+            return g.Life.Over ? null : g.AskId;
         }
     }
 

@@ -697,11 +697,12 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
     /// <summary>A going run.</summary>
     private sealed class Live(long runId, long scriptId, TimeProvider clock, CancellationTokenSource cancel) : IScriptWaits, IDisposable
     {
-        private readonly DateTimeOffset _began = clock.GetUtcNow();
+        // Elapsed time, not times of day: setting the computer's clock neither ends the run nor gives it more time.
+        private readonly long _began = clock.GetTimestamp();
         private readonly Lock _waitLock = new();
         private TimeSpan _waited;
         private int _waiting;
-        private DateTimeOffset _waitBegan;
+        private long _waitBegan;
 
         public long RunId => runId;
         public long ScriptId => scriptId;
@@ -754,8 +755,8 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         {
             lock (_waitLock)
             {
-                var now = clock.GetUtcNow();
-                return now - _began - _waited - (_waiting > 0 ? now - _waitBegan : TimeSpan.Zero);
+                var now = clock.GetTimestamp();
+                return clock.GetElapsedTime(_began, now) - _waited - (_waiting > 0 ? clock.GetElapsedTime(_waitBegan, now) : TimeSpan.Zero);
             }
         }
 
@@ -763,7 +764,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         {
             lock (_waitLock)
             {
-                if (_waiting++ == 0) _waitBegan = clock.GetUtcNow();
+                if (_waiting++ == 0) _waitBegan = clock.GetTimestamp();
             }
             return new Wait(this);
         }
@@ -772,7 +773,7 @@ public sealed class ScriptRunner : IScriptMemberHost, IScriptMemberRuns
         {
             lock (_waitLock)
             {
-                if (--_waiting == 0) _waited += clock.GetUtcNow() - _waitBegan;
+                if (--_waiting == 0) _waited += clock.GetElapsedTime(_waitBegan);
             }
         }
 
