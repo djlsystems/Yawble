@@ -450,7 +450,7 @@ public class DeliverableStallWatchTests
             await engine.CreateTeamAsync("Beta", ct: Ct);
             await engine.AddMemberAsync("Beta", "Ada", ct: Ct);
             await engine.PersonTellAsync("Beta", "Ada", "busy elsewhere", ct: Ct);
-            await Wait.UntilAsync(() => runner.Admitted.Count == 2, "Beta's Ada running");
+            await Wait.UntilAsync(() => runner.AdmittedNames().Contains("Beta/Ada"), "Beta's Ada running"); // by name: Alpha's Manager ran too
             Assert.Equal(0, await engine.CheckStallsAsync(clock.Now, Ct));
             Assert.Equal(0, await engine.CheckStallsAsync(clock.Now.AddHours(1), Ct));
             Assert.DoesNotContain(ThreadOf(db, root.Seq), DeliverableStallRules.IsNudge);

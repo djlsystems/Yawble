@@ -419,6 +419,34 @@ public sealed class ScriptCodeConciergeTests : IAsyncLifetime
         await _runner.WhenIdleAsync();
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_ATurnWaitsForItsTestRunAsLongAsTheWaitIs(int hours)
+    {
+        var id = await NewScript();
+        var clock = new SteppedTimeProvider();
+        var tools = new ScriptCodeTools(_store, _runner, _store.Get(id)!, _store.UseOf(id, _team)!, CopyOf("s-" + id), TimeSpan.FromMinutes(3), clock);
+        Directory.CreateDirectory(CopyOf("s-" + id));
+        File.WriteAllText(Path.Combine(CopyOf("s-" + id), "script.json"), ScriptManifest.New("Photo sorter", "").ToJson());
+        File.WriteAllText(Path.Combine(CopyOf("s-" + id), "main.js"), "// x\n");
+        var hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _scriptRuns.Run = async (_, _) => { await hold.Task; return ScriptChatRig.FakeLauncher.Completed; };
+        try
+        {
+            var call = tools.CallAsync("script_test_run", [], Ct);
+            await clock.PolledAfterAsync(2);
+            clock.Advance(TimeSpan.FromMinutes(2));
+            clock.JumpWall(TimeSpan.FromHours(hours));
+            await Task.WhenAny(call, clock.PolledAfterAsync(2));
+            Assert.False(call.IsCompleted);
+            clock.Advance(TimeSpan.FromMinutes(1));
+            Assert.Contains("is still going after the wait", (await call.WaitAsync(TimeSpan.FromSeconds(8), Ct)).Text);
+        }
+        finally { hold.TrySetResult(); }
+        await _runner.WhenIdleAsync();
+    }
+
     [Fact]
     public async Task TheNextTurn_IsGivenTheChatSoFar_AndTheLastRunFromTheDesigner()
     {

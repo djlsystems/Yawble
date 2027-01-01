@@ -573,6 +573,36 @@ public sealed class ScriptRunnerTests : IDisposable
         Assert.Equal((ScriptRunStatus.TimedOut, "it passed its timeout of 1 min"), (run.Status, run.Reason));
     }
 
+    [Theory]
+    [InlineData(5)]
+    [InlineData(-5)]
+    public async Task ClockSet_AScriptsTimeoutIsTheTimeItWorked(int hours)
+    {
+        var clock = new SteppedTimeProvider();
+        var script = await Script("logger", timeoutMin: 1);
+        var runner = Runner(clock);
+        _launcher.Run = async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return FakeLauncher.Done(RunEnd.Completed); };
+        var id = runner.Start(script.Id, "person", null).RunId!.Value;
+        try
+        {
+            await clock.RunForAsync(TimeSpan.FromSeconds(30));
+            clock.JumpWall(TimeSpan.FromHours(hours));
+            await clock.RunForAsync(TimeSpan.FromSeconds(28)); // checked each second
+            Assert.Equal(ScriptRunStatus.Running, _store.Run(id)!.Status);
+
+            var ended = runner.WhenIdleAsync();
+            for (var i = 0; i < 100 && !ended.IsCompleted; i++)
+            {
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await Task.Delay(20, Ct);
+            }
+            Assert.True(ended.IsCompleted, "the run ends at its timeout");
+            var run = _store.Run(id)!;
+            Assert.Equal((ScriptRunStatus.TimedOut, "it passed its timeout of 1 min"), (run.Status, run.Reason));
+        }
+        finally { await runner.StopAsync(); }
+    }
+
     [Fact]
     public async Task AfterTheAppClosed_ATriggerRunStartsAgainFromTheTop_ARunFromTheDesignerDoesNot_AndAFourthRestartInARowFails()
     {

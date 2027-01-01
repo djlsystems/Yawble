@@ -22,6 +22,8 @@ public sealed class CloudPacerTests : IAsyncDisposable
         private readonly List<(DateTimeOffset Due, Action Fire, bool[] Off)> _timers = [];
 
         public override DateTimeOffset GetUtcNow() { lock (_gate) return _now; }
+        public override long GetTimestamp() { lock (_gate) return _now.UtcTicks; }
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
