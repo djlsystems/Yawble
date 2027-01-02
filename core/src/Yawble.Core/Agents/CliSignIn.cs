@@ -46,9 +46,10 @@ public sealed record CliSignIn(
 {
     /// <summary>
     /// Copilot only: its store could not be looked in or used (a locked, missing or silent keyring), so whether the person is
-    /// signed in is not known. Detail is the reader's sentence, which says what to do. Not in agents.detect's answer.
+    /// signed in is not known. Detail is the reader's sentence, which says what to do. In agents.detect's answer
+    /// (signIn.storeProblem), where the pickers say "Sign-in could not be read" for it.
     /// </summary>
-    internal bool StoreProblem { get; init; }
+    public bool StoreProblem { get; init; }
 }
 
 public static class SignInStatus
