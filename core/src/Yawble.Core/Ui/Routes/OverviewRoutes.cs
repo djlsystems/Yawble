@@ -64,6 +64,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
             (await Wire.ReadAsync(bus, ct)).Rename(entries);
             return (JsonNode?)entries;
         });
+        // What the open deliverables will need from the person and what waits now ({teamId?}; none: every team). Reads only:
+        // a waiting line is answered through the method that answers its request.
+        routes.Read("needs.outlook", async (p, ct) => await OutlookAsync(p.OptLong("teamId"), ct));
         // The person's reply to a deliverable blocked on them: tells the team's Manager in that deliverable. {teamId, deliverable, text}.
         routes.Change("bus.replyBlocked", async (p, ct) =>
         {
@@ -159,6 +162,86 @@ internal sealed class OverviewRoutes(BusEngine bus)
 
     private static JsonObject TeamTiles(TeamTileSize? s) =>
         new() { ["size"] = s is null ? null : new JsonObject { ["w"] = s.W, ["h"] = s.H } };
+
+    /// <summary>
+    /// needs.outlook: { at, waiting, expected, unlisted, teams: [{ teamId, team, deliverables: [{ deliverable, title, item,
+    /// listed, updatedAt, lines }], other }] }. A line: { key, kind, what, when, state, ask: { kind, id }|null, since,
+    /// cards: [{ card, title }] }.
+    /// </summary>
+    private async Task<JsonNode?> OutlookAsync(long? teamId, CancellationToken ct)
+    {
+        var wire = await Wire.ReadAsync(bus, ct);
+        var teams = await bus.PersonNeedsForScreenAsync(teamId, ct);
+        if (teamId is { } asked && wire.Uid(asked) is null) throw new RpcException("no_such_team", "there is no such team");
+        var board = bus.Board;
+        int waiting = 0, expected = 0, unlisted = 0;
+
+        JsonArray Lines(long team, IReadOnlyList<PersonNeedShown> lines)
+        {
+            var keys = new HashSet<string>(lines.Where(l => l.Key is not null).Select(l => l.Key!), StringComparer.Ordinal);
+            var shown = new JsonArray();
+            foreach (var l in lines)
+            {
+                if (l.State == PersonNeedRules.Waiting) waiting++;
+                else if (l.State == PersonNeedRules.Expected) expected++;
+                // The id exactly as the method that answers it takes it.
+                JsonNode? id = l.Ask?.AskKind switch
+                {
+                    null => null,
+                    "question" => wire.Shown(team, IdentKind.Message, l.Ask.AskId),
+                    "blocked" => wire.Shown(team, IdentKind.Deliverable, l.Ask.AskId),
+                    _ => JsonValue.Create(l.Ask.AskId),
+                };
+                var key = l.Key;
+                if (key is null)
+                {
+                    var made = $"{l.Ask!.AskKind}-{id!.ToString()}".ToLowerInvariant();
+                    key = made;
+                    for (var n = 2; !keys.Add(key); n++) key = $"{made}-{n}";
+                }
+                shown.Add(new JsonObject
+                {
+                    ["key"] = key,
+                    ["kind"] = l.Kind,
+                    ["what"] = l.What,
+                    ["when"] = l.When,
+                    ["state"] = l.State,
+                    ["ask"] = l.Ask is null ? null : new JsonObject { ["kind"] = l.Ask.AskKind, ["id"] = id },
+                    ["since"] = l.Since is { } since ? Iso(since) : null,
+                    ["cards"] = new JsonArray([.. l.Cards.Select(c => (JsonNode)new JsonObject { ["card"] = wire.Shown(team, IdentKind.Card, c), ["title"] = board?.Card(c)?.Title ?? "" })]),
+                });
+            }
+            return shown;
+        }
+
+        var rows = new JsonArray();
+        foreach (var t in teams)
+        {
+            var deliverables = new JsonArray();
+            foreach (var d in t.Deliverables)
+            {
+                if (!d.Listed) unlisted++;
+                deliverables.Add(new JsonObject
+                {
+                    ["deliverable"] = wire.Shown(t.TeamId, IdentKind.Deliverable, d.Deliverable),
+                    ["title"] = d.Title,
+                    ["item"] = board?.ItemLabelOfDeliverable(d.Deliverable),
+                    ["listed"] = d.Listed,
+                    ["updatedAt"] = d.UpdatedAt,
+                    ["lines"] = Lines(t.TeamId, d.Lines),
+                });
+            }
+            rows.Add(new JsonObject { ["teamId"] = wire.Uid(t.TeamId), ["team"] = t.Team, ["deliverables"] = deliverables, ["other"] = Lines(t.TeamId, t.Other) });
+        }
+        return new JsonObject
+        {
+            ["at"] = Iso(DateTimeOffset.UtcNow),
+            ["waiting"] = waiting,
+            ["expected"] = expected,
+            ["unlisted"] = unlisted,
+            ["teams"] = rows,
+        };
+    }
 
     private async Task<JsonNode?> OverviewAsync(CancellationToken ct)
     {

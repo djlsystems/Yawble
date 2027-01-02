@@ -330,6 +330,7 @@ public static class LogSources
                 [
                     new("deliverable_expiry", HeadTime("deliverable_expiry.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
                     new("deliverable_goals", HeadTime("deliverable_goals.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
+                    new("person_needs", HeadTime("person_needs.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
                     new("deliverable_pull_requests", HeadTime("deliverable_pull_requests.deliverable"), null, "", Where: PrunedDeliverable("deliverable")),
                     new("board_timeline", HeadTime("board_timeline.deliverable"), null, "", Where: "card_id IS NULL AND " + PrunedDeliverable("deliverable")),
                     new("deliverable_teams", HeadTime("deliverable_teams.deliverable"), null, "", Where: PrunedDeliverable("deliverable"), Key: "deliverable"),
