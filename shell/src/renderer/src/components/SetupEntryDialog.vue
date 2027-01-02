@@ -5,7 +5,7 @@ import Modal from './Modal.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
-import { asCandidate, keyGuide, missingParts, sameService, serviceFields,setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import { asCandidate, confirmable, keyGuide, missingParts, sameService, serviceFields, withPort,setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -25,7 +25,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [left: boolean]; next: [link: ImportLink] }>();
 const api = resolveApi(props.api);
 
-const STEPS: Record<SetupStepKind, Component> = { key: SetupConnectionStep };
+const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep };
 const kind = setupStepOf(props.link);
 const step = kind ? STEPS[kind] : null;
 
@@ -43,6 +43,8 @@ const failure = ref('');
 const body = ref<HTMLElement | null>(null);
 
 const guide = keyGuide(props.link);
+const unknownService = !serviceFields(props.link).some((f) => f.value);
+const accountNote = props.link.setup?.uses?.note ?? '';
 const missing = missingParts(props.link);
 const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
 const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
@@ -55,7 +57,9 @@ onMounted(() => {
 /** Any edit of the service takes the confirmation away, and with it the step and what was typed into it. */
 function edited() { confirmed.value = false; }
 async function confirm() {
-  if (fields.value.some((f) => !f.value.trim())) return;
+  if (!confirmable(fields.value)) return;
+  // what is confirmed is what is shown: a server without a port shows the one it gets
+  for (const f of fields.value) f.value = withPort(f.key, f.value);
   confirmed.value = true;
   await nextTick();
   focusFirst();
@@ -109,11 +113,12 @@ function close() {
           <div v-if="link.neededBy.length" class="small"><span class="muted">Needed by:</span> <bdi>{{ link.neededBy.join(', ') }}</bdi></div>
           <div v-if="asked" class="small"><span class="muted">What to get:</span> <bdi>{{ asked }}</bdi></div>
           <div v-if="link.note" class="note small" data-test="setup-note-from-file"><span class="muted">Note from the file</span><div><bdi>{{ link.note }}</bdi></div></div>
+          <div v-if="accountNote" class="note small" data-test="setup-account-note"><span class="muted">Note from the file about its account</span><div><bdi>{{ accountNote }}</bdi></div></div>
           <div v-if="guide" class="small" data-test="setup-guide">{{ guide }}</div>
         </section>
         <section data-test="setup-service">
           <h4>Check the service</h4>
-          <p v-if="!fields.length" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
+          <p v-if="unknownService" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
           <p v-if="missing.length" class="small warn" data-test="setup-missing-parts">Left out of the file (hidden or cut), so not filled in: {{ missing.join(', ') }}.</p>
           <label v-for="f in fields" :key="f.key" class="small field">{{ f.label }}
             <input v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
@@ -123,7 +128,7 @@ function close() {
         <div v-if="!confirmed" class="row" data-focus>
           <span class="grow" />
           <button type="button" data-test="setup-cancel" @click="close">Cancel</button>
-          <button type="button" class="primary" data-test="setup-confirm" :disabled="fields.some((f) => !f.value.trim())" @click="confirm">{{ fields.length ? 'This is right' : 'Go on' }}</button>
+          <button type="button" class="primary" data-test="setup-confirm" :disabled="!confirmable(fields)" @click="confirm">{{ fields.length ? 'This is right' : 'Go on' }}</button>
         </div>
         <div v-else-if="step" v-show="!done" data-focus data-test="setup-step">
           <component :is="step" :api="api" :link="link" :service="service" :made="made" @made="made = $event" @busy="stepBusy = $event" @done="finished" @close="close" />
