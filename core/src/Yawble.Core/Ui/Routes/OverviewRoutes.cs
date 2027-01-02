@@ -7,7 +7,7 @@ using static Yawble.Core.Ui.Routes.RouteResults;
 namespace Yawble.Core.Ui.Routes;
 
 /// <summary>app.overview: every team, the run slots, and what waits for the person, as the window's frame polls it.</summary>
-internal sealed class OverviewRoutes(BusEngine bus)
+internal sealed partial class OverviewRoutes(BusEngine bus)
 {
     /// <summary>Other things that need the person, counted in app.overview's needsYou (the doctor's failing checks).</summary>
     public Func<int>? ExtraNeedsYou { get; set; }
@@ -287,7 +287,10 @@ internal sealed class OverviewRoutes(BusEngine bus)
         var blocked = bus.BlockedOnPersonNow();
         needsYou += blocked.Count;
         // With a sentence the bell reads it whole (up to 160); without one, the deliverable and the first line of the ask, cut at 120.
-        foreach (var b in blocked)
+        // A deliverable with a list of its needs shows one entry for all that waits in it (see ApprovalListKind).
+        var lists = await FoldListsAsync(newest, blocked, ct);
+        needsYou += lists.Change;
+        foreach (var b in blocked.Where(b => !lists.Blocked.Contains(b.Deliverable)))
             newest.Add(b.Sentence is { Length: > 0 } sentence
                 ? new(b.At, NeedsYouRules.BlockedKind, sentence, b.Team, Limit: Bus.BusEngine.BlockedSentenceMaxChars)
                 : new(b.At, NeedsYouRules.BlockedKind, $"{b.DeliverableTitle}: {b.Ask.Split('\n', 2)[0].TrimEnd('\r')}", b.Team));
@@ -308,7 +311,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
         var dismissed = await bus.AlertDismissalsAsync(ct);
         if (dismissed.Count > 0)
         {
-            var hidden = newest.Where(n => HiddenWhenDismissed.Contains(n.Kind)
+            var hidden = newest.Where(n => n.List is not null ? ListDismissed(dismissed, n) : HiddenWhenDismissed.Contains(n.Kind)
                 && dismissed.Any(d => d.Kind == n.Kind && d.Id == n.Id && d.Fingerprint == n.Fingerprint)).ToList();
             foreach (var h in hidden) newest.Remove(h);
             needsYou = Math.Max(0, needsYou - hidden.Count);
@@ -318,8 +321,9 @@ internal sealed class OverviewRoutes(BusEngine bus)
         // dismissal (the person opened it) closes one for good: its id is unique, so the fingerprint is not compared.
         var notices = (ExtraNotices?.Invoke() ?? [])
             .Where(n => !dismissed.Any(d => d.Kind == n.Kind && d.Id == n.Id))
-            .OrderByDescending(n => n.At)
-            .Select(n => new NeedsYouItem(n.At, n.Kind, n.Title, n.Team, n.Id, n.Fingerprint, Outcome: n.Outcome)).ToList();
+            .Select(n => new NeedsYouItem(n.At, n.Kind, n.Title, n.Team, n.Id, n.Fingerprint, Outcome: n.Outcome))
+            .Concat(lists.Quiet.Where(q => !ListDismissed(dismissed, q)))
+            .OrderByDescending(n => n.At).ToList();
         var listed = newest.OrderByDescending(n => n.At).Take(50).Concat(notices.Take(50)).OrderByDescending(n => n.At).ToList(); // an info item never pushes an ask out of the 50 rows
         var overview = new JsonObject
         {
@@ -344,12 +348,12 @@ internal sealed class OverviewRoutes(BusEngine bus)
             // Each question and request waiting for the person, newest first (at most 50), and after them up to 50 notifications
             // that need no answer: { kind, id, fingerprint, title, team, teamId, at, info, outcome }. info is true for those
             // notifications; outcome is "done" or "failed" for them and null for the rest. The window's bell lists them and marks their teams.
-            ["alerts"] = new JsonArray([.. listed.Select(n => (JsonNode)new JsonObject
+            ["alerts"] = new JsonArray([.. listed.Select(n => (JsonNode)WithList(new JsonObject
             {
                 ["kind"] = n.Kind,
                 ["id"] = n.Id,
                 ["fingerprint"] = n.Fingerprint,
-                ["info"] = IsInfo(n.Kind),
+                ["info"] = IsInfo(n.Kind) || n.List is { Waiting: 0 },
                 ["outcome"] = n.Outcome,
                 // A failed export or import shows its reason only here, so its line is not cut short.
                 ["title"] = n.Shown,
@@ -360,7 +364,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
                 ["cards"] = n.Cards is null ? null : new JsonArray([.. n.Cards.Select(c => (JsonNode)new JsonObject { ["id"] = c.Id, ["why"] = c.Why })]),
                 ["teamId"] = n.Team is null ? null : teams.FirstOrDefault(t => string.Equals(t.Name, n.Team, StringComparison.OrdinalIgnoreCase))?.Uid,
                 ["at"] = n.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
-            })]),
+            }, n.List))]),
             // The newest question or request waiting for the person: { kind, title, team, at }; null when none has a time (or none waits).
             ["newest"] = newest.OrderByDescending(n => n.At).FirstOrDefault() is { } top
                 ? new JsonObject { ["kind"] = top.Kind, ["title"] = top.Shown, ["team"] = top.Team, ["cardId"] = top.CardId, ["at"] = top.At.ToString("O", System.Globalization.CultureInfo.InvariantCulture) }
@@ -440,7 +444,18 @@ internal sealed class OverviewRoutes(BusEngine bus)
         })]);
     }
 
-    private static string Iso(DateTimeOffset t) => t.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+    /// <summary>A folded entry's own fields, on that kind alone: { deliverable, waiting, expected, asks: [{ kind, id, title, at }] }.</summary>
+    private static JsonObject WithList(JsonObject alert, ApprovalList? list)
+    {
+        if (list is null) return alert;
+        alert["deliverable"] = list.Deliverable;
+        alert["waiting"] = list.Waiting;
+        alert["expected"] = list.Expected;
+        alert["asks"] = new JsonArray([.. list.Asks.Select(a => (JsonNode)new JsonObject { ["kind"] = a.Kind, ["id"] = a.Id, ["title"] = a.Shown, ["at"] = Iso(a.At) })]);
+        return alert;
+    }
+
+    private static string Iso(DateTimeOffset t) =>t.UtcDateTime.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
 
     /// <summary>
     /// A stalled deliverable's Needs you entry: { kind: 'stalled', team, teamId, deliverable, deliverableTitle, at, why,
@@ -505,7 +520,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
     internal const string PackageKind = "package";
 
     /// <summary>One thing waiting for the person: Id names it for alerts.dismiss, Fingerprint changes when it is new again.</summary>
-    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null, IReadOnlyList<(long Id, string Why)>? Cards = null, int Limit = 120)
+    private sealed record NeedsYouItem(DateTimeOffset At, string Kind, string Title, string? Team, string Id = "", string Fingerprint = "", long? CardId = null, string? Outcome = null, IReadOnlyList<(long Id, string Why)>? Cards = null, int Limit = 120, ApprovalList? List = null)
     {
         /// <summary>The title as the bell shows it: cut at Limit (a failed export or import keeps 400), with an ellipsis.</summary>
         public string Shown => Title.Length <= Cut ? Title : Title[..Cut] + "…";
@@ -523,7 +538,7 @@ internal sealed class OverviewRoutes(BusEngine bus)
 
     /// <summary>Every kind app.overview's alerts can carry: each needs a why and a what-resolves-it in <see cref="Concierge.NeedsYouGuide"/>.</summary>
     internal static readonly IReadOnlyList<string> AlertKinds = ["question", "program", "approval", "host", "tool", "folder", "release", "sync",
-        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, "action", PackageKind, Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
+        NeedsYouRules.StalledKind, NeedsYouRules.BlockedKind, LeftOutKind, ApprovalListKind, "action", PackageKind,Ops.KernelMemoryWatchdog.WarnKind, Ops.KernelMemoryWatchdog.HoldKind];
 
     /// <summary>The kinds a dismissal hides here: the person's choice for the others (requests an agent waits on) is not this call's.</summary>
     private static readonly HashSet<string> HiddenWhenDismissed = ["stalled", "sync", "kernelMemoryWarn", "kernelMemoryHold",

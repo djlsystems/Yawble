@@ -20,6 +20,16 @@ public sealed partial class BusStore
         return r.Read() ? (r.GetString(0), r.GetString(1)) : null;
     }
 
+    /// <summary>The teams that have a list at all.</summary>
+    public IReadOnlySet<long> TeamsWithPersonNeeds()
+    {
+        using var cmd = Command("SELECT DISTINCT team_id FROM person_needs;");
+        using var r = cmd.ExecuteReader();
+        var teams = new HashSet<long>();
+        while (r.Read()) teams.Add(r.GetInt64(0));
+        return teams;
+    }
+
     /// <summary>
     /// A team's request as it stands, waiting or answered; null when the team has none of that id. Reads only.
     /// </summary>

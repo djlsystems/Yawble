@@ -14,15 +14,21 @@ public sealed record TeamOutlook(long TeamId, string Team, IReadOnlyList<Deliver
 
 public sealed partial class BusScreens
 {
+    internal Task<bool> HasPersonNeedsAsync(long teamId, long deliverable, CancellationToken ct) =>
+        ReadRowsAsync(store => store.PersonNeeds(teamId, deliverable) is not null, ct);
+
     /// <summary>
     /// What the teams' open deliverables need from the person (needs.outlook), of one team or of every team that is not
     /// archived: a read that changes nothing, without the gate.
     /// </summary>
-    internal Task<IReadOnlyList<TeamOutlook>> PersonNeedsAsync(long? teamId, Func<BusStore, long, string, IReadOnlyList<PersonAsk>> waiting, CancellationToken ct) =>
+    internal Task<IReadOnlyList<TeamOutlook>> PersonNeedsAsync(long? teamId, Func<BusStore, long, string, IReadOnlyList<PersonAsk>> waiting, CancellationToken ct,
+        bool listedOnly = false) =>
         ReadRowsAsync<IReadOnlyList<TeamOutlook>>(store =>
         {
             var teams = new List<TeamOutlook>();
-            foreach (var team in store.Teams().Where(t => teamId is null ? !t.Archived : t.Id == teamId))
+            // The bell asks for the lists alone: a team that gave none costs it nothing more.
+            var listing = listedOnly ? store.TeamsWithPersonNeeds() : null;
+            foreach (var team in store.Teams().Where(t => (teamId is null ? !t.Archived : t.Id == teamId) && (listing?.Contains(t.Id) ?? true)))
             {
                 var asks = waiting(store, team.Id, team.Name);
                 var named = new HashSet<string>(StringComparer.Ordinal);
@@ -39,6 +45,7 @@ public sealed partial class BusScreens
                 var other = PersonNeedRules.Merge([], [.. asks.Where(a => !open.Contains(a.Deliverable) && (a.Request is not { } r || !named.Contains(r)))], _ => null);
                 // A line of one deliverable may name a request of none: it is that line, not also a line of its own.
                 deliverables = [.. deliverables.Select(d => d with { Lines = [.. d.Lines.Where(l => l.Listed || l.Request is not { } r || !named.Contains(r))] })];
+                if (listedOnly) deliverables = [.. deliverables.Where(d => d.Listed)];
                 if (deliverables.Count > 0 || other.Count > 0) teams.Add(new(team.Id, team.Name, deliverables, other));
             }
             return teams;
@@ -53,6 +60,14 @@ public sealed partial class BusEngine
     /// <summary>Every open deliverable's needs, as needs.outlook reads them: of one team, or of all.</summary>
     public Task<IReadOnlyList<TeamOutlook>> PersonNeedsForScreenAsync(long? teamId, CancellationToken ct = default) =>
         Screens.PersonNeedsAsync(teamId, WaitingForPerson, ct);
+
+    /// <summary>Whether the Manager gave this deliverable a list (an empty one counts).</summary>
+    internal Task<bool> HasPersonNeedsAsync(long teamId, long deliverable, CancellationToken ct) =>
+        Screens.HasPersonNeedsAsync(teamId, deliverable, ct);
+
+    /// <summary>The open deliverables that have a list, for the bell.</summary>
+    internal Task<IReadOnlyList<TeamOutlook>> ListedPersonNeedsAsync(CancellationToken ct) =>
+        Screens.PersonNeedsAsync(null, WaitingForPerson, ct, listedOnly: true);
 
     /// <summary>
     /// What of a team waits for the person now: its pending requests, its open questions and the deliverables blocked on
