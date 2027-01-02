@@ -200,6 +200,18 @@ describe('the dark palette', () => {
     }
   });
 
+  it('the hint in an empty field is the muted colour, at least 4.5:1 on a field in both themes', () => {
+    expect(/(?:^|\n)::placeholder\s*\{([^}]*)\}/.exec(stylesCss)?.[1]).toMatch(/color:\s*var\(--muted\);\s*opacity:\s*1;/);
+    const luminance = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i]!, 0);
+    const { light, dark } = lightAndDark(stylesCss);
+    for (const theme of [light, dark]) {
+      const [a, b] = [luminance(theme.get('--muted')!), luminance(theme.get('--surface')!)];
+      expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05)).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it('sets color-scheme so form controls and scrollbars follow the theme', () => {
     expect(stylesCss).toMatch(/:root\s*\{[^}]*color-scheme:\s*light dark/);
     expect(stylesCss).toMatch(/:root\[data-theme="dark"\]\s*\{\s*color-scheme:\s*dark/);
