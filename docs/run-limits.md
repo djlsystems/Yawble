@@ -71,8 +71,7 @@ Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress 
 
 **What restarts the idle limit.** A call of a team tool, the end of a wait for the heavy-work lease, and a complete
 answer from the model. The model's answer counts for every agent CLI whose model calls go through the run's gateway
-(Claude Code, Codex, GitHub Copilot, Grok and Yawble Agent). It does not count for Antigravity, whose model calls do not
-go through the gateway. An answer is a model call (Anthropic Messages, OpenAI Responses or Chat Completions) that
+(Claude Code, Codex, GitHub Copilot, Grok and Yawble Agent). An answer is a model call (Anthropic Messages, OpenAI Responses or Chat Completions) that
 got a 2xx, was read to its end and carries text or a tool call, not an error. It counts once, when it is complete, so one
 single answer that streams for longer than the limit does not save the run while it is still coming. Nothing else about
 the model counts: a request going out, a 4xx or 5xx, a rate limit, no connection, the gateway's own refusals and its
