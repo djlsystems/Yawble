@@ -3,7 +3,7 @@ import { computed, useId } from 'vue';
 import { hasChoice, type LinkPick } from '../linkChoices';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import LinkFacts from './LinkFacts.vue';
-import { canSetUp, isOpen } from '../setupEntry';
+import { isOpen, offersSetUp } from '../setupEntry';
 import { readOnly } from '../remoteAccess';
 
 /**
@@ -22,8 +22,8 @@ const emit = defineEmits<{ pick: [pick: LinkPick]; setUp: [] }>();
 const group = `link-choice-${useId()}`;
 const choice = computed(() => hasChoice(props.link));
 const missing = computed(() => !choice.value && !['ready', 'viaIntegration'].includes(props.link.state));
-// "Set up" walks the person through making it (a read-only viewer can make nothing).
-const offer = computed(() => !readOnly.value && canSetUp(props.link));
+// "Set up" walks the person through making it.
+const offer = computed(() => offersSetUp(props.link));
 const blocked = computed(() => (!readOnly.value && isOpen(props.link) ? props.link.setup?.blocked ?? null : null));
 
 function matchWords(c: LinkCandidate): string {

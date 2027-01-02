@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SIGN_IN_AT_COMPUTER } from '../../src/renderer/src/atComputer';
 import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import McpAddDialog from '../../src/renderer/src/components/McpAddDialog.vue';
@@ -49,6 +50,16 @@ async function open(answers: Record<string, (p: any) => unknown>, remote = false
 const t = (w: any, id: string) => w.find(`[data-test="${id}"]`);
 
 describe('McpAddDialog', () => {
+  it('remoteViewOutsideSetup_keepsTheBrowserSentenceAndTheButton', async () => {
+    const { w } = await open(base(), true);
+    await t(w, 'mode-remote').setValue(true);
+    await t(w, 'signin-oauth').setValue(true);
+    expect(t(w, 'f-signin-at-computer').text()).toBe(SIGN_IN_AT_COMPUTER);
+    expect(t(w, 'save-discover').exists()).toBe(true);
+    await t(w, 'signin-token').setValue(true);
+    expect(t(w, 'f-signin-at-computer').text()).toBe(SIGN_IN_AT_COMPUTER);
+  });
+
   it('importSectionListsCandidates_alreadyAddedDisabled', async () => {
     const { w } = await open(base({ 'integrations.mcpImportScan': () => [cand(), cand({ key: 'k2', name: 'git', alreadyAdded: 'git-2', env: [] })] }));
     const text = t(w, 'mcp-import').text();

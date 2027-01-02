@@ -377,15 +377,20 @@ A Connection, a mailbox, a command-line tool, an MCP server, an API or a website
 [Connect this team](#connect-this-team) and in [Ready on this computer](#ready-on-this-computer). A row that offers others has it too, for when none of them is
 the one you want. It opens one dialog that walks you through making it:
 
-1. **What it is**: its name, what it is for, what in the team needs it, what to get, and the file's note.
+1. **What it is**: its name, what it is for, an API's documentation address in the file, what in the team needs it, what to
+   get, and the file's note.
 2. **Check the service.** You confirm where the sign-in goes: the IMAP and SMTP servers of an email account, the site of a
    website login, or the provider of an OAuth sign-in. The file gives a mailbox's servers; it has no address for a website
    or OAuth Connection, so you type it. A part the file hid or cut is named and left empty. No password or secret field and
    no sign-in button is there before you confirm. To change a confirmed value, change it here, and confirm again.
-3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. A
-   mailbox can also use an email account that is already here.
+3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. The
+   confirmed servers, site or provider are not shown a second time in it. For an OAuth sign-in, the scopes the file asks
+   for are named as the file's; none is ticked or filled in, so you choose the access. A mailbox can also use an email
+   account that is already here: each is listed with its address, and when the one you pick has another address than the
+   file's, the dialog says so before **Use this account**.
 4. **Test.** An email account signs in to its servers; a website login is checked after you sign in; for OAuth the sign-in
-   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. When a test fails, what you
+   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. The reason a test or
+   sign-in failed stands directly above the buttons. When a test fails, what you
    typed stays, and trying again changes the same Connection. When a test proves nothing, you can link it as it is.
 5. **Linked.** In the import it is listed under **Will be linked** and linked when you import. In the Ready box it is
    linked at once. When what was saved is not what you confirmed, the dialog shows both and asks before it links. It then
@@ -399,10 +404,10 @@ Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fill
   When it is not signed in, sign in in a terminal from the dialog and press **Check again**, or link it as it is. When it
   is not found, the dialog shows how to install `gh`, `git` or `az` (you run that yourself), and **Look again**. In the
   window on the computer itself, **Choose file…** picks the program's file instead; **Approve and run** then runs it.
-- **An MCP server on this computer.** You confirm the program and its arguments, one per line. When the file left the
-  arguments out, type them or say that it takes none. The dialog then shows the exact file, arguments and folder. You type
-  the values of its variables, or pick or make the Connection it uses. **Approve and run** saves the server, starts that
-  program and reads its tools.
+- **An MCP server on this computer.** You confirm the program and its arguments, one per line. Each line has its
+  number beside it; a long argument goes on under the same number. When the file left the arguments out, type them or say
+  that it takes none. The dialog then shows the exact file, arguments and folder. You type the values of its variables,
+  or pick or make the Connection it uses. **Approve and run** saves the server, starts that program and reads its tools.
 - **An MCP server at an address.** You confirm the address. Then you give its token, or sign in in the browser, as the file
   says, and the dialog calls the server. A server of that name that is already here is never changed: give this one
   another name. When the file says a header carries the token and does not name it, type its name or pick the usual
@@ -411,7 +416,8 @@ Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fill
 For an API or a website, the dialog uses the same form as **Settings > Integrations**.
 
 - **An API.** You confirm the service address and the documentation address, which may be empty. **Add and read its
-  actions** then saves the API and reads its description. The sign-in starts from what the file says. When the
+  actions** then saves the API and reads its description. The sign-in starts from what the file says, and **How does this
+  API sign in?** names it ("The file says: a token"). When the
   description says something else, you pick which to use. A header or parameter the file does not name is asked for. For
   OAuth the sign-in and token addresses are shown in full above the fields for your app. Then type the key, pick a
   Connection or make one, and press **Save and test**. The service address saved is the one you confirmed.
@@ -431,8 +437,11 @@ When what would run changes after you saw it, nothing is started: the dialog sho
 - What you save stays when you close part way. The row then offers it, if it is the same service as the file's.
 - The file's text is never trusted: it is shown as plain text, and an address in it is not a link. A row whose name or
   service has characters that cannot be seen gets no **Set up**, and says why.
-- In a view through the Cloud Link, a website's sign-in window opens on the computer, and an OAuth sign-in, a terminal
-  sign-in and choosing a program's file are done there. A read-only view has no **Set up**.
+- In a view through the Cloud Link, **Set up** has no button for some steps, and says to do them in the Yawble window on
+  the computer: an OAuth sign-in (of a Connection, an API or an MCP server), making a new website login, signing in again
+  after a failed website or OAuth API test, and choosing a program's file. A terminal sign-in is also done on the
+  computer. An API's OAuth sign-in that is already there can be picked, and a website Connection set up on its own has
+  **Sign in** after **Save**, whose window opens on the computer. A read-only view has no **Set up**.
 
 ### Programs that read a Connection
 
@@ -487,6 +496,8 @@ is not listed. The team can work while items are open.
   and this box included, without restarting the app. This needs no secret to be read.
 - A Connection or an integration you left for later, or whose link failed, has the same row here as in
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
+  For one that is not on this computer, the item says to press **Set up**; where that button is not shown, it says to set
+  it up in **Settings > Integrations** first.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
 - A Connection that a program reads and that is not on this computer at all is listed once, by that row: it names the

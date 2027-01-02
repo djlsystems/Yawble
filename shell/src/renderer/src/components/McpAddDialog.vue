@@ -8,7 +8,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import type { McpSetup } from '../setupEntry';
 import { ConnectionDialog } from '../lazy';
-import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { SIGN_IN_AT_COMPUTER, SIGN_IN_NOT_FROM_HERE } from '../atComputer';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 
 /**
@@ -278,7 +278,8 @@ async function saveAndDiscover() {
       }
       if (mode.value === 'remote' && msg.includes('The server signs me in')) {
         signIn.value = 'oauth';
-        info.value = 'This server asks you to sign in. Choose “The server signs me in” and save again.';
+        // with no button to save again, the sentence under the sign-in choice says where to do it
+        info.value = signInElsewhere.value ? 'This server asks you to sign in.' : 'This server asks you to sign in. Choose “The server signs me in” and save again.';
         return;
       }
       error.value = `Saved, but it did not start: ${msg}`;
@@ -371,7 +372,8 @@ if (!setup) useEscapeClose(() => emit('close'));
             <input v-model="url" class="mono" placeholder="https://mcp.example.com/mcp" data-test="f-url" />
           </label>
           <fieldset v-if="!remote" class="signin-box" data-test="f-signin"><legend class="small">Sign-in</legend>
-            <p v-if="api.remote" class="muted small" data-test="f-signin-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
+            <p v-if="signInElsewhere" class="muted small" data-test="f-signin-at-computer">{{ SIGN_IN_NOT_FROM_HERE }}</p>
+            <p v-else-if="api.remote && !setup" class="muted small" data-test="f-signin-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
             <label class="check small"><input v-model="signIn" type="radio" value="oauth" data-test="signin-oauth" /> The server signs me in</label>
             <label class="check small"><input v-model="signIn" type="radio" value="token" data-test="signin-token" /> A token</label>
             <div v-if="hasBearerChoice" class="indent">

@@ -9,7 +9,7 @@ import type { ApiPeekResult, ApiRow, Connection } from '../../../shared/coreType
 import { errorText } from '../api';
 import { ConnectionDialog } from '../lazy';
 import BusyLabel from './BusyLabel.vue';
-import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { SIGN_IN_AT_COMPUTER, SIGN_IN_NOT_FROM_HERE } from '../atComputer';
 import { READ_ONLY_TITLE } from '../remoteAccess';
 import { useIntegrationContext } from './integrationContext';
 import type { ApiSetup, SetupDone, SetupMade } from '../setupEntry';
@@ -307,6 +307,10 @@ function authWords(type: string, name: string | null | undefined) {
   if (type === 'query') return name ? `a key in the address (${name})` : 'a key in the address';
   return type === 'bearer' ? 'a token (Authorization: Bearer)' : type === 'basic' ? 'a username and password' : type === 'oauth2' ? 'an OAuth sign-in' : type;
 }
+/** Under "How does this API sign in?": the guided setup says what the file says, where it says anything. */
+const authHint = computed(() => (fileAuth
+  ? `The file says: ${fileAuth.type === 'none' ? 'no sign-in' : authWords(fileAuth.type, fileAuth.name)}.`
+  : 'Its description does not say. If you are not sure, leave it on None.'));
 /** The description says something else than the file: nothing is switched until the person says which. */
 const authDiffers = computed(() => {
   const a = apiInfo.value?.auth;
@@ -392,7 +396,11 @@ const finishBlocked = computed(() => {
   if (!setup || setup.website) return null;
   if (authDiffers.value) return 'Say which sign-in to use first.';
   if (authNameMissing.value) return 'The file does not say which header or parameter carries the key: type its name above, or pick another way to sign in.';
-  if (oauth.value) return pick.value === '' ? 'Sign in first, or pick a sign-in that is here.' : null;
+  if (oauth.value) {
+    if (pick.value !== '') return null;
+    if (!api.remote) return 'Sign in first, or pick a sign-in that is here.';
+    return oauthConnections.value.length ? 'Pick a sign-in that is here, or do the sign-in in the Yawble window on the computer.' : 'Do the sign-in in the Yawble window on the computer.';
+  }
   if (signIn.value && pick.value === '' && !pasted.value && ownId.value === null) return 'Type the key, or pick a Connection.';
   return null;
 });
@@ -435,6 +443,18 @@ async function testAndFinish() {
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
+
+/** What to do after a failed test. In a remote view there is no button here to sign in again. */
+const testFailedAdvice = computed(() => {
+  if (isWebsite.value) {
+    return api.remote ? 'Sign in to the login again in the Yawble window on the computer, then press Check again, or pick another one.'
+      : 'Sign in to the login again, or pick another one.';
+  }
+  if (api.remote && oauth.value) {
+    return `Sign in again in the Yawble window on the computer, then press Save and test again${oauthConnections.value.length > 1 ? ', or pick another sign-in' : ''}.`;
+  }
+  return 'Check the key or the sign-in above and press Save and test again.';
+});
 
 /** The Connection whose check is running. */
 let testing = 0;
@@ -526,9 +546,10 @@ defineExpose({ load, saveAll });
         <input v-model="form.name" :disabled="!!apiName || busy" data-test="api-name" />
       </label>
       <p v-if="readFailed" class="small warn" role="alert" data-test="setup-api-read-failed">Its description could not be read: {{ readFailed }}. Check the addresses above, or try again.</p>
-      <div v-if="!isWebsite && !remote" class="row">
-        <button type="button" :class="{ primary: !added }" :disabled="busy || !form.name.trim()" data-test="setup-api-add" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">{{ added ? 'Read it again' : 'Add and read its actions' }}</BusyLabel></button>
-        <span v-if="added && !readFailed && apiInfo?.status" class="small" data-test="api-result">{{ apiInfo.status }}</span>
+      <!-- before it is added, the button stands beside Cancel below -->
+      <div v-if="!isWebsite && !remote && added" class="row">
+        <button type="button" :disabled="busy || !form.name.trim()" data-test="setup-api-add" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">Read it again</BusyLabel></button>
+        <span v-if="!readFailed && apiInfo?.status" class="small" data-test="api-result">{{ apiInfo.status }}</span>
       </div>
       <p v-if="remote" class="muted small" data-test="api-remote">{{ remoteSentence }}</p>
       <div v-if="authDiffers && !remote" class="signin-box" data-test="setup-api-auth-differs">
@@ -581,7 +602,7 @@ defineExpose({ load, saveAll });
     </template>
     <div v-if="askAuth && !remote && !(setup && (authDiffers || apiInfo?.auth?.type === 'basic'))" class="signin-box" data-test="api-auth-choice">
       <b class="small">How does this API sign in?</b>
-      <p class="muted small">Its description does not say. If you are not sure, leave it on None.</p>
+      <p class="muted small" data-test="api-auth-hint">{{ authHint }}</p>
       <label class="check small"><input v-model="authChoice" type="radio" value="none" data-test="api-auth-none" @change="saveAuth" /> None</label>
       <label class="check small"><input v-model="authChoice" type="radio" value="bearer" data-test="api-auth-bearer" @change="saveAuth" /> A token (sent as Authorization: Bearer)</label>
       <label class="check small"><input v-model="authChoice" type="radio" value="header" data-test="api-auth-header" @change="saveAuth" /> An API key in a header</label>
@@ -595,7 +616,8 @@ defineExpose({ load, saveAll });
     </div>
 
     <div v-if="oauth && !remote && !authDiffers" class="signin-box" data-test="api-oauth">
-      <p v-if="api.remote" class="muted small" data-test="api-oauth-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
+      <p v-if="api.remote && !setup" class="muted small" data-test="api-oauth-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
+      <p v-else-if="api.remote && !oauthPicked" class="muted small" data-test="api-oauth-at-computer">{{ SIGN_IN_NOT_FROM_HERE }}</p>
       <template v-if="setup">
         <!-- in full, before a client secret is typed: the description names them, not the person -->
         <dl class="small where" data-test="setup-api-oauth-addresses">
@@ -672,7 +694,7 @@ defineExpose({ load, saveAll });
       </details>
     </div>
     <div v-if="isWebsite && !remote" class="signin-box" data-test="website-login">
-      <p v-if="api.remote" class="muted small" data-test="website-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
+      <p v-if="api.remote" class="muted small" data-test="website-at-computer">{{ setup ? 'A new website login is made in the Yawble window on the computer.' : SIGN_IN_AT_COMPUTER }}</p>
       <b class="small">Website login</b>
       <p class="muted small">Agents use the site signed in as this login. Pages outside the site are never opened.</p>
       <label class="small">Login
@@ -689,7 +711,7 @@ defineExpose({ load, saveAll });
       <ConnectionDialog v-if="newConnection" :api="api" embedded :start-kind="isWebsite ? 'website' : 'secret'" :secret-only="!isWebsite" :connection="editLogin"
         :start-site="isWebsite ? setup.address : undefined" :prefill="embeddedPrefill" @close="closeEmbedded" @saved="embeddedSaved" @signed-in="embeddedSignedIn" @busy="connectionBusy = $event" />
       <p v-if="checking" class="small" data-test="setup-checking">Checking the site…</p>
-      <p v-if="testFailed" class="error small" role="alert" data-test="setup-test-failed">The test failed: {{ testFailed }}. {{ isWebsite ? 'Sign in to the login again, or pick another one.' : 'Check the key or the sign-in above and press Save and test again.' }}</p>
+      <p v-if="testFailed" class="error small" role="alert" data-test="setup-test-failed">The test failed: {{ testFailed }}. {{ testFailedAdvice }}</p>
       <button v-if="testFailed && isWebsite && !api.remote && !remote && !newConnection" type="button" class="own" data-test="setup-api-sign-in-again" @click="signInAgain">Sign in again</button>
       <p v-if="testUnclear" class="small warn" role="alert" data-test="setup-test-unclear">The test did not prove anything: {{ testUnclear }}. Try again, or link it as it is.</p>
       <button v-if="(testUnclear || checking) && !remote" type="button" class="own" data-test="setup-link-anyway" :disabled="busy" @click="finish('unproven')">Link it as it is</button>
@@ -697,6 +719,7 @@ defineExpose({ load, saveAll });
       <div class="row">
         <span class="grow" />
         <button type="button" data-test="setup-cancel" :disabled="busy || connectionBusy" @click="emit('close')">Cancel</button>
+        <button v-if="!isWebsite && !added && !remote" type="button" class="primary" data-test="setup-api-add" :disabled="busy || connectionBusy || !form.name.trim()" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">Add and read its actions</BusyLabel></button>
         <button v-if="isWebsite && !remote" type="button" class="primary" data-test="setup-api-add" :disabled="busy || connectionBusy || !form.name.trim()" :aria-busy="busy" @click="add"><BusyLabel :busy="busy" text="Working…">{{ added ? 'Check again' : 'Add and check' }}</BusyLabel></button>
         <button v-if="!isWebsite && added && !remote" type="button" class="primary" data-test="setup-api-finish" :disabled="busy || connectionBusy || !!finishBlocked" :aria-busy="doing === 'save'" @click="testAndFinish"><BusyLabel :busy="doing === 'save'" text="Testing…">Save and test</BusyLabel></button>
       </div>

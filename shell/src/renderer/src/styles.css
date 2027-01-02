@@ -144,6 +144,8 @@ button.danger { color: var(--bad); }
 button.icon { padding: 2px 8px; font-family: ui-monospace, monospace; }
 input, select, textarea { font: inherit; border: 1px solid var(--line); border-radius: 5px; padding: 4px 6px; background: var(--surface); color: var(--ink); }
 input:disabled, textarea:disabled, select:disabled { background: var(--surface-sunken); color: var(--muted); }
+/* The hint in an empty field: the browser's own grey is too faint on the dark theme's fields. */
+::placeholder { color: var(--muted); opacity: 1; }
 code, .mono { font-family: ui-monospace, monospace; font-size: 12px; }
 .muted { color: var(--muted); }
 /* An image named in rendered markdown: its alt text, never the picture (markdown.ts). */

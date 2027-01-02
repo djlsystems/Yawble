@@ -281,6 +281,53 @@ describe('Set up: a key, from the button to linked', () => {
     expect(has(viewer.w, 'link-set-up')).toBe(false);
   });
 
+  it('the Ready box says to press Set up where the button is, and keeps the core\'s words where it is not', async () => {
+    const core = 'set up Billing key in Settings > Integrations, then link it here';
+    const fixOf = (link: SetupLink) => {
+      const item = { kind: 'notLinked', name: 'Billing key', fails: 'the Connection Billing key is not on this computer', fix: core, link } as unknown as ReadyItem;
+      const w = mount(ReadyChecklist, { props: { api: fake(() => link).api, items: [item], teamId: TEAM } });
+      wrappers.push(w);
+      return { button: has(w, 'link-set-up'), fix: w.get('[data-test=ready-fix]').text() };
+    };
+    expect(fixOf(keyLink())).toEqual({ button: true, fix: 'Fix: press Set up below. It takes you through each step and links it to this team.' });
+    expect(fixOf(keyLink({ setup: setup({ blocked: 'its name has hidden characters' }) }))).toEqual({ button: false, fix: `Fix: ${core}` });
+    expect(fixOf(keyLink({ setup: setup({ connectionKind: null }) }))).toEqual({ button: false, fix: `Fix: ${core}` });
+    // here there is something to choose: its own words stay, button or not
+    expect(fixOf(keyLink({ state: 'choose', candidates: [candidate()] }))).toEqual({ button: true, fix: `Fix: ${core}` });
+    applyRemoteAccess('read');
+    expect(fixOf(keyLink())).toEqual({ button: false, fix: `Fix: ${core}` });
+  });
+
+  it('the file\'s documentation address is written out in full as text, and not when it is the service\'s or there is none', async () => {
+    const address = 'https://api.example.com/v1';
+    const docs = async (docsUrl: string | null) => {
+      const { w } = await openReady(() => keyLink({ type: 'api', service: address, setup: setup({ connectionKind: null, address, docsUrl, authType: 'bearer' }) }));
+      await click(w, 'link-set-up');
+      return w;
+    };
+    const long = `https://docs.example.com/${'tenants/'.repeat(30)}openapi.json?x=<b>1</b>`;
+    const w = await docs(long);
+    expect(w.get('[data-test=setup-docs-from-file]').text()).toBe(`Documentation address in the file: ${long}`);
+    expect(w.get('[data-test=setup-docs-from-file] bdi').text()).toBe(long);
+    expect(w.find('[data-test=setup-what] a').exists()).toBe(false);
+    // it says what the file has, whatever is typed over it
+    await w.get('[data-test=setup-service-docsUrl]').setValue('https://other.example.com');
+    expect(w.get('[data-test=setup-docs-from-file] bdi').text()).toBe(long);
+    expect(has(await docs(address), 'setup-docs-from-file')).toBe(false);
+    expect(has(await docs(null), 'setup-docs-from-file')).toBe(false);
+  });
+
+  it('each argument has one number beside it, however long it is, and the numbers follow what is typed', async () => {
+    const { w } = await openReady(() => keyLink({ type: 'mcp', service: 'npx', setup: setup({ connectionKind: null, command: 'npx', args: ['-y', 'x'.repeat(300)] }) }));
+    await click(w, 'link-set-up');
+    const numbers = () => w.findAll('[data-test=setup-args-line]').map((l) => l.attributes('data-n'));
+    expect(numbers()).toEqual(['1', '2']);
+    expect(w.get('[data-test=setup-service-args]').attributes('wrap')).toBeUndefined();
+    await w.get('[data-test=setup-service-args]').setValue('-y\none\ntwo words');
+    expect(numbers()).toEqual(['1', '2', '3']);
+    expect(w.get('[data-test=setup-args-box] [aria-hidden=true]').text()).toContain('two words');
+  });
+
   it('a row with candidates offers it too, and what is set up is one more choice with no allow rules', async () => {
     const link = keyLink({ state: 'choose', candidates: [candidate({ id: 7, name: 'Old key', service: '' })], rules: ['get_*'] });
     const { w, sent } = await openImport(() => link);
