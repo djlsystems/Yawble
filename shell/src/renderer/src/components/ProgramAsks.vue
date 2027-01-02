@@ -12,12 +12,14 @@ import { requesterName } from '../requester';
  * waits changed (overview.changed) and on a slow poll. An answer goes through the same call the team's page uses
  * (integrations.approve / integrations.decline). A core without tasks.asks, or a view that may not read it, shows nothing.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; team?: string; member?: string }>();
-const emit = defineEmits<{ count: [n: number] }>();
+/** only: this one ask and no other (the "Before you leave" list answers one request per line). */
+const props = defineProps<{ api: YawbleApi; pollMs?: number; team?: string; member?: string; only?: string | number }>();
+const emit = defineEmits<{ count: [n: number]; answered: []; said: [message: string] }>();
 
 const asks = ref<IntegrationAsk[]>([]);
 const shown = computed(() => asks.value.filter((a) => (!props.team || a.team === props.team)
-  && (!props.member || requesterName(a.member, { memberOnly: true }) === props.member)));
+  && (!props.member || requesterName(a.member, { memberOnly: true }) === props.member)
+  && (props.only === undefined || String(a.id) === String(props.only))));
 watch(() => shown.value.length, (n) => emit('count', n), { immediate: true });
 
 /** The ask an answer is being sent for, and which answer. */
@@ -45,13 +47,14 @@ async function answer(a: IntegrationAsk, what: 'once' | 'always' | 'decline', no
       // Nothing ran (it cannot run now): the core says why in its answer, not as an error.
       if (r.kind === 'refused') throw new Error(r.text);
       // Allowed, and it waits for another run to finish: not a failure, said in the core's words.
-      if (r.kind === 'queued') notice.value = r.text;
+      if (r.kind === 'queued') { notice.value = r.text; emit('said', r.text); }
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : String(e);
   } finally {
     sending.value = null;
     await load();
+    emit('answered');
   }
 }
 

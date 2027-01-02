@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import type { YawbleApi } from '../../../shared/ipc';
-import type { TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
+import type { Decision, TeamSummary, TeamUid, Ident } from '../../../shared/coreTypes';
+import OutlookDialog from './OutlookDialog.vue';
+import { OUTLOOK_LABEL, useOutlookSupport } from '../outlook';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
@@ -38,7 +40,11 @@ import { exportsByTeam, useBackgroundOps } from '../backgroundOps';
 // selected teams), then the table (TeamsTable.vue).
 /** teamAlerts: how many things wait for the person in each team, by team id (the bell beside a team's name); teamInfo: its info items (the quiet bell when nothing waits). */
 const props = defineProps<{ teams: TeamSummary[]; archived: TeamSummary[]; api: YawbleApi; pollMs?: number; refresh: () => Promise<void> | void; teamAlerts?: Record<TeamUid, number>; teamInfo?: Record<TeamUid, number>; waitingMembers?: Record<TeamUid, string[]> }>();
-const emit = defineEmits<{ open: [teamId: TeamUid, panel?: 'deliverables', deliverable?: Ident]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': [] }>();
+const emit = defineEmits<{ open: [teamId: TeamUid, panel?: 'deliverables', deliverable?: Ident]; settings: [team: TeamSummary]; 'new-team': []; 'import-team': []; discuss: [teamId: TeamUid, decision: Decision] }>();
+
+// "Before you leave", over every team (OutlookDialog); the button shows only with a core that has the list.
+const outlookKnown = useOutlookSupport(props.api);
+const showOutlook = ref(false);
 
 // A row names its team by uid (teamRows.ts): every id below is the uid, whichever of id and uid the answer carries.
 const teamRows = computed(() => withTeamId(props.teams));
@@ -154,6 +160,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <div class="teams-head">
       <h2>Teams</h2>
       <span class="head-actions">
+      <button v-if="outlookKnown" type="button" class="head-btn" data-test="teams-outlook" title="What waits for you, and what will probably stop before morning"
+        @click="showOutlook = true"><Icon name="clock" :size="16" /><span>{{ OUTLOOK_LABEL }}</span></button>
       <button v-if="api.pickFile && !api.remote" type="button" class="head-btn" data-test="teams-import-team" title="Import team: read a .yawble-team file" aria-label="Import team"
         @click="emit('import-team')"><Icon name="export" :size="16" /><span>Import team</span></button>
       <span class="split" data-test="teams-export-split">
@@ -182,6 +190,7 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
     <p v-if="failure" class="error small" data-test="teams-action-error">{{ failure }}</p>
     <ExportTeamDialog v-if="exportIds" :teams="exportTeams" :selected="exportIds" :api="api" @close="exportIds = null; void refresh()" @exported="refresh" />
     <TeamDeleteDialog v-if="deleting" :team="deleting" :api="api" @close="deleting = null" @deleted="deleted" />
+    <OutlookDialog v-if="showOutlook" :api="api" @close="showOutlook = false" @discuss="(id, d) => emit('discuss', id, d)" />
     <template v-if="teamsViewMode === 'details'">
       <TeamsToolbar class="teams-toolbar-row" :selected="selectedTeams" :api="api" :refresh="refresh" :archived-view="selection.archived" @done="clearSelection" @export="openExport" />
       <TeamsTable :teams="teamRows" :api="api" :exports="teamExports" :team-alerts="teamAlerts" :team-info="teamInfo" :selected="selectedIn(false)" data-test="teams-details"

@@ -9,7 +9,7 @@ import AlertMark from './AlertMark.vue';
 import BusyLabel from './BusyLabel.vue';
 import Icon from './Icon.vue';
 import { alertPrompt, discussWithConcierge } from '../conciergeDiscuss';
-import { alertSays, canDismiss, dismissAlerts, isInfo, notificationsSay, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
+import { alertSays, bellAsked, canDismiss, dismissAlerts, isInfo, notificationsSay, offersRunAnyway, waitsOnYou, WaitingOnYouText } from '../teamAlerts';
 
 // The title bar's bell, between the theme switch and the Settings gear. It shows only while there is a notification:
 // purple while something waits for the person, quiet with info items (finished work) only. A click lists them, newest
@@ -99,6 +99,7 @@ function ago(at: string | null): string {
   const h = Math.floor(min / 60);
   return h < 24 ? `${h} h ago` : `${Math.floor(h / 24)} d ago`;
 }
+watch(bellAsked, () => { if (!open.value) toggle(); });
 const outside = (e: Event) => { if (open.value && root.value && !root.value.contains(e.target as Node)) open.value = false; };
 const esc = (e: KeyboardEvent) => { if (open.value && e.key === 'Escape') { open.value = false; e.stopPropagation(); } };
 onMounted(() => { document.addEventListener('pointerdown', outside, true); document.addEventListener('keydown', esc, true); });
