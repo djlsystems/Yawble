@@ -402,8 +402,8 @@ Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fill
   window on the computer itself, **Choose file…** picks the program's file instead; **Approve and run** then runs it.
 - **An MCP server on this computer.** You confirm the program and its arguments, one per line. Each line has its
   number beside it; a long argument goes on under the same number. When the file left the arguments out, type them or say
-  that it takes none. The dialog then shows the exact file, arguments and folder. You type the values of its variables, or pick or make the Connection it uses. **Approve and run** saves the server, starts that
-  program and reads its tools.
+  that it takes none. The dialog then shows the exact file, arguments and folder. You type the values of its variables,
+  or pick or make the Connection it uses. **Approve and run** saves the server, starts that program and reads its tools.
 - **An MCP server at an address.** You confirm the address. Then you give its token, or sign in in the browser, as the file
   says, and the dialog calls the server. A server of that name that is already here is never changed: give this one
   another name. When the file says a header carries the token and does not name it, type its name or pick the usual

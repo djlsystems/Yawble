@@ -208,8 +208,9 @@ section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 2px; }
-/* The arguments: the box grows from 4 lines to 12, then it scrolls, not the textarea in it. Both layers wrap the same. */
-.args { display: grid; align-items: stretch; max-height: calc(12lh + 10px); overflow: hidden auto; line-height: 1.5; border: 1px solid var(--line); border-radius: 5px; }
+/* The arguments: the box grows from 4 lines to 12, then it scrolls, not the textarea in it. Both layers wrap the same.
+   The half line says that there is more below, also where no scroll bar shows. */
+.args { display: grid; align-items: stretch; max-height: calc(12.5lh + 6px); overflow: hidden auto; line-height: 1.5; border: 1px solid var(--line); border-radius: 5px; }
 .args:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
 .args textarea, .lines-of { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 4px 6px 4px 34px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
 .args textarea { border: 0; border-radius: 0; outline: 0; resize: none; overflow: hidden; }
