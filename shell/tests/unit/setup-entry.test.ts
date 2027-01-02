@@ -206,6 +206,7 @@ describe('Set up: a key, from the button to linked', () => {
   it('an address is editable and any edit takes the confirmation away', async () => {
     const { w } = await openReady(() => keyLink({ setup: setup({ address: 'https://api.example.com' }) }));
     await click(w, 'link-set-up');
+    expect(document.activeElement?.getAttribute('data-test')).toBe('setup-service-address');
     await click(w, 'setup-confirm');
     expect(w.find('input[type=password]').exists()).toBe(true);
     await w.get('[data-test=setup-service-address]').setValue('https://other.example.com');

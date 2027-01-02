@@ -43,7 +43,11 @@ const body = ref<HTMLElement | null>(null);
 const guide = keyGuide(props.link);
 const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
 const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
-onMounted(focusFirst);
+// on opening, the first field is the service's, when there is one
+onMounted(() => {
+  const field = body.value?.querySelector<HTMLElement>('[data-test=setup-service] input');
+  if (field) field.focus(); else focusFirst();
+});
 
 /** Any edit of the service takes the confirmation away, and with it the step and what was typed into it. */
 function edited() { confirmed.value = false; }
