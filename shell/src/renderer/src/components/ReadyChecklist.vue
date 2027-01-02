@@ -4,6 +4,7 @@ import BusyLabel from './BusyLabel.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
 import ReadyAllow from './ReadyAllow.vue';
 import ReadyValues from './ReadyValues.vue';
+import SetupEntryDialog from './SetupEntryDialog.vue';
 import { errorText, resolveApi } from '../api';
 import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
 import { loadNotOffered } from '../notOffered';
@@ -11,7 +12,7 @@ import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords, toCheck }
 import { closeReady, readyClosed, reopenReady } from '../readyClosed';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
-import type { ImportLink, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
+import type { ImportLink, LinkCandidate, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
 /**
@@ -60,11 +61,28 @@ async function doLink(link: ImportLink) {
   linking.value = link.key;
   refused.value = null;
   try {
-    await resolveApi(props.api).call('teams.readyLink', { teamId: props.teamId, key: link.key, targetId: c.target.id, withRules: c.withRules });
+    await sendLink(link.key, c.target.id, c.withRules, c.confirmedService);
     emit('linked');
   } catch (e) {
     refused.value = { key: link.key, text: errorText(e) };
   } finally { linking.value = null; }
+}
+async function sendLink(key: string, targetId: number, withRules: boolean, confirmedService?: string) {
+  await resolveApi(props.api).call('teams.readyLink', { teamId: props.teamId!, key, targetId, withRules, ...(confirmedService !== undefined ? { confirmedService } : {}) });
+}
+
+// "Set up" on a row: the guided setup, which links at once. The list is read again when it closes, so the row stays under it.
+const setting = ref<ImportLink | null>(null);
+const setUpLinked = ref(false);
+async function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string) {
+  // a target the file's matches list is an ordinary link; anything else goes with the service the person confirmed
+  await sendLink(link.key, target.id, false, link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
+  setUpLinked.value = true;
+}
+function setUpClosed(left: boolean) {
+  setting.value = null;
+  if (left || setUpLinked.value) emit('linked');
+  setUpLinked.value = false;
 }
 /** Keeping the present value is the person's own act at this computer's window: never offered to a viewer or in a remote view. */
 function canKeep(it: ReadyItem): boolean {
@@ -99,7 +117,7 @@ async function keepValue(it: ReadyItem) {
           <button type="button" data-test="ready-keep" :disabled="keeping !== null" @click="keepValue(it)"><BusyLabel :busy="keeping === it.name" text="Keeping...">Keep this value</BusyLabel></button>
           <p v-if="keepRefused?.name === it.name" class="error small" role="alert" data-test="ready-keep-refused">{{ keepRefused.text }}</p>
         </div>
-        <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)">
+        <LinkChoiceRow v-if="it.link && !readOnly" class="link" :link="it.link" :pick="choices.pickOf(it.link)" :disabled="linking !== null" :missing-said="it.link.state === 'missing'" @pick="pick(it.link, $event)" @set-up="setting = it.link">
           <div v-if="hasChoice(it.link)">
             <button type="button" data-test="ready-link" :disabled="linking !== null || !choices.chosenOf(it.link)" :aria-label="linkLabel(it.link)" @click="doLink(it.link)"><BusyLabel :busy="linking === it.link.key" text="Linking…">Link</BusyLabel></button>
           </div>
@@ -108,6 +126,8 @@ async function keepValue(it: ReadyItem) {
       </li>
     </ul>
   </section>
+  <SetupEntryDialog v-if="setting && teamId" :key="setting.key" :api="api" :link="setting" linked-text="linked to this team."
+    :link-it="(target, service) => setUpDone(setting!, target, service)" @close="setUpClosed" />
 </template>
 
 <style scoped>

@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, type Component } from 'vue';
+import BusyLabel from './BusyLabel.vue';
+import Modal from './Modal.vue';
+import SetupConnectionStep from './SetupConnectionStep.vue';
+import { errorText, resolveApi } from '../api';
+import { linkTypeWords } from '../linkChoices';
+import { asCandidate, keyGuide, linkTarget, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
+import type { YawbleApi } from '../../../shared/ipc';
+
+/**
+ * The guided setup of one Connection or integration of a team file: what it is, check the service, then the type's own step
+ * (see setupEntry.ts for how one plugs in), and what was linked. `linkIt` is the caller's: the import makes the choice its
+ * row's, the Ready box links at once. closed's `left` is true when something was saved but not linked.
+ */
+const props = defineProps<{
+  api?: YawbleApi; link: ImportLink;
+  linkIt: (target: LinkCandidate, confirmedService: string) => Promise<void> | void;
+  /** The words of step 6. */
+  linkedText: string;
+}>();
+const emit = defineEmits<{ close: [left: boolean] }>();
+const api = resolveApi(props.api);
+
+const STEPS: Record<SetupStepKind, Component> = { key: SetupConnectionStep };
+const kind = setupStepOf(props.link);
+const step = kind ? STEPS[kind] : null;
+
+const fields = ref(serviceFields(props.link));
+const confirmed = ref(false);
+const service = computed(() => Object.fromEntries(fields.value.map((f) => [f.key, f.value.trim()])));
+const made = ref<SetupMade | null>(null);
+/** The type's step is running a call, and the frame linking what it made: nothing closes the dialog meanwhile. */
+const stepBusy = ref(false);
+const linking = ref(false);
+const busy = computed(() => stepBusy.value || linking.value);
+const done = ref<SetupDone | null>(null);
+const linked = ref<LinkCandidate | null>(null);
+const failure = ref('');
+const body = ref<HTMLElement | null>(null);
+
+const guide = keyGuide(props.link);
+const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
+const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
+onMounted(focusFirst);
+
+/** Any edit of the service takes the confirmation away, and with it the step and what was typed into it. */
+function edited() { confirmed.value = false; }
+async function confirm() {
+  if (fields.value.some((f) => !f.value.trim())) return;
+  confirmed.value = true;
+  await nextTick();
+  focusFirst();
+}
+
+async function linkDone() {
+  const d = done.value;
+  if (!d || linking.value) return;
+  linking.value = true;
+  failure.value = '';
+  try {
+    const target = asCandidate(await linkTarget(api, d.type, d.id));
+    await props.linkIt(target, target.service);
+    linked.value = target;
+  } catch (e) {
+    failure.value = errorText(e);
+  } finally { linking.value = false; }
+}
+function finished(d: SetupDone) { done.value = d; void linkDone(); }
+
+function close() {
+  if (busy.value) return;
+  emit('close', !!made.value && !linked.value);
+}
+</script>
+
+<template>
+  <Modal :title="`Set up ${link.name}`" @close="close">
+    <div ref="body" class="setup" data-test="setup-entry">
+      <template v-if="linked">
+        <p data-test="setup-linked"><bdi>{{ linked.name }}</bdi>: {{ linkedText }}</p>
+        <p v-if="done?.tested === 'noTest'" class="small muted" data-test="setup-no-test">There is no test for this. You will see whether it works when the team first uses it.</p>
+        <div class="row" data-focus>
+          <span class="grow" />
+          <button class="primary" type="button" data-test="setup-done" @click="close">Done</button>
+        </div>
+      </template>
+      <template v-else>
+        <section data-test="setup-what">
+          <div><span class="muted">{{ linkTypeWords(link.type) }}:</span> <b><bdi>{{ link.name }}</bdi></b></div>
+          <div class="small"><span class="muted">For:</span> <bdi v-if="link.service">{{ link.service }}</bdi><template v-else>a service the file does not name</template><template v-if="link.account"> · <bdi>{{ link.account }}</bdi></template></div>
+          <div v-if="link.neededBy.length" class="small"><span class="muted">Needed by:</span> <bdi>{{ link.neededBy.join(', ') }}</bdi></div>
+          <div v-if="asked" class="small"><span class="muted">What to get:</span> <bdi>{{ asked }}</bdi></div>
+          <div v-if="link.note" class="note small" data-test="setup-note-from-file"><span class="muted">Note from the file</span><div><bdi>{{ link.note }}</bdi></div></div>
+          <div v-if="guide" class="small" data-test="setup-guide">{{ guide }}</div>
+        </section>
+        <section data-test="setup-service">
+          <h4>Check the service</h4>
+          <p v-if="!fields.length" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
+          <label v-for="f in fields" :key="f.key" class="small field">{{ f.label }}
+            <input v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
+          </label>
+          <p v-if="confirmed" class="small muted" data-test="setup-confirmed">Confirmed.</p>
+        </section>
+        <div v-if="!confirmed" class="row" data-focus>
+          <span class="grow" />
+          <button type="button" data-test="setup-cancel" @click="close">Cancel</button>
+          <button type="button" class="primary" data-test="setup-confirm" :disabled="fields.some((f) => !f.value.trim())" @click="confirm">{{ fields.length ? 'This is right' : 'Go on' }}</button>
+        </div>
+        <div v-else-if="step" v-show="!done" data-focus data-test="setup-step">
+          <component :is="step" :api="api" :link="link" :service="service" :made="made" @made="made = $event" @busy="stepBusy = $event" @done="finished" @close="close" />
+        </div>
+        <template v-if="done">
+          <p v-if="linking" class="small" data-test="setup-linking">Linking…</p>
+          <p v-if="failure" class="error small" role="alert" data-test="setup-link-failed">It is saved, but could not be linked: {{ failure }}</p>
+          <div class="row">
+            <span class="grow" />
+            <button type="button" data-test="setup-cancel" :disabled="linking" @click="close">Close</button>
+            <button type="button" class="primary" data-test="setup-link-again" :disabled="linking" @click="linkDone"><BusyLabel :busy="linking" text="Linking…">Link</BusyLabel></button>
+          </div>
+        </template>
+      </template>
+    </div>
+  </Modal>
+</template>
+
+<style scoped>
+.setup { display: flex; flex-direction: column; gap: 10px; min-width: 0; overflow-wrap: anywhere; font-size: 12.5px; }
+.setup p, h4 { margin: 0; }
+section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.row { display: flex; gap: 8px; align-items: center; }
+.grow { flex: 1; min-width: 0; }
+.field { display: flex; flex-direction: column; gap: 2px; }
+.mono { font-family: ui-monospace, Consolas, monospace; }
+.note { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }
+.small { font-size: 12px; }
+.muted { color: var(--muted); }
+.warn { color: var(--warn); }
+.error { color: var(--bad); }
+</style>

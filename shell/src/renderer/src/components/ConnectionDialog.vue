@@ -17,15 +17,25 @@ const props = defineProps<{
   api?: YawbleApi; connection?: Connection | null; startKind?: 'secret' | 'website' | 'oauth' | 'email';
   /** true: only an API key or token can be made here (no kind choice) */ secretOnly?: boolean;
   /** a new website login's site, prefilled (Add website's address) */ startSite?: string;
+  /** true: the form alone inside another dialog (the guided setup). It stays open after a save, and saving again edits what it saved. */
+  embedded?: boolean;
+  /** A new key or token's name and fields, as a team file gives them (never a value). */
+  prefill?: { name: string; fields: { key: string; label: string; secret: boolean }[] };
+  /** true while the dialog around it runs a call of its own: Save waits. */
+  waiting?: boolean;
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', c: Connection): void }>();
-useEscapeClose(() => emit('close'));
+const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', c: Connection): void; (e: 'busy', on: boolean): void }>();
+useEscapeClose(() => emit('close'), () => !props.embedded);
+/** A save closes the dialog; embedded, the one around it decides. */
+const closeAfterSave = () => { if (!props.embedded) emit('close'); };
 const api = resolveApi(props.api);
 
 interface FieldRow { key: string; label: string; secret: boolean; value: string; existing: boolean; shown: string | null; replacing: boolean; auto?: boolean }
 
 const editing = props.connection ?? null;
-const name = ref(editing?.name ?? '');
+/** What a save writes to: the Connection being edited, or the one this dialog has made. */
+let savedId = editing?.id;
+const name = ref(editing?.name ?? props.prefill?.name ?? '');
 /** 'secret' = an API key or token; 'website' = a login to a website, signed in once in the app's own browser session (no secret here). */
 const kind = ref<'secret' | 'website' | 'oauth' | 'email'>(editing
   ? (editing.kind === 'website' || editing.kind === 'oauth' || editing.kind === 'email' ? editing.kind : 'secret')
@@ -42,12 +52,15 @@ onMounted(() => { off = api.onEvent?.((e) => { if (e.event === 'connections.chan
 onBeforeUnmount(() => off?.());
 const fields = ref<FieldRow[]>(editing
   ? editing.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, value: f.secret ? '' : (f.shown ?? ''), existing: true, shown: f.shown, replacing: false }))
-  : [{ key: 'token', label: 'API key or token', secret: true, value: '', existing: false, shown: null, replacing: true }]);
+  : (props.prefill?.fields.length ? props.prefill.fields : [{ key: 'token', label: 'API key or token', secret: true }])
+    .map((f) => ({ key: f.key, label: f.label, secret: f.secret, value: '', existing: false, shown: null, replacing: true })));
+// a typed secret lives only as long as the dialog
+onBeforeUnmount(() => { for (const f of fields.value) if (f.secret) f.value = ''; });
 const error = ref<string | null>(null);
 const busy = ref(false);
 /** What is running while busy (find, save, oauth, signin, done): that button shows the spinner. */
 const doing = ref<string | null>(null);
-watch(busy, (b) => { if (!b) doing.value = null; });
+watch(busy, (b) => { if (!b) doing.value = null; emit('busy', b); }, { flush: 'sync' });
 /** The setup note of a saved Connection. Every save stores it first: one that could not be stored keeps the dialog open. */
 const noteField = ref<InstanceType<typeof SetupNoteField> | null>(null);
 const noteSaved = async () => (noteField.value ? noteField.value.save() : true);
@@ -219,19 +232,21 @@ async function saveEmail() {
     if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', {
       kind: 'email',
-      ...(editing ? { id: editing.id } : {}),
+      ...(savedId !== undefined ? { id: savedId } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
       address: m.address.trim(), imapHost: m.imapHost.trim(), imapPort, smtpHost: m.smtpHost.trim(), smtpPort, user: m.user.trim(),
       ...(mailPassword.value ? { password: mailPassword.value } : {}),
     });
     mailPassword.value = '';
+    savedId = c.id;
     emit('saved', c);
-    emit('close');
+    closeAfterSave();
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 
 async function save() {
+  if (props.waiting) return;
   if (kind.value === 'website') { await saveWebsite(); return; }
   if (kind.value === 'email') { await saveEmail(); return; }
   error.value = null;
@@ -246,7 +261,7 @@ async function save() {
   const secrets: Record<string, string> = {};
   for (const { f, key } of out) if (f.secret && f.value.length > 0) secrets[key] = f.value;
   const params = {
-    ...(editing ? { id: editing.id } : {}),
+    ...(savedId !== undefined ? { id: savedId } : {}),
     name: name.value.trim(),
     fields: out.map(({ f, key }) => ({ key, label: f.label.trim() || key, secret: f.secret, ...(f.secret ? {} : { value: f.value }) })),
     secrets,
@@ -256,17 +271,18 @@ async function save() {
   try {
     if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', params);
+    savedId = c.id;
     emit('saved', c);
-    emit('close');
+    closeAfterSave();
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 </script>
 
 <template>
-  <div class="overlay" data-test="connection-dialog" role="dialog" aria-modal="true" aria-label="Connection">
+  <div :class="embedded ? 'embedded' : 'overlay'" data-test="connection-dialog" :role="embedded ? undefined : 'dialog'" :aria-modal="embedded ? undefined : 'true'" :aria-label="embedded ? undefined : 'Connection'">
     <div class="box">
-      <h3>{{ editing ? 'Edit connection' : 'Add connection' }}</h3>
+      <h3 v-if="!embedded">{{ editing ? 'Edit connection' : 'Add connection' }}</h3>
       <p class="muted small">A sign-in that APIs can share. It is kept on this computer; agents never see it.</p>
       <p v-if="error" class="error" data-test="connection-error">{{ error }}</p>
       <div v-if="!editing && !secretOnly" class="row" data-test="connection-kind">
@@ -278,7 +294,7 @@ async function save() {
       <label class="small block">Name
         <input v-model="name" :placeholder="kind === 'website' ? 'optional, e.g. Intranet login' : kind === 'email' ? 'optional; the address when empty' : 'e.g. Stripe key'" data-test="connection-name" />
       </label>
-      <SetupNoteField v-if="editing && editing.setupNote !== undefined" ref="noteField" :api="api" type="connection" :id="editing.id" :note="editing.setupNote" :disabled="remote" />
+      <SetupNoteField v-if="!embedded && editing && editing.setupNote !== undefined" ref="noteField" :api="api" type="connection" :id="editing.id" :note="editing.setupNote" :disabled="remote" />
       <template v-if="kind === 'email'">
         <label class="small block">Email address
           <input v-model="mail.address" type="email" autocomplete="off" placeholder="name@example.com" data-test="email-address" />
@@ -399,7 +415,7 @@ async function save() {
         <button data-test="connection-add-field" @click="addField">+ Add field</button>
         <span class="grow" />
         <button data-test="connection-cancel" @click="emit('close')">Cancel</button>
-        <button class="primary" :disabled="busy" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+        <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
       </div>
       </template>
     </div>
@@ -409,6 +425,8 @@ async function save() {
 <style scoped>
 .overlay { position: fixed; inset: 0; background: var(--backdrop); background-clip: padding-box; border-top: var(--own-bar-top) solid var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--dialog-top) - var(--own-bar-top)) 16px 40px; overflow: auto; z-index: 60; }
 .box { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: min(560px, 100%); box-sizing: border-box; }
+.embedded { min-width: 0; }
+.embedded .box { padding: 0; width: 100%; }
 h3 { margin: 0 0 4px; font-size: 16px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .block { display: block; }
