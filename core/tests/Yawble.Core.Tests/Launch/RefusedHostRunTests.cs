@@ -182,7 +182,7 @@ public sealed class RefusedHostRunTests
 
         Assert.StartsWith($"[refused website] a.example.com: refused 14 times in this run. {Pending}\nb.example.com: refused 11 times in this run. {Pending}\n\nrequests is a list", notice);
         Assert.StartsWith("ok: ", after);
-        Assert.Equal("idle: no progress for 1800 s; possible cause: a.example.com (refused 15 times) and b.example.com (refused 12 times) are not allowed for this agent", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-01-01 00:00 UTC; possible cause: a.example.com (refused 15 times) and b.example.com (refused 12 times) are not allowed for this agent", reason);
     }
 
     [Fact]
@@ -207,7 +207,7 @@ public sealed class RefusedHostRunTests
         Assert.StartsWith("[refused website] api.iconify.design: refused 13 times in this run. It is allowed now, but only from your next run: it stays refused in this one. " +
                           "Stop the command that keeps asking for it and hand back blocked on api.iconify.design, so the work is retried in a new run.\n\nok: ", allowed);
         Assert.StartsWith("ok: ", then);
-        Assert.Equal("idle: no progress for 1800 s; possible cause: api.iconify.design was not allowed for this run and was refused 14 times", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-01-01 00:00 UTC; possible cause: api.iconify.design was not allowed for this run and was refused 14 times", reason);
     }
 
     [Fact]
@@ -224,7 +224,7 @@ public sealed class RefusedHostRunTests
         });
 
         Assert.StartsWith("ok: ", answer);
-        Assert.Equal("idle: no progress for 1800 s", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-01-01 00:00 UTC", reason);
     }
 
     [Fact]
@@ -241,7 +241,7 @@ public sealed class RefusedHostRunTests
             await Wait.UntilAsync(() => p.TryWait() is not null, "the idle end");
         });
 
-        Assert.Equal("idle: no progress for 1800 s", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-01-01 00:00 UTC", reason);
     }
 
     [Fact]
@@ -262,7 +262,7 @@ public sealed class RefusedHostRunTests
         });
 
         Assert.Equal("failed", type.Split('.')[^1]);
-        Assert.Equal("idle: no progress for 1800 s; possible cause: api.iconify.design is not allowed for this agent and was refused 169 times", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-01-01 00:00 UTC; possible cause: api.iconify.design is not allowed for this agent and was refused 169 times", reason);
         var ask = Assert.Single(rig.Asks.Asks());
         Assert.Equal(("alpha/dev1", "api.iconify.design", 169), (ask.Member, ask.Host, ask.Count));
     }

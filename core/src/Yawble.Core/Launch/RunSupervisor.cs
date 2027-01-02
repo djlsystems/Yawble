@@ -50,7 +50,8 @@ public sealed record SupervisedExit(
     int TreeSignalled = 0,
     SandboxLimitHit? Limit = null,
     string? WindowShown = null,
-    TimeLimitHit? TimeHit = null);
+    TimeLimitHit? TimeHit = null,
+    string? IdleSeen = null);
 
 public sealed class SupervisorOptions
 {
@@ -267,7 +268,9 @@ public sealed class RunSupervisor
             else if (_stopRequested) kill = RunEnd.Stopped;
             else if (_runTime is { } time ? (hit = TimeLimitHit.Decide(time)) is not null : _clock.GetElapsedTime(begun) >= _wall) kill = RunEnd.Timeout;
             else if (_idle != Timeout.InfiniteTimeSpan && _activity.Idle >= _idle) kill = RunEnd.Idle;
-            if (kill is { } reason) return KillAndReap(reason, started) with { TimeHit = hit };
+            // What was last seen is fixed at the decision: the kill cuts open model calls, which would read as failed.
+            var seen = kill == RunEnd.Idle ? _activity.Seen() : null;
+            if (kill is { } reason) return KillAndReap(reason, started) with { TimeHit = hit, IdleSeen = seen };
             if (_disk?.Check() is { } over) return KillAndReap(RunEnd.Failed, started) with { Limit = over };
             // The CLI gave its final answer but is still running (waiting on a leftover process): its work is done.
             if (_answeredAt?.Invoke() is { } answered && _clock.GetElapsedTime(answered) >= _options.AfterAnswer)

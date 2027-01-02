@@ -99,6 +99,7 @@ public class TimelineStoreTests
     [Theory]
     [InlineData("idle: no progress for 1800 s")]
     [InlineData("idle: no progress for 1800 s; possible cause: api.iconify.design is not allowed for this agent and was refused 169 times")]
+    [InlineData("idle: no progress for 1800 s; last seen: a model request that failed (status 529) at 2026-01-01 00:30 UTC; last progress: an answer from the model at 2026-01-01 00:10 UTC")]
     public void ARunTheWatchdogEnded_IsStalledFromItsLastActivity_AndAMarker(string reason)
     {
         var (db, store, p, _) = Rig(At("16:54"));

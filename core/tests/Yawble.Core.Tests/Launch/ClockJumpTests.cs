@@ -179,7 +179,7 @@ public sealed class ClockJumpTests : IDisposable
         rig.Advance(1);
         var (exit, reason) = await rig.EndedAsync();
         Assert.Equal(RunEnd.Idle, exit.End);
-        Assert.Equal("idle: no progress for 1800 s", reason);
+        Assert.Equal("idle: no progress for 1800 s; last seen: a team tool call at 2026-12-26 09:01 UTC", reason);
     }
 
     [Theory]
