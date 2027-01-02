@@ -637,6 +637,10 @@ hosts in **Settings > Guardrails**) and applies from the member's next run. See 
 The **Connections** tab lists every Connection, its status (**untested**, **works** or **needs reconnect**) and what
 uses it. **Test** checks a Connection.
 
+An imported team may need a Connection or a mailbox that is not on this computer. The import dialog and the team's
+**Ready on this computer** box then have **Set up**, which fills these forms in from the team file after you confirm
+the service (see [Set up](export-import-team.md#set-up)).
+
 A Connection that a program agents may run takes a secret from also says which programs use it. You can still
 remove it: the removal warns you, and those programs then refuse to start until they take the secret from another
 Connection.

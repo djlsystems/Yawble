@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
 import type { ImportPreviewAnswer } from '../../src/shared/coreTypes';
 import { scopedCss } from './scoped-css';
@@ -752,21 +752,27 @@ describe('Import team: the key error, a team already here, long paths', () => {
     });
     await pickIn(w);
     expect(w.find('[data-test=import-key-error]').exists()).toBe(true);
-    await w.get('[data-test=import-key]').setValue('SLOW');
-    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
-    expect(w.get('[data-test=import-key-checking]').text()).toBe('Checking the key…');
-    expect(w.get('[data-test=import-key]').attributes('aria-describedby')).toBe(w.get('[data-test=import-key-checking]').attributes('id'));
-    expect(applyDisabled(w)).toBe(true);
-    await settle(); // the SLOW question is out
-    await w.get('[data-test=import-key]').setValue('NEW');
-    releases.forEach((r) => r()); // the older answer arrives now, carrying the error
-    await flushPromises();
-    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
-    expect(w.find('[data-test=import-key-checking]').exists()).toBe(true);
-    await settle();
-    expect(w.find('[data-test=import-key-checking]').exists()).toBe(false);
-    expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
-    expect(applyDisabled(w)).toBe(false);
+    // the test drives the debounce: on a real clock a busy computer can let it fire before the checks between two letters
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    const debounce = async () => { await vi.advanceTimersByTimeAsync(300); await flushPromises(); };
+    try {
+      await w.get('[data-test=import-key]').setValue('SLOW');
+      expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+      expect(w.get('[data-test=import-key-checking]').text()).toBe('Checking the key…');
+      expect(w.get('[data-test=import-key]').attributes('aria-describedby')).toBe(w.get('[data-test=import-key-checking]').attributes('id'));
+      expect(applyDisabled(w)).toBe(true);
+      await debounce(); // the SLOW question is out
+      expect(releases).toHaveLength(1);
+      await w.get('[data-test=import-key]').setValue('NEW');
+      releases.forEach((r) => r()); // the older answer arrives now, carrying the error
+      await flushPromises();
+      expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+      expect(w.find('[data-test=import-key-checking]').exists()).toBe(true);
+      await debounce();
+      expect(w.find('[data-test=import-key-checking]').exists()).toBe(false);
+      expect(w.find('[data-test=import-key-error]').exists()).toBe(false);
+      expect(applyDisabled(w)).toBe(false);
+    } finally { vi.useRealTimers(); }
   });
 
   it('editing only the name does not clear a key error that still holds', async () => {

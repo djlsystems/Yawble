@@ -336,7 +336,7 @@ not named under **Will be linked** beside the Import button.
 | One or more CLIs | the same command is set up here. A CLI signs in by itself, so its account is not known | **Later** |
 | One or more Connections whose service is not known | the file does not know the service either. Only a mailbox's Connection has a known one | **Later** |
 | *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
-| *Not on this computer* | nothing here fits | nothing to choose now: it is left for later, in [Ready on this computer](#ready-on-this-computer) |
+| *Not on this computer* | nothing here fits | **Set up** for a Connection or a mailbox (see [Set up](#set-up)); else nothing to choose now: it is left for later, in [Ready on this computer](#ready-on-this-computer) |
 | *Nothing to do* | the same service and account is on for every team here. For a CLI, the same command is enough | nothing to choose |
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
@@ -360,8 +360,8 @@ not named under **Will be linked** beside the Import button.
 - Your choices stay while you change the name or the key. Another file starts afresh.
 - Linking makes no new Connection or integration, starts no program and calls no address. It is the same as offering the
   integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself.
-- **A file import never creates a Connection or an integration.** Only [Move team](move-team.md), between two computers
-  that confirmed the Team moves words, makes them.
+- **A file import never creates a Connection or an integration by itself.** [Move team](move-team.md), between two
+  computers that confirmed the Team moves words, makes them, and you make one yourself with [Set up](#set-up).
 - When a link cannot be made, the team is imported all the same and [Ready on this computer](#ready-on-this-computer)
   lists it with the reason.
 - The text in the rows comes from the file and is shown as plain text. A file someone sent you can say anything, so check
@@ -369,6 +369,33 @@ not named under **Will be linked** beside the Import button.
 
 **A file from an older Yawble** gives only the names of the Connections the team's programs read, so only those have a row.
 The dialog says so, and it chooses nothing for you: check that each one is the same service.
+
+### Set up
+
+A Connection or a mailbox that is not on this computer has a **Set up** button, in [Connect this team](#connect-this-team)
+and in [Ready on this computer](#ready-on-this-computer). A row that offers others has it too, for when none of them is
+the one you want. It opens one dialog that walks you through making it:
+
+1. **What it is**: its name, what it is for, what in the team needs it, what to get, and the file's note.
+2. **Check the service.** You confirm where the sign-in goes: the IMAP and SMTP servers of an email account, the site of a
+   website login, or the provider of an OAuth sign-in. The file gives a mailbox's servers; it has no address for a website
+   or OAuth Connection, so you type it. A part the file hid or cut is named and left empty. No password or secret field and
+   no sign-in button is there before you confirm. To change a confirmed value, change it here, and confirm again.
+3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. A
+   mailbox can also use an email account that is already here.
+4. **Test.** An email account signs in to its servers; a website login is checked after you sign in; for OAuth the sign-in
+   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. When a test fails, what you
+   typed stays, and trying again changes the same Connection. When a test proves nothing, you can link it as it is.
+5. **Linked.** In the import it is listed under **Will be linked** and linked when you import. In the Ready box it is
+   linked at once. When what was saved is not what you confirmed, the dialog shows both and asks before it links. It then
+   offers the next one that can be set up.
+
+- What you save stays when you close part way. The row then offers it, if it is the same service as the file's.
+- The file's text is never trusted: it is shown as plain text, and an address in it is not a link. A row whose name or
+  service has characters that cannot be seen gets no **Set up**, and says why.
+- In a view through the Cloud Link, a website's sign-in window opens on the computer, and an OAuth sign-in is done there.
+  A read-only view has no **Set up**.
+- CLIs, MCP servers, APIs and websites have no **Set up** yet: add them in **Settings > Integrations**.
 
 ### Programs that read a Connection
 
@@ -466,8 +493,9 @@ is not listed. The team can work while items are open.
   - What is **not** made by a move or **not carried** is in the move notes, not in this box. See
     [What a move brings](move-team.md#what-a-move-brings).
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
-  it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
-  you link it here.
+  it, its note included, but has no **Link** button. A Connection or a mailbox has **Set up**, which links it when it is
+  done (see [Set up](#set-up)). Set up anything else in **Settings > Integrations**; the item then offers it, and you link
+  it here.
 - A Connection has a row when a program of the team reads it and has none yet. While the box says that a Connection of that
   name does not work here, only that item is shown.
 - From an older file, each Connection the team's programs read is listed, matched by its name. Its integrations are listed
