@@ -307,6 +307,10 @@ function authWords(type: string, name: string | null | undefined) {
   if (type === 'query') return name ? `a key in the address (${name})` : 'a key in the address';
   return type === 'bearer' ? 'a token (Authorization: Bearer)' : type === 'basic' ? 'a username and password' : type === 'oauth2' ? 'an OAuth sign-in' : type;
 }
+/** Under "How does this API sign in?": the guided setup says what the file says, where it says anything. */
+const authHint = computed(() => (fileAuth
+  ? `The file says: ${fileAuth.type === 'none' ? 'no sign-in' : authWords(fileAuth.type, fileAuth.name)}.`
+  : 'Its description does not say. If you are not sure, leave it on None.'));
 /** The description says something else than the file: nothing is switched until the person says which. */
 const authDiffers = computed(() => {
   const a = apiInfo.value?.auth;
@@ -542,9 +546,10 @@ defineExpose({ load, saveAll });
         <input v-model="form.name" :disabled="!!apiName || busy" data-test="api-name" />
       </label>
       <p v-if="readFailed" class="small warn" role="alert" data-test="setup-api-read-failed">Its description could not be read: {{ readFailed }}. Check the addresses above, or try again.</p>
-      <div v-if="!isWebsite && !remote" class="row">
-        <button type="button" :class="{ primary: !added }" :disabled="busy || !form.name.trim()" data-test="setup-api-add" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">{{ added ? 'Read it again' : 'Add and read its actions' }}</BusyLabel></button>
-        <span v-if="added && !readFailed && apiInfo?.status" class="small" data-test="api-result">{{ apiInfo.status }}</span>
+      <!-- before it is added, the button stands beside Cancel below -->
+      <div v-if="!isWebsite && !remote && added" class="row">
+        <button type="button" :disabled="busy || !form.name.trim()" data-test="setup-api-add" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">Read it again</BusyLabel></button>
+        <span v-if="!readFailed && apiInfo?.status" class="small" data-test="api-result">{{ apiInfo.status }}</span>
       </div>
       <p v-if="remote" class="muted small" data-test="api-remote">{{ remoteSentence }}</p>
       <div v-if="authDiffers && !remote" class="signin-box" data-test="setup-api-auth-differs">
@@ -597,7 +602,7 @@ defineExpose({ load, saveAll });
     </template>
     <div v-if="askAuth && !remote && !(setup && (authDiffers || apiInfo?.auth?.type === 'basic'))" class="signin-box" data-test="api-auth-choice">
       <b class="small">How does this API sign in?</b>
-      <p class="muted small">Its description does not say. If you are not sure, leave it on None.</p>
+      <p class="muted small" data-test="api-auth-hint">{{ authHint }}</p>
       <label class="check small"><input v-model="authChoice" type="radio" value="none" data-test="api-auth-none" @change="saveAuth" /> None</label>
       <label class="check small"><input v-model="authChoice" type="radio" value="bearer" data-test="api-auth-bearer" @change="saveAuth" /> A token (sent as Authorization: Bearer)</label>
       <label class="check small"><input v-model="authChoice" type="radio" value="header" data-test="api-auth-header" @change="saveAuth" /> An API key in a header</label>
@@ -714,6 +719,7 @@ defineExpose({ load, saveAll });
       <div class="row">
         <span class="grow" />
         <button type="button" data-test="setup-cancel" :disabled="busy || connectionBusy" @click="emit('close')">Cancel</button>
+        <button v-if="!isWebsite && !added && !remote" type="button" class="primary" data-test="setup-api-add" :disabled="busy || connectionBusy || !form.name.trim()" :aria-busy="doing === 'discover'" @click="add"><BusyLabel :busy="doing === 'discover'" text="Reading…">Add and read its actions</BusyLabel></button>
         <button v-if="isWebsite && !remote" type="button" class="primary" data-test="setup-api-add" :disabled="busy || connectionBusy || !form.name.trim()" :aria-busy="busy" @click="add"><BusyLabel :busy="busy" text="Working…">{{ added ? 'Check again' : 'Add and check' }}</BusyLabel></button>
         <button v-if="!isWebsite && added && !remote" type="button" class="primary" data-test="setup-api-finish" :disabled="busy || connectionBusy || !!finishBlocked" :aria-busy="doing === 'save'" @click="testAndFinish"><BusyLabel :busy="doing === 'save'" text="Testing…">Save and test</BusyLabel></button>
       </div>

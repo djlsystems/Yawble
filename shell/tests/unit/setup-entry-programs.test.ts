@@ -478,11 +478,17 @@ describe('Set up: a command-line tool', () => {
     await click(w, 'setup-approve');
     expect(text(w, 'setup-cli-state')).toContain('not signed in');
     expect(sent('teams.readyLink')).toEqual([]);
+    const main = () => ['setup-open-login', 'setup-check-again'].map((t) => w.get(`[data-test=${t}]`).classes('primary'));
+    expect(main()).toEqual([true, false]);
     await click(w, 'setup-open-login');
     expect(text(w, 'setup-login-note')).toContain('gh auth login');
+    expect(main()).toEqual([false, true]);
+    // still not signed in: checking again does not put the terminal forward again
+    await click(w, 'setup-check-again');
+    expect(main()).toEqual([false, true]);
     status = 'signed in: ann';
     await click(w, 'setup-check-again');
-    expect(sent('integrations.detect')[1]).toEqual({ name: 'gh', expectPath: GH });
+    expect(sent('integrations.detect')[2]).toEqual({ name: 'gh', expectPath: GH });
     expect(has(w, 'setup-linked')).toBe(true);
   });
 

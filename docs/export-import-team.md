@@ -415,7 +415,8 @@ Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fill
 For an API or a website, the dialog uses the same form as **Settings > Integrations**.
 
 - **An API.** You confirm the service address and the documentation address, which may be empty. **Add and read its
-  actions** then saves the API and reads its description. The sign-in starts from what the file says. When the
+  actions** then saves the API and reads its description. The sign-in starts from what the file says, and **How does this
+  API sign in?** names it ("The file says: a token"). When the
   description says something else, you pick which to use. A header or parameter the file does not name is asked for. For
   OAuth the sign-in and token addresses are shown in full above the fields for your app. Then type the key, pick a
   Connection or make one, and press **Save and test**. The service address saved is the one you confirmed.

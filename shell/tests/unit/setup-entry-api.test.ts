@@ -181,6 +181,25 @@ describe('Set up: an API', () => {
     expect(f.names()).not.toContain('integrations.apiPeek');
   });
 
+  it('the add button stands beside Cancel until the API is added, then "Read it again" stands above', async () => {
+    const f = await open(apiLink());
+    await click(f.w, 'setup-confirm');
+    const add = () => f.w.get('[data-test=setup-api-add]');
+    const withCancel = () => add().element.parentElement === f.w.get('[data-test=api-form] [data-test=setup-cancel]').element.parentElement;
+    expect([add().text(), withCancel(), add().classes('primary')]).toEqual(['Add and read its actions', true, true]);
+    expect(add().element.previousElementSibling).toBe(f.w.get('[data-test=api-form] [data-test=setup-cancel]').element);
+    await click(f.w, 'setup-api-add');
+    expect(f.w.findAll('[data-test=setup-api-add]')).toHaveLength(1);
+    expect([add().text(), withCancel(), add().classes('primary')]).toEqual(['Read it again', false, false]);
+  });
+
+  it('where the file gives the sign-in it is said, not "leave it on None"', async () => {
+    const said = await added(apiLink());
+    expect(text(said.w, 'api-auth-hint')).toBe('The file says: a token (Authorization: Bearer).');
+    const not = await added(apiLink({ authType: null }));
+    expect(text(not.w, 'api-auth-hint')).toBe('Its description does not say. If you are not sure, leave it on None.');
+  });
+
   it('a failed test keeps what was typed; the retry edits the same entry and the same Connection', async () => {
     let answer: unknown = { status: 'needs_reconnect', reason: 'the service answered 401 Unauthorized', changed: true };
     const f = await added(apiLink(), { test: () => answer });

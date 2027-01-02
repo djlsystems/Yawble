@@ -30,6 +30,8 @@ const changed = ref(false);
 const result = ref<CliDetectResult | null>(null);
 const login = ref<string | null>(null);
 const note = ref('');
+/** A terminal was opened for this program: "Check again" is what is next. */
+const opened = ref(false);
 
 const file = computed(() => chosen.value || (look.value?.path ?? ''));
 const signedIn = computed(() => !!result.value?.status.startsWith('signed in'));
@@ -51,6 +53,7 @@ function picked(path: string) {
   result.value = null;
   changed.value = false;
   failure.value = '';
+  opened.value = false;
 }
 
 const done = (tested: SetupDone['tested'], id: number) => {
@@ -84,7 +87,7 @@ async function start(approved: string, choose: boolean) {
     } else failure.value = errorText(e);
   } finally { running.value = false; }
 }
-const approve = () => start(file.value, !!chosen.value);
+const approve = () => { opened.value = false; return start(file.value, !!chosen.value); };
 /** After a sign-in in the terminal: the same file again, which is the stored one now. */
 const checkAgain = () => start(result.value!.path, false);
 
@@ -94,6 +97,7 @@ async function openLogin() {
   failure.value = '';
   try {
     const r = await props.api.call('integrations.openLogin', { name });
+    opened.value = true;
     note.value = `A terminal opened. Sign in there${r.command ? ` (${r.command})` : ''}, then press Check again.`;
   } catch (e) { failure.value = errorText(e); }
   finally { opening.value = false; }
@@ -129,7 +133,7 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
         <p v-if="note" class="small" data-test="setup-login-note">{{ note }}</p>
       </template>
     </template>
-    <div v-if="!readOnly" class="row">
+    <div v-if="!readOnly" class="row buttons">
       <span class="grow" />
       <button type="button" data-test="setup-cancel" :disabled="running || opening || choosing" @click="emit('close')">Cancel</button>
       <template v-if="!result">
@@ -139,8 +143,8 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
       </template>
       <template v-else-if="!signedIn">
         <button type="button" data-test="setup-link-anyway" :disabled="busy" @click="done('unproven', id!)">Link it as it is</button>
-        <button type="button" data-test="setup-check-again" :disabled="busy" @click="checkAgain"><BusyLabel :busy="running" text="Checking…">Check again</BusyLabel></button>
-        <button v-if="!api.remote" type="button" class="primary" data-test="setup-open-login" :disabled="busy" @click="openLogin">Sign in in a terminal</button>
+        <button type="button" :class="{ primary: opened }" data-test="setup-check-again" :disabled="busy" @click="checkAgain"><BusyLabel :busy="running" text="Checking…">Check again</BusyLabel></button>
+        <button v-if="!api.remote" type="button" :class="{ primary: !opened }" data-test="setup-open-login" :disabled="busy" @click="openLogin">Sign in in a terminal</button>
       </template>
     </div>
   </div>
@@ -153,6 +157,8 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
 .what dt { color: var(--muted); }
 .what dd { margin: 0; white-space: pre-wrap; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* a second row of buttons stands on the right, like the first */
+.buttons { justify-content: flex-end; }
 .grow { flex: 1; min-width: 0; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .small { font-size: 12px; }
