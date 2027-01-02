@@ -182,6 +182,8 @@ watch(() => props.alerts.some(offersRunAnyway), (held) => { if (!held) overrideE
 /* Finished work: quieter than an ask. A failed one shows its whole reason. */
 .bell-row.info .bell-team { font-weight: 500; }
 .bell-row.info .bell-kind { color: var(--muted); }
+/* A deliverable's one entry: purple while something in it waits, quiet when all of it is only expected. */
+.bell-row[data-kind="approval-list"]:not(.info) { border-left: 3px solid var(--state-decision); }
 .bell-row.failed .bell-kind { color: var(--bad); }
 .bell-row.failed .bell-title { display: block; overflow: visible; overflow-wrap: anywhere; }
 /* A blocked report's sentence (up to 160 characters) reads whole, never cut after two lines. */

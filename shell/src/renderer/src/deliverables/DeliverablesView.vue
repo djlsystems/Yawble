@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TeamUid, Ident } from '../../../shared/coreTypes';
+import type { Decision, TeamUid, Ident } from '../../../shared/coreTypes';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { OVERVIEW_CHANGED, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import {
@@ -36,7 +36,7 @@ import {
  * Each row has a checkbox; with any ticked, a bar over the table offers what can be done to all of them at once.
  */
 const props = defineProps<{ teams: TeamSummary[]; teamsLoading?: boolean; api?: YawbleApi; pollMs?: number; request?: DeliverablesRequest | null }>();
-const emit = defineEmits<{ openTeam: [teamId: TeamUid]; board: [teamId: TeamUid | null]; backlog: [] }>();
+const emit = defineEmits<{ openTeam: [teamId: TeamUid]; board: [teamId: TeamUid | null]; backlog: []; discuss: [teamId: TeamUid, decision: Decision] }>();
 const api = resolveApi(props.api);
 const phone = useNarrow();
 
@@ -406,7 +406,7 @@ const paneStore = deliverablePane.store;
 
           <div v-if="open" class="item-side" data-test="deliverables-item-side">
             <DeliverablePane :key="open.id" :row="open" :api="api" :poll-ms="pollMs" :read-only="readOnly" :phone="phone"
-              :goals="goals ?? []" @close="closePane" @card="openCard = $event" @open-team="emit('openTeam', $event)" @board="emit('board', $event)" @changed="goalChanged" />
+              :goals="goals ?? []" @close="closePane" @card="openCard = $event" @open-team="emit('openTeam', $event)" @board="emit('board', $event)" @changed="goalChanged" @discuss="(id, d) => emit('discuss', id, d)" />
             <TileGrip v-if="!phone" axis="w" reverse :store="paneStore" />
           </div>
         </div>
