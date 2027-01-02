@@ -160,6 +160,8 @@ internal static class TeamLinkGuide
         var command = Whole(s.Command, TeamLinks.MaxName, "args", missing);
         // With arguments, what was left out is one of them or is marked in the command; without, it can only be the command.
         if (argsHidden && args.Count == 0) command = null;
+        // A file written on Windows has the program's ending; the lookup, the install text and the choice of a file go by the name without it.
+        if (command is not null) command = TeamLinkClean.WithoutWindowsEnding(command);
         var whole = args.Select(a => a.Length == 0 || Whole(a, TeamLinks.MaxService, "args", missing) is not null).ToList();
         if (args.Count >= TeamLinks.MaxArgs) missing.Add("args");
         var keep = !argsHidden && args.Count < TeamLinks.MaxArgs && whole.All(w => w);

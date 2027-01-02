@@ -266,13 +266,13 @@ public static class TeamLinkMatch
 
     /// <summary>
     /// What makes two services the same: the scheme, the host in lower case, the port (the default filled in) and the path without its last slash
-    /// for an address; the program's file name and its arguments for a command; the hosts and ports of a mailbox; the provider. "" when nothing is known.
+    /// for an address; the program's file name without a Windows ending and its arguments for a command;the hosts and ports of a mailbox; the provider. "" when nothing is known.
     /// </summary>
     public static string ServiceKey(LinkService s)
     {
         var parts = new List<string>();
         if (!string.IsNullOrEmpty(s.Address)) parts.Add("a=" + AddressKey(s.Address));
-        if (!string.IsNullOrEmpty(s.Command)) parts.Add("c=" + s.Command.Trim().ToLowerInvariant());
+        if (!string.IsNullOrEmpty(s.Command)) parts.Add("c=" + TeamLinkClean.WithoutWindowsEnding(s.Command.Trim()).ToLowerInvariant());
         if (s.Args is { Count: > 0 } args) parts.Add("g=" + string.Join('\u0001', args));
         if (!string.IsNullOrEmpty(s.Imap)) parts.Add("i=" + s.Imap.Trim().ToLowerInvariant());
         if (!string.IsNullOrEmpty(s.Smtp)) parts.Add("s=" + s.Smtp.Trim().ToLowerInvariant());

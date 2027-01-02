@@ -114,12 +114,29 @@ public class TeamLinkGuideTests
     {
         var json = Setup(Entry("mcp", new LinkService(Command: "npx.cmd", Args: ["-y", "", "@scope/server"])));
         Assert.Equal(["connectionKind", "address", "command", "args", "imap", "smtp", "provider", "docsUrl", "authType", "authName", "uses", "hidden", "blocked"], json.Select(p => p.Key));
-        Assert.Equal("npx.cmd", Text(json, "command"));
+        Assert.Equal("npx", Text(json, "command"));
         Assert.Equal(["-y", "", "@scope/server"], json["args"]!.AsArray().Select(a => a!.GetValue<string>()));
         Assert.Null(json["connectionKind"]);
         Assert.Null(json["uses"]);
         Assert.Null(json["blocked"]);
         Assert.Empty(Hidden(json));
+    }
+
+    [Theory]
+    [InlineData("cli", "gh.exe", "gh")]
+    [InlineData("cli", "az.CMD", "az")]
+    [InlineData("mcp", "node.Exe", "node")]
+    [InlineData("mcp", "tool.bat", "tool")]
+    [InlineData("cli", "tool.com", "tool")]
+    [InlineData("cli", "tool.exe.cmd", "tool.exe")]
+    [InlineData("cli", "python3.12", "python3.12")]
+    [InlineData("cli", "my.tool", "my.tool")]
+    [InlineData("cli", ".exe", ".exe")]
+    public void TheProgramsName_HasNoWindowsEnding_AndTheServiceKeepsItsOwn(string type, string inFile, string filled)
+    {
+        var entry = Entry(type, new LinkService(Command: inFile));
+        Assert.Equal(filled, Text(Setup(entry), "command"));
+        Assert.Equal(inFile, entry.Service.Command);
     }
 
     [Theory]

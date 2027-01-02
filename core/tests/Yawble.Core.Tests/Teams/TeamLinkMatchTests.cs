@@ -140,6 +140,25 @@ public class TeamLinkMatchTests
         Assert.Null(r.SuggestedId);
     }
 
+    [Theory]
+    [InlineData("node.exe", "node")]
+    [InlineData("npx", "NPX.CMD")]
+    public void AProgramsWindowsEnding_DoesNotMakeItAnotherService_ButOtherArgumentsDo(string inFile, string here)
+    {
+        var mcp = $$"""{ "key": "mcp:1", "type": "mcp", "name": "files", "service": { "command": "{{inFile}}", "args": ["-y", "server-a"] }, "fields": [], "hidden": [] }""";
+        var r = One(mcp, new LinkCandidateData(4, "mcp", "files", new LinkService(Command: here, Args: ["-y", "server-a"]), null, false, false, true));
+        Assert.Equal((TeamLinkMatch.Suggested, TeamLinkMatch.Same), (r.State, r.Candidates.Single().Match));
+        Assert.Null(r.Differs);
+
+        var other = One(mcp, new LinkCandidateData(4, "mcp", "files", new LinkService(Command: here, Args: ["-y", "server-b"]), null, false, false, true));
+        Assert.Equal(TeamLinkMatch.Missing, other.State);
+        Assert.NotNull(other.Differs);
+    }
+
+    [Fact]
+    public void AnotherDottedName_IsStillAnotherProgram() =>
+        Assert.NotEqual(TeamLinkMatch.ServiceKey(new LinkService(Command: "python3.12")), TeamLinkMatch.ServiceKey(new LinkService(Command: "python3")));
+
     [Fact]
     public void AnMcpServerWithNoConnectionAndNoFields_StaysSuggested()
     {

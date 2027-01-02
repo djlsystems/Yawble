@@ -206,6 +206,99 @@ public sealed class TeamSetupFormParamsTests : IAsyncDisposable
         await Link(pc, team, keys["remote"], "mcp", await McpId(pc, "remote"));
     }
 
+    // ---- a file written on Windows: the program's name has its ending
+
+    private const string WinTool = "yawble-nosuch-setup-tool";
+
+    /// <summary>The preview's link of the entry, as the import's page gets it.</summary>
+    private static async Task<JsonObject> PreviewLink(Pc pc, string file, string key)
+    {
+        var preview = await pc.Engine.ImportPreviewAsync(file, null, Ct);
+        var matches = await pc.Engine.ImportLinkMatchesAsync(preview, Ct);
+        return TeamLinkMatch.ToJson(matches.Single(r => r.Entry.Key == key), preview.Links);
+    }
+
+    [Fact]
+    public async Task ACliFromAWindowsFile_IsLookedUpChosenAndLinked_WithItsRule()
+    {
+        var source = await NewPc("source");
+        var team = await source.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        var cli = source.Sql($"INSERT INTO integrations (kind, name, path, enabled_all, created_at, updated_at) VALUES ('cli', '{WinTool}', 'C:\\tools\\{WinTool}.cmd', 0, 't', 't')");
+        source.Sql($"INSERT INTO integration_teams (integration_id, team_id) VALUES ({cli}, {team})");
+        source.Sql($"INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ({cli}, {team}, 'report *', 'allow', 't')");
+        var file = Path.Combine(_dir, "windows.yawble-team");
+        await source.Engine.ExportTeamAsync(team, file, Ct, ExportOptions.Essentials);
+        var pc = await NewPc("target");
+        var key = $"cli:{cli}";
+
+        var link = await PreviewLink(pc, file, key);
+        var command = link["setup"]!["command"]!.GetValue<string>();
+        Assert.Equal((WinTool + ".cmd", WinTool), (link["service"]!.GetValue<string>(), command));
+
+        // the item the import stores keeps the file's own name, and reads the same setup from it
+        var imported = await pc.Engine.ImportTeamAsync(file, null, Ct, goAheadAnyway: true, linking: ImportLinking.None);
+        var stored = (await pc.Engine.ReadyChecklistAsync(imported.TeamId, Ct)).Single(i => i.Link?["key"]?.GetValue<string>() == key);
+        Assert.Equal(command, stored.Link!["setup"]!["command"]!.GetValue<string>());
+
+        var look = await pc.Call("integrations.setupLook", new JsonObject { ["kind"] = "cli", ["command"] = command });
+        Assert.Null(look["path"]);
+        var windows = OperatingSystem.IsWindows();
+        var path = Path.Combine(_dir, windows ? WinTool + ".cmd" : WinTool);
+        File.WriteAllText(path, windows ? "@echo off\r\necho 1.0\r\n" : "#!/bin/sh\necho 1.0\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        await pc.Call("integrations.choosePath", new JsonObject { ["name"] = command, ["path"] = path });
+        var id = (await pc.Call("integrations.list", []))["integrations"]!.AsArray().Single(i => i!["name"]!.GetValue<string>() == WinTool)!["id"]!.GetValue<long>();
+
+        await Link(pc, imported.TeamId, key, "cli", id, withRules: true);
+
+        Assert.Equal("report *", pc.Text($"SELECT pattern FROM integration_rules WHERE integration_id = {id} AND team_id = {imported.TeamId} AND decision = 'allow'"));
+    }
+
+    [Fact]
+    public async Task AnMcpServerFromAWindowsFile_IsLookedUpByItsNameWithoutTheEnding()
+    {
+        var source = await NewPc("source");
+        var team = await source.Engine.CreateTeamAsync("Alpha", ct: Ct);
+        var server = source.Sql($"INSERT INTO mcp_servers (name, command, args, enabled_all, created_at, updated_at) VALUES ('tickets', '{Program}.CMD', '[\"--stdio\"]', 0, 't', 't')");
+        source.Sql($"INSERT INTO mcp_server_teams (server_id, team_id) VALUES ({server}, {team})");
+        var file = Path.Combine(_dir, "windows-mcp.yawble-team");
+        await source.Engine.ExportTeamAsync(team, file, Ct, ExportOptions.Essentials);
+        var pc = await NewPc("target");
+
+        var command = (await PreviewLink(pc, file, $"mcp:{server}"))["setup"]!["command"]!.GetValue<string>();
+
+        Assert.Equal(Program, command);
+        var look = await pc.Call("integrations.setupLook", new JsonObject { ["kind"] = "mcp", ["command"] = command });
+        Assert.Null(look["path"]);
+    }
+
+    [Theory]
+    [InlineData("gh.exe")]
+    [InlineData("az.cmd")]
+    public async Task AKnownCliFromAWindowsFile_HasItsInstallText(string inFile)
+    {
+        var pc = await NewPc("target");
+        var entry = TeamLinkMatch.Parse(new JsonArray(new JsonObject
+        {
+            ["key"] = "cli:1", ["type"] = "cli", ["name"] = "tool", ["service"] = new JsonObject { ["command"] = inFile },
+        }), out _).Single();
+        var command = TeamLinkMatch.ToJson(new LinkMatchResult(entry, TeamLinkMatch.Missing, [], null, null), [entry])["setup"]!["command"]!.GetValue<string>();
+
+        var look = await pc.Call("integrations.setupLook", new JsonObject { ["kind"] = "cli", ["command"] = command });
+
+        Assert.NotNull(look["install"]);
+    }
+
+    [Theory]
+    [InlineData("powershell.exe")]
+    [InlineData("format.com")]
+    public async Task ASystemProgramWithAnEnding_IsRefused(string name)
+    {
+        var pc = await NewPc("target");
+        var e = await Assert.ThrowsAnyAsync<Exception>(() => pc.Call("integrations.setupLook", new JsonObject { ["kind"] = "cli", ["command"] = name }));
+        Assert.Contains("system program", e.Message);
+    }
+
     [Theory]
     [InlineData("otherField")]
     [InlineData("noValue")]
