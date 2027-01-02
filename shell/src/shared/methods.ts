@@ -54,7 +54,7 @@ export interface BackgroundOp {
 import type { IntegrationAlias, MoveKeyRow, MoveRemovePreview, MoveRemoveResult } from './coreTypes';
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
-import type { AlertRef, NeedsYouList } from './coreTypes';
+import type { AlertRef, NeedsOutlook, NeedsYouList } from './coreTypes';
 import type { AgentArgLists, AgentProfileChangeBaseParams, AgentProfileDeleted, AgentProfileUpdateParams, NotOfferedAgent } from './coreTypes';
 import type { AgentCommandLineParams, AllowSignInReadAnswer, AgentInstalled, AgentSignInOpened, AgentTerminalOpened, AgentTestStopped, AgentUpdated } from './coreTypes';
 import type { TeamsSort, TeamsSortAnswer, TeamTilesAnswer } from './coreTypes';
@@ -543,6 +543,7 @@ export const CORE_METHODS = {
   'monitor.steps': m<{ after?: number; sinceMinutes?: number; limit?: number }, MonitorStepsPage>(),
   'monitor.readWeb': m<{ sinceMinutes?: number; limit?: number }, { groups: import('./coreTypes').ReadWebGroup[] }>(),
 
+  'needs.outlook': m<{ teamId?: TeamUid }, NeedsOutlook>(),
   'network.answer': m<NetworkAnswerParams, NetworkAnswer>(),
   'network.asks': m<NetworkAsksParams, NetworkAsk[]>(),
   'network.certCheckHosts': m<None, NetworkCertCheckHosts>(),

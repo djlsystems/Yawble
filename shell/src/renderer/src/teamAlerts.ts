@@ -122,6 +122,10 @@ export function withoutDismissed(alerts: TeamAlert[], dismissed: AlertRef[]): Te
   return alerts.filter((a) => !gone.has(refKey(alertRefOf(a))));
 }
 
+/** Asks the title bar's bell to open its list (the "Before you leave" dialog points there for what is in no list of its own). */
+export const bellAsked = ref(0);
+export function openBell(): void { bellAsked.value++; }
+
 /** What the person removed (as the core last said, and as removed here since) and what shows now, for the marks. */
 export const dismissedAlerts = ref<AlertRef[]>([]);
 export const shownAlerts = ref<TeamAlert[]>([]);
