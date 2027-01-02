@@ -1,18 +1,19 @@
 namespace Yawble.Core.Agents;
 
 /// <summary>
-/// Keeps the disk cache current: a fetch at start when the cache is missing or older than 24 hours, then every 24 hours plus
-/// up to an hour of jitter, and whenever the person asks (<see cref="RefreshAsync"/>). A failure that may pass (offline, a 5xx,
+/// Keeps the disk cache current: a fetch at start when the cache is missing or at least 6 hours old, then every 6 hours plus
+/// up to 30 minutes of jitter, and whenever the person asks (<see cref="RefreshAsync"/>). A failure that may pass (offline, a 5xx,
 /// a timeout) keeps the cache and retries after 1 minute, doubling to 6 hours. Nothing here blocks a picker or a run:
 /// <see cref="Current"/> only reads the disk or the built-in snapshot.
 /// </summary>
 public sealed class CatalogRefresher(
     CatalogStore store, CatalogClient client, TimeProvider? clock = null, Func<double>? jitter = null, Action<string>? log = null)
 {
-    public static readonly TimeSpan Every = TimeSpan.FromHours(24);
-    public static readonly TimeSpan MaxJitter = TimeSpan.FromHours(1);
+    public static readonly TimeSpan Every = TimeSpan.FromHours(6);
+    public static readonly TimeSpan MaxJitter = TimeSpan.FromMinutes(30);
     public static readonly TimeSpan FirstRetry = TimeSpan.FromMinutes(1);
-    public static readonly TimeSpan MaxRetry = TimeSpan.FromHours(6);
+    /// <summary>The longest wait after a failure, also when the server asks for more: never longer than the normal interval.</summary>
+    public static readonly TimeSpan MaxRetry = Every;
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Func<double> _jitter = jitter ?? Random.Shared.NextDouble;
@@ -25,7 +26,7 @@ public sealed class CatalogRefresher(
     /// <summary>The catalog the app knows: the cache when it has one, else the built-in snapshot. Never both merged.</summary>
     public CatalogState Current() => store.Load() ?? new CatalogState(CatalogSnapshot.Document, null, FromSnapshot: true);
 
-    /// <summary>The cache is missing or older than 24 hours.</summary>
+    /// <summary>The cache is missing or at least 6 hours old.</summary>
     public bool Due()
     {
         var meta = store.Load()?.Meta;
@@ -70,7 +71,7 @@ public sealed class CatalogRefresher(
         finally { _one.Release(); }
     }
 
-    /// <summary>The background loop: start (when due), then daily with jitter, backing off on a failure that may pass.</summary>
+    /// <summary>The background loop: start (when due), then every 6 hours with jitter, backing off on a failure that may pass.</summary>
     public async Task RunAsync(CancellationToken ct)
     {
         try

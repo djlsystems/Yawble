@@ -167,7 +167,7 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// Yawble Cloud's model list instead (<see cref="IYawbleCloudModels"/>, with the Cloud Link's access), which counts as its listing;</item>
 /// <item>the model the person's own CLI settings name (<see cref="ICliModelSettings"/>, read only);</item>
 /// <item>the models this CLI's runs used over the last 90 days (<see cref="IModelsUsed"/>, usage_events);</item>
-/// <item>the public model catalog (<see cref="Known"/>): the copy fetched daily, else the one built into the app.</item>
+/// <item>the public model catalog (<see cref="Known"/>): the copy fetched every 6 hours, else the one built into the app.</item>
 /// </list>
 /// A source that fails or is not given adds nothing. The result is kept per CLI for <see cref="CacheFor"/>; a refresh asks
 /// again. The person can still type any other model name (custom text), which is passed exactly as typed.
