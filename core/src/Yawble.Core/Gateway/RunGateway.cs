@@ -731,9 +731,20 @@ public sealed partial class RunGateway : IAsyncDisposable
         var target = Redact(check.PathAndQuery);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timer.CancelAfter(CertCheckTimeout);
+        // A log that cannot be written never takes the client's answer with it.
+        void Log(string kind, int? logged, string detail)
+        {
+            try
+            {
+                Write(kind, false, check.Host, head.Method, target, logged, detail);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException)
+            {
+            }
+        }
         async Task Fail(string why, string? reason = null)
         {
-            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, 502, "certificate check: " + why);
+            Log(GatewayEventKinds.UpstreamError, 502, "certificate check: " + why);
             var message = $"the certificate check at {check.Host} could not be reached";
             if (reason is null)
             {
@@ -780,7 +791,9 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         await using var _ = up;
 
-        int status;
+        // Until the response head goes to the client, every failure is answered with a 502: closing then would leave a
+        // client that is still waiting with no status line.
+        var answering = false;
         try
         {
             var sb = new StringBuilder();
@@ -790,14 +803,21 @@ public sealed partial class RunGateway : IAsyncDisposable
                 if (head.Header(name) is { } value && value.IndexOfAny(['\r', '\n']) < 0) sb.Append(name).Append(": ").Append(value).Append("\r\n");
             if (body.Length > 0 || head.Method == "POST") sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             sb.Append("Connection: close\r\n\r\n");
-            await HttpWire.WriteAsync(up, sb.ToString(), timer.Token);
-            if (body.Length > 0) await up.WriteAsync(body, timer.Token);
-            await up.FlushAsync(timer.Token);
+            try
+            {
+                await HttpWire.WriteAsync(up, sb.ToString(), timer.Token);
+                if (body.Length > 0) await up.WriteAsync(body, timer.Token);
+                await up.FlushAsync(timer.Token);
+            }
+            catch (Exception e) when (e is IOException or SocketException)
+            {
+                // A responder may answer and close before the send has finished: what it answered is still read below,
+                // and a connection that holds no answer fails there.
+            }
 
-            var (responseHead, statusCode) = await ReadResponseHeadAsync(up, timer.Token);
-            status = statusCode;
-            Write(GatewayEventKinds.CertCheck, false, check.Host, head.Method, target, status,
-                $"certificate check (OCSP/CRL), {check.Entry.Authority}: built-in list, plain http port 80");
+            var (responseHead, status) = await ReadResponseHeadAsync(up, timer.Token);
+            Log(GatewayEventKinds.CertCheck, status, $"certificate check (OCSP/CRL), {check.Entry.Authority}: built-in list, plain http port 80");
+            answering = true;
             await HttpWire.WriteAsync(s, responseHead, ct);
             var buffer = new byte[16 * 1024];
             long total = 0;
@@ -816,8 +836,9 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException && !ct.IsCancellationRequested)
         {
+            if (!answering) await Fail(e.Message);
             // Mid-response: the client sees the connection close.
-            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, null, "certificate check: " + e.Message);
+            else Log(GatewayEventKinds.UpstreamError, null, "certificate check: " + e.Message);
         }
     }
 
