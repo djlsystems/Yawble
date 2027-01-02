@@ -99,8 +99,16 @@ async function test() {
   reset();
   testing.value = true;
   try {
+    // a website's check runs in the background: what the Connection says before it starts tells an old answer from its own
+    const before = kind === 'website' ? await read(c.id).catch(() => null) : null;
     const r = await props.api.call('integrations.connectionTest', { id: c.id });
-    if (r.checking) { checking.value = true; return; }
+    if (r.checking) {
+      checking.value = true;
+      // its answer may have come before this one, when nothing was waiting for it yet
+      const now = await read(c.id).catch(() => null);
+      if (checking.value && before && now && now.testedAt !== before.testedAt) { saved.value = now; await judge(now.status, now.statusReason); }
+      return;
+    }
     if (r.changed !== false && r.status === 'works') await finish('works');
     else if (r.changed !== false && r.status === 'needs_reconnect') refused.value = r.reason ?? 'the service refused it';
     // a key nothing uses yet: there is nothing to call it with

@@ -29,6 +29,12 @@ export function setupStepOf(link: ImportLink): SetupStepKind | null {
   return connectionKindOf(link) ? 'connection' : null;
 }
 
+/** Whether an MCP entry is a server at an address: only such a one has a sign-in in the file, and no program. */
+export function isRemoteServer(link: ImportLink): boolean {
+  const s = link.setup;
+  return !!s && (s.address !== null || s.authType !== null || s.hidden.includes('address'));
+}
+
 /** States with something the person could still set up: nothing here, or candidates they may not want. */
 const OPEN_STATES: readonly string[] = ['missing', 'suggested', 'choose', 'checkByName'];
 export const isOpen = (link: ImportLink): boolean => OPEN_STATES.includes(link.state);
@@ -48,7 +54,13 @@ export function missingParts(link: ImportLink): string[] {
 
 // ---- step 2: the service the person checks
 
-export interface ServiceField { key: 'address' | 'provider' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string }
+export interface ServiceField {
+  key: 'address' | 'provider' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string;
+  /** Arguments, one per line: a program may take none. */
+  list?: boolean;
+  /** The file had some and left them out: empty is confirmed only once the person says there are none (`none`). */
+  lost?: boolean; none?: boolean;
+}
 
 /** "host:port" as its two parts; null when it is not a host with a port from 1 to 65535. */
 export function serverParts(value: string): { host: string; port: string } | null {
@@ -61,9 +73,15 @@ export function withPort(key: ServiceField['key'], value: string): string {
   const v = value.trim();
   return (key === 'imap' || key === 'smtp') && v && !/:\d*$/.test(v) ? `${v}:${PORTS[key]}` : v;
 }
-/** Whether the values of step 2 can be confirmed: none empty, each server with a usable port. */
+/** The arguments as they are sent: each line trimmed, empty ones dropped (what McpAddDialog saves). */
+export const argLines = (value: string): string[] => value.split('\n').map((a) => a.trim()).filter((a) => a.length > 0);
+/** The value as it is confirmed, shown and then used. */
+export const asConfirmed = (key: ServiceField['key'], value: string): string => (key === 'args' ? argLines(value).join('\n') : withPort(key, value));
+
+/** Whether the values of step 2 can be confirmed: none empty but a program's arguments, each server with a usable port. */
 export const confirmable = (fields: readonly ServiceField[]): boolean =>
-  fields.every((f) => !!f.value.trim() && (f.key !== 'imap' && f.key !== 'smtp' || serverParts(withPort(f.key, f.value)) !== null));
+  fields.every((f) => (f.value.trim() ? f.key !== 'imap' && f.key !== 'smtp' || serverParts(withPort(f.key, f.value)) !== null
+    : !!f.list && (!f.lost || !!f.none)));
 
 /**
  * What step 2 shows in full and lets the person edit: what the sign-in goes to. A key or token alone has no address of its
@@ -72,6 +90,13 @@ export const confirmable = (fields: readonly ServiceField[]): boolean =>
 export function serviceFields(link: ImportLink): ServiceField[] {
   const s = link.setup;
   if (!s) return [];
+  if (link.type === 'cli') return [{ key: 'command', label: 'Program', value: s.command ?? '' }];
+  if (link.type === 'mcp') {
+    return isRemoteServer(link) ? [{ key: 'address', label: 'Address', value: s.address ?? '' }] : [
+      { key: 'command', label: 'Program', value: s.command ?? '' },
+      { key: 'args', label: 'Arguments, one per line', value: s.args.join('\n'), list: true, lost: s.hidden.includes('args') },
+    ];
+  }
   switch (connectionKindOf(link)) {
     case 'email': return [
       { key: 'imap', label: 'IMAP server', value: withPort('imap', s.imap ?? s.uses?.imap ?? '') },
@@ -94,7 +119,11 @@ export function keyGuide(_link: ImportLink): string | null {
  * What the step saved, which the frame keeps: a retry edits it instead of making a second one. connection: a Connection made
  * here (never one that was already there and only picked). id: the integration made here, of the entry's type.
  */
-export interface SetupMade { connection?: Connection; id?: number }
+export interface SetupMade {
+  connection?: Connection; id?: number;
+  /** An MCP server's name as it was saved here: a retry saves under it again. */
+  name?: string;
+}
 /** The thing on this computer the entry is now set up as. */
 export interface SetupDone {
   type: LinkType; id: number; tested: 'works' | 'noTest' | 'unproven';

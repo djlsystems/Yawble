@@ -5,7 +5,7 @@ import Modal from './Modal.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
-import { asCandidate, confirmable, keyGuide, missingParts, sameService, serviceFields, withPort,setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import { asCandidate, asConfirmed, confirmable, keyGuide, missingParts, sameService, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -58,8 +58,8 @@ onMounted(() => {
 function edited() { confirmed.value = false; }
 async function confirm() {
   if (!confirmable(fields.value)) return;
-  // what is confirmed is what is shown: a server without a port shows the one it gets
-  for (const f of fields.value) f.value = withPort(f.key, f.value);
+  // what is confirmed is what is shown: a server without a port shows the one it gets, empty argument lines go
+  for (const f of fields.value) f.value = asConfirmed(f.key, f.value);
   confirmed.value = true;
   await nextTick();
   focusFirst();
@@ -120,9 +120,16 @@ function close() {
           <h4>Check the service</h4>
           <p v-if="unknownService" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
           <p v-if="missing.length" class="small warn" data-test="setup-missing-parts">Left out of the file (hidden or cut), so not filled in: {{ missing.join(', ') }}.</p>
-          <label v-for="f in fields" :key="f.key" class="small field">{{ f.label }}
-            <input v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
-          </label>
+          <template v-for="f in fields" :key="f.key">
+            <label class="small field">{{ f.label }}
+              <textarea v-if="f.list" v-model="f.value" class="mono" rows="4" wrap="off" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
+              <input v-else v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
+            </label>
+            <template v-if="f.lost && !f.value.trim()">
+              <p class="small warn" data-test="setup-args-missing">The arguments are not in the file (hidden or cut), so the program would start without them. Type them above, or say that it takes none.</p>
+              <label class="small check"><input v-model="f.none" type="checkbox" :disabled="busy || !!done" data-test="setup-args-none" @change="edited" /> It takes no arguments</label>
+            </template>
+          </template>
           <p v-if="confirmed" class="small muted" data-test="setup-confirmed">Confirmed.</p>
         </section>
         <div v-if="!confirmed" class="row" data-focus>
@@ -167,6 +174,8 @@ section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 2px; }
+.field textarea { resize: vertical; white-space: pre; }
+.check { display: flex; gap: 5px; align-items: center; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .note { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }
 .small { font-size: 12px; }

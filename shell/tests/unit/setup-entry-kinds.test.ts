@@ -245,6 +245,24 @@ describe('Set up: a website login', () => {
     expect(has(w, 'setup-differs')).toBe(false);
   });
 
+  it('a check whose answer arrives before connectionTest\'s own is read at once', async () => {
+    let tested = false;
+    const { w, sent, event } = await open(siteLink(), {
+      'integrations.connections': () => signedIn().map((c) => ({ ...c, status: tested ? 'works' : 'untested', testedAt: tested ? '2026-01-02T00:00:00Z' : null })),
+      // the change event comes while connectionTest has not answered yet
+      'integrations.connectionTest': async () => { tested = true; await event(); return { status: 'untested', reason: 'checking the site', changed: false, checking: true }; },
+    });
+    await type(w, 'setup-service-address', 'https://intranet.example.com');
+    await click(w, 'setup-confirm');
+    await click(w, 'connection-save');
+    await click(w, 'connection-signin');
+    await click(w, 'connection-signin-done');
+    // the fake's event waits for a turn of its own, after the click's
+    await flushPromises();
+    expect(has(w, 'setup-checking')).toBe(false);
+    expect(sent('teams.readyLink')).toHaveLength(1);
+  });
+
   it('a sign-in that is still opening keeps the dialog; in a remote view it says where it happens', async () => {
     let reject: (e: Error) => void = () => {};
     const { w } = await open(siteLink(), { 'integrations.websiteSignIn': () => new Promise((_, r) => { reject = r; }) }, true);
