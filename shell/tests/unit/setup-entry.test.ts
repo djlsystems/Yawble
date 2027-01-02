@@ -266,7 +266,7 @@ describe('Set up: a key, from the button to linked', () => {
     const without = [
       keyLink({ setup: undefined }),
       keyLink({ setup: setup({ blocked: 'its name has hidden characters' }) }),
-      keyLink({ key: 'api:1', type: 'api', setup: setup({ connectionKind: null, address: 'https://api.example.com/v1' }) }),
+      keyLink({ setup: setup({ connectionKind: null }) }),
       keyLink({ state: 'ready' }),
     ];
     for (const link of without) {

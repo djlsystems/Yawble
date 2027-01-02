@@ -487,6 +487,8 @@ function signInAgain() {
 function embeddedSaved(c: Connection) {
   connectionSaved(c);
   if (!editLogin.value) keep({ connection: c });
+  // a website login stays open: its sign-in is the next step
+  if (c.kind !== 'website') closeEmbedded();
 }
 async function embeddedSignedIn(id: number) {
   await loadConnections();
