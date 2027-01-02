@@ -142,6 +142,22 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
             ("$t", teamId), ("$k", NotLinked), ("$s", LinkSubject), ("$n", key)) > 0;
     }
 
+    /// <summary>Whether a Connection of this name is the one an entry of the file calls <paramref name="entryName"/>.</summary>
+    private static bool SameEntry(string name, string entryName) => string.Equals(TeamLinks.EntryName(name), entryName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Takes the plain secret items of the Connection an entry calls <paramref name="entryName"/> off the stored list, after another Connection
+    /// was linked in its place: the Connection is not on this computer and no program of the team still reads it. Nothing else would clear them.
+    /// </summary>
+    public void ForgetReplacedConnection(long teamId, string entryName)
+    {
+        using var c = Db.Open(connectionString);
+        if (ProgramsReadingUnlinked(c, teamId, entryName).Count > 0) return;
+        foreach (var item in Stored(teamId).Where(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && SameEntry(i.Name, entryName) && !ConnectionIsHere(teamId, i.Name)))
+            c.Exec("DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND name = $n AND subject = $s;",
+                ("$t", teamId), ("$k", Secret), ("$n", item.Name), ("$s", StoredSubject(item)));
+    }
+
     /// <summary>The stored item of a secret a move left unwritten for the Connection <paramref name="name"/>, or null.</summary>
     public ReadyItem? StoredConfirm(long teamId, string name) =>
         Stored(teamId).FirstOrDefault(i => i.Kind == Secret && IsConfirmSubject(i.Subject) && string.Equals(i.Name, name, StringComparison.OrdinalIgnoreCase));
@@ -170,12 +186,14 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         var open = new List<ReadyItem>();
         foreach (var item in Stored(teamId))
             if (StillOpen(teamId, item, envSet, envKnown) is { } still) open.Add(still);
-        // A Connection the box lists as not working is listed once: its link item waits until that one clears.
         // A Connection the move left unwritten has its one item: no plain "enter the secret" beside it.
         open.RemoveAll(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject
             && open.Any(o => o.Kind == Secret && IsConfirmSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
-        open.RemoveAll(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection
-            && open.Any(o => o.Kind == Secret && IsConnectionSubject(o.Subject) && string.Equals(o.Name, i.Name, StringComparison.OrdinalIgnoreCase)));
+        // A Connection is listed once. One that is not on this computer at all keeps its link item, which can set it up, in place of the
+        // plain secret item; one that is here and lacks a value keeps the secret item, and its link item waits until that one clears.
+        var links = open.Where(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection).ToList();
+        open.RemoveAll(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && links.Any(l => SameEntry(i.Name, l.Name)) && !ConnectionIsHere(teamId, i.Name));
+        open.RemoveAll(i => links.Contains(i) && open.Any(o => o.Kind == Secret && IsConnectionSubject(o.Subject) && SameEntry(o.Name, i.Name)));
         // A mailbox that still lacks a value cannot be tested yet: its Connection's own item asks for the value first.
         open.RemoveAll(i => i.Subject == MadeMailbox && open.Any(o => LacksValueOf(o, i)));
         return open;
@@ -363,9 +381,10 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         using var c = Db.OpenReadOnly(connectionString);
         var result = TeamLinkMatch.Match([entry], TeamLinks.Candidates(c), old).Single();
         if (result.State is TeamLinkMatch.Ready or TeamLinkMatch.ViaIntegration) return null;
+        IReadOnlyList<string> programs = entry.Type == TeamLinks.Connection ? ProgramsReadingUnlinked(c, teamId, entry.Name) : [];
         if (entry.Type == TeamLinks.Connection)
         {
-            if (!ProgramsReadUnlinked(c, teamId, entry.Name)) return null;
+            if (programs.Count == 0) return null;
         }
         // Linked to the team: a candidate that fits THIS entry. With two entries of one service (two accounts), the account of the other
         // entry (otherAccount) being linked does not answer this one, and neither does a target that was linked for another entry (taken).
@@ -374,7 +393,9 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         link["connection"] = entry.Connection;
         var shown = item with { Name = entry.Name, Link = link };
         // Nothing here fits it yet: there is nothing to choose, so the text says what to set up first. It changes again once a candidate exists.
-        return result.State == TeamLinkMatch.Missing && result.Candidates.Count == 0 ? MissingText(shown, entry) : shown;
+        shown = result.State == TeamLinkMatch.Missing && result.Candidates.Count == 0 ? MissingText(shown, entry) : shown;
+        if (programs.Count == 0) return shown;
+        return shown with { Fails = $"{shown.Fails}. Without it the {(programs.Count == 1 ? "program" : "programs")} {string.Join(", ", programs)} cannot run" };
     }
 
     /// <summary>The item of an entry that is not on this computer: it says so and what to do first.</summary>
@@ -444,18 +465,16 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     }
 
     /// <summary>
-    /// Whether a program of the team has a binding that reads a Connection called <paramref name="name"/> (as an entry of a file names it) and
-    /// is still open (no Connection chosen), or points at nothing of that name here.
+    /// The team's programs with a binding that reads a Connection called <paramref name="name"/> (as an entry of a file names it) and is still
+    /// open (no Connection chosen), or points at nothing of that name here.
     /// </summary>
-    private static bool ProgramsReadUnlinked(Microsoft.Data.Sqlite.SqliteConnection c, long teamId, string name)
+    private static List<string> ProgramsReadingUnlinked(Microsoft.Data.Sqlite.SqliteConnection c, long teamId, string name)
     {
         var connections = c.Query("SELECT id, name FROM connections;", r => (Id: r.GetInt64(0).ToString(CultureInfo.InvariantCulture), Name: r.GetString(1)));
-        foreach (var env in c.Query("SELECT env_from_connections FROM host_tasks WHERE team_id = $t;", r => r.GetString(0), ("$t", teamId)))
-            foreach (var b in ParseBindings(env))
-                if (string.Equals(TeamLinks.EntryName(b.Name), name, StringComparison.OrdinalIgnoreCase)
-                    && (b.Id.Length == 0 || !connections.Any(x => x.Id == b.Id && string.Equals(x.Name, b.Name, StringComparison.OrdinalIgnoreCase))))
-                    return true;
-        return false;
+        return [.. c.Query("SELECT name, env_from_connections FROM host_tasks WHERE team_id = $t ORDER BY name;", r => (Program: r.GetString(0), Env: r.GetString(1)), ("$t", teamId))
+            .Where(t => ParseBindings(t.Env).Any(b => SameEntry(b.Name, name)
+                && (b.Id.Length == 0 || !connections.Any(x => x.Id == b.Id && string.Equals(x.Name, b.Name, StringComparison.OrdinalIgnoreCase)))))
+            .Select(t => t.Program)];
     }
 
     private static IEnumerable<(string Id, string Name)> ParseBindings(string json)

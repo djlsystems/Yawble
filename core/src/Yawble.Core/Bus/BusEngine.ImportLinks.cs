@@ -243,6 +243,7 @@ public sealed partial class BusEngine
                 if (TryLink(match, choice, teamId, ruleNotes) is { } why) throw new BusRefusal("link_failed", why);
                 // The other items of the team learn that this target was linked for this entry: it does not clear them.
                 if (entry.Type != TeamLinks.Connection) ReadyChecklist.NoteLinked(teamId, key, entry.Type, targetId);
+                else ReadyChecklist.ForgetReplacedConnection(teamId, entry.Name);
             }
             ReadyChecklist.RemoveLink(teamId, key);
         }, ct);
