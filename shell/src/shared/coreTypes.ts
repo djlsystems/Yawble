@@ -558,6 +558,11 @@ export interface ItemTime {
    * (test-ref)". Absent when it never waited on one (or an older core).
    */
   hostRunWait?: { runId: HostRunId; task: string; ms: number; text: string } | null;
+  /**
+   * A deliverable: how long something asked of the person was open (ms), and how much of that the work stood still
+   * (stoodStillMs). Absent when nothing was ever asked, on a card, and from an older core.
+   */
+  waitedForYou?: { ms: number; stoodStillMs: number } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -1203,7 +1208,12 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
  * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; cards?: LeftOutAlertCard[] | null; info?: boolean; outcome?: 'done' | 'failed' | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; cards?: LeftOutAlertCard[] | null; info?: boolean; outcome?: 'done' | 'failed' | null;
+  /**
+   * kind approval-list alone: the one entry of a deliverable that has a list of what it needs. It is opened by teamId and
+   * deliverable (id only dismisses it). waiting 0 with info: nothing waits yet, something is expected.
+   */
+  deliverable?: Ident; waiting?: number; expected?: number; asks?: { kind: string; id: string; title: string; at: string }[] }
 /** One card a "card" alert still names, and why it is out of Done. Lowest id first; null for every other kind, absent from an older core. */
 export interface LeftOutAlertCard { id: Ident; why: string }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */
