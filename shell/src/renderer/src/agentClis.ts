@@ -51,6 +51,7 @@ export function agentAvailability(cli: DetectedCli): { ready: boolean; unavailab
     : cli.signIn?.status === 'signed-in' ? null
     : cli.signIn?.status === 'pending' ? 'Cannot be used on this system yet'
     : needsSignInPermission(cli) ? 'Needs your permission'
+    : cli.signIn?.storeProblem ? 'Sign-in could not be read'
     : cli.signIn?.reason === 'expired' ? 'Sign-in expired' : 'Not signed in';
   return { ready: unavailableReason === null, unavailableReason };
 }

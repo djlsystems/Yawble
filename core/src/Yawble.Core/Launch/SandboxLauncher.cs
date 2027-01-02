@@ -1000,7 +1000,8 @@ public sealed class SandboxLauncher(
                 return Fail(signIn switch
                 {
                     { Status: SignInStatus.Pending } => $"{cliName} cannot run here yet: {signIn.Detail}",
-                    { NeedsPermission: true } => signIn.Detail,
+                    // Whether the person is signed in is not known: only the reader's sentence, which says what to do.
+                    { NeedsPermission: true } or { StoreProblem: true } => signIn.Detail,
                     { } s => $"{cliName} is not signed in on this computer. {s.Detail}",
                     null => $"{cliName} has no sign-in the app knows how to use on this computer",
                 });

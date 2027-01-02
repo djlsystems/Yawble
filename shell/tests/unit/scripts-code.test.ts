@@ -120,6 +120,8 @@ describe('the code concierge pane', () => {
     ['Cannot be used on this system yet', { signIn: { status: 'pending', detail: 'agents cannot use it on this OS' } }],
     ['Needs your permission', { signIn: { status: 'not-signed-in', detail: 'press Allow access', needsPermission: true } }],
     ['Sign-in expired', { signIn: { status: 'not-signed-in', detail: 'it has expired', reason: 'expired' } }],
+    ['Sign-in could not be read', { signIn: { status: 'not-signed-in', detail: 'The keyring is locked.', storeProblem: true } }],
+    ['Not signed in', { signIn: { status: 'not-signed-in', detail: 'run copilot', storeProblem: false } }],
     ['Not signed in', { signIn: { status: 'not-signed-in', detail: 'run copilot', needsPermission: false, reason: null } }],
     ['Not signed in', { signIn: null }],
     ['Not installed', { found: false, signIn: { status: 'not-signed-in', detail: null } }],
