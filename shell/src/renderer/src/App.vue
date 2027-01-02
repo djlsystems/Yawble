@@ -239,6 +239,11 @@ function setAlertSound(on: boolean) {
  * may not clear it still gets the page.
  */
 function openAlert(a: TeamAlert) {
+  // A deliverable's one entry opens that deliverable, where its list is; a quiet one stays in the bell.
+  if (a.kind === 'approval-list' && a.deliverable != null) {
+    openDeliverablesPage({ teamId: a.teamId, deliverable: a.deliverable });
+    return;
+  }
   if (isInfo(a)) { go('teams'); void dismissAlerts([a], { opened: true }).catch(() => { /* it stays in the bell */ }); return; }
   const known = a.teamId != null && teams.value.some((t) => t.id === a.teamId);
   // A card left out of Done: the board at its team with that card open (no cardId: just the team's board).
@@ -561,7 +566,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
         <BacklogView v-else-if="view === 'backlog'" :teams="teams" :teams-loading="!overview && !error" :api="api" :poll-ms="pollMs" :focus="backlogRequest" @open-team="openTeam"
           @board="focusTeamId = $event; go('board')" />
         <DeliverablesView v-else-if="view === 'deliverables'" :teams="teams" :teams-loading="!overview" :api="api" :poll-ms="pollMs" :request="deliverablesRequest" @open-team="openTeam"
-          @board="focusTeamId = $event; go('board')" @backlog="go('backlog')" />
+          @board="focusTeamId = $event; go('board')" @backlog="go('backlog')" @discuss="discuss" />
         <SettingsView v-else-if="view === 'settings'" :key="settingsKey" :landing="settingsLanding" :api="api" :tab="prefTab" :teams="teams" :poll-ms="pollMs" :integrations-tab="integrationsTab" @tab="prefTab = $event; integrationsTab = null" @connections="openConnections" @changed="changed" @link="link = $event as LinkStatus" />
 
       </div>

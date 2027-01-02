@@ -289,6 +289,19 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   let through), its links and its file are behind **Show more**. The bell shows the sentence whole (up to 160 characters;
   without a sentence the deliverable's title and the first line of the ask, cut at 120), also in the notification, and
   choosing it opens that card in the lane; it has no buttons of its own. The team page only shows **Waiting on you**.
+  **Before you leave.** A button on the Teams page (every team) and on a team's page (that team) lists what waits for you
+  now, what will probably stop before morning with its rough time and the cards it holds, and the deliverables whose
+  Manager gave no list, so what they will need is not known. With none of these it says "Nothing waits for you". Each
+  waiting line is answered there, one at a time, with the same full text as elsewhere; there is no button that allows
+  everything. An expected line has no buttons and says "Not asked yet. This is not an approval." Things under the bell
+  that are in no list are counted, with a button that opens the bell. While an answer is being sent the dialog stays
+  open. An open deliverable shows the same list for itself under **Needs from you**.
+  In the bell, a deliverable with a list has one entry: **Answers needed** while something waits, and a quiet **Later**
+  when something is only expected. Choosing it opens that deliverable. It sounds and notifies when it goes from nothing
+  waiting to something waiting, not again for each further request.
+  A deliverable's view and its timeline say how long it waited for you, for example "Waited for you: 13 h 0 m (work
+  stood still 12 h 40 m)"; when the work never stood still they say so. A read-only viewer sees the lines without
+  buttons.
   **Dismissing a bell alert.** Every alert under the bell carries an `id` and a `fingerprint` (`app.overview` alerts).
   `alerts.dismiss {kind, id, fingerprint}` keeps a dismissal on this computer, and an alert with the same kind, id and
   fingerprint is hidden and not counted in Needs you (the team's "waiting on you" flag goes too). It approves, denies and
