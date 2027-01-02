@@ -32,6 +32,9 @@ internal sealed class FakeSecretService : ISecretServiceItems
     /// <summary>Calls wait until they are cancelled.</summary>
     public bool Silent { get; set; }
 
+    /// <summary>The token of each silent call, added as the call starts to wait for its cancel.</summary>
+    public System.Collections.Concurrent.BlockingCollection<CancellationToken> SilentCalls { get; } = [];
+
     /// <summary>Calls wait for this, whatever their token says.</summary>
     public ManualResetEventSlim? Deaf { get; set; }
 
@@ -72,6 +75,7 @@ internal sealed class FakeSecretService : ISecretServiceItems
         Deaf?.Wait(CancellationToken.None);
         if (Silent)
         {
+            SilentCalls.Add(ct, CancellationToken.None);
             ct.WaitHandle.WaitOne();
             Interlocked.Increment(ref Cancelled);
             ct.ThrowIfCancellationRequested();
@@ -262,13 +266,27 @@ public class LinuxCopilotSignInReaderTests
     }
 
     [Fact]
-    public void ASilentKeyring_IsCancelledAtTheLimit_AndTheFileIsNotUsedInstead()
+    public void ASilentKeyring_IsCancelledAtTheLimit_AndTheFileIsNotUsedInstead() => SilentKeyring(lateThread: false);
+
+    /// <summary>A busy computer: the limit passes before the call's own thread has got as far as the keyring.</summary>
+    [Fact]
+    public void ASilentKeyring_IsCancelledAtTheLimit_AlsoWhenTheCallsThreadIsLate() => SilentKeyring(lateThread: true);
+
+    private void SilentKeyring(bool lateThread)
     {
+        using var held = new ManualResetEventSlim(!lateThread);
         _keyring.Add("/1", Alice, Token).Silent = true;
+        _keyring.Deaf = held;
         _files[Settings] = AllowPlain;
         _files[Config] = Plain(Alice, Other);
         var reader = Reader(TimeSpan.FromMilliseconds(100));
         Assert.Equal(LinuxCopilotSignInReader.NoAnswerText, reader.Find().Problem);
+        if (lateThread) Assert.Equal(0, _keyring.Cancelled);
+        held.Set();
+        // Find does not wait for a thread that is late, so the test does. The token says whether Find had cancelled the call.
+        Assert.True(_keyring.SilentCalls.TryTake(out var call, TimeSpan.FromSeconds(20)), "the call never reached the keyring");
+        Assert.True(call.IsCancellationRequested);
+        Assert.True(SpinWait.SpinUntil(() => Volatile.Read(ref _keyring.Cancelled) > 0, TimeSpan.FromSeconds(20)), "the cancelled call never ended");
         Assert.Equal(1, _keyring.Cancelled);
         Assert.Equal((null, LinuxCopilotSignInReader.NoAnswerText), (reader.Read().Token, reader.Read().Problem));
         Assert.Empty(_opened);
@@ -282,6 +300,8 @@ public class LinuxCopilotSignInReaderTests
         var reader = Reader(TimeSpan.FromSeconds(2));
         Assert.Equal(LinuxCopilotSignInReader.NoAnswerText, reader.Read().Problem);
         for (var i = 0; i < 5; i++) Assert.Equal(LinuxCopilotSignInReader.NoAnswerText, reader.Read().Problem);
+        // The one call's thread may still be on its way on a busy computer.
+        Assert.True(SpinWait.SpinUntil(() => _keyring.Finds > 0, TimeSpan.FromSeconds(20)), "the call never reached the keyring");
         Assert.Equal(1, _keyring.Finds);
         deaf.Set();
         Assert.True(SpinWait.SpinUntil(() => reader.Read().Token == Token, TimeSpan.FromSeconds(20)));
