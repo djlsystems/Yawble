@@ -1016,7 +1016,8 @@ public https sites that are not on their allowlist, without a network request fo
   - Every moment is in exactly one category, so the categories add up to the overall time: **Agent working** (a run
     is active on it), **Stalled** (a run is active but shows no sign of work for 10 minutes or more: no tool call, no
     progress and no model request going out or answer streaming back; from its last sign of activity to its next
-    one, or to the run's end), **Waiting on you** (an open question to you),
+    one, or to the run's end), **Waiting on you** (an open question to you; on a deliverable also any other open ask,
+    see below),
     **Waiting for a slot** (its member is in the run queue for a run slot, or its run waits for the heavy-work lease),
     **Waiting on a teammate** (handed back, or its run ended, and it waits for the Manager or a tester; or it has work
     whose member is not in the run queue: busy in another deliverable, its team paused, or a hand-back waiting for its
@@ -1030,6 +1031,17 @@ public https sites that are not on their allowlist, without a network request fo
   - A deliverable's time split, and the Manager's digest of it, also name who was waited on most: the member whose run
     or hand-back the Waiting on a teammate time waited on longest, with that time, for example "Most waited on:
     TesterWren (2 h 10 m)". The line is absent when nothing waited on a teammate.
+  - A deliverable's time also says how long it waited for you (`waitedForYou`): the time at least one thing asked of you
+    was open, overlaps counted once. That is a question, a request to run a program or a CLI or API call, a request for
+    a host, a tool or a folder, and a blocked report that reached you (a member's counts once its Manager has left it
+    unanswered for 15 minutes). Each counts from when it was asked to when it was answered, the deliverable's end or now;
+    time the deliverable was done before a reopen is left out. A request made outside any deliverable is not counted.
+    - While such an ask is open, a moment that would be Waiting on a teammate, Blocked, Scheduled, Not started or Idle is
+      **Waiting on you**: the part of the wait in which the deliverable stood still. Working, stalled, slot and host-run
+      time stay what they are.
+    - The Manager's digest and the Concierge say both in one line, for example "Waited for the person: 13 h 0 m, stood
+      still for 12 h 50 m of it". It is absent when nothing was ever asked, and a card does not have it.
+    - It is read from what is stored already, so finished deliverables have it too.
   - A card's or a deliverable's timeline (timeline.get) gives one row of category bands per card, the deliverable's summary
     row, and markers for planned, started, reopen, hand-back, question asked and answered, a run ended by the idle
     watchdog, and expired. A Workgroup Visitor can read it.
