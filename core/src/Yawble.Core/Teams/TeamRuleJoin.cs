@@ -57,13 +57,21 @@ public static class TeamRuleJoin
         // (2) each old all-teams row that no old team row covers; if it outranks an old team row, an allow is left out and an ask becomes a deny
         foreach (var r in all)
         {
-            if (team.Any(t => m.Covers(t.Pattern, r.Pattern))) continue;
+            if (team.Any(t => m.Covers(t.Pattern, r.Pattern) && !(m.IsKind(t.Pattern) && Rank(r.Decision) > Rank(t.Decision)))) continue;
             if (team.FirstOrDefault(t => m.Outranks(r, t)) is { } cause)
             {
                 if (r.Decision == Decisions.Allow) { leftOut.Add(new RuleLeftOut(r.Pattern, r.Decision, cause.Pattern)); continue; }
                 Strengthen(r, Decisions.Deny, cause, stricter);
             }
             list.Add(r);
+        }
+
+        // a rule for read-only lookups gives way to any ask or deny that may be about such a line, which a move would otherwise mark as one that it beats
+        foreach (var x in list.Where(x => x.Decision == Decisions.Allow && m.IsKind(x.Pattern)).ToList())
+        {
+            if (list.FirstOrDefault(s => s.Decision != Decisions.Allow && m.Overlap(x.Pattern, s.Pattern)) is not { } cause) continue;
+            list.Remove(x);
+            leftOut.Add(new RuleLeftOut(x.Pattern, x.Decision, cause.Pattern));
         }
 
         // (3) any row taken so far that outranks a deny of the all-teams rules here: an allow is left out, an ask becomes a deny
@@ -157,12 +165,20 @@ public static class TeamRuleJoin
             catch (RegexMatchTimeoutException) { return false; }
         }
 
+        /// <summary>Whether a pattern is a rule for read-only lookups (<see cref="ReadOnlyLookups"/>): it stands for lines that start with "api ", never for its own text.</summary>
+        public bool IsKind(string pattern) => !exact && ReadOnlyLookups.KindOf(pattern) is not null;
+
+        private const string KindHead = "api ";
+
         /// <summary>Whether <paramref name="a"/> decides every line that <paramref name="b"/> decides (one direction only).</summary>
         public bool Covers(string a, string b)
         {
             if (exact) return string.Equals(a, b, StringComparison.Ordinal);
             // a shape with <commit> and a read-only exact line cover only the identical pattern
             if (CommitRules.IsCommitPattern(a) || CommitRules.IsReadOnlyPattern(a)) return string.Equals(a, b, StringComparison.Ordinal);
+            if (IsKind(a)) return string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+            // only a pattern of every line that starts with "api " covers a rule for read-only lookups, whatever its text says
+            if (IsKind(b)) return Read(a) is var all && all.IndexOf('*') == all.Length - 1 && KindHead.StartsWith(all[..^1], StringComparison.OrdinalIgnoreCase);
             if (!Matches(a, b)) return false;
             // "a *" also stands for the line "a"
             return !(b.Length > 2 && b.EndsWith(" *", StringComparison.Ordinal)) || Matches(a, b[..^2]);
@@ -172,6 +188,12 @@ public static class TeamRuleJoin
         {
             if (exact) return string.Equals(a, b, StringComparison.Ordinal);
             if (CommitRules.IsCommitPattern(a) || CommitRules.IsCommitPattern(b)) return true;
+            if (IsKind(a) || IsKind(b))
+            {
+                if (IsKind(a) && IsKind(b)) return true;
+                var other = Head(Read(IsKind(a) ? b : a));
+                return KindHead.StartsWith(other, StringComparison.OrdinalIgnoreCase) || other.StartsWith(KindHead, StringComparison.OrdinalIgnoreCase);
+            }
             a = Read(a);
             b = Read(b);
             var a0 = Head(a);
@@ -186,7 +208,7 @@ public static class TeamRuleJoin
         /// <summary>A trailing " *" read as "*": it only widens what the two may share.</summary>
         private static string Read(string p) => p.Length > 2 && p.EndsWith(" *", StringComparison.Ordinal) ? p[..^2] + "*" : p;
 
-        /// <summary>R outranks S: R is less strict, they may overlap, and R has more characters other than <c>*</c> (a <c>&lt;commit&gt;</c> pattern always counts as having more): R would win where S must.</summary>
+        /// <summary>R outranks S: R is less strict, they may overlap, and R has more characters other than <c>*</c> (a <c>&lt;commit&gt;</c> pattern and a rule for read-only lookups always count as having more): R would win where S must.</summary>
         public bool Outranks(Item r, Item s)
         {
             if (Rank(r.Decision) >= Rank(s.Decision) || !Overlap(r.Pattern, s.Pattern)) return false;
@@ -196,7 +218,8 @@ public static class TeamRuleJoin
         /// <summary>The text before the first <c>*</c>, or all of it.</summary>
         private static string Head(string p) => p.IndexOf('*') is >= 0 and var i ? p[..i] : p;
 
-        private static bool More(string r, string s) =>
-            !CommitRules.IsCommitPattern(s) && (CommitRules.IsCommitPattern(r) || Literal(r) > Literal(s));
+        private bool More(string r, string s) =>
+            IsKind(r) || IsKind(s) ||
+            (!CommitRules.IsCommitPattern(s) && (CommitRules.IsCommitPattern(r) || Literal(r) > Literal(s)));
     }
 }

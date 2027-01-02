@@ -11,7 +11,14 @@ namespace Yawble.Core.Bus;
 /// ends (an expired one at its last activity), null while open.
 /// </summary>
 public sealed record DeliverableHead(long Id, DateTimeOffset First, DateTimeOffset Last, int Count, long MaxSeq, bool Ended,
-    Message? Root, string? FirstMemberSource, string? EndType = null, DateTimeOffset? EndAt = null, DateTimeOffset? SpanEnd = null);
+    Message? Root, string? FirstMemberSource, string? EndType = null, DateTimeOffset? EndAt = null, DateTimeOffset? SpanEnd = null)
+{
+    /// <summary>The team in the row itself, also when it was deleted since; null when the row has none.</summary>
+    public long? RowTeam { get; init; }
+
+    /// <summary>The deliverable's number in <see cref="RowTeam"/>.</summary>
+    public long? Number { get; init; }
+}
 
 /// <summary>The Deliverables page's reads, each one statement however many deliverables there are.</summary>
 public sealed partial class BusStore
@@ -19,16 +26,19 @@ public sealed partial class BusStore
     /// <summary>
     /// Every deliverable's head, newest activity first. One statement over the deliverables' own rows (deliverable_heads,
     /// kept by Append), with three messages read by seq for each: its root, its first from a member and its newest end.
+    /// With <paramref name="numberedAs"/>: only the deliverables that have the same number in their team as one of these, these too.
     /// </summary>
-    public IReadOnlyList<DeliverableHead> DeliverableHeads()
+    public IReadOnlyList<DeliverableHead> DeliverableHeads(IReadOnlyCollection<long>? numberedAs = null)
     {
         using var cmd = Command(
-            """
+            $"""
             SELECT g.id, g.first_at, g.last_at, g.n, g.max_seq, g.last_end, g.last_instr,
-                   r.seq, r.type, r.payload, r.source, r.causation_seq, r.depth, r.occurred_at, f.source, e.type, e.occurred_at, e.payload
+                   r.seq, r.type, r.payload, r.source, r.causation_seq, r.depth, r.occurred_at, f.source, e.type, e.occurred_at, e.payload,
+                   g.team_id, g.number
             FROM deliverable_heads g LEFT JOIN messages r ON r.seq = g.id LEFT JOIN messages f ON f.seq = g.first_member LEFT JOIN messages e ON e.seq = g.last_end
+            {(numberedAs is null ? "" : "WHERE g.number IN (SELECT number FROM deliverable_heads WHERE id IN (SELECT value FROM json_each($ids)))")}
             ORDER BY g.max_seq DESC;
-            """);
+            """, numberedAs is null ? [] : [("$ids", Ids(numberedAs))]);
         using var r = cmd.ExecuteReader();
         var list = new List<DeliverableHead>();
         while (r.Read())
@@ -46,7 +56,11 @@ public sealed partial class BusStore
             var endType = ended && !r.IsDBNull(15) ? r.GetString(15) : null;
             list.Add(new DeliverableHead(id, ParseTime(r.GetString(1)), last, r.GetInt32(3), r.GetInt64(4), ended,
                 root, r.IsDBNull(14) ? null : r.GetString(14), endType, endAt,
-                endType == MessageTypes.DeliverableExpired ? ExpiredEnd(r.IsDBNull(17) ? null : r.GetString(17)) ?? endAt : endAt));
+                endType == MessageTypes.DeliverableExpired ? ExpiredEnd(r.IsDBNull(17) ? null : r.GetString(17)) ?? endAt : endAt)
+            {
+                RowTeam = r.IsDBNull(18) ? null : r.GetInt64(18),
+                Number = r.IsDBNull(19) ? null : r.GetInt64(19),
+            });
         }
         return list;
     }

@@ -223,6 +223,9 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
 
         if (head.Has("Expect", "100-continue")) await HttpWire.WriteAsync(s, "HTTP/1.1 100 Continue\r\n\r\n", ct);
+        var path = pathAndQuery.Split('?')[0];
+        // Every return from here on that is not a complete answer tells the run the call failed (the dispose does).
+        using var call = _spec.ModelVhosts.Contains(vhost) && IsModelCall(head.Method, path) ? new ModelCall(_spec.ModelRequest?.Invoke()) : null;
         byte[] body;
         try
         {
@@ -230,12 +233,12 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (WireException e)
         {
+            call?.Failed(e.Status);
             Write(GatewayEventKinds.BadRequest, false, vhost, head.Method, pathAndQuery, e.Status, e.Message);
             await HttpWire.RespondJsonAsync(s, e.Status, HttpWire.Reason(e.Status), Error(e.Message), false, ct);
             return false;
         }
         var keepAlive = head.KeepAlive;
-        var path = pathAndQuery.Split('?')[0];
 
         // A certificate check (OCSP/CRL) to a built-in host, plain http GET or POST on port 80: forwarded for every run,
         // with no refusal, network ask or Needs you entry. Anything else to those hosts is handled as below.
@@ -256,6 +259,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         var agentModel = IsAgentModel(vhost);
         if (!_spec.ModelVhosts.Contains(vhost) || !agentModel && !_host.Options.Upstreams.TryGetValue(vhost, out upstream))
         {
+            call?.Failed(403);
             Write(GatewayEventKinds.HostDenied, true, vhost, head.Method, Redact(head.Target), 403, "host not served by this run's gateway");
             // Plain http is never forwarded; a host name off the allowlist is still reported (allowed, it is reachable over https).
             // Only a real outside host is told to use https: a gateway virtual host (*.yawble.internal) has no https address.
@@ -277,6 +281,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             var check = _host.Tokens.Check(_spec.RunId, Presented(head));
             if (check != TokenCheck.Valid)
             {
+                call?.Failed(401);
                 Write(GatewayEventKinds.Unauthorized, true, vhost, head.Method, pathAndQuery, 401, $"{check} run token (Bearer <redacted>)");
                 await HttpWire.RespondJsonAsync(s, 401, "Unauthorized", Error("invalid run token"), keepAlive, ct);
                 return keepAlive;
@@ -285,6 +290,7 @@ public sealed partial class RunGateway : IAsyncDisposable
 
         if (!Vhosts.PathAllowlists.TryGetValue(vhost, out var allowed) || !allowed.Contains((head.Method, path)))
         {
+            call?.Failed(403);
             Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, "path not on the allowlist");
             await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error($"{head.Method} {path} is not allowed on {vhost}"), keepAlive, ct);
             return keepAlive;
@@ -293,6 +299,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         // grok.yawble.internal: a model request naming a model other than Grok's is refused before anything goes upstream.
         if (IsGrok(vhost) && head.Method == "POST" && GrokModelRefusal(body, RequestContentEncoding(head)) is { } notGrok)
         {
+            call?.Failed(403);
             Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, notGrok);
             await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error(notGrok), keepAlive, ct);
             return keepAlive;
@@ -302,6 +309,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         if (credential.Problem is not null)
         {
             if (IsGrok(vhost)) _host.GrokSignIn.Refused(_host.Log.Now, credential.Problem, _host.Credentials.StoredGrokSession());
+            call?.Failed(401);
             Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, 401, credential.Problem);
             await HttpWire.RespondJsonAsync(s, 401, "Unauthorized", Error(credential.Problem), keepAlive, ct);
             return keepAlive;
@@ -315,6 +323,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             if (credential.Upstream is not { } baseUrl || !string.Equals(baseUrl.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal))
             {
                 const string notHttps = "the Yawble Agent endpoint must be https://: enter it again in Settings → Agents → Yawble Agent";
+                call?.Failed(401);
                 Write(GatewayEventKinds.CredentialProblem, false, vhost, head.Method, pathAndQuery, 401, notHttps);
                 await HttpWire.RespondJsonAsync(s, 401, "Unauthorized", Error(notHttps), keepAlive, ct);
                 return keepAlive;
@@ -323,7 +332,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             target = credential.Target!(pathAndQuery);
         }
 
-        return await ForwardAsync(s, head, vhost, upstream!, pathAndQuery, body, credential, keepAlive, ct, target);
+        return await ForwardAsync(s, head, vhost, upstream!, pathAndQuery, body, credential, keepAlive, ct, call, target);
     }
 
     /// <summary>yawble-agent.yawble.internal: Yawble Agent's model calls, to the upstream its model source names.</summary>
@@ -414,7 +423,7 @@ public sealed partial class RunGateway : IAsyncDisposable
     };
 
     private async Task<bool> ForwardAsync(Stream s, WireRequest head, string vhost, Uri upstream, string pathAndQuery, byte[] body,
-        Credential credential, bool keepAlive, CancellationToken ct, Uri? target = null)
+        Credential credential, bool keepAlive, CancellationToken ct, ModelCall? call, Uri? target = null)
     {
         // The Grok model list is read and filtered here: it is asked for only in encodings the gateway can decode.
         var grokList = IsGrokModelList(vhost, head.Method, pathAndQuery.Split('?')[0]);
@@ -455,6 +464,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         {
             // An upstream that fails or drops the request (a cancellation the gateway did not ask for included) is
             // answered 502, never by closing the CLI's connection with no answer.
+            call?.Dispose(); // no status: no connection
             Write(GatewayEventKinds.UpstreamError, false, vhost, head.Method, pathAndQuery, 502, e.Message);
             await HttpWire.RespondJsonAsync(s, 502, "Bad Gateway", Error("the model API could not be reached"), keepAlive, ct);
             return keepAlive;
@@ -462,7 +472,12 @@ public sealed partial class RunGateway : IAsyncDisposable
         using (response)
         {
             var status = (int)response.StatusCode;
-            Write(GatewayEventKinds.Forward, false, vhost, head.Method, pathAndQuery, status,
+            if (call is not null)
+            {
+                call.Status = status;
+                if (status is < 200 or >= 300) call.Failed(status); // told before the CLI has it
+            }
+            Write(GatewayEventKinds.Forward,false, vhost, head.Method, pathAndQuery, status,
                 credential.Header is null ? $"credential: {credential.Kind} <redacted>" : $"credential swapped: {credential.Kind} <redacted>");
             if (status == 401 && !credential.Cloud) UpstreamRefused(vhost, head.Method, pathAndQuery);
             else if (status is >= 200 and < 300 && IsGrok(vhost)) _host.GrokSignIn.Succeeded();
@@ -510,6 +525,8 @@ public sealed partial class RunGateway : IAsyncDisposable
             // A 400, 402 or 403 is read the same way, but marks only when its body states a limit.
             var bodyOnly = limitedBy is null && status is 400 or 402 or 403;
             var limitBody = (limitedBy is not null || bodyOnly) && response.Content.Headers.ContentEncoding.Count == 0 ? new MemoryStream() : null;
+            var scan = call is not null && status is >= 200 and < 300
+                ? new ModelAnswerScan(string.Join(",", response.Content.Headers.ContentEncoding)) : null;
             await using var from = await response.Content.ReadAsStreamAsync(ct);
             var buffer = new byte[16 * 1024];
             int n;
@@ -517,6 +534,7 @@ public sealed partial class RunGateway : IAsyncDisposable
             {
                 _spec.ModelActivity?.Invoke(); // a long answer streaming back is the agent working
                 meter?.Add(buffer.AsSpan(0, n));
+                scan?.Add(buffer.AsSpan(0, n));
                 if (list is not null) { if (list.Length + n > ModelListsSeen.MaxReplyBytes) list = null; else list.Write(buffer, 0, n); }
                 if (limitBody is not null) { if (limitBody.Length + n > MaxLimitBody) limitBody = null; else limitBody.Write(buffer, 0, n); }
                 if (chunked)
@@ -531,6 +549,8 @@ public sealed partial class RunGateway : IAsyncDisposable
                 }
                 await s.FlushAsync(ct);
             }
+            // The body was read to its end: a dropped upstream threw out of the loop instead, and the call counts as failed.
+            if (scan is not null) call!.Ended(scan.End());
             // Filed before the response's end reaches the CLI (a streamed one's last chunk), so whatever reads the
             // usage after a request has finished finds it.
             if (meter is not null) RecordUsage(vhost, pathAndQuery, status, meter, IsGrok(vhost) ? GrokRequestModel(body, RequestContentEncoding(head)) : null);
@@ -711,9 +731,20 @@ public sealed partial class RunGateway : IAsyncDisposable
         var target = Redact(check.PathAndQuery);
         using var timer = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timer.CancelAfter(CertCheckTimeout);
+        // A log that cannot be written never takes the client's answer with it.
+        void Log(string kind, int? logged, string detail)
+        {
+            try
+            {
+                Write(kind, false, check.Host, head.Method, target, logged, detail);
+            }
+            catch (Microsoft.Data.Sqlite.SqliteException)
+            {
+            }
+        }
         async Task Fail(string why, string? reason = null)
         {
-            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, 502, "certificate check: " + why);
+            Log(GatewayEventKinds.UpstreamError, 502, "certificate check: " + why);
             var message = $"the certificate check at {check.Host} could not be reached";
             if (reason is null)
             {
@@ -760,7 +791,9 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         await using var _ = up;
 
-        int status;
+        // Until the response head goes to the client, every failure is answered with a 502: closing then would leave a
+        // client that is still waiting with no status line.
+        var answering = false;
         try
         {
             var sb = new StringBuilder();
@@ -770,14 +803,21 @@ public sealed partial class RunGateway : IAsyncDisposable
                 if (head.Header(name) is { } value && value.IndexOfAny(['\r', '\n']) < 0) sb.Append(name).Append(": ").Append(value).Append("\r\n");
             if (body.Length > 0 || head.Method == "POST") sb.Append("Content-Length: ").Append(body.Length).Append("\r\n");
             sb.Append("Connection: close\r\n\r\n");
-            await HttpWire.WriteAsync(up, sb.ToString(), timer.Token);
-            if (body.Length > 0) await up.WriteAsync(body, timer.Token);
-            await up.FlushAsync(timer.Token);
+            try
+            {
+                await HttpWire.WriteAsync(up, sb.ToString(), timer.Token);
+                if (body.Length > 0) await up.WriteAsync(body, timer.Token);
+                await up.FlushAsync(timer.Token);
+            }
+            catch (Exception e) when (e is IOException or SocketException)
+            {
+                // A responder may answer and close before the send has finished: what it answered is still read below,
+                // and a connection that holds no answer fails there.
+            }
 
-            var (responseHead, statusCode) = await ReadResponseHeadAsync(up, timer.Token);
-            status = statusCode;
-            Write(GatewayEventKinds.CertCheck, false, check.Host, head.Method, target, status,
-                $"certificate check (OCSP/CRL), {check.Entry.Authority}: built-in list, plain http port 80");
+            var (responseHead, status) = await ReadResponseHeadAsync(up, timer.Token);
+            Log(GatewayEventKinds.CertCheck, status, $"certificate check (OCSP/CRL), {check.Entry.Authority}: built-in list, plain http port 80");
+            answering = true;
             await HttpWire.WriteAsync(s, responseHead, ct);
             var buffer = new byte[16 * 1024];
             long total = 0;
@@ -796,8 +836,9 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         catch (Exception e) when (e is IOException or SocketException or OperationCanceledException && !ct.IsCancellationRequested)
         {
+            if (!answering) await Fail(e.Message);
             // Mid-response: the client sees the connection close.
-            Write(GatewayEventKinds.UpstreamError, false, check.Host, head.Method, target, null, "certificate check: " + e.Message);
+            else Log(GatewayEventKinds.UpstreamError, null, "certificate check: " + e.Message);
         }
     }
 

@@ -29,12 +29,13 @@ public sealed record OrgTeam(string Name, bool Paused, bool Archived, IReadOnlyL
 /// <summary>
 /// A deliverable. <paramref name="State"/> is one of <see cref="OrgSummary.DeliverableStates"/>; <paramref name="Item"/> is the
 /// backlog item's label when the deliverable came from one. <paramref name="Time"/>: its overall time and where it went
-/// as the wire contract's <c>time</c> as on the bus.deliverables item; null without a board.
+/// as the wire contract's <c>time</c> as on the bus.deliverables item; null without a board. <paramref name="WorkKey"/>: its key
+/// in stats.workSeries' rows, the same on every computer that holds it; null when no other computer can have it.
 /// </summary>
 public sealed record OrgDeliverable(long Id, string Team, string Title, string? Item, string? ItemTitle, string State, int CardsDone, int CardsTotal,
     DateTimeOffset StartedAt, DateTimeOffset LastActivity, string? Owner, DateTimeOffset? EndedAt = null, DateTimeOffset? ExpiredAt = null,
     DateTimeOffset? ExpiresAt = null, Board.TimeSummary? Time = null, string? WaitingFor = null, string? TeamKey = null,
-    string? Status = null);
+    string? Status = null, string? WorkKey = null);
 
 /// <summary>Something waiting for the person: <paramref name="Kind"/> is decision | toolCall | network | tool.</summary>
 public sealed record OrgAsk(string Kind, string? Team, string Title);
@@ -173,6 +174,8 @@ public static class OrgSummary
         {
             // The identifier (ENG-D12); the bare number as text for a team without a key. Never a JSON integer.
             ["id"] = Teams.Ident.Show(w.TeamKey is { Length: > 0 } k ? [k] : null, Teams.IdentKind.Deliverable, w.Id),
+            // The same deliverable on two computers has the same key (the id is each computer's own); null when it has none.
+            ["workKey"] = w.WorkKey,
             ["team"] = w.Team,
             ["title"] = Title(w.Title),
             ["item"] = w.Item is null ? null : new JsonObject { ["id"] = w.Item, ["title"] = w.ItemTitle is null ? null : Title(w.ItemTitle) },

@@ -145,6 +145,12 @@ internal sealed class FakeUpstream : IAsyncDisposable
         http.Response.Headers["x-ratelimit-remaining-requests"] = "99";
         http.Response.Headers["x-fake-accepted"] = accepted;
 
+        if (req.Method == "POST" && ModelReply is { } reply && RunGateway.IsModelCall(req.Method, path))
+        {
+            await reply(http);
+            return;
+        }
+
         if (req.Method == "POST" && path is "/v1/messages" or "/v1/responses" or "/v1/chat/completions")
         {
             http.Response.ContentType = "text/event-stream";
@@ -200,6 +206,9 @@ internal sealed class FakeUpstream : IAsyncDisposable
         }
         await http.Response.WriteAsync($"{{\"ok\":true,\"path\":\"{path}\",\"accepted\":\"{accepted}\"}}");
     }
+
+    /// <summary>When set, answers a model call (after the credential check) in place of the held stream.</summary>
+    public volatile Func<HttpContext, Task>? ModelReply;
 
     /// <summary>GET /v1/models answers this when set (raw, any text), else a list of <see cref="MixedModels"/>.</summary>
     public volatile string? V1ModelsJson;
@@ -399,7 +408,7 @@ internal sealed class GatewayFixture : IAsyncDisposable
 
     public static async Task<GatewayFixture> StartAsync(bool allowPrivateConnect = false, IReadOnlySet<int>? connectPorts = null, GrokKeeperOptions? keeper = null,
         ClaudeHostSession? claudeHost = null, Func<string?>? copilotToken = null, CodexHostSession? codexHost = null, bool realLoopback = false,
-        bool realSandbox = false, bool copilotFromReader = false)
+        bool realSandbox = false, bool copilotFromReader = false, Func<IConnectDialer, IConnectDialer>? wrapDialer = null)
     {
         // A real sandbox (the tests gated on RealSandbox.SkipUnlessAvailable) reaches the gateway over slirp4netns, i.e. on
         // a real 127.0.0.1 port: an in-memory listener's port is bound by nothing, so the sandbox's connection was refused
@@ -428,7 +437,7 @@ internal sealed class GatewayFixture : IAsyncDisposable
             // In memory unless real loopback was asked for: the same gateway pipeline, no port bound.
             Listener = realLoopback ? null : () => new InMemoryGatewayListener(),
             UpstreamHandler = f.Upstream.Handler,
-            ConnectDialer = f.Dialer,
+            ConnectDialer = f.Dialer is { } fake && wrapDialer is not null ? wrapDialer(fake) : f.Dialer,
         });
         return f;
     }

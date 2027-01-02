@@ -30,8 +30,15 @@ public static class CredentialFloor
         ("for", "rbac"),
     ];
 
-    /// <summary>The first floor hit in the arguments (e.g. "token", "configure get"), or null.</summary>
-    public static string? Check(IReadOnlyList<string> args)
+    /// <summary>
+    /// The first floor hit in the arguments (e.g. "token", "configure get"), or null. They are read as typed, and once more with each %XX
+    /// decoded, as a server reads an address ("actions/s%65crets"): the second reading only adds hits.
+    /// </summary>
+    public static string? Check(IReadOnlyList<string> args) =>
+        Check(args, a => a) ?? (args.Any(a => a?.Contains('%') == true) ? Check(args, Uri.UnescapeDataString) : null);
+
+    /// <param name="read">How a word is read. What a word is (an option, free text) is decided on the typed text: a decoded space makes no free text.</param>
+    private static string? Check(IReadOnlyList<string> args, Func<string, string> read)
     {
         var sequence = new List<string>();
         var flagWords = new List<string>();
@@ -42,14 +49,14 @@ public static class CredentialFloor
             if (arg.StartsWith('-'))
             {
                 var name = arg.Split('=', 2)[0];
-                var words = Words(name);
+                var words = Words(read(name));
                 if (Single(words) is { } hit) return hit;
                 if (PairHit(words) is { } pair) return pair;
                 flagWords.AddRange(words);
                 continue;
             }
             if (arg.Any(char.IsWhiteSpace)) continue; // free text ("token refresh" as a search): a value, not a command word
-            sequence.AddRange(Words(arg));
+            sequence.AddRange(Words(read(arg)));
         }
         if (Single(sequence) is { } word) return word;
         if (PairHit(sequence) is { } p) return p;

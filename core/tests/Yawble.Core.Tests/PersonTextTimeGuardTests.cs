@@ -32,6 +32,8 @@ public class PersonTextTimeGuardTests
         new("Concierge/", null, "the Concierge's prompt and tool answers name their zone; the Concierge words them for the person"),
         new("Bus/DeliverableStall.cs", null, "stall texts the Concierge reads; they name their zone"),
         new("Tasks/HostTaskModels.cs", null, "host task status lines the agents and the Concierge read; they name their zone"),
+        new("Launch/Seams.cs", "static string Words(Mark m) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $\"{m.What} at {m.At.UtcDateTime:yyyy-MM-dd HH:mm} UTC\");",
+            "the idle reason is one stored sentence, read by agents and on the card, and it names its zone"),
         // Work in progress elsewhere.
         new("Teams/TeamPackage.cs", null, "a package's file name carries its day; being reworked in its own change"),
         // The person approves this sentence as it is, so the time is the computer's local time with the zone named.
