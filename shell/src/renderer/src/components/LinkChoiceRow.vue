@@ -3,7 +3,7 @@ import { computed, useId } from 'vue';
 import { hasChoice, type LinkPick } from '../linkChoices';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import LinkFacts from './LinkFacts.vue';
-import { canSetUp, isOpen, setupOf } from '../setupEntry';
+import { canSetUp, isOpen } from '../setupEntry';
 import { readOnly } from '../remoteAccess';
 
 /**
@@ -24,7 +24,7 @@ const choice = computed(() => hasChoice(props.link));
 const missing = computed(() => !choice.value && !['ready', 'viaIntegration'].includes(props.link.state));
 // "Set up" walks the person through making it (a read-only viewer can make nothing).
 const offer = computed(() => !readOnly.value && canSetUp(props.link));
-const blocked = computed(() => (!readOnly.value && isOpen(props.link) ? setupOf(props.link)?.blocked ?? null : null));
+const blocked = computed(() => (!readOnly.value && isOpen(props.link) ? props.link.setup?.blocked ?? null : null));
 
 function matchWords(c: LinkCandidate): string {
   switch (c.match) {

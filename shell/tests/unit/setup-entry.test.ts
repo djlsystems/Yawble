@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { LinkSetup, SetupLink } from '../../src/renderer/src/setupEntry';
-import type { Connection, ImportPreviewAnswer, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
+import type { Connection, ImportLink as SetupLink, ImportPreviewAnswer, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { candidate, importLink } from './link-fixtures';
 
@@ -15,7 +14,7 @@ const PATH = 'C:\\x\\alpha.yawble-team';
 const TEAM = 'team-uid' as TeamUid;
 const setup = (over: Partial<LinkSetup> = {}): LinkSetup => ({
   connectionKind: 'secret', address: null, command: null, args: [], imap: null, smtp: null, provider: null,
-  docsUrl: null, authType: null, authName: null, uses: null, blocked: null, ...over,
+  docsUrl: null, authType: null, authName: null, uses: null, hidden: [], blocked: null, ...over,
 });
 /** A Connection of the file that is not on this computer. */
 const keyLink = (over: Partial<SetupLink> = {}): SetupLink => ({
@@ -213,6 +212,14 @@ describe('Set up: a key, from the button to linked', () => {
     expect(w.find('input[type=password]').exists()).toBe(false);
     await w.get('[data-test=setup-service-address]').setValue('  ');
     expect(w.get('[data-test=setup-confirm]').attributes('disabled')).toBeDefined();
+  });
+
+  it('a part the file hid or cut is named, and a note with markup stays text', async () => {
+    const { w } = await openReady(() => keyLink({ note: '<a href="x">here</a>', setup: setup({ hidden: ['address', 'label'] }) }));
+    await click(w, 'link-set-up');
+    expect(w.get('[data-test=setup-missing-parts]').text()).toContain('the address, a name or label');
+    expect(w.get('[data-test=setup-note-from-file] bdi').text()).toBe('<a href="x">here</a>');
+    expect(w.find('[data-test=setup-what] a').exists()).toBe(false);
   });
 
   it('no button: no setup from the core, blocked, another kind for now, a ready entry, and a read-only viewer', async () => {

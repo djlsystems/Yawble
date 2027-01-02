@@ -5,7 +5,7 @@ import Modal from './Modal.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
-import { asCandidate, keyGuide, linkTarget, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import { asCandidate, keyGuide, missingParts, serviceFields,setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -41,6 +41,7 @@ const failure = ref('');
 const body = ref<HTMLElement | null>(null);
 
 const guide = keyGuide(props.link);
+const missing = missingParts(props.link);
 const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
 const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
 // on opening, the first field is the service's, when there is one
@@ -64,7 +65,7 @@ async function linkDone() {
   linking.value = true;
   failure.value = '';
   try {
-    const target = asCandidate(await linkTarget(api, d.type, d.id));
+    const target = asCandidate(await api.call('integrations.linkTarget', { type: d.type, id: d.id }));
     await props.linkIt(target, target.service);
     linked.value = target;
   } catch (e) {
@@ -102,6 +103,7 @@ function close() {
         <section data-test="setup-service">
           <h4>Check the service</h4>
           <p v-if="!fields.length" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
+          <p v-if="missing.length" class="small warn" data-test="setup-missing-parts">Left out of the file (hidden or cut), so not filled in: {{ missing.join(', ') }}.</p>
           <label v-for="f in fields" :key="f.key" class="small field">{{ f.label }}
             <input v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
           </label>
