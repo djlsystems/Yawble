@@ -67,7 +67,30 @@ export function keyGuide(_link: ImportLink): string | null {
 /** Something the step saved that the frame keeps: a retry edits it instead of making a second one. */
 export interface SetupMade { connection: Connection }
 /** The thing on this computer the entry is now set up as. */
-export interface SetupDone { type: LinkType; id: number; tested: 'works' | 'noTest' | 'unproven' }
+export interface SetupDone {
+  type: LinkType; id: number; tested: 'works' | 'noTest' | 'unproven';
+  /** The service as it is saved, by ServiceField key. The frame links nothing that differs from what the person confirmed. */
+  saved?: Record<string, string>;
+}
+
+/**
+ * Whether a saved value is the confirmed one: the core rewrites what it saves (a site gets its last slash and loses its
+ * query, a server's name may differ in case), so addresses are compared by scheme, host, port and path.
+ */
+export function sameService(key: string, confirmed: string, saved: string): boolean {
+  const plain = (v: string) => {
+    const t = v.trim();
+    if (key === 'address' || key === 'provider') {
+      try { const u = new URL(t); return u.origin + u.pathname.replace(/\/+$/, ''); } catch { /* not a web address: as it is */ }
+    }
+    return key === 'command' || key === 'args' ? t : t.toLowerCase();
+  };
+  return plain(confirmed) === plain(saved);
+}
+
+/** The next entry "Set up" can walk through that has nothing here yet; `skip` says which are already dealt with. */
+export const nextToSetUp = (links: readonly ImportLink[], current: string, skip: (link: ImportLink) => boolean): ImportLink | null =>
+  links.find((l) => l.key !== current && l.state === 'missing' && canSetUp(l) && !skip(l)) ?? null;
 
 export interface SetupStepProps {
   api: YawbleApi;

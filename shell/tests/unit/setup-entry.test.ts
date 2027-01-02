@@ -78,6 +78,14 @@ async function openReady(link: () => SetupLink = () => keyLink(), script: Script
   wrappers.push(w);
   return { w, linked, ...f };
 }
+async function openReadyWith(links: SetupLink[]) {
+  const f = fake(() => links[0]!);
+  const items = links.map((link) => ({ kind: 'Connection', name: link.name, what: 'link', fails: 'the team', fix: 'Set it up', link }) as unknown as ReadyItem);
+  const linked: number[] = [];
+  const w = mount(ReadyChecklist, { props: { api: f.api, items, teamId: TEAM, onLinked: () => linked.push(1) }, attachTo: document.body });
+  wrappers.push(w);
+  return { w, linked, ...f };
+}
 /** From the row's button to the saved key. */
 async function saveKey(w: VueWrapper, value = 'sk-1') {
   await click(w, 'link-set-up');
@@ -212,6 +220,38 @@ describe('Set up: a key, from the button to linked', () => {
     expect(w.find('input[type=password]').exists()).toBe(false);
     await w.get('[data-test=setup-service-address]').setValue('  ');
     expect(w.get('[data-test=setup-confirm]').attributes('disabled')).toBeDefined();
+  });
+
+  it('several one after another: the next missing one is offered, and closing part way keeps what is done', async () => {
+    const second = keyLink({ key: 'connection:2', name: 'Mail key' });
+    const { w, sent, linked } = await openReadyWith([keyLink(), second]);
+    await saveKey(w);
+    expect(w.get('[data-test=setup-next-named]').text()).toContain('Mail key');
+    await click(w, 'setup-next');
+    expect(w.get('[data-test=setup-what]').text()).toContain('Mail key');
+    expect(linked).toEqual([]);
+    await click(w, 'setup-confirm');
+    await w.get('[data-test=connection-field-value-0]').setValue('sk-2');
+    await click(w, 'connection-save');
+    // the first one is linked though its row is still listed: it is not offered again
+    expect(has(w, 'setup-next')).toBe(false);
+    expect(sent('teams.readyLink').map((p) => p.key)).toEqual(['connection:1', 'connection:2']);
+    await click(w, 'setup-done');
+    expect(linked).toEqual([1]);
+  });
+
+  it('in the import the preview is read again after a finished setup: what now matches is a candidate, and the choice stays', async () => {
+    let made = false;
+    const { w, sent } = await openImport(
+      () => (made ? keyLink({ state: 'suggested', candidates: [candidate({ id: 41, name: 'Billing key', service: '' })], suggestedId: 41, rules: ['get_*'] }) : keyLink({ rules: ['get_*'] })),
+      { save: () => { made = true; return connection(); } },
+    );
+    await saveKey(w);
+    await click(w, 'setup-done');
+    expect(sent('teams.importPreview')).toHaveLength(2);
+    expect(w.get('[data-test=link-with-rules]').attributes('disabled')).toBeUndefined();
+    await click(w, 'import-apply');
+    expect(sent('teams.importStart')[0].links).toEqual([{ key: 'connection:1', targetId: 41, withRules: false }]);
   });
 
   it('a part the file hid or cut is named, and a note with markup stays text', async () => {
