@@ -341,7 +341,8 @@ not named under **Will be linked** beside the Import button.
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
 - **The same service** means the same address: the same `http` or `https`, host, port and path. Another subdomain or
-  another path is another service. For a program it means the same file name and arguments, for a mailbox the same servers.
+  another path is another service. For a program it means the same file name and arguments (a Windows ending, `.exe`, `.cmd`,
+  `.bat` or `.com`, does not count in the name), for a mailbox the same servers.
   The name does not count. When one here has the same name but another address, the row says both addresses and does not
   offer it.
 - **A Connection whose service is not known** is never chosen for you, also when the account is the same: one address can
@@ -390,7 +391,8 @@ the one you want. It opens one dialog that walks you through making it:
    linked at once. When what was saved is not what you confirmed, the dialog shows both and asks before it links. It then
    offers the next one that can be set up.
 
-For a program, steps 2 to 4 are these. Nothing is started, and no address is called, before you say so.
+For a program, steps 2 to 4 are these. Nothing is started, and no address is called, before you say so. A file written on
+Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fills in the name without it.
 
 - **A command-line tool.** You confirm the program's name. The dialog then shows the file that name would run and the
   folder it would start in. **Approve and run** starts that file to read its version, whether it is signed in and its help.
@@ -421,7 +423,8 @@ For an API or a website, the dialog uses the same form as **Settings > Integrati
 - **The actions the original team could do without asking** are offered only when what you set up is the file's service.
   In the Ready box you get an unticked **Allow the same for this team** before the link; in the import, the row has its
   own tick box once the dialog is closed. For another service the dialog says that they were not taken over. An API or
-  website whose actions could not be read does not get them, and the dialog names those left out.
+  website whose actions could not be read does not get them, and the dialog names those left out. The dialog also names any
+  allowed action of any type that was refused, with the reason.
 
 When what would run changes after you saw it, nothing is started: the dialog shows the new file and asks again.
 
@@ -486,6 +489,13 @@ is not listed. The team can work while items are open.
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
+- A Connection that a program reads and that is not on this computer at all is listed once, by that row: it names the
+  programs that cannot run without it, and has **Set up**. Whether you give the new Connection the same name or another,
+  nothing about it stays in the box. A Connection that is here but lacks a value is listed as its secret to enter; its
+  row comes back when the value is there and a program still has no Connection.
+- When you link with **Allow the same for this team** and an allowed action is refused, the link is made and a note names
+  the action and the reason. After **Link** the note stands above the box, also when the box has nothing left, until you
+  close it with **✕** (or close the app). After **Set up** it is at the end of the dialog.
 - A team that uses the **Grok (unified)** agent (Grok 2.x) keeps that setting, and the box has an **Agent not offered** item
   for it, whether or not a Grok CLI is installed here. It says who uses the agent, and: "Yawble does not offer Grok 2.x yet.
   Switch to Grok Build (xAI), which uses Grok 1.0.x." The switch is one click where the agent is set (see
