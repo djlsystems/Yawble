@@ -21,7 +21,9 @@ filter; a check already answered by `test_runs`; a run per card.
    already answers it. Use `reusePassedOf` to say which earlier run you reuse.
 2. Check a run is not already going; join it (wait for its result) instead of starting another. An identical request
    (same program, commit and values) returns the T number of the run going or the one that already ended (passed or
-   failed) and starts nothing; a stopped or timed-out run is not reused. Only `runAnyway` starts a new run.
+   failed with tests reported) and starts nothing. A failure that tested nothing (no test passed or failed and none
+   named, as for a build or a missing server) is not reused: the request runs. A stopped or timed-out run is not reused
+   either. `runAnyway` always starts a new run.
 3. The commit must already be in the team's repository: a commit made in the same run is not there until the run ends.
    Wait for the next run, then ask with the full commit sha.
 
