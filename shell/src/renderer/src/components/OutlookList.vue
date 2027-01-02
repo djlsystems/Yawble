@@ -257,6 +257,8 @@ h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05e
 .line { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; }
 .line.waiting { border-left: 3px solid var(--warn-edge); }
 .what { font-weight: 600; font-size: 13.5px; }
+/* A narrow pane: a program's note takes its own row rather than being squeezed beside the buttons. */
+.single :deep(.task-ask .buttons input) { flex-basis: 100%; }
 .not-asked { color: var(--muted); font-style: italic; }
 ul { margin: 0; padding-left: 18px; }
 .elsewhere { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
