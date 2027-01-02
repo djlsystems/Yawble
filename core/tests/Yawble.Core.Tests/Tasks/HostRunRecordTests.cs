@@ -136,7 +136,7 @@ public class HostRunRecordTests
     public async Task AFailedRecord_AnswersTheRequest_AndOnlyRunAnywayRunsAgain()
     {
         using var f = Reusing();
-        f.Write("scripts/fail.task", "exit 3");
+        f.Write("scripts/fail.task", "print ::yawble failure A.bad\nexit 3");
         f.Commit("failing script");
         await f.SaveAsync(f.Def("bad", script: "scripts/fail.task"));
         var first = await RunAllowed(f, "bad");
@@ -152,6 +152,90 @@ public class HostRunRecordTests
         Assert.Equal(RequestKind.Started, anyway.Kind);
         Assert.NotEqual(first.Id, anyway.RunId);
         await f.Finish(anyway);
+    }
+
+    /// <summary>A program "t" that runs <paramref name="script"/>, and its first run, allowed always.</summary>
+    private static async Task<TaskRunRow> FirstRunOf(TaskFixture f, string script)
+    {
+        f.Write("scripts/t.task", script);
+        f.Commit("script");
+        await f.SaveAsync(f.Def("t", script: "scripts/t.task"));
+        return await RunAllowed(f, "t");
+    }
+
+    [Theory]
+    [InlineData("exit 1")] // no counts at all: a fetch or a server that was not there
+    [InlineData("print ::yawble result failed\nexit 1")]
+    [InlineData("print ::yawble result failed 0 passed, 0 failed, 0 skipped\nexit 1")]
+    [InlineData("print ::yawble result failed 0 passed, 0 failed, 3 skipped\nexit 1")]
+    public async Task AFailureThatTestedNothing_IsNotReused_TheSameRequestRuns(string script)
+    {
+        using var f = Reusing();
+        var first = await FirstRunOf(f, script);
+        Assert.Equal(RunResults.Failed, first.Result);
+
+        var again = await f.Request("t");
+        Assert.Equal(RequestKind.Started, again.Kind);
+        var second = await f.Finish(again);
+        Assert.NotEqual(first.Id, second.Id);
+        Assert.Equal(first.InputHash, second.InputHash);
+    }
+
+    [Theory]
+    [InlineData("print ::yawble failure A.bad\nprint ::yawble result failed 8 passed, 1 failed, 0 skipped\nexit 1", "already failed on")]
+    [InlineData("print ::yawble result failed 0 passed, 2 failed\nexit 1", "already failed on")]
+    [InlineData("print ::yawble failure A.bad\nexit 1", "already failed on")] // failing names only, no counts
+    [InlineData("exit 0", "reused: passed on")] // a pass needs no counts
+    public async Task AFailureThatReportedTests_AndAPassWithoutCounts_AreReused(string script, string text)
+    {
+        using var f = Reusing();
+        var first = await FirstRunOf(f, script);
+
+        var again = await f.Request("t");
+        Assert.Equal(RequestKind.Reused, again.Kind);
+        Assert.Equal(first.Id, again.RunId);
+        Assert.Contains(text, again.Text);
+    }
+
+    [Fact]
+    public async Task AnOlderPass_ThenAFailureThatTestedNothing_TheSameRequestRuns()
+    {
+        using var f = Reusing();
+        // The exit code comes from a variable the program is given, which is not part of the inputs: "0" passes, "01" fails.
+        var variable = "REUSE_CODE_" + Guid.NewGuid().ToString("N");
+        f.Write("scripts/t.task", "exit 0${" + variable + "}");
+        f.Commit("script");
+        await f.SaveAsync(f.Def("t", script: "scripts/t.task", env: [variable]));
+        var passed = await RunAllowed(f, "t");
+        Assert.Equal(RunResults.Passed, passed.Result);
+        try
+        {
+            Environment.SetEnvironmentVariable(variable, "1");
+            var anyway = await f.Svc.RequestAsync(f.TeamId, "t", "again", "Alpha/Ada", 1, 7, Ct, runAnyway: true);
+            var failed = await f.Finish(anyway);
+            Assert.Equal((RunResults.Failed, passed.InputHash), (failed.Result, failed.InputHash));
+
+            var again = await f.Request("t");
+            Assert.Equal(RequestKind.Started, again.Kind); // not answered by the older pass either
+            await f.Finish(again);
+        }
+        finally { Environment.SetEnvironmentVariable(variable, null); }
+    }
+
+    /// <summary>An identical request reads the record as soon as it has a result, so its counts must be there by then.</summary>
+    [Fact]
+    public async Task ARunHasItsCounts_AsSoonAsItHasAResult()
+    {
+        using var f = Reusing();
+        var seen = new List<(int?, string?)>();
+        f.Svc.Store.RunsChanged += () =>
+        {
+            foreach (var r in f.Svc.Store.RunRecords(new RunRecordFilter(Program: "t"))) seen.Add((r.TestsFailed, r.FailingTests));
+        };
+        await FirstRunOf(f, "print ::yawble failure A.bad\nprint ::yawble result failed 8 passed, 1 failed\nexit 1");
+
+        Assert.NotEmpty(seen);
+        Assert.All(seen, s => Assert.Equal((1, "[\"A.bad\"]"), (s.Item1, s.Item2)));
     }
 
     [Fact]

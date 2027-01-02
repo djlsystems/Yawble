@@ -579,14 +579,19 @@ public sealed class HostTaskStore(string connectionString, TimeProvider clock, s
             ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
 
     /// <summary>
-    /// The latest run of <paramref name="program"/> of the team on exactly these inputs that ended with an answer worth reusing: it
-    /// passed, or it failed on its own (exit code not 0, not timed out, not killed). A stopped, killed or timed-out run is never
-    /// returned, nor is a row written for a reused answer.
+    /// The run that answers a request for <paramref name="program"/> of the team on exactly these inputs, or null. It is the latest
+    /// one that passed or failed on its own (exit code not 0, not timed out, not killed; a stopped run and a row written for a reused
+    /// answer never count), and only when it passed or its record shows it tested something: a passed or failed test counted, or a
+    /// failing test named. A failure that tested nothing may be the network or a server, so it answers nothing, and no older run
+    /// answers in its place.
     /// </summary>
     public TaskRunRow? EndedRun(long teamId, string program, string inputHash) =>
         Query($"SELECT {RunColumns} FROM host_task_runs WHERE team_id = $t AND task_name = $n AND input_hash = $h AND reused = 0 " +
               "AND (result = 'passed' OR (result = 'failed' AND timed_out = 0 AND killed_by IS NULL)) ORDER BY id DESC LIMIT 1;",
-            ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault();
+            ReadRun, ("$t", teamId), ("$n", program), ("$h", inputHash)).Select(Whole).FirstOrDefault() is { } latest
+        && (latest.Result == RunResults.Passed || TestedSomething(latest)) ? latest : null;
+
+    private static bool TestedSomething(TaskRunRow run) => run.TestsPassed > 0 || run.TestsFailed > 0 || run.FailingTests is not (null or "[]");
 
     /// <summary>
     /// The records of runs that ended (a result is set), newest first, narrowed by <paramref name="filter"/>: program (the task's
