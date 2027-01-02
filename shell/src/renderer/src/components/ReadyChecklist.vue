@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
 import ReadyAllow from './ReadyAllow.vue';
@@ -12,6 +12,7 @@ import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords, toCheck }
 import { closeReady, readyClosed, reopenReady } from '../readyClosed';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
+import { nextToSetUp } from '../setupEntry';
 import type { ImportLink, LinkCandidate, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -78,7 +79,14 @@ async function setUpDone(link: ImportLink, target: LinkCandidate, confirmedServi
   // a target the file's matches list is an ordinary link; anything else goes with the service the person confirmed
   await sendLink(link.key, target.id, false, link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
   setUpLinked.value = true;
+  linkedNow.value.add(link.key);
 }
+// The list is read again only when the dialog closes: what was linked since is not offered as the next one.
+const linkedNow = ref(new Set<string>());
+watch(() => props.items, () => linkedNow.value.clear());
+const nextSetUp = computed(() => (setting.value
+  ? nextToSetUp(props.items.flatMap((i) => (i.link ? [i.link] : [])), setting.value.key, (l) => linkedNow.value.has(l.key))
+  : null));
 function setUpClosed(left: boolean) {
   setting.value = null;
   if (left || setUpLinked.value) emit('linked');
@@ -126,8 +134,8 @@ async function keepValue(it: ReadyItem) {
       </li>
     </ul>
   </section>
-  <SetupEntryDialog v-if="setting && teamId" :key="setting.key" :api="api" :link="setting" linked-text="linked to this team."
-    :link-it="(target, service) => setUpDone(setting!, target, service)" @close="setUpClosed" />
+  <SetupEntryDialog v-if="setting && teamId" :key="setting.key" :api="api" :link="setting" linked-text="linked to this team." :next="nextSetUp"
+    :link-it="(target, service) => setUpDone(setting!, target, service)" @next="setting = $event" @close="setUpClosed" />
 </template>
 
 <style scoped>

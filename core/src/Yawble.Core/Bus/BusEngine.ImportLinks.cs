@@ -24,9 +24,16 @@ public sealed partial class BusEngine
         return TeamLinkMatch.Match(entries, TeamLinks.Candidates(c), old);
     }
 
+    /// <summary>The one check of a choice's target (<see cref="TeamLinkMatch.MayLink"/>), against the database now.</summary>
+    private bool MayLink(LinkMatchResult match, LinkChoice choice) => TeamLinkMatch.MayLink(match, choice, () =>
+    {
+        using var c = Db.OpenReadOnly(_store.ConnectionString);
+        return TeamLinks.Candidates(c);
+    });
+
     /// <summary>
-    /// Refuses (<c>bad_link</c>) a choice for an entry the file does not have, a key chosen twice, and a target that is not one of the
-    /// candidates at this moment (gone, renamed, its address changed, or never one). An entry that is ready or comes through its integration
+    /// Refuses (<c>bad_link</c>) a choice for an entry the file does not have, a key chosen twice, and a target that <see cref="MayLink"/> does
+    /// not allow at this moment (gone, its address changed, or never a candidate and not confirmed). An entry that is ready or comes through its integration
     /// has nothing to choose; a choice for it is ignored. Nothing is written.
     /// </summary>
     private void ValidateLinks(string file, ImportLinking? linking)
@@ -40,13 +47,13 @@ public sealed partial class BusEngine
             if (!seen.Add(choice.Key)) throw new BusRefusal("bad_link", "an entry of the file was chosen twice");
             var match = matches.FirstOrDefault(m => m.Entry.Key == choice.Key) ?? throw new BusRefusal("bad_link", "the file has no such entry to link");
             if (match.State is TeamLinkMatch.Ready or TeamLinkMatch.ViaIntegration) continue;
-            if (match.Candidates.All(c => c.Id != choice.TargetId))
+            if (!MayLink(match, choice))
                 throw new BusRefusal("bad_link", $"what you chose for {match.Entry.Name} is gone or no longer fits it: choose again");
         }
     }
 
     /// <summary>
-    /// A missing Connection does not refuse the import when its entry has a choice, which <see cref="ValidateLinks"/> found to be a candidate
+    /// A missing Connection does not refuse the import when its entry has a choice, which <see cref="ValidateLinks"/> allowed
     /// now; everything else missing still does.
     /// </summary>
     private DependencyResult WithoutLinkedConnections(DependencyResult result, string file, ImportLinking? linking)
@@ -134,8 +141,7 @@ public sealed partial class BusEngine
     /// <summary>The checklist item about an entry: left for later (no reason) or not linked, with why.</summary>
     private static ReadyItem LinkReadyItem(LinkEntryData entry, IReadOnlyList<LinkEntryData> all, string? why)
     {
-        var connection = entry.Connection is { } k ? all.FirstOrDefault(x => x.Key == k && x.Type == TeamLinks.Connection)?.Name : null;
-        var json = TeamLinks.ToFileJson([entry with { Connection = connection }])[0]!.ToJsonString();
+        var json = TeamReadyChecklist.StoredEntry(entry, all);
         var what = entry.Type == TeamLinks.Connection ? $"the Connection {entry.Name}" : entry.Name;
         return new ReadyItem(TeamReadyChecklist.NotLinked, entry.Key,
             why is null ? $"{what} is not linked: programs and members of this team cannot use it yet" : $"{what} could not be linked: {why}",
@@ -151,11 +157,11 @@ public sealed partial class BusEngine
     private string? TryLink(LinkMatchResult match, LinkChoice choice, long teamId, List<string>? ruleNotes = null)
     {
         var entry = match.Entry;
-        if (match.Candidates.All(c => c.Id != choice.TargetId)) return "what you chose is gone or no longer fits it";
         var actor = Actor.Current ?? Actor.Window;
         (string Method, JsonObject Params)? call = null;
         try
         {
+            if (!MayLink(match, choice)) return "what you chose is gone or no longer fits it";
             if (entry.Type == TeamLinks.Connection) return RebindPrograms(entry, choice.TargetId, teamId, actor);
             var service = Integrations ?? throw new ArgumentException("integrations are not available on this computer");
             // The call is known before the link is made, so a refusal has the audit entry a refused link by hand has.
@@ -220,7 +226,8 @@ public sealed partial class BusEngine
     /// <c>teams.readyLink</c>: links the entry the Ready box lists under <paramref name="key"/> to <paramref name="targetId"/>, matched again now.
     /// Refuses with the reason (<c>no_such_item</c>, <c>bad_link</c>, <c>link_failed</c>); the item goes once it is linked.
     /// </summary>
-    public Task ReadyLinkAsync(long teamId, string key, long targetId, bool withRules, CancellationToken ct = default) =>
+    /// <param name="confirmedService">The service line the person confirmed of a target that is no candidate (<see cref="LinkChoice.ConfirmedService"/>).</param>
+    public Task ReadyLinkAsync(long teamId, string key, long targetId, bool withRules, CancellationToken ct = default, string? confirmedService = null) =>
         Task.Run(() =>
         {
             var item = ReadyChecklist.StoredLink(teamId, key) ?? throw new BusRefusal("no_such_item", "the Ready box has nothing to link for this entry");
@@ -229,10 +236,11 @@ public sealed partial class BusEngine
             var match = MatchLinksNow([entry], TeamReadyChecklist.ExtrasOf(item.LinkEntry).Old).Single();
             if (match.State is not (TeamLinkMatch.Ready or TeamLinkMatch.ViaIntegration))
             {
-                if (match.Candidates.All(c => c.Id != targetId))
+                var choice = new LinkChoice(key, targetId, withRules, confirmedService);
+                if (!MayLink(match, choice))
                     throw new BusRefusal("bad_link", $"what you chose for {entry.Name} is gone or no longer fits it: choose again");
                 var ruleNotes = new List<string>();
-                if (TryLink(match, new LinkChoice(key, targetId, withRules), teamId, ruleNotes) is { } why) throw new BusRefusal("link_failed", why);
+                if (TryLink(match, choice, teamId, ruleNotes) is { } why) throw new BusRefusal("link_failed", why);
                 // The other items of the team learn that this target was linked for this entry: it does not clear them.
                 if (entry.Type != TeamLinks.Connection) ReadyChecklist.NoteLinked(teamId, key, entry.Type, targetId);
             }

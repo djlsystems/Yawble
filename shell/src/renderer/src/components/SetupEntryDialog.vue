@@ -5,7 +5,7 @@ import Modal from './Modal.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
-import { asCandidate, keyGuide, linkTarget, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import { asCandidate, confirmable, keyGuide, missingParts, sameService, serviceFields, withPort,setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -19,11 +19,13 @@ const props = defineProps<{
   linkIt: (target: LinkCandidate, confirmedService: string) => Promise<void> | void;
   /** The words of step 6. */
   linkedText: string;
+  /** Another entry that can be set up, offered by step 6. */
+  next?: ImportLink | null;
 }>();
-const emit = defineEmits<{ close: [left: boolean] }>();
+const emit = defineEmits<{ close: [left: boolean]; next: [link: ImportLink] }>();
 const api = resolveApi(props.api);
 
-const STEPS: Record<SetupStepKind, Component> = { key: SetupConnectionStep };
+const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep };
 const kind = setupStepOf(props.link);
 const step = kind ? STEPS[kind] : null;
 
@@ -41,6 +43,9 @@ const failure = ref('');
 const body = ref<HTMLElement | null>(null);
 
 const guide = keyGuide(props.link);
+const unknownService = !serviceFields(props.link).some((f) => f.value);
+const accountNote = props.link.setup?.uses?.note ?? '';
+const missing = missingParts(props.link);
 const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
 const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
 // on opening, the first field is the service's, when there is one
@@ -52,7 +57,9 @@ onMounted(() => {
 /** Any edit of the service takes the confirmation away, and with it the step and what was typed into it. */
 function edited() { confirmed.value = false; }
 async function confirm() {
-  if (fields.value.some((f) => !f.value.trim())) return;
+  if (!confirmable(fields.value)) return;
+  // what is confirmed is what is shown: a server without a port shows the one it gets
+  for (const f of fields.value) f.value = withPort(f.key, f.value);
   confirmed.value = true;
   await nextTick();
   focusFirst();
@@ -64,14 +71,21 @@ async function linkDone() {
   linking.value = true;
   failure.value = '';
   try {
-    const target = asCandidate(await linkTarget(api, d.type, d.id));
+    const target = asCandidate(await api.call('integrations.linkTarget', { type: d.type, id: d.id }));
     await props.linkIt(target, target.service);
     linked.value = target;
   } catch (e) {
     failure.value = errorText(e);
   } finally { linking.value = false; }
 }
-function finished(d: SetupDone) { done.value = d; void linkDone(); }
+/** What is saved that is not what the person confirmed: nothing is linked until they say so. */
+const differs = computed(() => {
+  const saved = done.value?.saved;
+  return saved ? fields.value.filter((f) => !sameService(f.key, f.value, saved[f.key] ?? '')).map((f) => ({ ...f, saved: saved[f.key] ?? '' })) : [];
+});
+function finished(d: SetupDone) { done.value = d; if (!differs.value.length) void linkDone(); }
+/** Back to step 2: the confirmation goes, and the step with it; what it saved is edited next time. */
+function changeService() { done.value = null; failure.value = ''; confirmed.value = false; }
 
 function close() {
   if (busy.value) return;
@@ -85,9 +99,11 @@ function close() {
       <template v-if="linked">
         <p data-test="setup-linked"><bdi>{{ linked.name }}</bdi>: {{ linkedText }}</p>
         <p v-if="done?.tested === 'noTest'" class="small muted" data-test="setup-no-test">There is no test for this. You will see whether it works when the team first uses it.</p>
+        <p v-if="next" class="small" data-test="setup-next-named">Also not on this computer: <bdi>{{ next.name }}</bdi> ({{ linkTypeWords(next.type) }}).</p>
         <div class="row" data-focus>
           <span class="grow" />
-          <button class="primary" type="button" data-test="setup-done" @click="close">Done</button>
+          <button :class="{ primary: !next }" type="button" data-test="setup-done" @click="close">Done</button>
+          <button v-if="next" class="primary" type="button" data-test="setup-next" @click="emit('next', next)">Set up the next one</button>
         </div>
       </template>
       <template v-else>
@@ -97,11 +113,13 @@ function close() {
           <div v-if="link.neededBy.length" class="small"><span class="muted">Needed by:</span> <bdi>{{ link.neededBy.join(', ') }}</bdi></div>
           <div v-if="asked" class="small"><span class="muted">What to get:</span> <bdi>{{ asked }}</bdi></div>
           <div v-if="link.note" class="note small" data-test="setup-note-from-file"><span class="muted">Note from the file</span><div><bdi>{{ link.note }}</bdi></div></div>
+          <div v-if="accountNote" class="note small" data-test="setup-account-note"><span class="muted">Note from the file about its account</span><div><bdi>{{ accountNote }}</bdi></div></div>
           <div v-if="guide" class="small" data-test="setup-guide">{{ guide }}</div>
         </section>
         <section data-test="setup-service">
           <h4>Check the service</h4>
-          <p v-if="!fields.length" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
+          <p v-if="unknownService" class="small warn" data-test="setup-service-unknown">The file does not say which service this is for. Only go on if you know where this comes from.</p>
+          <p v-if="missing.length" class="small warn" data-test="setup-missing-parts">Left out of the file (hidden or cut), so not filled in: {{ missing.join(', ') }}.</p>
           <label v-for="f in fields" :key="f.key" class="small field">{{ f.label }}
             <input v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
           </label>
@@ -110,12 +128,25 @@ function close() {
         <div v-if="!confirmed" class="row" data-focus>
           <span class="grow" />
           <button type="button" data-test="setup-cancel" @click="close">Cancel</button>
-          <button type="button" class="primary" data-test="setup-confirm" :disabled="fields.some((f) => !f.value.trim())" @click="confirm">{{ fields.length ? 'This is right' : 'Go on' }}</button>
+          <button type="button" class="primary" data-test="setup-confirm" :disabled="!confirmable(fields)" @click="confirm">{{ fields.length ? 'This is right' : 'Go on' }}</button>
         </div>
         <div v-else-if="step" v-show="!done" data-focus data-test="setup-step">
           <component :is="step" :api="api" :link="link" :service="service" :made="made" @made="made = $event" @busy="stepBusy = $event" @done="finished" @close="close" />
         </div>
-        <template v-if="done">
+        <template v-if="done && differs.length">
+          <div class="small warn" role="alert" data-test="setup-differs">
+            It is saved, but not with the service you confirmed, so it is not linked.
+            <div v-for="d in differs" :key="d.key">{{ d.label }}: saved <bdi v-if="d.saved">{{ d.saved }}</bdi><template v-else>nothing</template>, you confirmed <bdi>{{ d.value }}</bdi>.</div>
+          </div>
+          <div class="row">
+            <span class="grow" />
+            <button type="button" data-test="setup-cancel" :disabled="linking" @click="close">Close</button>
+            <button type="button" data-test="setup-change-service" :disabled="linking" @click="changeService">Change the service</button>
+            <button type="button" data-test="setup-link-differs" :disabled="linking" @click="linkDone"><BusyLabel :busy="linking" text="Linking…">Link what is saved</BusyLabel></button>
+          </div>
+          <p v-if="failure" class="error small" role="alert" data-test="setup-link-failed">It could not be linked: {{ failure }}</p>
+        </template>
+        <template v-else-if="done">
           <p v-if="linking" class="small" data-test="setup-linking">Linking…</p>
           <p v-if="failure" class="error small" role="alert" data-test="setup-link-failed">It is saved, but could not be linked: {{ failure }}</p>
           <div class="row">

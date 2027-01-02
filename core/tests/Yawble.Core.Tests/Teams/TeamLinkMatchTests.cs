@@ -414,7 +414,7 @@ public class TeamLinkMatchTests
     {
         var r = One(Api("https://api.example.com/v1"), Cand(7, "https://api.example.com/v1"));
         var json = TeamLinkMatch.ToJson(r, [r.Entry]);
-        Assert.Equal(["key", "type", "name", "service", "account", "fields", "scopes", "connection", "neededBy", "note", "hidden", "rules", "state", "candidates", "suggestedId", "differs"],
+        Assert.Equal(["key", "type", "name", "service", "account", "fields", "scopes", "connection", "neededBy", "note", "hidden", "rules", "state", "candidates", "suggestedId", "differs", "setup"],
             json.Select(p => p.Key));
         Assert.Equal("suggested", json["state"]!.GetValue<string>());
         Assert.Equal(7, json["suggestedId"]!.GetValue<long>());

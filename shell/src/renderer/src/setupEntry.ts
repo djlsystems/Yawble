@@ -14,37 +14,19 @@
 //       done(SetupDone)    it is set up: the frame reads it (integrations.linkTarget) and links it;
 //       close()            the person pressed the step's own Cancel.
 //     The step draws the buttons of its own part; the frame draws them only before the confirmation and at the end.
-import type { Connection, ImportLink, LinkCandidate, LinkChoice, LinkField } from '../../shared/coreTypes';
+import type { Connection, ImportLink, LinkCandidate, LinkTarget, LinkType, SetupConnectionKind } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
-
-export type SetupConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
-/** The Connection an integration of the file uses, as the file describes it. Text from the file, never trusted. */
-export interface LinkUses {
-  name: string; connectionKind: SetupConnectionKind; account: string | null; fields: LinkField[]; note: string; hidden: string[];
-  imap: string | null; smtp: string | null;
-}
-/** What the guided setup fills its forms from. Text from the file, never trusted. */
-export interface LinkSetup {
-  connectionKind: SetupConnectionKind | null;   // type connection only
-  address: string | null; command: string | null; args: string[]; imap: string | null; smtp: string | null; provider: string | null;
-  docsUrl: string | null; authType: string | null; authName: string | null;
-  uses: LinkUses | null;
-  /** Why nothing may be filled in (hidden characters in the name, address, command, arguments...), else null. */
-  blocked: string | null;
-}
-/** An entry with what the core says to fill the forms from (absent from an older core: no "Set up" button). */
-export type SetupLink = ImportLink & { setup?: LinkSetup };
-export const setupOf = (link: ImportLink): LinkSetup | undefined => (link as SetupLink).setup;
-
-/** A choice as teams.importStart and teams.readyLink take it for something set up that is not one of the candidates. */
-export type ConfirmedLinkChoice = LinkChoice & { confirmedService?: string };
 
 // ---- which entries the dialog can walk through
 
-export type SetupStepKind = 'key';
+export type SetupStepKind = 'connection';
+
+/** The kind of Connection the entry is set up with here: its own, or an email account for a mailbox. */
+export const connectionKindOf = (link: ImportLink): SetupConnectionKind | null =>
+  (link.type === 'email' ? (link.setup ? 'email' : null) : link.type === 'connection' ? link.setup?.connectionKind ?? null : null);
 
 export function setupStepOf(link: ImportLink): SetupStepKind | null {
-  return link.type === 'connection' && setupOf(link)?.connectionKind === 'secret' ? 'key' : null;
+  return connectionKindOf(link) ? 'connection' : null;
 }
 
 /** States with something the person could still set up: nothing here, or candidates they may not want. */
@@ -52,21 +34,53 @@ const OPEN_STATES: readonly string[] = ['missing', 'suggested', 'choose', 'check
 export const isOpen = (link: ImportLink): boolean => OPEN_STATES.includes(link.state);
 
 /** Whether the row offers "Set up" (a read-only viewer is kept out by the row itself). */
-export const canSetUp = (link: ImportLink): boolean => isOpen(link) && !setupOf(link)?.blocked && setupStepOf(link) !== null;
+export const canSetUp = (link: ImportLink): boolean => isOpen(link) && !link.setup?.blocked && setupStepOf(link) !== null;
+
+const PART_WORDS: Record<string, string> = {
+  address: 'the address', args: 'the arguments', label: 'a name or label', docsUrl: 'the documentation address', authName: 'the sign-in name',
+  account: 'the account', note: 'the note',
+};
+/** The parts the file had that are not here, or not whole, in words: the entry's own and those of the Connection it uses. */
+export function missingParts(link: ImportLink): string[] {
+  const parts = [...(link.setup?.hidden ?? []), ...(link.setup?.uses?.hidden ?? [])];
+  return [...new Set(parts.map((p) => (Object.hasOwn(PART_WORDS, p) ? PART_WORDS[p]! : p)))];
+}
 
 // ---- step 2: the service the person checks
 
-export interface ServiceField { key: 'address' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string }
+export interface ServiceField { key: 'address' | 'provider' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string }
 
-/** What step 2 shows in full and lets the person edit. A key or token alone has no address of its own. */
+/** "host:port" as its two parts; null when it is not a host with a port from 1 to 65535. */
+export function serverParts(value: string): { host: string; port: string } | null {
+  const m = /^(\S+):(\d{1,5})$/.exec(value.trim());
+  return m && Number(m[2]) >= 1 && Number(m[2]) <= 65535 ? { host: m[1]!, port: m[2]! } : null;
+}
+const PORTS = { imap: '993', smtp: '465' } as const;
+/** A server typed or given without a port gets the usual TLS one, shown before it is confirmed. */
+export function withPort(key: ServiceField['key'], value: string): string {
+  const v = value.trim();
+  return (key === 'imap' || key === 'smtp') && v && !/:\d*$/.test(v) ? `${v}:${PORTS[key]}` : v;
+}
+/** Whether the values of step 2 can be confirmed: none empty, each server with a usable port. */
+export const confirmable = (fields: readonly ServiceField[]): boolean =>
+  fields.every((f) => !!f.value.trim() && (f.key !== 'imap' && f.key !== 'smtp' || serverParts(withPort(f.key, f.value)) !== null));
+
+/**
+ * What step 2 shows in full and lets the person edit: what the sign-in goes to. A key or token alone has no address of its
+ * own. A file has no address for a website or OAuth Connection: the person types it here.
+ */
 export function serviceFields(link: ImportLink): ServiceField[] {
-  const s = setupOf(link);
+  const s = link.setup;
   if (!s) return [];
-  const out: ServiceField[] = [];
-  if (s.address) out.push({ key: 'address', label: 'Address', value: s.address });
-  if (s.imap) out.push({ key: 'imap', label: 'IMAP server', value: s.imap });
-  if (s.smtp) out.push({ key: 'smtp', label: 'SMTP server', value: s.smtp });
-  return out;
+  switch (connectionKindOf(link)) {
+    case 'email': return [
+      { key: 'imap', label: 'IMAP server', value: withPort('imap', s.imap ?? s.uses?.imap ?? '') },
+      { key: 'smtp', label: 'SMTP server', value: withPort('smtp', s.smtp ?? s.uses?.smtp ?? '') },
+    ];
+    case 'website': return [{ key: 'address', label: 'Site', value: s.address ?? '' }];
+    case 'oauth': return [{ key: 'provider', label: 'Provider address', value: s.provider ?? s.address ?? '' }];
+    default: return s.address ? [{ key: 'address', label: 'Address', value: s.address }] : [];
+  }
 }
 
 /** The place for later "where to get the key" guides, drawn in step 1. There are none yet. */
@@ -76,10 +90,36 @@ export function keyGuide(_link: ImportLink): string | null {
 
 // ---- what a step gets and gives
 
-/** Something the step saved that the frame keeps: a retry edits it instead of making a second one. */
-export interface SetupMade { connection: Connection }
+/**
+ * What the step saved, which the frame keeps: a retry edits it instead of making a second one. connection: a Connection made
+ * here (never one that was already there and only picked). id: the integration made here, of the entry's type.
+ */
+export interface SetupMade { connection?: Connection; id?: number }
 /** The thing on this computer the entry is now set up as. */
-export interface SetupDone { type: string; id: number; tested: 'works' | 'noTest' | 'unproven' }
+export interface SetupDone {
+  type: LinkType; id: number; tested: 'works' | 'noTest' | 'unproven';
+  /** The service as it is saved, by ServiceField key. The frame links nothing that differs from what the person confirmed. */
+  saved?: Record<string, string>;
+}
+
+/**
+ * Whether a saved value is the confirmed one: the core rewrites what it saves (a site gets its last slash and loses its
+ * query, a server's name may differ in case), so addresses are compared by scheme, host, port and path.
+ */
+export function sameService(key: string, confirmed: string, saved: string): boolean {
+  const plain = (v: string) => {
+    const t = v.trim();
+    if (key === 'address' || key === 'provider') {
+      try { const u = new URL(t); return u.origin + u.pathname.replace(/\/+$/, ''); } catch { /* not a web address: as it is */ }
+    }
+    return key === 'command' || key === 'args' ? t : t.toLowerCase();
+  };
+  return plain(confirmed) === plain(saved);
+}
+
+/** The next entry "Set up" can walk through that has nothing here yet; `skip` says which are already dealt with. */
+export const nextToSetUp = (links: readonly ImportLink[], current: string, skip: (link: ImportLink) => boolean): ImportLink | null =>
+  links.find((l) => l.key !== current && l.state === 'missing' && canSetUp(l) && !skip(l)) ?? null;
 
 export interface SetupStepProps {
   api: YawbleApi;
@@ -89,13 +129,5 @@ export interface SetupStepProps {
   made: SetupMade | null;
 }
 
-/** integrations.linkTarget: the same texts a candidate has. */
-export interface LinkTarget { id: number; name: string; service: string; account: string | null; works: boolean }
-
-export function linkTarget(api: YawbleApi, type: string, id: number): Promise<LinkTarget> {
-  const call = api.call.bind(api) as unknown as (method: 'integrations.linkTarget', params: { type: string; id: number }) => Promise<LinkTarget>;
-  return call('integrations.linkTarget', { type, id });
-}
-
 /** What was set up, as a row lists it among its choices. */
-export const asCandidate = (t: LinkTarget): LinkCandidate => ({ id: t.id, name: t.name, service: t.service, account: t.account, match: 'same', works: t.works });
+export const asCandidate = (t: LinkTarget): LinkCandidate => ({ ...t, match: 'same' });

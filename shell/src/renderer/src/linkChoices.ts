@@ -1,8 +1,7 @@
 // What the person chose for each Connection and integration of a team file: used by the import's "Connect this team" step
 // and by the "Ready on this computer" box. The file's text is never trusted: it is only compared and shown as plain text.
 import { computed, ref, watch, type ComputedRef } from 'vue';
-import type { ImportLink, LinkCandidate } from '../../shared/coreTypes';
-import type { ConfirmedLinkChoice } from './setupEntry';
+import type { ImportLink, LinkCandidate, LinkChoice } from '../../shared/coreTypes';
 
 /** The choice for one entry. targetId null: Later. */
 export interface LinkPick { targetId: number | null; withRules: boolean }
@@ -101,5 +100,5 @@ export function useLinkChoices(links: () => readonly ImportLink[] | null) {
 }
 
 /** The choices as teams.importStart takes them. */
-export const toChoices = (chosen: readonly ChosenLink[]): ConfirmedLinkChoice[] =>
+export const toChoices = (chosen: readonly ChosenLink[]): LinkChoice[] =>
   chosen.map((c) => ({ key: c.link.key, targetId: c.target.id, withRules: c.withRules, ...(c.confirmedService !== undefined ? { confirmedService: c.confirmedService } : {}) }));

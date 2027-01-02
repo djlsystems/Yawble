@@ -6,8 +6,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
-import type { LinkSetup, SetupLink } from '../../src/renderer/src/setupEntry';
-import type { Connection, ImportPreviewAnswer, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
+import type { Connection, ImportLink as SetupLink, ImportPreviewAnswer, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { candidate, importLink } from './link-fixtures';
 
@@ -15,7 +14,7 @@ const PATH = 'C:\\x\\alpha.yawble-team';
 const TEAM = 'team-uid' as TeamUid;
 const setup = (over: Partial<LinkSetup> = {}): LinkSetup => ({
   connectionKind: 'secret', address: null, command: null, args: [], imap: null, smtp: null, provider: null,
-  docsUrl: null, authType: null, authName: null, uses: null, blocked: null, ...over,
+  docsUrl: null, authType: null, authName: null, uses: null, hidden: [], blocked: null, ...over,
 });
 /** A Connection of the file that is not on this computer. */
 const keyLink = (over: Partial<SetupLink> = {}): SetupLink => ({
@@ -76,6 +75,14 @@ async function openReady(link: () => SetupLink = () => keyLink(), script: Script
   const item = { kind: 'Connection', name: 'Billing key', what: 'link', fails: 'the team', fix: 'Set it up', link: link() } as unknown as ReadyItem;
   const linked: number[] = [];
   const w = mount(ReadyChecklist, { props: { api: f.api, items: [item], teamId: TEAM, onLinked: () => linked.push(1) }, attachTo: document.body });
+  wrappers.push(w);
+  return { w, linked, ...f };
+}
+async function openReadyWith(links: SetupLink[]) {
+  const f = fake(() => links[0]!);
+  const items = links.map((link) => ({ kind: 'Connection', name: link.name, what: 'link', fails: 'the team', fix: 'Set it up', link }) as unknown as ReadyItem);
+  const linked: number[] = [];
+  const w = mount(ReadyChecklist, { props: { api: f.api, items, teamId: TEAM, onLinked: () => linked.push(1) }, attachTo: document.body });
   wrappers.push(w);
   return { w, linked, ...f };
 }
@@ -215,11 +222,51 @@ describe('Set up: a key, from the button to linked', () => {
     expect(w.get('[data-test=setup-confirm]').attributes('disabled')).toBeDefined();
   });
 
+  it('several one after another: the next missing one is offered, and closing part way keeps what is done', async () => {
+    const second = keyLink({ key: 'connection:2', name: 'Mail key' });
+    const { w, sent, linked } = await openReadyWith([keyLink(), second]);
+    await saveKey(w);
+    expect(w.get('[data-test=setup-next-named]').text()).toContain('Mail key');
+    await click(w, 'setup-next');
+    expect(w.get('[data-test=setup-what]').text()).toContain('Mail key');
+    expect(linked).toEqual([]);
+    await click(w, 'setup-confirm');
+    await w.get('[data-test=connection-field-value-0]').setValue('sk-2');
+    await click(w, 'connection-save');
+    // the first one is linked though its row is still listed: it is not offered again
+    expect(has(w, 'setup-next')).toBe(false);
+    expect(sent('teams.readyLink').map((p) => p.key)).toEqual(['connection:1', 'connection:2']);
+    await click(w, 'setup-done');
+    expect(linked).toEqual([1]);
+  });
+
+  it('in the import the preview is read again after a finished setup: what now matches is a candidate, and the choice stays', async () => {
+    let made = false;
+    const { w, sent } = await openImport(
+      () => (made ? keyLink({ state: 'suggested', candidates: [candidate({ id: 41, name: 'Billing key', service: '' })], suggestedId: 41, rules: ['get_*'] }) : keyLink({ rules: ['get_*'] })),
+      { save: () => { made = true; return connection(); } },
+    );
+    await saveKey(w);
+    await click(w, 'setup-done');
+    expect(sent('teams.importPreview')).toHaveLength(2);
+    expect(w.get('[data-test=link-with-rules]').attributes('disabled')).toBeUndefined();
+    await click(w, 'import-apply');
+    expect(sent('teams.importStart')[0].links).toEqual([{ key: 'connection:1', targetId: 41, withRules: false }]);
+  });
+
+  it('a part the file hid or cut is named, and a note with markup stays text', async () => {
+    const { w } = await openReady(() => keyLink({ note: '<a href="x">here</a>', setup: setup({ hidden: ['address', 'label'] }) }));
+    await click(w, 'link-set-up');
+    expect(w.get('[data-test=setup-missing-parts]').text()).toContain('the address, a name or label');
+    expect(w.get('[data-test=setup-note-from-file] bdi').text()).toBe('<a href="x">here</a>');
+    expect(w.find('[data-test=setup-what] a').exists()).toBe(false);
+  });
+
   it('no button: no setup from the core, blocked, another kind for now, a ready entry, and a read-only viewer', async () => {
     const without = [
       keyLink({ setup: undefined }),
       keyLink({ setup: setup({ blocked: 'its name has hidden characters' }) }),
-      keyLink({ setup: setup({ connectionKind: 'oauth' }) }),
+      keyLink({ key: 'cli:1', type: 'cli', setup: setup({ connectionKind: null, command: 'gh' }) }),
       keyLink({ state: 'ready' }),
     ];
     for (const link of without) {

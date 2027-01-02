@@ -10,6 +10,7 @@ import DependencyList from './DependencyList.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
 import SetupEntryDialog from './SetupEntryDialog.vue';
 import { candidateName, entrySeen, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
+import { nextToSetUp } from '../setupEntry';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
@@ -95,13 +96,27 @@ function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: st
     throw new Error('The file being imported changed. It is saved on this computer; choose it in the list.');
   }
   linkChoices.setUp(now, target, confirmedService);
+  setUpLinked = true;
   refused.value = '';
 }
-/** Something saved but not linked is offered as a choice: the preview is read again to list it. */
+// What was made is on this computer now: the preview is read again, so that it is listed among the choices (saved but not
+// linked) or is the candidate it has become (then its allow rules can be ticked, and no confirmed service is sent).
+let setUpLinked = false;
+function readAfterSetUp(left = false) {
+  if (left || setUpLinked) checkAgain();
+  setUpLinked = false;
+}
 function setUpClosed(left: boolean) {
   setting.value = null;
-  if (left) checkAgain();
+  readAfterSetUp(left);
 }
+function setUpNext(link: ImportLink) {
+  setting.value = link;
+  readAfterSetUp();
+}
+const nextSetUp = computed(() => (setting.value
+  ? nextToSetUp(links.value ?? [], setting.value.key, (l) => !!linkChoices.chosenOf(l))
+  : null));
 const setUpId = (l: ImportLink) => {
   const c = linkChoices.chosenOf(l);
   return c?.confirmedService !== undefined ? c.target.id : null;
@@ -370,8 +385,8 @@ function notCarriedLine(g: NotCarriedGroup): string {
         </div>
     </div>
   </Modal>
-  <SetupEntryDialog v-if="setting" :key="setting.key" :api="api" :link="setting" linked-text="it will be linked when you import."
-    :link-it="(target, service) => setUpDone(setting!, target, service)" @close="setUpClosed" />
+  <SetupEntryDialog v-if="setting" :key="setting.key" :api="api" :link="setting" linked-text="it will be linked when you import." :next="nextSetUp"
+    :link-it="(target, service) => setUpDone(setting!, target, service)" @next="setUpNext" @close="setUpClosed" />
 </template>
 
 <style scoped>
