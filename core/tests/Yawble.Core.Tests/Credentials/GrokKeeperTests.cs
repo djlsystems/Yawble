@@ -317,13 +317,31 @@ public class GrokKeeperTests
         Assert.Null(watch.Current(f.GrokHome.ReadSession()));
 
         // The gateway's own 401 (auth.json holds no session): remembered too, tied to "no session".
-        File.WriteAllText(f.GrokHome.AuthFile, "{}");
+        await WriteBesideTheKeeperAsync(f.Keeper!, () => File.WriteAllText(f.GrokHome.AuthFile, "{}"));
+        Assert.Equal(2, f.Keeper!.Runs); // the refusal's refresh has ended: `grok models`, then the one-turn prompt
         Assert.Equal(HttpStatusCode.Unauthorized, await Ask());
         Assert.Equal("Grok is not signed in on this computer, or its sign-in could not be renewed",
             watch.Current(null)!.Reason);
         // ...and not shown once auth.json holds a session again (the person signed in).
-        FakeSecrets.WriteGrokAuth(f.GrokHome, FakeSecrets.GrokSession2, f.Clock.Now.AddHours(1));
+        await WriteBesideTheKeeperAsync(f.Keeper!, () => FakeSecrets.WriteGrokAuth(f.GrokHome, FakeSecrets.GrokSession2, f.Clock.Now.AddHours(1)));
+        Assert.Equal(FakeSecrets.GrokSession2, f.GrokHome.ReadSession()!.AccessToken);
         Assert.Null(watch.Current(f.GrokHome.ReadSession()));
+    }
+
+    /// <summary>
+    /// Writes auth.json while a gateway's keeper is running. A refused request starts a refresh nobody waits for: it reads
+    /// the file, and would take a cleared one for grok's doing and put the old session back, so it is joined first. The
+    /// keeper's loop, started by the first request, reads the file once more at a moment of its own; it changes nothing, but
+    /// Windows refuses a write while it has the file open, so the write is tried again until that read is over.
+    /// </summary>
+    private static async Task WriteBesideTheKeeperAsync(GrokKeeper keeper, Action write)
+    {
+        await keeper.RefreshAsync().WaitAsync(Wait.DefaultTimeout, Ct);
+        await Wait.UntilAsync(() =>
+        {
+            try { write(); return true; }
+            catch (IOException) { return false; }
+        }, "auth.json is free to write");
     }
 
     /// <summary>The card reason RunGateway writes for an upstream 401 on Grok's own sign-in (UpstreamRefused).</summary>
