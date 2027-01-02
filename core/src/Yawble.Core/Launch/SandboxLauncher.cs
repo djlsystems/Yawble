@@ -1259,7 +1259,7 @@ public sealed class SandboxLauncher(
                 ISandboxProcess process;
                 try
                 {
-                    activity.Touch();
+                    activity.Started();
                     process = kind == RunKind.Headless
                         ? backend.Spawn(requestJson)
                         : backend.SpawnWithPty(requestJson, request.Size ?? PtySize.Default);
@@ -1421,7 +1421,7 @@ public sealed class SandboxLauncher(
             RunEnd.Failed => $"the agent CLI exited with code {exit.ExitCode}",
             RunEnd.Timeout => RunTimeTexts.Timeout(limits.WallTimeoutSec, exit.TimeHit),
             // The words up to the seconds are read back by the board's time accounting: anything more goes after them.
-            RunEnd.Idle => $"idle: no progress for {limits.IdleTimeoutSec} s{Gateway.RefusedHostTally.Reason(refused ?? [])}",
+            RunEnd.Idle => $"idle: no progress for {limits.IdleTimeoutSec} s{(exit.IdleSeen is { } seen ? "; " + seen : "")}{Gateway.RefusedHostTally.Reason(refused ?? [])}",
             RunEnd.Stopped => "stopped by the person",
             RunEnd.Interrupted => "interrupted: the core stopped while this run was running",
             RunEnd.Credential => credentialReason ?? GatewayVerdict.CredentialReason,

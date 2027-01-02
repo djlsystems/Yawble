@@ -69,6 +69,7 @@ public sealed class GatewayRunFactory(GatewayHost host, IReadWebSettings? readWe
             CopilotFromHost = copilotFromHost,
             CodexFromHost = codexFromHost,
             ModelActivity = activity.Saw,
+            ModelRequest = activity.ModelRequest,
             // The compiled request's proxy URL carries the token exactly where the gateway asks for it on CONNECT.
             ConnectNeedsToken = SandboxRequestCompiler.ProxyCarriesToken(TargetOsExtensions.Host),
             ReadWeb = readWebSetting,

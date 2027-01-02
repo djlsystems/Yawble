@@ -14,7 +14,7 @@ namespace Yawble.Core.Tests.Launch;
 /// Stalled means the agent showed no sign of work for 10 minutes. A model request going out or streaming back
 /// is a sign of work: a run that talks to the model without calling the bus is working, not stalled, even
 /// when its last bus call is 15 minutes old and it makes model requests every few seconds. The idle watchdog waits
-/// for a bus call all the same.
+/// for a bus call or a complete answer all the same.
 /// </summary>
 public class RunActivityStallTests
 {
@@ -58,14 +58,43 @@ public class RunActivityStallTests
     }
 
     [Fact]
-    public void AModelRequest_DoesNotResetTheIdleWatchdog()
+    public void OnlyACompleteAnswer_ResetsTheIdleWatchdog()
     {
         var clock = new ManualClock(T0);
         var activity = new RunActivity(clock);
         activity.Touch();
         clock.Advance(TimeSpan.FromMinutes(5));
         activity.Saw();
+        var answered = activity.ModelRequest();
+        var failing = activity.ModelRequest();
         Assert.Equal(TimeSpan.FromMinutes(5), activity.Idle);
+
+        answered(null);
+        Assert.Equal(TimeSpan.Zero, activity.Idle);
+        Assert.Equal("last seen: an answer from the model at 2026-11-18 20:41 UTC", activity.Seen());
+
+        // A failure after it does not undo it; a call is told only once.
+        clock.Advance(TimeSpan.FromMinutes(2));
+        failing("status 529");
+        failing(null);
+        Assert.Equal(TimeSpan.FromMinutes(2), activity.Idle);
+        Assert.Equal("last seen: a model request that failed (status 529) at 2026-11-18 20:43 UTC; last progress: an answer from the model at 2026-11-18 20:41 UTC", activity.Seen());
+
+        activity.Touch();
+        Assert.Equal("last seen: a team tool call at 2026-11-18 20:43 UTC", activity.Seen());
+    }
+
+    [Fact]
+    public void TheEndOfTheWaitForTheLease_IsWhatWasLastSeen()
+    {
+        var clock = new ManualClock(T0);
+        var activity = new RunActivity(clock);
+        activity.Started();
+        Assert.Equal("last seen: the run's start at 2026-11-18 20:36 UTC", activity.Seen());
+        activity.Hold();
+        clock.Advance(TimeSpan.FromMinutes(40));
+        activity.Resume();
+        Assert.Equal("last seen: the end of the wait for the heavy-work lease at 2026-11-18 21:16 UTC", activity.Seen());
     }
 
     [Fact]

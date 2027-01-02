@@ -254,8 +254,16 @@ public sealed record RunGatewaySpec(
     /// <summary>
     /// Told while a model request is forwarded: when it goes out and as its answer streams back. The run's time
     /// accounting counts it as the agent working (RunActivity.Saw), so a run that talks to the model is never Stalled.
+    /// It says nothing about the idle limit: <see cref="ModelRequest"/> does.
     /// </summary>
     public Action? ModelActivity { get; init; }
+
+    /// <summary>
+    /// Told when a model call comes in (<see cref="RunGateway.IsModelCall"/>); what it returns is told once how the call
+    /// ended: null for a complete answer, else why there is none ("status 529", "no connection"). Only an answer
+    /// restarts the run's idle limit (RunActivity.ModelRequest).
+    /// </summary>
+    public Func<Action<string?>>? ModelRequest { get; init; }
 
     /// <summary>The launcher's run key (run_records.run_key): what usage_events are filed under, unique for every run
     /// (the run number is the bus run's id, or a local counter for runs that are not bus runs).</summary>

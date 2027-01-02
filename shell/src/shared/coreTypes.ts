@@ -716,7 +716,7 @@ export interface IntegrationInfo extends SetupNoteRow {
   rules: (IntegrationRule & { team: string | null })[];
 }
 /** A saved rule of an integration. commit = true when its pattern holds the token `<commit>` (any commit of the team's repository). */
-export interface IntegrationRule { id: number; teamId: TeamUid | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean }
+export interface IntegrationRule { id: number; teamId: TeamUid | null; pattern: string; decision: 'allow' | 'ask' | 'deny'; commit?: boolean; readOnly?: 'team' | 'any' }
 /** What a row shows and what Save can send for it. never = a sign-in row, set by the app only. */
 export type RowState = 'allow' | 'ask' | 'off' | 'never';
 export type ChoiceState = 'allow' | 'ask' | 'off' | 'default' | 'undecided';
@@ -893,6 +893,13 @@ export interface IntegrationAsk {
   team?: string | null; asker?: string | null;
   /** The command line with the commit it names as the literal token `<commit>`, when "any commit" can be remembered; null otherwise. */
   commitShape?: string | null;
+  /**
+   * Set when read-only GitHub lookups like this one can be allowed as a kind: the repository the line reads ("owner/repo") and whether
+   * it is one of the asking team's. Null when not; missing from an older core.
+   */
+  readOnlyLookup?: { repo: string; teamRepo: boolean } | null;
+  /** One sentence saying why nothing can be always allowed; null when something can. Missing from an older core. */
+  alwaysReason?: string | null;
   /**
    * How many identical calls this one ask stands for: the first and every call of the same team that asked for the same line while it
    * waited (they joined it; one answer settles them all). 1, or missing from an older core, when only one call asked.
@@ -2362,7 +2369,8 @@ export interface DiscoverOutcomeData {
 }
 /** integrations.approve params: remember defaults to once (always: true is an older shell's "always"); scope defaults to team. */
 /** always-commit: remember the ask's commitShape, so the same line with any commit of the team's repository runs without asking. */
-export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'always-commit' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+export type AskApproveParams = { id: number; remember?: 'once' | 'always' | 'always-commit' | 'always-read-team' | 'always-read-any' | 'ask'; always?: boolean; scope?: 'team' | 'all' };
+/** always-read-team / always-read-any: allow read-only GitHub lookups, in the team's repositories or in any the sign-in can read. */
 /** integrations.decline params: remember 'never' saves the row off at the scope. */
 export type AskDeclineParams = { id: number; note?: string; remember?: 'never'; scope?: 'team' | 'all' };
 /**
