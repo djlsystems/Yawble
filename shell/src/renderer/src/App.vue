@@ -546,7 +546,7 @@ watch([view, prefTab], ([v, t], [vBefore, tBefore]) => { if (vBefore === 'settin
 @changed="refresh" @deleted="selected = null; refresh()"
             @discuss="discuss(team.id, $event)" />
           <TeamsList v-else-if="overview" class="team-grid-wrap" :teams="teams" :archived="archivedTeams" :api="api" :poll-ms="pollMs" :refresh="refresh"
-            :team-alerts="teamAlerts" :team-info="teamInfo" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" @import-team="dialog = 'importTeam'" />
+            :team-alerts="teamAlerts" :team-info="teamInfo" :waiting-members="waitingMembers" @open="openFromTeams" @settings="manageTeam = $event" @new-team="dialog = 'newTeam'" @import-team="dialog = 'importTeam'" @discuss="discuss" />
           <p v-else-if="error" class="error pad" data-test="teams-error">The teams could not be loaded: {{ error }}</p>
           <div v-else class="pad" data-test="loading"><LoadingNote text="Loading teams (starting the core)…" /></div>
         </section>

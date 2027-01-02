@@ -14,13 +14,16 @@ import { groupAsks } from '../networkAskGroups';
  * registrable domain (networkAskGroups.ts). Refreshed on network.asksChanged and on a poll. banner: the window-wide strip above every
  * view; otherwise a plain list (the Board's Needs You lane), filtered by team and member.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
-const emit = defineEmits<{ count: [n: number] }>();
+/** only: this one ask and no other (the "Before you leave" list answers one request per line). */
+const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string; only?: string | number }>();
+const emit = defineEmits<{ count: [n: number]; answered: [] }>();
 /** A phone: the banner's cards edge to edge; App.vue's .banners box holds every banner in at most 40% of the screen (it scrolls). */
 const phone = usePhone();
 
 const asks = ref<NetworkAsk[]>([]);
-const shown = computed(() => asks.value.filter((a) => (!props.team || a.team === props.team) && (!props.member || a.memberName === props.member)));
+const shown = computed(() => asks.value.filter((a) => (!props.team || a.team === props.team) && (!props.member || a.memberName === props.member)
+  && (props.only === undefined || String(a.id) === String(props.only))));
+async function answered() { await load(); emit('answered'); }
 const items = computed(() => groupAsks(shown.value));
 watch(() => items.value.length, (n) => emit('count', n), { immediate: true });
 
@@ -119,7 +122,7 @@ defineExpose({ load });
       </template>
       <p v-if="bulkError" class="error small" data-test="network-asks-all-error">{{ bulkError }}</p>
     </div>
-    <NetworkAskCard v-for="g in items" :key="g.key" :ask="g.asks[0]" :group="g.asks" :api="api" @answered="load" />
+    <NetworkAskCard v-for="g in items" :key="g.key" :ask="g.asks[0]" :group="g.asks" :api="api" @answered="answered" />
   </section>
 </template>
 

@@ -13,13 +13,17 @@ import { usePhone } from '../phone';
  * Board's team and member names. After an install the item goes and a short line says the tool is installed, until
  * closed. An older core without tools.asks shows nothing.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
-const emit = defineEmits<{ count: [n: number] }>();
+/** only: this one ask and no other (the "Before you leave" list answers one request per line). */
+const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string; only?: string | number }>();
+const emit = defineEmits<{ count: [n: number]; answered: []; said: [message: string] }>();
 /** A phone: the banner's cards edge to edge; App.vue's .banners box holds every banner in at most 40% of the screen (it scrolls). */
 const phone = usePhone();
 
 const asks = ref<ToolAsk[]>([]);
-const shown = computed(() => asks.value.filter((a) => (!props.team || a.team === props.team) && (!props.member || a.memberName === props.member)));
+const shown = computed(() => asks.value.filter((a) => (!props.team || a.team === props.team) && (!props.member || a.memberName === props.member)
+  && (props.only === undefined || String(a.id) === String(props.only))));
+function installed(r: ToolInstallResult) { done.value = r; emit('said', r.message); }
+async function answered() { await load(); emit('answered'); }
 watch(() => shown.value.length, (n) => emit('count', n), { immediate: true });
 /** The last install that finished here: its message, shown until closed. */
 const done = ref<ToolInstallResult | null>(null);
@@ -58,7 +62,7 @@ defineExpose({ load });
 <template>
   <section v-if="shown.length || done" class="tool-asks" :class="{ banner, phone }" data-test="tool-asks">
     <p v-if="banner && shown.length" class="title"><b>Needs you</b>: {{ shown.length === 1 ? 'an agent asks' : `${shown.length} agents ask` }} for a developer tool</p>
-    <ToolAskCard v-for="a in shown" :key="a.id" :ask="a" :api="api" @installed="done = $event" @answered="load" />
+    <ToolAskCard v-for="a in shown" :key="a.id" :ask="a" :api="api" @installed="installed" @answered="answered" />
     <p v-if="done" class="done small" data-test="tool-ask-done" role="status">
       {{ done.message }} <button class="link small" data-test="tool-ask-done-close" @click="done = null">Close</button>
     </p>

@@ -467,6 +467,32 @@ export interface NeedsYouBlocked {
 export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */
 export interface NeedsYouList { entries: NeedsYouEntry[] }
+/** What a line of a deliverable's list needs (needs.outlook). */
+export type OutlookKind = 'program' | 'cloud' | 'host' | 'folder' | 'tool' | 'sign-in' | 'merge' | 'decision' | 'other';
+/** Where a line stands, worked out by the core. expected: not asked yet, which approves nothing. */
+export type OutlookState = 'waiting' | 'allowed' | 'declined' | 'done' | 'expected';
+/** The waiting request behind a line: its id exactly as the method that answers it takes it. approval: a program or CLI/API call. */
+export interface OutlookAsk { kind: 'question' | 'approval' | 'network' | 'tool' | 'folder' | 'blocked'; id: string | number }
+export interface OutlookLine {
+  key: string; kind: OutlookKind; what: string; when: string | null; state: OutlookState; ask: OutlookAsk | null;
+  /** When the request was made (ISO UTC). */
+  since: string | null;
+  /** The deliverable's cards held until it is answered. */
+  cards: { card: Ident; title: string }[];
+}
+export interface OutlookDeliverable {
+  deliverable: Ident; title: string; item: string | null;
+  /** False: its Manager gave no list, so what it will need is not known. */
+  listed: boolean;
+  updatedAt: string | null; lines: OutlookLine[];
+}
+export interface OutlookTeam {
+  teamId: TeamUid; team: string; deliverables: OutlookDeliverable[];
+  /** The team's waiting asks that belong to no open deliverable. */
+  other: OutlookLine[];
+}
+/** needs.outlook: what waits for the person now and what will probably be asked, over open deliverables. Read only. */
+export interface NeedsOutlook { at: string; waiting: number; expected: number; unlisted: number; teams: OutlookTeam[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: Ident[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */

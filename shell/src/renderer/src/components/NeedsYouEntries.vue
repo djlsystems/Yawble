@@ -22,8 +22,9 @@ import { copyCodeFrom, renderMarkdown } from '../markdown';
  * "Show more" the ask as Markdown, its web links and files. Open shows the deliverable on the Deliverables page. An
  * older core (no app.needsYou) shows nothing.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; team?: string }>();
-const emit = defineEmits<{ count: [n: number] }>();
+/** only: this deliverable's blocked report and nothing else (the "Before you leave" list answers one request per line). */
+const props = defineProps<{ api: YawbleApi; pollMs?: number; team?: string; only?: { teamId: string; deliverable: string | number } }>();
+const emit = defineEmits<{ count: [n: number]; answered: [] }>();
 
 const entries = ref<NeedsYouEntry[]>([]);
 const error = ref<string | null>(null);
@@ -35,7 +36,8 @@ const note = ref('');
 const replies = ref<Record<string, string>>({});
 
 const keyOf = (e: NeedsYouEntry) => `${e.kind}:${e.teamId}:${e.deliverable}`;
-const shown = computed(() => entries.value.filter((e) => !props.team || e.team === props.team));
+const shown = computed(() => entries.value.filter((e) => (!props.team || e.team === props.team)
+  && (!props.only || (e.kind === 'blocked' && String(e.teamId) === String(props.only.teamId) && String(e.deliverable) === String(props.only.deliverable)))));
 watch(() => shown.value.length, (n) => emit('count', n), { immediate: true });
 
 let loading = false;
@@ -84,6 +86,7 @@ async function run(key: string, call: () => Promise<unknown>, onError?: (err: un
   try {
     await call();
     await load();
+    emit('answered');
   } catch (err) { error.value = onError ? onError(err) : errorText(err); } finally { busy.value = null; }
 }
 
@@ -127,6 +130,7 @@ async function closeListed(e: NeedsYouBlocked) {
     }
     if (failed.length) error.value = `Could not close ${failed.join('; ')}.`;
     await load();
+    emit('answered');
   } finally { busy.value = null; }
 }
 /** Keep open: one plain sentence to the Manager naming them; it settles the ask. */
