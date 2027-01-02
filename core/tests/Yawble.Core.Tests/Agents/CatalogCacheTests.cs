@@ -1,8 +1,12 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
+using System.Text.Json.Nodes;
 using Xunit;
 using Yawble.Core.Agents;
+using Yawble.Core.Launch;
+using Yawble.Core.Provenance;
+using Yawble.Core.Tests.Launch;
 
 namespace Yawble.Core.Tests.Agents;
 
@@ -48,6 +52,8 @@ public sealed class CatalogCacheTests : IDisposable
         private readonly List<ManualTimer> _timers = [];
         public DateTimeOffset Now { get; set; } = new(2026, 12, 15, 12, 0, 0, TimeSpan.Zero);
         public override DateTimeOffset GetUtcNow() => Now;
+        /// <summary>A timer is set: the loop is in its next wait, so advancing the clock reaches it.</summary>
+        public bool Waiting { get { lock (_gate) return _timers.Any(t => t.Due is not null); } }
 
         public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
         {
@@ -429,19 +435,106 @@ public sealed class CatalogCacheTests : IDisposable
     }
 
     [Fact]
-    public void Due_WhenMissing_OrOverADayOld()
+    public void Due_WhenMissing_OrSixHoursOld()
     {
         var (r, store, _, clock) = Make(_ => Ok(Json()));
         Assert.True(r.Due());
         var body = B(Json());
-        store.Save(body, CatalogJson.Parse(body, out _)!, null, clock.Now.AddHours(-23));
+        store.Save(body, CatalogJson.Parse(body, out _)!, null, clock.Now.AddHours(-6).AddMinutes(1));
         Assert.False(r.Due());
-        store.Touch(clock.Now.AddHours(-24));
+        store.Touch(clock.Now.AddHours(-6));
         Assert.True(r.Due());
     }
 
     [Fact]
-    public async Task Run_FetchesAtStartWhenDue_ThenDailyWithJitter_AndBacksOffOnFailure()
+    public void TheInterval_IsAtMostSixAndAHalfHours_AndARetryNeverWaitsLonger()
+    {
+        Assert.Equal(TimeSpan.FromHours(6.5), CatalogRefresher.Every + CatalogRefresher.MaxJitter);
+        Assert.True(CatalogRefresher.MaxRetry <= CatalogRefresher.Every);
+    }
+
+    [Fact]
+    public async Task Run_ARetryAfterLongerThanTheInterval_WaitsTheIntervalOnly()
+    {
+        var calls = 0;
+        var (r, _, _, clock) = Make(_ =>
+        {
+            calls++;
+            var busy = new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            busy.Headers.RetryAfter = new RetryConditionHeaderValue(TimeSpan.FromHours(48));
+            return busy;
+        });
+        using var cts = new CancellationTokenSource();
+        var run = r.RunAsync(cts.Token);
+        await Until(() => calls == 1 && clock.Waiting);
+        clock.Advance(CatalogRefresher.Every - TimeSpan.FromMinutes(1));
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+        Assert.Equal(1, calls);
+        clock.Advance(TimeSpan.FromMinutes(1));
+        await Until(() => calls == 2);
+        cts.Cancel();
+        await run;
+    }
+
+    /// <summary>The background fetch brings a changed list to the pickers' call by itself: no restart, no refresh asked for.</summary>
+    [Fact]
+    public async Task Run_AChangedList_ReachesAgentsModels_WithinTheInterval()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var calls = 0;
+        var (r, _, _, clock) = Make(_ => { calls++; return Ok(Json(calls, model: "m-" + calls), $"\"e{calls}\""); }, () => 1);
+        await using var kit = await LaunchKit.StartAsync();
+        var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, new ModelCatalog(clock: clock, published: () => r.Current().Document),
+            kit.Clis, kit.Records, new SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        async Task<string[]> Models()
+        {
+            using (Actor.Use(Actor.Window))
+                return [.. (await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "claude" }, ct))!["models"]!.AsArray().Select(m => m!.GetValue<string>())];
+        }
+
+        using var cts = new CancellationTokenSource();
+        var run = r.RunAsync(cts.Token);
+        await Until(() => calls == 1 && clock.Waiting);
+        Assert.Equal(["m-1"], await Models());
+        clock.Advance(TimeSpan.FromHours(6.5)); // the longest wait between two checks
+        await Until(() => calls == 2 && clock.Waiting);
+        Assert.Equal(["m-2"], await Models());
+        cts.Cancel();
+        await run;
+    }
+
+    /// <summary>The clock stands still: the kept list is seconds old, and the changed one is answered all the same.</summary>
+    [Fact]
+    public async Task AChangedList_ReachesAgentsModels_AtOnce_WithoutWaitingForTheKeptListToAge()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var body = Json(1, model: "m-1");
+        var (r, _, _, clock) = Make(_ => Ok(body));
+        await using var kit = await LaunchKit.StartAsync();
+        var catalog = new ModelCatalog(clock: clock, published: () => r.Current().Document);
+        r.Changed += catalog.Forget;
+        var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, catalog, kit.Clis, kit.Records, new SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        async Task<string[]> Models()
+        {
+            using (Actor.Use(Actor.Window))
+                return [.. (await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "claude" }, ct))!["models"]!.AsArray().Select(m => m!.GetValue<string>())];
+        }
+
+        await r.RefreshAsync(ct);
+        Assert.Equal(["m-1"], await Models());
+        body = Json(2, model: "m-2");
+        Assert.Equal(["m-1"], await Models()); // not fetched yet
+        await r.RefreshAsync(ct);
+        Assert.Equal(["m-2"], await Models());
+    }
+
+    private sealed class NoTerminal : IUpdateTerminal
+    {
+        public void Open(string title, IReadOnlyList<string> command) => throw new InvalidOperationException("no terminal in this test");
+    }
+
+    [Fact]
+    public async Task Run_FetchesAtStartWhenDue_ThenEverySixHoursWithJitter_AndBacksOffOnFailure()
     {
         var calls = 0;
         var fail = false;
@@ -451,21 +544,21 @@ public sealed class CatalogCacheTests : IDisposable
         var r = new CatalogRefresher(store, new CatalogClient("https://example.test/c", http), clock, () => 0.5);
         using var cts = new CancellationTokenSource();
         var run = r.RunAsync(cts.Token);
-        await Until(() => calls == 1);
-        // 24 h + half an hour of jitter: not yet at 24 h, then fetched.
-        clock.Advance(TimeSpan.FromHours(24));
+        await Until(() => calls == 1 && clock.Waiting);
+        // 6 h + a quarter of an hour of jitter: not yet at 6 h, then fetched.
+        clock.Advance(TimeSpan.FromHours(6));
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(1, calls);
-        clock.Advance(TimeSpan.FromMinutes(30));
-        await Until(() => calls == 2);
+        clock.Advance(TimeSpan.FromMinutes(15));
+        await Until(() => calls == 2 && clock.Waiting);
         fail = true;
-        clock.Advance(TimeSpan.FromHours(24.5));
-        await Until(() => calls == 3);
+        clock.Advance(TimeSpan.FromHours(6.25));
+        await Until(() => calls == 3 && clock.Waiting);
         clock.Advance(TimeSpan.FromSeconds(59));
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(3, calls);
         clock.Advance(TimeSpan.FromSeconds(1)); // 1 minute
-        await Until(() => calls == 4);
+        await Until(() => calls == 4 && clock.Waiting);
         clock.Advance(TimeSpan.FromMinutes(1.9)); // the next wait is 2 minutes
         await Task.Delay(50, TestContext.Current.CancellationToken);
         Assert.Equal(4, calls);
@@ -489,7 +582,7 @@ public sealed class CatalogCacheTests : IDisposable
         var run = r.RunAsync(cts.Token);
         await Task.Delay(100, TestContext.Current.CancellationToken);
         Assert.Equal(0, calls);
-        clock.Advance(TimeSpan.FromHours(22));
+        clock.Advance(TimeSpan.FromHours(4)); // 6 hours after the saved copy's fetch
         await Until(() => calls == 1);
         cts.Cancel();
         await run;

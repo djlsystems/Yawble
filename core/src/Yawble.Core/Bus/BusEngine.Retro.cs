@@ -138,7 +138,7 @@ public sealed partial class BusEngine
             var leases = _lease.LeaseUsesOf(correlation).Where(l => window is null || ((sinceAt is null || l.AskedAt > sinceAt) && (untilAt is null || l.AskedAt <= untilAt))).ToList();
             return new DigestInput(correlation, team, state, thread, runs, [], leases, testers, now, manager,
                 time?.MostWaitedOn, DeliverableCards(correlation, fullThread))
-            { HostRunWait = time?.HostRunWait, Window = window?.Label ?? "whole deliverable" };
+            { HostRunWait = time?.HostRunWait, WaitedForYou = time?.WaitedForYou, Window = window?.Label ?? "whole deliverable" };
         }
     }
 

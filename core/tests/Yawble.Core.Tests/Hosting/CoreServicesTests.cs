@@ -425,6 +425,18 @@ public class CoreServicesTests
         Assert.Equal(before!["needsYou"]!.GetValue<int>() - 1, overview!["needsYou"]!.GetValue<int>());
     }
 
+    /// <summary>A newly fetched catalog makes the pickers' lists forget what they kept: the composed core joins the two.</summary>
+    [Fact]
+    public async Task AChangedModelCatalog_IsToldToThePickersLists()
+    {
+        await using var composed = await Composed.StartAsync();
+        var field = typeof(Yawble.Core.Agents.CatalogRefresher).GetField("Changed",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var changed = Assert.IsType<Action>(field!.GetValue(composed.Core.PublishedModels));
+        Assert.Contains(changed.GetInvocationList(), d =>
+            d.Target is Yawble.Core.Agents.ModelCatalog && d.Method.Name == nameof(Yawble.Core.Agents.ModelCatalog.Forget));
+    }
+
     [Fact]
     public async Task DisposingGivesTheServicesBack_TheLastMadeFirst()
     {

@@ -185,8 +185,8 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
           <option v-for="c in agents" :key="c.id" :value="c.id" :disabled="!!models.agentReason(c.id)">{{ models.agentText(c.id, c.label) }}</option>
           <option v-if="!agents.some((o) => o.id === r.agent)" :value="r.agent">{{ models.agentText(r.agent, cliLabel(r.agent)) }}</option>
         </select>
-        <AgentModelPicker :key="`${i}-${r.agent}-${models.modelsOf(r.agent).length}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
-          :default-label="models.defaultLabel(r.agent)" :offered="models.offeredOf(r.agent)" :note="false" :class="{ off: readOnly }" @update:model-value="setModel(r, $event)" />
+        <AgentModelPicker :key="`${i}-${r.agent}`" :model-value="r.model ?? ''" class="model" :test-id="`${testId}-model-${i}`" :models="models.modelsOf(r.agent)"
+          :default-label="models.defaultLabel(r.agent)" :offered="models.offeredOf(r.agent)" :note="false" :class="{ off: readOnly }" @open="models.loadModels(r.agent)" @update:model-value="setModel(r, $event)" />
         <select :value="balanceOf(r)" :aria-label="`Row ${i + 1} how many`" :data-test="`${testId}-balance-${i}`" :disabled="readOnly"
           @change="setBalance(r, ($event.target as HTMLSelectElement).value as HireBalance)">
           <option value="none">Any number</option>
@@ -231,9 +231,9 @@ function add() { if (props.dialogs) openDialog(null); else addInline(); }
             </select>
           </label>
           <label>Model
-            <AgentModelPicker :key="`${draft.agent}-${models.modelsOf(draft.agent).length}`" :model-value="draft.model ?? ''" class="model" :test-id="`${testId}-model`" :models="models.modelsOf(draft.agent)"
+            <AgentModelPicker :key="draft.agent" :model-value="draft.model ?? ''" class="model" :test-id="`${testId}-model`" :models="models.modelsOf(draft.agent)"
               :default-label="models.defaultLabel(draft.agent)" :offered="models.offeredOf(draft.agent)" :note="false" :class="{ off: readOnly }"
-              @update:model-value="setDraftModel" @incomplete="incomplete = $event" />
+              @open="models.loadModels(draft.agent)" @update:model-value="setDraftModel" @incomplete="incomplete = $event" />
           </label>
           <NotOfferedNotice :api="api" :agent="draft.agent" :model="draft.model" :profiles="models.profiles.value" :disabled="readOnly" @switch="switchDraft" />
           <label>How many
