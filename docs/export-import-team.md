@@ -377,7 +377,8 @@ A Connection, a mailbox, a command-line tool, an MCP server, an API or a website
 [Connect this team](#connect-this-team) and in [Ready on this computer](#ready-on-this-computer). A row that offers others has it too, for when none of them is
 the one you want. It opens one dialog that walks you through making it:
 
-1. **What it is**: its name, what it is for, what in the team needs it, what to get, and the file's note.
+1. **What it is**: its name, what it is for, an API's documentation address in the file, what in the team needs it, what to
+   get, and the file's note.
 2. **Check the service.** You confirm where the sign-in goes: the IMAP and SMTP servers of an email account, the site of a
    website login, or the provider of an OAuth sign-in. The file gives a mailbox's servers; it has no address for a website
    or OAuth Connection, so you type it. A part the file hid or cut is named and left empty. No password or secret field and
@@ -399,9 +400,9 @@ Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fill
   When it is not signed in, sign in in a terminal from the dialog and press **Check again**, or link it as it is. When it
   is not found, the dialog shows how to install `gh`, `git` or `az` (you run that yourself), and **Look again**. In the
   window on the computer itself, **Choose file…** picks the program's file instead; **Approve and run** then runs it.
-- **An MCP server on this computer.** You confirm the program and its arguments, one per line. When the file left the
-  arguments out, type them or say that it takes none. The dialog then shows the exact file, arguments and folder. You type
-  the values of its variables, or pick or make the Connection it uses. **Approve and run** saves the server, starts that
+- **An MCP server on this computer.** You confirm the program and its arguments, one per line. Each line has its
+  number beside it; a long argument goes on under the same number. When the file left the arguments out, type them or say
+  that it takes none. The dialog then shows the exact file, arguments and folder. You type the values of its variables, or pick or make the Connection it uses. **Approve and run** saves the server, starts that
   program and reads its tools.
 - **An MCP server at an address.** You confirm the address. Then you give its token, or sign in in the browser, as the file
   says, and the dialog calls the server. A server of that name that is already here is never changed: give this one
@@ -487,6 +488,8 @@ is not listed. The team can work while items are open.
   and this box included, without restarting the app. This needs no secret to be read.
 - A Connection or an integration you left for later, or whose link failed, has the same row here as in
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
+  For one that is not on this computer, the item says to press **Set up**; where that button is not shown, it says to set
+  it up in **Settings > Integrations** first.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
 - A Connection that a program reads and that is not on this computer at all is listed once, by that row: it names the

@@ -13,7 +13,7 @@ import { closeReady, readyClosed, reopenReady } from '../readyClosed';
 import { addReadyNotes, closeReadyNotes, readyNotes } from '../readyNotes';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
-import { nextToSetUp, type RulesOffer } from '../setupEntry';
+import { nextToSetUp, offersSetUp, type RulesOffer } from '../setupEntry';
 import type { ImportLink, LinkCandidate, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -23,6 +23,7 @@ import type { YawbleApi } from '../../../shared/ipc';
  * An item about a Connection or integration of the file has the import's link row with a Link button (teams.readyLink);
  * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row. While the entry is
  * `missing`, the core's `fails` and `fix` say that it is not on this computer and what to do: the row does not repeat it.
+ * The core's `fix` sends the person to Settings; where the row has the Set up button, the fix is to press that (fixText).
  * The X closes the box to one small line that opens it again; it comes back by itself when it lists something new (readyClosed.ts).
  * What a link did not take over (the core's notes) stays above it until closed, also once the box is gone (readyNotes.ts).
  */
@@ -39,6 +40,9 @@ function saysItAll(it: ReadyItem): boolean {
   const agent = notOfferedItem(it, notOffered.value);
   return !!agent && it.fails.includes(agent.notice);
 }
+
+const fixText = (it: ReadyItem): string =>
+  (it.link?.state === 'missing' && offersSetUp(it.link) ? 'press Set up below. It takes you through each step and links it to this team.' : it.fix);
 
 const choices = useLinkChoices(() => props.items.flatMap((i) => (i.link ? [i.link] : [])));
 /** The key of the entry being linked: one at a time. */
@@ -141,8 +145,8 @@ async function keepValue(it: ReadyItem) {
 
 <template>
   <div v-if="teamId && readyNotes(teamId).length" class="ready notes" role="status" data-test="ready-notes">
+    <div class="said"><p v-for="n in readyNotes(teamId)" :key="n" class="small warn"><bdi>{{ n }}</bdi></p></div>
     <button type="button" class="close" aria-label="Close this note" title="Close" data-test="ready-notes-close" @click="closeReadyNotes(teamId)">✕</button>
-    <p v-for="n in readyNotes(teamId)" :key="n" class="small warn"><bdi>{{ n }}</bdi></p>
   </div>
   <button v-if="items.length && teamId && readyClosed(teamId, items)" type="button" class="reopen small muted" data-test="ready-reopen" @click="reopenReady(teamId)">Ready on this computer: {{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</button>
   <section v-else-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
@@ -154,7 +158,7 @@ async function keepValue(it: ReadyItem) {
         <div class="small" data-test="ready-fails"><template v-if="it.unchecked || saysItAll(it)">{{ it.fails }}</template><template v-else><span class="warn">{{ toCheck(it) ? 'To check:' : 'Fails until done:' }}</span> {{ it.fails }}</template></div>
         <ReadyValues v-if="it.what === 'connection' || it.what === 'mcpEnv' || it.what === 'signIn'" :item="it" :api="api" @saved="emit('linked')" />
         <ReadyAllow v-if="it.what === 'integration' || it.what === 'program'" :item="it" :team-id="teamId" :api="api" @allowed="emit('linked')" />
-        <div v-if="!saysItAll(it) && !(!readOnly && (fieldsTypable(it) || it.what === 'integration' || it.what === 'program'))" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ it.fix }}</div>
+        <div v-if="!saysItAll(it) && !(!readOnly && (fieldsTypable(it) || it.what === 'integration' || it.what === 'program'))" class="small" data-test="ready-fix"><span class="muted">Fix:</span> {{ fixText(it) }}</div>
         <div v-if="canKeep(it)" class="small keep">
           <button type="button" data-test="ready-keep" :disabled="keeping !== null" @click="keepValue(it)"><BusyLabel :busy="keeping === it.name" text="Keeping...">Keep this value</BusyLabel></button>
           <p v-if="keepRefused?.name === it.name" class="error small" role="alert" data-test="ready-keep-refused">{{ keepRefused.text }}</p>
@@ -174,8 +178,9 @@ async function keepValue(it: ReadyItem) {
 
 <style scoped>
 .ready { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 6px 12px; margin: 8px 0; background: var(--surface); }
-.notes { display: flex; flex-direction: column; overflow-wrap: anywhere; }
-.notes .close { align-self: flex-end; }
+.notes { display: flex; align-items: flex-start; gap: 6px; overflow-wrap: anywhere; }
+.said { flex: 1; min-width: 0; align-self: center; }
+.notes .close { flex: none; }
 .title { display: flex; align-items: baseline; gap: 6px; margin: 2px 0; font-size: 13px; }
 .close { margin-left: auto; border: 0; background: none; color: var(--muted); padding: 2px 6px; cursor: pointer; }
 .close:hover { color: inherit; }

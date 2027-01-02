@@ -52,6 +52,9 @@ const guide = keyGuide(props.link);
 const unknownService = !serviceFields(props.link).some((f) => f.value);
 const accountNote = props.link.setup?.uses?.note ?? '';
 const missing = missingParts(props.link);
+// Its one-line field cuts a long one, so what the file says is written out in full; the service's own address already is.
+const docsFromFile = serviceFields(props.link).find((f) => f.key === 'docsUrl')?.value.trim() ?? '';
+const docsShown = docsFromFile === props.link.service.trim() ? '' : docsFromFile;
 const asked = computed(() => props.link.fields.map((f) => f.label || f.key).join(', '));
 const focusFirst = () => { body.value?.querySelector<HTMLElement>('[data-focus] input, [data-focus] button')?.focus(); };
 // on opening, the first field is the service's, when there is one
@@ -131,6 +134,7 @@ function close() {
         <section data-test="setup-what">
           <div><span class="muted">{{ linkTypeWords(link.type) }}:</span> <b><bdi>{{ link.name }}</bdi></b></div>
           <div class="small"><span class="muted">For:</span> <bdi v-if="link.service">{{ link.service }}</bdi><template v-else>a service the file does not name</template><template v-if="link.account"> · <bdi>{{ link.account }}</bdi></template></div>
+          <div v-if="docsShown" class="small" data-test="setup-docs-from-file"><span class="muted">Documentation address in the file:</span> <bdi>{{ docsShown }}</bdi></div>
           <div v-if="link.neededBy.length" class="small"><span class="muted">Needed by:</span> <bdi>{{ link.neededBy.join(', ') }}</bdi></div>
           <div v-if="asked" class="small"><span class="muted">What to get:</span> <bdi>{{ asked }}</bdi></div>
           <div v-if="link.note" class="note small" data-test="setup-note-from-file"><span class="muted">Note from the file</span><div><bdi>{{ link.note }}</bdi></div></div>
@@ -143,7 +147,11 @@ function close() {
           <p v-if="missing.length" class="small warn" data-test="setup-missing-parts">Left out of the file (hidden or cut), so not filled in: {{ missing.join(', ') }}.</p>
           <template v-for="f in fields" :key="f.key">
             <label class="small field">{{ f.label }}
-              <textarea v-if="f.list" v-model="f.value" class="mono" rows="4" wrap="off" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
+              <!-- The same lines under the text give the box its height and each argument its number: a long one wraps under one number. -->
+              <span v-if="f.list" class="args mono" data-test="setup-args-box">
+                <textarea v-model="f.value" class="mono" rows="1" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
+                <span class="lines-of" aria-hidden="true"><span v-for="(l, i) in f.value.split('\n')" :key="i" class="line" :data-n="i + 1" data-test="setup-args-line"><span class="ghost">{{ l || ' ' }}</span></span></span>
+              </span>
               <input v-else v-model="f.value" class="mono" spellcheck="false" autocomplete="off" :disabled="busy || !!done" :data-test="`setup-service-${f.key}`" @input="edited" />
             </label>
             <template v-if="f.lost && !f.value.trim()">
@@ -200,7 +208,17 @@ section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .field { display: flex; flex-direction: column; gap: 2px; }
-.field textarea { resize: vertical; white-space: pre; }
+/* The arguments: the box grows from 4 lines to 12, then it scrolls, not the textarea in it. Both layers wrap the same. */
+.args { display: grid; align-items: stretch; max-height: calc(12lh + 10px); overflow: hidden auto; line-height: 1.5; border: 1px solid var(--line); border-radius: 5px; }
+.args:has(textarea:focus-visible) { outline: 2px solid var(--focus); outline-offset: 1px; }
+.args textarea, .lines-of { grid-area: 1 / 1; min-width: 0; margin: 0; padding: 4px 6px 4px 34px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; word-break: normal; }
+.args textarea { border: 0; border-radius: 0; outline: 0; resize: none; overflow: hidden; }
+.lines-of { display: block; min-height: calc(4lh + 8px); pointer-events: none; }
+.line { display: block; position: relative; }
+.line::before { content: attr(data-n); position: absolute; left: -34px; width: 26px; text-align: right; color: var(--muted); }
+.ghost { visibility: hidden; }
+/* a phone's fields have 16 px text (styles.css) */
+@media (max-width: 759.98px) { .args { font-size: 16px; } }
 .check { display: flex; gap: 5px; align-items: center; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .note { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }

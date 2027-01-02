@@ -16,6 +16,7 @@
 //     The step draws the buttons of its own part; the frame draws them only before the confirmation and at the end.
 import type { Connection, ImportLink, LinkCandidate, LinkTarget, LinkType, LinkUses, SetupConnectionKind } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
+import { readOnly } from './remoteAccess';
 
 // ---- which entries the dialog can walk through
 
@@ -41,8 +42,10 @@ export function isRemoteServer(link: ImportLink): boolean {
 const OPEN_STATES: readonly string[] = ['missing', 'suggested', 'choose', 'checkByName'];
 export const isOpen = (link: ImportLink): boolean => OPEN_STATES.includes(link.state);
 
-/** Whether the row offers "Set up" (a read-only viewer is kept out by the row itself). */
+/** Whether the entry can be set up with the dialog, whoever is looking. */
 export const canSetUp = (link: ImportLink): boolean => isOpen(link) && !link.setup?.blocked && setupStepOf(link) !== null;
+/** Whether its row shows the "Set up" button (a read-only viewer can make nothing), and so whether a text may point to it. */
+export const offersSetUp = (link: ImportLink): boolean => !readOnly.value && canSetUp(link);
 
 const PART_WORDS: Record<string, string> = {
   address: 'the address', args: 'the arguments', label: 'a name or label', docsUrl: 'the documentation address', authName: 'the sign-in name',
