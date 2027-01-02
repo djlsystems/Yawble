@@ -134,10 +134,25 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
     on Trial, Pro and Enterprise, when both computers have Team moves on; the old team is archived only after the new
     one is active, and a cancel or failure puts everything back. When both computers have confirmed the words of Team moves,
     the move also makes the team's Connections, integrations and allowed actions on the new computer, with the team's
-    scripts working under their old names. Secrets go only when an Org Admin ticks Include secrets and you compare a key
-    code on both computers; afterwards you compare a package code, and for 14 days you can remove what the move made
-    ([Move team](move-team.md)). When the Yawble site restarts, is busy or cannot be reached, a move waits and tries
-    again, and stops only after 30 minutes without a success; time the computer spends asleep does not count.
+    scripts working under their old names. Secrets go only when an Org Admin ticks Include secrets. For 14 days you can
+    remove what the move made ([Move team](move-team.md)). The two computers check the package themselves:
+    - At the first move between two computers, both Yawble windows show one code. Compare it and choose **Same** in both;
+      with secrets, **Same** on the old computer also sends them. Later moves show no code, unless a key changed or a
+      computer no longer remembers the other.
+    - A later move with secrets asks once on the old computer, before anything is paused: **Send the secrets** or
+      **Don't send**.
+    - After the move the team's page on the new computer says **Package checked**, and the Teams list on the old one
+      says "Moved to" with the computer's name and "Package checked". If the old computer got no receipt, it shows a package
+      code and says when to compare it. A package that does not pass its check is not unpacked, and the team stays on the
+      old computer.
+    - A move without a check (one computer has an older Yawble, or you chose "Move without the check") works with codes:
+      a key code on both computers when secrets go, and a package code to compare afterwards. A new computer that has
+      compared a code before asks first: **Take it without the check** or **Stop the move**.
+    - The Cloud Link window shows this computer's ID and **Computers you compared codes with**, each with **Forget**; after
+      that the next move between the two asks you to compare a code again.
+
+    When the Yawble site restarts, is busy or cannot be reached, a move waits and tries again, and stops only after
+    30 minutes without a success; time the computer spends asleep does not count.
   - **Delete** removes a quiet team's members, queue, triggers, skills and Board cards. A repository folder you
     picked is never touched. Here and with **Delete** on a team's tile, the question names the scripts only this team
     uses. They stay on the Scripts page as **Unassigned**, unless you tick the box to delete them too (it starts

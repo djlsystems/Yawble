@@ -7,6 +7,7 @@ import { OUTLOOK_LABEL, useOutlookSupport } from '../outlook';
 import { callByName, errorText } from '../api';
 import type { CoreMethod } from '../../../shared/methods';
 import { useBusy } from '../busy';
+import { cloudNameText, moveChecked, moveUnconfirmed } from '../moveKey';
 import { memberCounts, teamState } from '../teamState';
 import { availableWidth, renderedWidth, syncTileSize, tileSize } from '../teamTileSize';
 import BusyLabel from './BusyLabel.vue';
@@ -241,6 +242,8 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
           <button class="card-open" @click="emit('open', t.id)">
             <strong class="card-name" :title="t.name">{{ t.name }}</strong>
             <span class="muted small">archived · {{ memberCounts(t) }}</span>
+            <!-- Only what a checked move adds; the code and what to do with it are on the team's page and in Details. -->
+            <span v-if="t.movedTo && (moveChecked(t) || moveUnconfirmed(t))" class="muted moved" data-test="archived-moved-to" :title="`Moved to ${t.movedTo}${cloudNameText({ cloudName: t.movedCloudName })}`"><span class="moved-name">Moved to {{ t.movedTo }}<bdi>{{ cloudNameText({ cloudName: t.movedCloudName }) }}</bdi></span> <span>· {{ moveChecked(t) ? 'Package checked' : 'No receipt: open the team' }}</span></span>
           </button>
           <div class="card-actions" data-test="card-actions">
               <button class="tile-btn" data-test="card-unarchive" :title="lab('teams.unarchive', t.id, 'Unarchive', 'Unarchiving…')" :aria-label="lab('teams.unarchive', t.id, 'Unarchive', 'Unarchiving…')" :disabled="cardBusy" @click.stop="teamAction('teams.unarchive', t.id)"><BusyLabel :busy="cardDoing('teams.unarchive', t.id)" :text="iconsOnly ? undefined : 'Unarchiving…'"><Icon name="unarchive" :size="16" /><span class="lbl">Unarchive</span></BusyLabel></button>
@@ -296,6 +299,9 @@ function clearSelection() { selection.value = { archived: false, ids: [] }; }
 .team-card:hover { border-color: var(--line-strong); }
 .card-open { flex: none; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; border: 0; background: transparent; padding: 0; text-align: left; cursor: pointer; max-width: 100%; }
 .card-open > .small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long computer name is cut, never what was checked: that goes to the next line. */
+.moved { display: flex; flex-wrap: wrap; gap: 0 4px; font-size: 12.5px; white-space: nowrap; }
+.moved-name { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-open:hover strong { color: var(--accent); }
 .card-actions { flex: none; display: flex; flex-wrap: nowrap; gap: 4px; align-items: center; margin-top: 6px; min-width: 0; }

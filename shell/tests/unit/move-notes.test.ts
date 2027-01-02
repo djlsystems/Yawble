@@ -75,6 +75,19 @@ describe('the box', () => {
     expect(w.get(dismissButton).attributes('aria-label')).toContain('package code');
   });
 
+  it('a checked package: said in place of the code, with both names, and Dismiss names it', () => {
+    const w = box({ from: 'Harbor', lines: [], checked: true });
+    expect(w.get('[data-test=move-package-checked]').text()).toBe('Package checked. It is the package Harbor made.');
+    expect(w.get(dismissButton).attributes('aria-label')).toBe('Dismiss the package check of this move');
+    expect(w.find('[data-test=move-notes-fold]').exists()).toBe(false);
+    mounted!.unmount();
+    const both = box({ from: 'Harbor', cloudName: 'Boathouse', lines: ['a'], checked: true, code: 'ABCDEFGHIJKLMNOPQRST' });
+    expect(both.get('[data-test=move-package-checked]').text()).toBe('Package checked. It is the package Harbor (the cloud now calls it Boathouse) made.');
+    expect(both.find('[data-test=move-package-code-box]').exists()).toBe(false);
+    expect(lines(both)).toEqual(['a']);
+    expect(both.get(dismissButton).attributes('aria-label')).toBe('Dismiss the things to know about this move');
+  });
+
   it('no code: no label and no empty place', () => {
     const w = box({ from: 'LAPTOP-7', lines: ['a'] });
     expect(w.find('[data-test=move-package-code-box]').exists()).toBe(false);
@@ -166,6 +179,34 @@ describe("on the team's page", () => {
     await w.get(dismissButton).trigger('click');
     await flushPromises();
     expect(shown(w)).toBe(false);
+  });
+
+  it('a checked package with nothing else shows the box on the page, and Dismiss clears it', async () => {
+    const { w } = page({ items: [], moveNotes: { from: 'Harbor', lines: [], checked: true } });
+    await flushPromises();
+    expect(w.get('[data-test=move-package-checked]').text()).toContain('Package checked.');
+    await w.get(dismissButton).trigger('click');
+    await flushPromises();
+    expect(shown(w)).toBe(false);
+  });
+
+  it('an archived team whose move was checked says so without a code; without a receipt, the code and what to do', async () => {
+    const { w } = page({ items: [] });
+    await flushPromises();
+    const moved = (over: object) => w.setProps({ team: { ...team('A'), archived: true, movedTo: 'Lantern', ...over } });
+    await moved({ movedChecked: true, movedCloudName: 'Boathouse' });
+    expect(w.get('[data-test=team-moved-to]').text()).toBe('Moved to Lantern (the cloud now calls it Boathouse) · Package checked.');
+    expect(w.find('[data-test=team-moved-code]').exists()).toBe(false);
+    await moved({ movedCode: 'ABCDEFGHIJKLMNOPQRST', movedUnconfirmed: true });
+    expect(w.get('[data-test=team-moved-to]').text()).toBe('Moved to Lantern.');
+    expect(w.get('[data-test=team-moved-code-value]').text()).toBe('ABCDE FGHIJ KLMNO PQRST');
+    expect(w.get('[data-test=team-moved-no-receipt]').text()).toBe('Lantern sent no receipt. If Lantern says Package checked, that is enough; otherwise compare the codes.');
+    expect(w.get('[data-test=team-moved-code]').text()).toContain('compare the codes. Compare it with');
+    // A checked move shows no code there, so this sentence would be a false alarm.
+    expect(w.get('[data-test=team-moved-code-text]').text()).not.toContain('shows no code');
+    await moved({ movedCode: 'ABCDEFGHIJKLMNOPQRST' });
+    expect(w.find('[data-test=team-moved-no-receipt]').exists()).toBe(false);
+    expect(w.get('[data-test=team-moved-code-text]').text()).toContain('If Lantern shows no code');
   });
 
   it('an archived team shows its package code beside Moved to, and none when there is none', async () => {

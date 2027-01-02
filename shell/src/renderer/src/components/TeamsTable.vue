@@ -4,7 +4,7 @@ import type { TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import type { BackgroundOp } from '../../../shared/methods';
 import { ago } from '../board/cards';
-import { groupedCode } from '../moveKey';
+import { cloudNameText, groupedCode, moveChecked, moveCodeOf, moveUnconfirmed, noReceiptText } from '../moveKey';
 import { memberCounts, teamState } from '../teamState';
 import { lastActivity, nextTeamsSort, orderTeams } from '../teamsOrder';
 import { setTeamsSort, teamsSort, type TeamsSortKey } from '../teamsSort';
@@ -41,6 +41,9 @@ const phone = usePhone();
 
 /** The repository's folder name (the full path is the tooltip). */
 const repoName = (p: string | null) => (p ? p.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || p : '');
+
+/** What a checked move adds to "Moved to" can be long: then its lines wrap under the state instead of widening the table. */
+const movedWraps = (t: TeamSummary) => moveChecked(t) || moveUnconfirmed(t) || !!t.movedCloudName;
 
 // The kept sort (teamsSort.ts) in the shared order (teamsOrder.ts), so the Tiles show the same order.
 const rows = computed(() => orderTeams(props.teams, teamsSort.value));
@@ -103,8 +106,9 @@ function pick(id: TeamUid, e: MouseEvent) {
             </span>
           </td>
           <td class="st"><TeamStateChip :team="t" :hold="holdOf(t)" data-test="teams-state" /><StallLine v-if="!t.archived" class="st-stall" :stall="t.stall" />
-            <span v-if="t.archived && t.movedTo" class="muted small" data-test="teams-moved-to">Moved to {{ t.movedTo }}</span>
-            <span v-if="t.archived && t.movedTo && t.movedCode" class="muted small" data-test="teams-moved-code">Package code <code>{{ groupedCode(t.movedCode) }}</code></span></td>
+            <span v-if="t.archived && t.movedTo" class="muted small" :class="{ 'moved-wrap': movedWraps(t) }" data-test="teams-moved-to">Moved to {{ t.movedTo }}<bdi>{{ cloudNameText({ cloudName: t.movedCloudName }) }}</bdi>{{ moveChecked(t) ? ' · Package checked' : '' }}</span>
+            <span v-if="t.archived && t.movedTo && moveCodeOf(t)" class="muted small" :class="{ 'moved-wrap': movedWraps(t) }" data-test="teams-moved-code">Package code <code>{{ groupedCode(moveCodeOf(t)) }}</code></span>
+            <span v-if="t.archived && t.movedTo && moveUnconfirmed(t)" class="muted small moved-wrap" data-test="teams-moved-no-receipt">{{ noReceiptText(t.movedTo) }}</span></td>
           <td class="nowrap" data-test="teams-members">{{ memberCounts(t) }}</td>
           <td class="num" data-test="teams-running">{{ t.running }}</td>
           <td class="num" data-test="teams-queued">{{ t.queued }}</td>
@@ -152,6 +156,7 @@ th.num .sort { text-align: right; }
 .open { border: 0; background: transparent; padding: 0; font: inherit; font-weight: 600; color: var(--ink); cursor: pointer; text-align: left; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .open:hover { color: var(--accent); }
 .st { white-space: nowrap; }
+.moved-wrap { display: block; max-width: 320px; margin-top: 2px; white-space: normal; overflow-wrap: anywhere; }
 /* A stalled team: its stall line under the chip. */
 .st-stall { display: block; margin-top: 2px; }
 .repo { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

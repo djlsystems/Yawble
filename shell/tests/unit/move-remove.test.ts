@@ -80,6 +80,13 @@ describe('the button', () => {
     expect(f.calls[0]).toEqual({ method: 'teams.moveRemovePreview', params: { teamId: TEAM } });
   });
 
+  it('is there with a checked package and nothing else in the box', async () => {
+    const w = box(fake().api, undefined, { from: 'Harbor', lines: [], checked: true });
+    await flushPromises();
+    expect(w.find('[data-test=move-package-checked]').exists()).toBe(true);
+    expect(w.find('[data-test=move-remove-open]').exists()).toBe(true);
+  });
+
   it('is not there with no entry, with an older core, or with a failed read, and shows no error', async () => {
     for (const make of [() => fake({ preview: () => ({ items: [] }) }), () => fake({ preview: () => { throw refusal('unknown_method'); } }), () => fake({ preview: () => ({}) })]) {
       const w = box(make().api);

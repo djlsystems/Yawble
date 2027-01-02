@@ -19,7 +19,7 @@ import OutlookDialog from './OutlookDialog.vue';
 import { OUTLOOK_LABEL, useOutlookSupport } from '../outlook';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { groupedCode } from '../moveKey';
+import { cloudNameText, groupedCode, moveChecked, moveCodeOf, moveUnconfirmed, noReceiptText } from '../moveKey';
 import { tellErrorText } from '../tellErrors';
 import { type AgentCliId } from '../agentClis';
 import { useAgentOptions } from '../agentOptions';
@@ -154,8 +154,8 @@ function refreshReady(id: TeamUid): Promise<void> {
       if (mine <= notesAfter) return;
       notesAfter = mine;
       const notes = r?.moveNotes;
-      // Lines, or only a package code: either one shows the box.
-      setIfChanged(moveNotes, notes && Array.isArray(notes.lines) && (notes.lines.length || (typeof notes.code === 'string' && notes.code)) ? notes : null);
+      // Lines, only a package code, or only a checked package: each one shows the box.
+      setIfChanged(moveNotes, notes && Array.isArray(notes.lines) && (notes.lines.length || (typeof notes.code === 'string' && notes.code) || notes.checked === true) ? notes : null);
     },
     () => { /* no checklist */ });
 }
@@ -508,11 +508,13 @@ defineExpose({ refresh, openDocuments });
       </div>
     </header>
     <p v-if="team.archived" class="paused" data-test="team-archived">This team is archived: it does no work and takes no instructions. Unarchive it from Settings.
-      <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}.</span>
-      <span v-if="team.movedTo && team.movedCode" data-test="team-moved-code">
-        Package code: <code data-test="team-moved-code-value" aria-label="Package code">{{ groupedCode(team.movedCode) }}</code>.
+      <span v-if="team.movedTo" data-test="team-moved-to">Moved to {{ team.movedTo }}<bdi>{{ cloudNameText({ cloudName: team.movedCloudName }) }}</bdi>{{ moveChecked(team) ? ' · Package checked' : '' }}.</span>
+      <span v-if="team.movedTo && moveCodeOf(team)" data-test="team-moved-code">
+        Package code: <code data-test="team-moved-code-value" aria-label="Package code">{{ groupedCode(moveCodeOf(team)) }}</code>.
+        <template v-if="moveUnconfirmed(team)"><span data-test="team-moved-no-receipt">{{ noReceiptText(team.movedTo) }}</span>{{ ' ' }}</template>
         <span data-test="team-moved-code-text">Compare it with the code in Move notes of this team on <bdi>{{ team.movedTo }}</bdi>, in the two computers' own windows only: a page of the cloud can show any text.
-          If <bdi>{{ team.movedTo }}</bdi> shows no code, it has an older version of Yawble or the package was changed on the way. Check its version there.</span>
+          <!-- Not for a checked move: there the new computer shows no code because the package passed. -->
+          <template v-if="!moveUnconfirmed(team)">If <bdi>{{ team.movedTo }}</bdi> shows no code, it has an older version of Yawble or the package was changed on the way. Check its version there.</template></span>
       </span></p>
     <p v-else-if="team.paused" class="paused" data-test="team-paused">
       This team is paused: what it is told waits and runs when you resume it.
@@ -745,7 +747,7 @@ h2 { font-size: 16px; margin: 0; }
   .tell input.grow { flex: 1 1 0; min-width: 0; }
   .tell button { flex: none; min-width: 44px; padding: 0 10px; }
   .add input, .add select, .add button { min-height: 44px; box-sizing: border-box; }
-  .paused { flex-wrap: wrap; }
+  .paused { flex-wrap: wrap; overflow-wrap: anywhere; }
   .thumb .x { width: 32px; height: 32px; line-height: 32px; font-size: 13px; }
 }
 /* A phone on its side (a screen well under 500 px tall): the header and the Tell row share one row, and the gaps between

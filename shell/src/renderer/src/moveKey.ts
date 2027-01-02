@@ -1,5 +1,5 @@
 import type {
-  MoveFailedRow, MoveKeyRow, MovePairRow, MoveSendRow, MoveUncheckedRow, MoveWaitRow,
+  MoveFailedRow, MoveKeyRow, MovePairRow, MoveSendRow, MoveUncheckedRow, MoveWaitRow, TeamSummary,
 } from '../../shared/coreTypes';
 import { errorCode, errorText } from './api';
 import { dueDateText } from './policyView';
@@ -40,6 +40,14 @@ export const rowKey = (r: MoveWaitRow): string =>
 export const otherName = (r: MoveWaitRow): string => r.target ?? r.source ?? '';
 /** What follows that name once in a notice, when the cloud calls the computer something else. */
 export const cloudNameText = (r: { cloudName?: string }): string => (r.cloudName ? ` (the cloud now calls it ${r.cloudName})` : '');
+/** An archived team's move whose new computer confirmed the package. */
+export const moveChecked = (t: TeamSummary): boolean => t.movedChecked === true;
+/** The package code to show for an archived team's move; none when its package was confirmed. */
+export const moveCodeOf = (t: TeamSummary): string => (moveChecked(t) ? '' : t.movedCode ?? '');
+/** A checked move whose new computer sent no receipt: the code is shown, with what to do. */
+export const moveUnconfirmed = (t: TeamSummary): boolean => t.movedUnconfirmed === true && !!moveCodeOf(t);
+export const noReceiptText = (newComputer: string): string =>
+  `${newComputer} sent no receipt. If ${newComputer} says Package checked, that is enough; otherwise compare the codes.`;
 /** The day two computers were compared, in the person's own format. */
 export const comparedDay = (iso: string): string => dueDateText(iso);
 

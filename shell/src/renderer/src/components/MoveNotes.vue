@@ -5,7 +5,7 @@ import MoveRemoveDialog from './MoveRemoveDialog.vue';
 import { errorText } from '../api';
 import { needsTitle } from '../backgroundOps';
 import { readOnly } from '../remoteAccess';
-import { groupedCode } from '../moveKey';
+import { cloudNameText, groupedCode } from '../moveKey';
 import { DISMISS_ENDS_OFFER, normalizePreview } from '../moveRemove';
 import { setIfChanged } from '../usePoll';
 import type { MoveNotes, MoveRemovePreview, TeamUid } from '../../../shared/coreTypes';
@@ -46,6 +46,9 @@ watch(() => !!props.notes, (has) => {
 }, { immediate: true });
 function removeChanged() { props.changed?.(); void readPreview(); }
 
+const dismissLabel = (n: MoveNotes) => (n.lines.length ? 'Dismiss the things to know about this move'
+  : n.checked ? 'Dismiss the package check of this move' : 'Dismiss the package code of this move');
+
 async function onDismiss() {
   if (busy.value) return;
   busy.value = true;
@@ -57,7 +60,8 @@ async function onDismiss() {
 <template>
   <section v-if="notes" class="notes small" aria-label="Things to know about this move" data-test="move-notes">
     <!-- The package code stays in view, not under the fold. It is only ever there at the computer's own window. -->
-    <div v-if="notes.code" class="package-code" data-test="move-package-code-box">
+    <p v-if="notes.checked" data-test="move-package-checked"><b>Package checked.</b> It is the package <bdi>{{ notes.from }}</bdi><bdi>{{ cloudNameText(notes) }}</bdi> made.</p>
+    <div v-else-if="notes.code" class="package-code" data-test="move-package-code-box">
       <p>Package code of this move from <bdi>{{ notes.from }}</bdi>: <code data-test="move-package-code" aria-label="Package code">{{ groupedCode(notes.code) }}</code></p>
       <p class="muted" data-test="move-package-code-text">Compare it with the package code shown beside "Moved to" for this team on <bdi>{{ notes.from }}</bdi>, in the two computers' own windows only: a page of the cloud can show any text. If the codes differ, do not use this team. If Remove what the move made is offered here, choose it first; it removes the entries the move created that are unchanged since and that no other team uses, and lists the others to remove by hand. Then delete the team. On <bdi>{{ notes.from }}</bdi>, open Teams, choose Unarchive (the team comes back paused) and resume it. Anything the new team did meanwhile is lost. If secrets came along, replace them at their service.</p>
     </div>
@@ -69,7 +73,7 @@ async function onDismiss() {
       <button type="button" class="act remove-open" data-test="move-remove-open" @click="opened = preview">Remove what the move made</button>
     </div>
     <div v-if="!readOnly" class="dismiss-row">
-      <button type="button" class="act" data-test="move-notes-dismiss" :aria-label="notes.lines.length ? 'Dismiss the things to know about this move' : 'Dismiss the package code of this move'" :disabled="busy" :aria-busy="busy" @click="onDismiss"><BusyLabel :busy="busy" text="Dismissing…">Dismiss</BusyLabel></button>
+      <button type="button" class="act" data-test="move-notes-dismiss" :aria-label="dismissLabel(notes)" :disabled="busy" :aria-busy="busy" @click="onDismiss"><BusyLabel :busy="busy" text="Dismissing…">Dismiss</BusyLabel></button>
       <span v-if="preview" class="muted" data-test="move-notes-dismiss-offer">{{ DISMISS_ENDS_OFFER }}</span>
     </div>
     <p v-if="failure" class="bad" role="alert" data-test="move-notes-failure">{{ failure }}</p>

@@ -419,6 +419,8 @@ export interface TeamSummary {
   movedChecked?: boolean;
   /** At the computer's own window, with movedCode: a checked move whose new computer sent no good receipt. */
   movedUnconfirmed?: boolean;
+  /** At the computer's own window: what the cloud calls the computer in movedTo, when it differs. */
+  movedCloudName?: string;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
