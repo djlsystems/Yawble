@@ -68,7 +68,13 @@ public class PersonNeedsTests
             r.Engine = new BusEngine(new BusStore(db.ConnectionString, r.Clock), runner,
                 new BusOptions { SafetyPoll = TimeSpan.FromMilliseconds(100), IdleOffer = false, StallWatch = false, MaxConcurrentAgents = () => 4 });
             // The fixture's team has no members yet.
-            r.Insert("INSERT INTO members (team_id, name, role, created_at) VALUES ($t, 'Manager', 'manager', '2031-03-01T00:00:00Z');", ("$t", r.F.TeamId));
+            using (var store = db.OpenStore())
+            {
+                var manager = store.AddMember(r.F.TeamId, "Manager", MemberRole.Manager, "claude", null);
+                store.Subscribe(manager.Qualified, MessageTypes.Instruction(manager));
+                foreach (var type in MessageTypes.ManagerWatches) store.Subscribe(manager.Qualified, type);
+                store.InitCursor(manager.Qualified);
+            }
             await r.Engine.AddMemberAsync("Alpha", "Ada", ct: Ct);
             r.Engine.Integrations = new IntegrationService(db.ConnectionString, r.Engine) { HostTasks = new HostTaskRpc(r.F.Svc, _ => ["main"]) };
             var layout = PolicyFixtures.Layout(TargetOs.Windows, AgentCli.Claude);
