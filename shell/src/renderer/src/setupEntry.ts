@@ -19,13 +19,14 @@ import type { YawbleApi } from '../../shared/ipc';
 
 // ---- which entries the dialog can walk through
 
-export type SetupStepKind = 'connection';
+export type SetupStepKind = 'connection' | 'cli';
 
 /** The kind of Connection the entry is set up with here: its own, or an email account for a mailbox. */
 export const connectionKindOf = (link: ImportLink): SetupConnectionKind | null =>
   (link.type === 'email' ? (link.setup ? 'email' : null) : link.type === 'connection' ? link.setup?.connectionKind ?? null : null);
 
 export function setupStepOf(link: ImportLink): SetupStepKind | null {
+  if (link.setup && link.type === 'cli') return link.type;
   return connectionKindOf(link) ? 'connection' : null;
 }
 

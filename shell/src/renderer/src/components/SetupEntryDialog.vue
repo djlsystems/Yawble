@@ -2,6 +2,7 @@
 import { computed, nextTick, onMounted, ref, type Component } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
+import SetupCliStep from './SetupCliStep.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
@@ -25,7 +26,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [left: boolean]; next: [link: ImportLink] }>();
 const api = resolveApi(props.api);
 
-const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep };
+const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep, cli: SetupCliStep };
 const kind = setupStepOf(props.link);
 const step = kind ? STEPS[kind] : null;
 

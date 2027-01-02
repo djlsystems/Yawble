@@ -14,9 +14,11 @@ import type { YawbleApi } from '../../../shared/ipc';
 const props = defineProps<{
   api: YawbleApi; name: string; disabled?: boolean; hint?: boolean;
   /** Told true when a choice starts and false when it is over, so the owner lets one call run at a time. */
-  hold: (on: boolean, name: string) => void;
+  hold?: (on: boolean, name: string) => void;
   /** The file is stored: the owner reads its list again. */
-  chosen: (name: string) => void | Promise<void>;
+  chosen?: (name: string) => void | Promise<void>;
+  /** Given: the chosen path is only answered. Nothing is checked, stored or run here; the owner does that later. */
+  pick?: (path: string) => void;
 }>();
 
 const canChoose = computed(() => typeof props.api.pickFile === 'function' && !props.api.remote && !readOnly.value);
@@ -25,18 +27,19 @@ const refused = ref<string | null>(null);
 
 async function choose() {
   if (working.value || props.disabled || !props.api.pickFile) return;
-  const { api, name, hold, chosen } = props;
+  const { api, name, hold, chosen, pick } = props;
   working.value = true;
-  hold(true, name);
+  hold?.(true, name);
   try {
     const path = await props.api.pickFile();
     if (!path) return; // cancelled: everything stays as it was
     refused.value = null;
+    if (pick) { pick(path); return; }
     await api.call('integrations.choosePath', { name, path });
-    await chosen(name);
+    await chosen?.(name);
   } catch (e) {
     refused.value = errorText(e);
-  } finally { working.value = false; hold(false, name); }
+  } finally { working.value = false; hold?.(false, name); }
 }
 </script>
 
