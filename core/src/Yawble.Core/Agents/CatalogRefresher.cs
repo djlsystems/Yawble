@@ -20,7 +20,7 @@ public sealed class CatalogRefresher(
     private readonly SemaphoreSlim _one = new(1, 1);
     private bool _loggedNewerSchema;
 
-    /// <summary>Raised after a newer catalog replaced the cached one (the model lists drop what they remembered).</summary>
+    /// <summary>Raised after a newer catalog replaced the cached one (the model lists drop what they remembered: <see cref="ModelCatalog.Forget"/>).</summary>
     public event Action? Changed;
 
     /// <summary>The catalog the app knows: the cache when it has one, else the built-in snapshot. Never both merged.</summary>

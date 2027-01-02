@@ -70,7 +70,9 @@ const choices = computed(() => (agent.value && !props.agents.some((a) => a.id ==
 // The picked agent's models, from where every model picker reads them (the agent profiles and agents.models).
 const agentModels = useAgentModels(props.api);
 const profilesRead = agentModels.loadProfiles();
-watch(agent, async (a) => { await profilesRead; if (a) await agentModels.loadModels(a); }, { immediate: true });
+/** When an agent or another script is picked and when the model picker is opened: the pane may stay open for days. */
+async function askModels() { await profilesRead; await agentModels.loadModels(agent.value); }
+watch(agent, askModels, { immediate: true });
 /** The model picker's choices: the agent's models, and the picked one when it is not among them. */
 const modelChoices = computed<ModelOption[]>(() => {
   const list = agentModels.modelsOf(agent.value);
@@ -93,6 +95,7 @@ async function load() {
     pending.value = null;
     if (c?.agent) agent.value = c.agent;
     model.value = c?.model ?? '';
+    void askModels();
     const was = running.value;
     turn.value = c?.turn ?? null;
     if (running.value !== was) emit('working', running.value);
@@ -212,7 +215,7 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
         <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ` (${a.unavailableReason || 'Unavailable'})` }}</option>
       </select>
-      <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel">
+      <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel" @focus="askModels" @mousedown="askModels" @keydown="askModels">
         <option value="">{{ defaultModelText }}</option>
         <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
       </select>

@@ -11,7 +11,11 @@ const props = withDefaults(defineProps<{
 }>(), {
   testId: undefined, defaultLabel: "The CLI's default", note: true, offered: undefined,
 });
-const emit = defineEmits<{ 'update:modelValue': [string]; incomplete: [boolean] }>();
+const emit = defineEmits<{
+  'update:modelValue': [string]; incomplete: [boolean];
+  /** The list is focused, or opened while it has the focus: the screen may ask for a newer one (often; it decides when). */
+  open: [];
+}>();
 
 const CUSTOM = '__custom__';
 const STALE = '__stale__';
@@ -51,7 +55,7 @@ const id = computed(() => props.testId ?? 'model-pick');
 
 <template>
   <div class="picker">
-    <select v-model="pick" :data-test="id" title="The model this agent runs" @change="onPick">
+    <select v-model="pick" :data-test="id" title="The model this agent runs" @change="onPick" @focus="emit('open')" @mousedown="emit('open')" @keydown="emit('open')">
       <option v-if="pick === STALE" :value="STALE" disabled :data-test="`${id}-stale`">{{ notOfferedText(stale) }}</option>
       <option value="">{{ defaultLabel }}</option>
       <option v-for="o in models" :key="o.model" :value="o.model" :disabled="!!o.notAllowed" :title="o.notAllowed || undefined" :data-from="o.from || undefined" :data-not-allowed="o.notAllowed ? '1' : undefined">{{ modelOptionText(o) }}</option>

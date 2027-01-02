@@ -503,6 +503,31 @@ public sealed class CatalogCacheTests : IDisposable
         await run;
     }
 
+    /// <summary>The clock stands still: the kept list is seconds old, and the changed one is answered all the same.</summary>
+    [Fact]
+    public async Task AChangedList_ReachesAgentsModels_AtOnce_WithoutWaitingForTheKeptListToAge()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var body = Json(1, model: "m-1");
+        var (r, _, _, clock) = Make(_ => Ok(body));
+        await using var kit = await LaunchKit.StartAsync();
+        var catalog = new ModelCatalog(clock: clock, published: () => r.Current().Document);
+        r.Changed += catalog.Forget;
+        var rpc = new AgentInfoRpc(kit.Launcher, kit.Defaults, catalog, kit.Clis, kit.Records, new SqliteMemberDirectory(kit.Db.ConnectionString), new NoTerminal());
+        async Task<string[]> Models()
+        {
+            using (Actor.Use(Actor.Window))
+                return [.. (await rpc.DispatchAsync("agents.models", new JsonObject { ["cli"] = "claude" }, ct))!["models"]!.AsArray().Select(m => m!.GetValue<string>())];
+        }
+
+        await r.RefreshAsync(ct);
+        Assert.Equal(["m-1"], await Models());
+        body = Json(2, model: "m-2");
+        Assert.Equal(["m-1"], await Models()); // not fetched yet
+        await r.RefreshAsync(ct);
+        Assert.Equal(["m-2"], await Models());
+    }
+
     private sealed class NoTerminal : IUpdateTerminal
     {
         public void Open(string title, IReadOnlyList<string> command) => throw new InvalidOperationException("no terminal in this test");
