@@ -444,7 +444,11 @@ export const CORE_METHODS = {
   'integrations.decline': m<AskDeclineParams, AskDeclineResult>(),
   'integrations.deleteRule': m<{ id: number }, IntegrationOk>(),
   'integrations.deleteWatch': m<{ id: number }, IntegrationOk>(),
-  'integrations.detect': m<{ name: string }, CliDetectResult>(),
+  // expectPath: the file the person approved; refused (program_changed) before anything starts when another one would run.
+  'integrations.detect': m<{ name: string; expectPath?: string }, CliDetectResult>(),
+  // What would run for a program's name, and where. Starts nothing.
+  'integrations.setupLook': m<{ kind: 'cli' | 'mcp'; command: string }, import('./coreTypes').SetupLookResult>(),
+  'integrations.linkTarget': m<{ type: import('./coreTypes').LinkType; id: number }, import('./coreTypes').LinkTarget>(),
   /** The window only: the person chose the CLI's file. Answers as detect does; refused to every viewer and to every caller but the window. */
   'integrations.choosePath': m<{ name: string; path: string }, CliDetectResult>(),
   'integrations.discover': m<Omit<DiscoverTarget, 'teamId'>, DiscoverJobData>(),
@@ -461,7 +465,8 @@ export const CORE_METHODS = {
   'integrations.emailSave': m<{ id?: number; name: string; connectionId: number }, EmailIntegration>(),
   'integrations.enable': m<IntegrationEnableParams, IntegrationOk>(),
   'integrations.list': m<None, IntegrationsListResult>(),
-  'integrations.mcpCheck': m<{ name: string }, { ok: true; tools: number }>(),
+  // expect: what the person approved; refused (program_changed) before anything starts when it is not exactly what would run.
+  'integrations.mcpCheck': m<{ name: string; expect?: { path: string; command: string; args: string[] } }, { ok: true; tools: number }>(),
   'integrations.mcpDeleteRule': m<{ id: number }, IntegrationOk>(),
   'integrations.mcpEnable': m<IntegrationEnableParams, IntegrationOk>(),
   // keys absent: nothing is imported.
@@ -744,7 +749,7 @@ export const CORE_METHODS = {
   // Keeps the value this computer already has for a Connection whose secret a move skipped.
   'teams.readyKeepValue': m<{ teamId: TeamUid; name: string }, { ok: true }>(),
   // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
-  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean }, { ok: true }>(),
+  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean; confirmedService?: string }, { ok: true }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),
