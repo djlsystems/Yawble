@@ -34,7 +34,8 @@ export const candidateName = (c: LinkCandidate): string => (c.account ? `${c.nam
 /** The words after "Import" (and the other buttons that start it): " and link 3", or '' with nothing to link. */
 export const linkSuffix = (count: number): string => (count > 0 ? ` and link ${count}` : '');
 
-const entrySeen = (l: ImportLink) => JSON.stringify([l.type, l.name, l.service, l.account, l.connection, l.rules]);
+/** What makes an entry the same one: a choice made for it goes when this changes. */
+export const entrySeen = (l: ImportLink) => JSON.stringify([l.type, l.name, l.service, l.account, l.connection, l.rules]);
 const candidateSeen = (c: LinkCandidate) => JSON.stringify([c.name, c.service, c.account]);
 
 /**

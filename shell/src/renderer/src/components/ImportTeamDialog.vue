@@ -9,7 +9,7 @@ import BusyLabel from './BusyLabel.vue';
 import DependencyList from './DependencyList.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
 import SetupEntryDialog from './SetupEntryDialog.vue';
-import { candidateName, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
+import { candidateName, entrySeen, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
@@ -91,7 +91,7 @@ const setting = ref<ImportLink | null>(null);
 function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string) {
   // the entry as it is now: one that changed or went while the dialog was open gets no choice it was not made for
   const now = links.value?.find((l) => l.key === link.key);
-  if (!now || JSON.stringify([now.type, now.name, now.service]) !== JSON.stringify([link.type, link.name, link.service])) {
+  if (!now || entrySeen(now) !== entrySeen(link)) {
     throw new Error('The file being imported changed. It is saved on this computer; choose it in the list.');
   }
   linkChoices.setUp(now, target, confirmedService);
