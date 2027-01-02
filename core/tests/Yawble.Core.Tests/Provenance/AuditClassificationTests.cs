@@ -252,6 +252,9 @@ public class AuditClassificationTests
         // The send question of a move with secrets answered, and a compared computer forgotten.
         "teams.moveSecretsAnswer",
         "teams.movePeerForget",
+        // A move without a package check allowed or stopped, and the row of a failed check dismissed.
+        "teams.moveUncheckedAnswer",
+        "teams.moveFailureDismiss",
         // A team renamed (its key, folder and branches stay).
         "teams.rename",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.

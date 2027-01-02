@@ -182,7 +182,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
                                  Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null,
                                  NameOf(message), links,
-                                 message.ContainsKey("sourceKey") ? new MovePairAsk(Text(message, "sourceKey"), Text(message, "sourceCommit"), Text(message, "sourceId")) : null))
+                                 // A key that is there and is no text is refused as a bad one, never read as a move without a check.
+                                 new MovePairAsk(message.ContainsKey("sourceKey") ? Text(message, "sourceKey") ?? "" : null, Text(message, "sourceCommit"), Text(message, "sourceId"))))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:
@@ -191,10 +192,13 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     // has a '/': the team keeps it. Neither: an older cloud, which cannot ask the person for another name.
                     var name = NameOf(message);
                     if (name is null && message["name"] is not null) throw new MoveRefusal("bad_request", "the name for the moved team cannot be read");
+                    // A signature that cannot be read is never taken for a move without one.
+                    var signature = Text(message, "signature");
+                    if (signature is null && message["signature"] is not null) throw new MoveRefusal("bad_request", "the signature of the package is not valid");
                     answer["accepted"] = await (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).ImportAsync(
                         moveId, message["contentKey"]?.GetValue<string>() ?? "", message["bytes"]?.GetValue<long>() ?? 0,
                         message["parts"]?.GetValue<int>() ?? 0, message["manifestHash"]?.GetValue<string>() ?? "", message["sourceName"]?.GetValue<string>(),
-                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name, Flag(message, "keepsName"));
+                        message["goAheadAnyway"] is JsonValue go && go.TryGetValue<bool>(out var goAhead) && goAhead, links, name, Flag(message, "keepsName"), signature);
                     break;
                 case ActivateType:
                     answer["state"] = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).Activate(moveId);

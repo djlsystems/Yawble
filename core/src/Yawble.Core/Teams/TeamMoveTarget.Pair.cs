@@ -95,7 +95,12 @@ public sealed partial class TeamMoveTarget
     /// <summary>Whether this computer was told of the move before its import: the cloud's cancel of it is then this side's.</summary>
     public bool ExpectsMove(string moveId)
     {
-        lock (_lock) return Expects().ContainsKey(moveId);
+        lock (_lock) return Expects().ContainsKey(moveId) || Asks().ContainsKey(moveId);
+    }
+
+    private Expect? ExpectOf(string moveId)
+    {
+        lock (_lock) return Expects().TryGetValue(moveId, out var held) && held.MoveId == moveId ? held : null;
     }
 
     private TeamMoveIdentity Keys() => Identity ?? throw new MoveRefusal(TeamMoveIdentity.Unavailable, "This computer has no move key.");
@@ -262,14 +267,14 @@ public sealed partial class TeamMoveTarget
 
     /// <summary>
     /// The import of a move that has an expectation: refused when the person said "Not the same", or the source's key is not known
-    /// here. An accepted one marks the source's record as used. Without an expectation nothing is asked.
+    /// here. An accepted one marks the source's record as used. Without an expectation nothing is refused here.
     /// </summary>
-    private void RequirePairForImport(string moveId)
+    private void RequirePairForImport(Expect? held)
     {
+        if (held is null) return;
         lock (_lock)
         {
-            if (!Expects().TryGetValue(moveId, out var held)) return;
-            if (held.MoveId != moveId || held.Answer == TeamMovePairs.Refused || Keys().Find(held.SourceKey) is null)
+            if (held.Answer == TeamMovePairs.Refused || Keys().Find(held.SourceKey) is null)
             {
                 var source = Keys().KeptName(held.SourceKey, held.SourceName);
                 throw new MoveRefusal(PairNotConfirmedImport,
@@ -279,9 +284,27 @@ public sealed partial class TeamMoveTarget
         }
     }
 
-    /// <summary>The move ended here: its expectation goes, a refused one stays its two days.</summary>
+    /// <summary>
+    /// What is left of the decision once the package is here, after <see cref="RequirePairForImport"/>: with an expectation the
+    /// signature must be the compared source's over this very package, for this move, kind and team (true: checked); without one
+    /// a signature is refused, and none is a move without a check (false).
+    /// </summary>
+    private bool PackageChecked(Record rec, Expect? expect, byte[]? signature, bool links, byte[] packageSha256)
+    {
+        if (expect is null) return signature is null ? false : throw PackageNotChecked(rec);
+        if (signature is null || !TeamMoveSign.Verify(expect.SourceKey, TeamMoveSign.PackageForm(rec.MoveId, links, expect.TeamUid, expect.SourceKey,
+                OwnKey().PublicKey, expect.Challenge, packageSha256), signature))
+            throw PackageNotChecked(rec);
+        return true;
+    }
+
+    private static MoveRefusal PackageNotChecked(Record rec) => new(PackageCheckFailed,
+        $"The package did not pass its check. Nothing was unpacked and the team stays on {rec.From ?? UnknownComputer}.");
+
+    /// <summary>The move ended here: its expectation and its question go, a refused one stays its two days.</summary>
     private void DropExpect(string moveId)
     {
+        DropAsk(moveId);
         lock (_lock)
             if (Expects().TryGetValue(moveId, out var held) && held.MoveId == moveId && held.Answer != TeamMovePairs.Refused)
                 TeamMovePairs.Delete(ExpectFileOf(moveId));

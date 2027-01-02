@@ -274,7 +274,9 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // What of a move waits for the person: {} -> a list. Key codes of moves with secrets, on the old computer { moveId, team, target, code, creates }, on the new one
         // { moveId, source, team, code, creates }; comparisons of the two computers' keys, { moveId, team, target | source, cloudName?, deviceId, ownDeviceId, code,
         // pair: true, secrets (old computer), comparedBefore?, keyChanged, otherAsks, compareHint }; and, on the old computer, the send question { moveId, team, target,
-        // cloudName?, deviceId, comparedBefore?, sendSecrets: true, creates }. A code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
+        // cloudName?, deviceId, comparedBefore?, sendSecrets: true, creates }. On the new computer also a move without a package check that waits for the person
+        // { moveId, team, source, cloudName?, unchecked: true, comparedBefore?, listEmpty? } and a package that did not pass its check { moveId, team, source,
+        // cloudName?, failed: "package_check_failed" }. A code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
         routes.Read("teams.moveKeyPending", async (_, ct) =>
         {
             AtTheWindow();
@@ -286,6 +288,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             }
             foreach (var row in bus.MovesIn?.PendingPairChecks() ?? []) rows.Add((JsonNode)row);
             foreach (var row in bus.MovesIn?.PendingKeyCodes() ?? []) rows.Add((JsonNode)row);
+            foreach (var row in bus.MovesIn?.PendingUnchecked() ?? []) rows.Add((JsonNode)row);
+            foreach (var row in bus.MovesIn?.CheckFailures() ?? []) rows.Add((JsonNode)row);
             return rows;
         });
         // { moveId, same, code } -> { ok: true }: the answer to a comparison on either computer, or to a key code on the old one. code is the one the window
@@ -311,6 +315,25 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             try { await (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerSecretsAsync(moveId, send, ct); }
             catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
             return new JsonObject { ["ok"] = true };
+        });
+        // { moveId, allow } -> { ok: true }, on the new computer: a move without a package check, answered once. Refused: not_found (no such question waits).
+        routes.Change("teams.moveUncheckedAnswer", (p, _) =>
+        {
+            AtTheWindow();
+            var (moveId, allow) = (p.Str("moveId"), p.Bool("allow"));
+            try
+            {
+                if (bus.MovesIn?.AnswerUnchecked(moveId, allow) != true) throw new Teams.MoveRefusal("not_found", "This question has ended. Start the move again.");
+            }
+            catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
+        });
+        // { moveId } -> { ok: true }: removes the row of a failed package check for good. Safe to repeat.
+        routes.Change("teams.moveFailureDismiss", (p, _) =>
+        {
+            AtTheWindow();
+            bus.MovesIn?.DismissFailure(p.Str("moveId"));
+            return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
         });
         // {} -> { deviceId, peers: [{ fingerprint, deviceId, name, confirmedAt }] }: this computer's own ID and the computers it compared codes with.
         // Refused: move_key_unavailable. At this computer's window only.

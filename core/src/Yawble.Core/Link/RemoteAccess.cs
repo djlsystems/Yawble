@@ -414,6 +414,7 @@ public static class RemoteAccess
     {
         "teams.moveKeyPending", "teams.moveKeyAnswer", "integrations.aliasRemove", "teams.moveRemovePreview", "teams.moveRemoveCreated",
         "teams.readyKeepValue", "teams.moveSecretsAnswer", "teams.movePeers", "teams.movePeerForget",
+        "teams.moveUncheckedAnswer", "teams.moveFailureDismiss",
     };
 
     /// <summary>What a cloud viewer reads for one of those calls.</summary>

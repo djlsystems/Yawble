@@ -181,6 +181,7 @@ public class UiRouteTests
         teams.localhost: read, change with on
         teams.makeMain: change
         teams.makeMainPreview: read
+        teams.moveFailureDismiss: change
         teams.moveKeyAnswer: change
         teams.moveKeyPending: read
         teams.moveNotesDismiss: change
@@ -189,6 +190,7 @@ public class UiRouteTests
         teams.moveRemoveCreated: change
         teams.moveRemovePreview: read
         teams.moveSecretsAnswer: change
+        teams.moveUncheckedAnswer: change
         teams.packageProgress: read
         teams.pause: change
         teams.push: read, change with on
@@ -263,8 +265,8 @@ public class UiRouteTests
     /// Routes the Cloud Link's table does not list. A method it does not list is a change to it; these are not on
     /// its allow list either (bus.deliverableExtend is the name a viewer calls; the calls of a team move are RemoteAccess.MoveWindowOnly).
     /// </summary>
-    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.movePeerForget", "teams.movePeers",
-        "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.moveSecretsAnswer", "teams.readyKeepValue"];
+    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveFailureDismiss", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.movePeerForget",
+        "teams.movePeers", "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.moveSecretsAnswer", "teams.moveUncheckedAnswer", "teams.readyKeepValue"];
 
     [Fact]
     public void TheScreensMethods_AndHowTheAuditSeesEach_AreTheseExactly()

@@ -122,7 +122,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <summary>
     /// The codes of the keys this computer holds, oldest first, for its window to show while the person compares them:
     /// <c>{moveId, source, team, code, creates}</c>, the last one the kind the code was made for. A move whose import has begun is past the comparison and is left out,
-    /// and so is one with an expectation: its one-time key is signed, and nobody compares it here.
+    /// and so is one with an expectation: its one-time key is signed, and nobody compares it here. One whose question about a
+    /// missing package check is open is left out until it is answered.
     /// </summary>
     public IReadOnlyList<JsonObject> PendingKeyCodes()
     {
@@ -130,7 +131,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         {
             var now = DateTimeOffset.UtcNow;
             var expected = Expects();
-            return [.. _secretKeys.Where(k => now - k.Value.At <= SecretsKeyLife && !expected.ContainsKey(k.Key) && Load(k.Key) is null).OrderBy(k => k.Value.At).Select(k => new JsonObject
+            var asked = Asks();
+            return [.. _secretKeys.Where(k => now - k.Value.At <= SecretsKeyLife && !expected.ContainsKey(k.Key) && Load(k.Key) is null
+                    && !(asked.TryGetValue(k.Key, out var ask) && Open(ask))).OrderBy(k => k.Value.At).Select(k => new JsonObject
             {
                 ["moveId"] = k.Key,
                 ["source"] = TeamMoveCheck.DisplayName(k.Value.Source, UnknownComputer),
@@ -187,6 +190,23 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
         /// <summary>The package's code (<see cref="PackageCodeOf"/>), until the person dismisses it with the lines. No cloud message carries it either.</summary>
         public string? CheckCode { get; init; }
+
+        /// <summary>The package passed its check: it is the one the compared source computer made. Such a move keeps no package code.</summary>
+        public bool Checked { get; init; }
+
+        /// <summary>The team's name as the move was told of it before the import; null when it was not.</summary>
+        public string? TeamName { get; init; }
+
+        /// <summary>The cloud's name of the source, when <see cref="From"/> is the name kept with its key and the two differ.</summary>
+        public string? CloudName { get; init; }
+
+        /// <summary>What the cloud was told a failed move failed with, and when.</summary>
+        public string? FailedReason { get; init; }
+
+        public DateTimeOffset? FailedAt { get; init; }
+
+        /// <summary>The person dismissed the row of the failed check.</summary>
+        public bool FailureDismissed { get; init; }
     }
 
     private const string UnknownComputer = "another computer";
@@ -228,6 +248,12 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 LeftPausedAt = o["leftPausedAt"] is JsonValue p && p.TryGetValue<string>(out var pausedAt) ? pausedAt : null,
                 Lines = o["lines"] is JsonArray lines ? [.. lines.Select(n => n is JsonValue v && v.TryGetValue<string>(out var line) ? line : "").Where(l => l.Length > 0)] : [],
                 CheckCode = TeamMoveCheck.CodeOf(o["checkCode"]),
+                Checked = TeamMovePairs.Flag(o["checked"]),
+                TeamName = o["teamName"] is JsonValue tn && tn.TryGetValue<string>(out var teamName) ? teamName : null,
+                CloudName = o["cloudName"] is JsonValue cn && cn.TryGetValue<string>(out var cloudName) ? cloudName : null,
+                FailedReason = o["failedReason"] is JsonValue fr && fr.TryGetValue<string>(out var failedReason) ? failedReason : null,
+                FailedAt = TimeOf(o["failedAt"]),
+                FailureDismissed = TeamMovePairs.Flag(o["failureDismissed"]),
             };
         }
         catch (Exception e) when (e is IOException or System.Text.Json.JsonException or NullReferenceException or InvalidOperationException) { return null; }
@@ -246,6 +272,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             ["teamId"] = r.TeamId, ["at"] = r.At?.ToString("O", CultureInfo.InvariantCulture), ["lines"] = new JsonArray([.. r.Lines.Select(l => (JsonNode?)l)]),
             ["checkCode"] = r.CheckCode, ["activeAt"] = r.ActiveAt?.ToString("O", CultureInfo.InvariantCulture),
             ["teamLeft"] = r.TeamLeft, ["leftPausedAt"] = r.LeftPausedAt,
+            ["checked"] = r.Checked, ["teamName"] = r.TeamName, ["cloudName"] = r.CloudName,
+            ["failedReason"] = r.FailedReason, ["failedAt"] = r.FailedAt?.ToString("O", CultureInfo.InvariantCulture), ["failureDismissed"] = r.FailureDismissed,
         }.ToJsonString());
         File.Move(tmp, FileOf(r.MoveId), true);
     }
@@ -282,7 +310,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
 
     // A move that failed or was cancelled removed its team: there is nothing left to know about it.
     private static Record InState(Record r, string state) =>
-        state is Failed or Restored ? r with { State = state, Lines = [], CheckCode = null } : r with { State = state };
+        state is Failed or Restored ? r with { State = state, Lines = [], CheckCode = null, Checked = false } : r with { State = state };
 
     /// <summary>The record after an undo: which team it could not remove, and with <paramref name="state"/> how the move ended.</summary>
     private Record SaveUndone(Record undone, string? state = null) => Change(undone, now =>
@@ -370,7 +398,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         var answer = new JsonObject { ["app"] = TeamMoveContents.App(), ["uidPresent"] = uidPresent, ["keyFree"] = keyFree, ["freeBytes"] = free ?? 0, ["agents"] = new JsonArray() };
         if (free is { } bytes) answer["disk"] = new JsonObject { ["freeBytes"] = bytes };
         if (name is not null) answer["name"] = TeamMoveName.Check(name, [.. others.Select(k => k.Name)]).ToJson();
-        if (pair is not null) PairPreview(answer, pair, moveId, uid, creates, sourceName, teamName);
+        if (pair?.SourceKey is not null) PairPreview(answer, pair, moveId, uid, creates, sourceName, teamName);
+        // A running preview without the source's key: the move comes without a package check.
+        else if (!string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId)) UncheckedPreview(answer, moveId, pair?.SourceId, sourceName, teamName);
         // With secrets, this computer makes the move's one-time key pair and answers its public half: the source seals to it. A
         // computer that cannot keep secrets sends none, and the cloud stops the move.
         if (includeSecrets && !string.IsNullOrEmpty(moveId) && MoveIdShape().IsMatch(moveId) && engine.SecretsService is not null)
@@ -391,9 +421,10 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     /// <paramref name="name"/> is the name the team gets here, the one the person chose or else its present one, held to every rule of <see cref="TeamMoveName"/>.
     /// Null: the team's own, from the package. With <paramref name="keepsName"/> that is the cloud's word too: the name is used as it is, however long, and a
     /// name or key that is taken here refuses the move. Without it the cloud is an older one, and a taken name or key is replaced by a free one.
+    /// <paramref name="signature"/> is the source's over the package: what it is held to is in <see cref="RequirePairForImport"/> and <see cref="PackageChecked"/>.
     /// </summary>
     public Task<bool> ImportAsync(string moveId, string contentKey, long bytes, int parts, string manifestHash, string? sourceName = null, bool goAheadAnyway = false,
-        bool links = false, string? name = null, bool keepsName = false)
+        bool links = false, string? name = null, bool keepsName = false, string? signature = null)
     {
         CheckId(moveId);
         RequireKind(moveId, links);
@@ -403,6 +434,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
         catch (FormatException) { throw new MoveRefusal("bad_request", "the content key is not valid"); }
         if (key.Length != TeamMoveParts.KeyBytes || parts < 1 || bytes < 1)
             throw new MoveRefusal("bad_request", "the transfer description is not valid");
+        var signed = signature is null ? null : TeamMoveSign.Signature(signature) ?? throw new MoveRefusal("bad_request", "the signature of the package is not valid");
         lock (_lock)
         {
             var rec = Load(moveId);
@@ -410,15 +442,26 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             if (rec is not null && !Open(rec.State)) throw new MoveRefusal("not_legal", $"this move is {rec.State} on this computer");
             if (_undoing.Contains(moveId)) throw new MoveRefusal("not_legal", "what this move made here is being taken back");
             var chosen = name is null ? null : TeamMoveName.Chosen(name);
+            var from = string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim();
+            var expect = ExpectOf(moveId);
+            string? cloudName = null;
+            // With a compared key the computer is named as it was when the person compared with it.
+            if (expect is not null && identity?.Find(expect.SourceKey) is { } peer)
+            {
+                var said = from is null ? expect.SourceName : TeamMoveCheck.DisplayName(from, UnknownComputer);
+                cloudName = said == peer.Name ? null : said;
+                from = identity.ShownName(peer);
+            }
             // An import that a stop cut off may have made its team: the record goes on naming it until that is taken back, as the first thing.
-            rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, string.IsNullOrWhiteSpace(sourceName) ? null : sourceName.Trim())
+            rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, from)
             {
                 TeamId = rec?.TeamId, TeamLeft = rec?.TeamLeft ?? false, LeftPausedAt = rec?.LeftPausedAt,
+                TeamName = expect?.TeamName ?? AskOf(moveId)?.TeamName, CloudName = cloudName,
             };
             Save(rec);
             var run = new Running(new CancellationTokenSource());
             _running[moveId] = run;
-            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links, chosen, keepsName), CancellationToken.None);
+            run.Task = Task.Run(() => RunAsync(rec, key, bytes, parts, manifestHash, run, goAheadAnyway, links, chosen, keepsName, expect, signed), CancellationToken.None);
         }
         return Task.FromResult(true);
     }
@@ -432,7 +475,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
     }
 
     private async Task RunAsync(Record rec, byte[] key, long storedBytes, int parts, string manifestHash, Running run, bool goAheadAnyway, bool links, string? chosen,
-        bool keepsName)
+        bool keepsName, Expect? expect, byte[]? signature)
     {
         var ct = run.Cts.Token;
         var gauge = new Throttle(ProgressInterval);
@@ -445,7 +488,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
                 rec = SaveUndone(await UndoAsync(rec, keepChanged: true).ConfigureAwait(false));
                 if (rec.TeamId is null) rec = Change(rec, r => r with { Team = null, Uid = null });
             }
-            RequirePairForImport(rec.MoveId);
+            // The rows of the decision that need no package: a comparison refused or not made, and a move without any check.
+            RequirePairForImport(expect);
+            if (expect is null && signature is null) await RequireAllowanceAsync(rec, ct).ConfigureAwait(false);
             cloud.Progress(rec.MoveId, "downloading", 0, storedBytes, $"part 0 of {parts}");
             long got = 0;
             byte[] downloaded;
@@ -466,6 +511,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             }
             cloud.Progress(rec.MoveId, "downloading", storedBytes, storedBytes, $"part {parts} of {parts}");
             ct.ThrowIfCancellationRequested();
+            // Before anything of the package is read: over the hash computed here, never the one the cloud passed on.
+            var proven = PackageChecked(rec, expect, signature, links, downloaded);
 
             rec = SetState(rec, Importing);
             cloud.Progress(rec.MoveId, "importing", 0, 100, null);
@@ -474,6 +521,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // move takes no other one.
             var lenient = chosen is null && !keepsName;
             var preview = await engine.ImportPreviewAsync(package, chosen, ct, moving: !lenient).ConfigureAwait(false);
+            // The signature was for the team the move was told of.
+            if (proven && preview.Team is { } inside && !(Guid.TryParse(inside.Uid, out var insideUid) && insideUid == expect!.TeamUid))
+                throw PackageNotChecked(rec);
             if (preview.Issues.Any(i => i.Code == "already_here")) throw new MoveRefusal("uid_on_target", "this computer already holds a team with this uid");
             if (lenient && !preview.CanImport && preview.SuggestedName is { Length: > 0 } suggested
                 && preview.Issues.Where(i => i.Blocking).All(i => i.Code is "name_taken" or "branch_part_taken"))
@@ -488,8 +538,8 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // The package's code is worked out here, while this computer still has the key it made.
             var held = SecretsKeyOf(rec.MoveId);
             // (A team an earlier try could not remove is gone by now, or the preview would have refused this one.)
-            var checkCode = PackageCodeOf(rec.MoveId, package, downloaded, held);
-            rec = Change(rec, r => r with { Team = name, Uid = teamUid, CheckCode = checkCode, TeamId = null, TeamLeft = false, LeftPausedAt = null });
+            var checkCode = proven ? null : PackageCodeOf(rec.MoveId, package, downloaded, held);
+            rec = Change(rec, r => r with { Team = name, Uid = teamUid, CheckCode = checkCode, Checked = proven, TeamId = null, TeamLeft = false, LeftPausedAt = null });
             // Checked just above: the import does not ask again. It writes the team's "Ready on this computer" checklist.
             // The secrets the package carries open with this move's private key, which stays in memory and goes when the import ends.
             var secrets = held is null ? null : new ImportSecrets(null, false, held.PrivateKey, rec.MoveId, TeamSecrets.ViaMove, rec.From ?? UnknownComputer);
@@ -548,9 +598,11 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             // What is wrong with a package is this computer's to say, in its audit and log; the cloud is told that the team did not check out.
             var told = code is "package_incomplete" or "bad_file" ? "verify_failed" : code;
             // The ones the cloud keeps and has a sentence for.
-            var reason = code is SettingsChanged or SecretsNotTied or TeamMoveName.Taken or TeamMoveName.KeyTaken or PairNotConfirmedImport ? code : null;
+            var reason = code is SettingsChanged or SecretsNotTied or TeamMoveName.Taken or TeamMoveName.KeyTaken or PairNotConfirmedImport
+                or PackageCheckFailed or UncheckedNotAllowed ? code : null;
             log?.Invoke($"move {rec.MoveId}: failed here: {(code == "failed" ? $"{e.GetType().Name}: {e.Message}" : code)}");
-            SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
+            var undone = SaveUndone(await UndoAsync(Load(rec.MoveId) ?? rec).ConfigureAwait(false), Failed);
+            Change(undone, r => r with { FailedReason = told, FailedAt = Clock.GetUtcNow() });
             DropExpect(rec.MoveId);
             MoveAudit.Record(engine, rec.Team ?? "", "teams.moveFailed", "move in from " + (rec.From ?? UnknownComputer) + " failed: "
                 + (code == "failed" ? code : told != code || reason is not null ? $"{e.Message} ({code})" : e.Message));
@@ -790,8 +842,9 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             var now = DateTimeOffset.UtcNow;
             foreach (var id in _secretKeys.Where(k => !open.Contains(k.Key) && !_running.ContainsKey(k.Key) && now - k.Value.At > SecretsKeyLife).Select(k => k.Key).ToList())
                 _secretKeys.Remove(id);
-            // Drops the expectations that are past their two days.
+            // Drops the expectations and questions that are past their two days.
             Expects();
+            Asks();
         }
         foreach (var id in OpenMoveIds())
         {
