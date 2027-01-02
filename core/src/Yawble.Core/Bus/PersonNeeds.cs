@@ -41,7 +41,7 @@ public static partial class PersonNeedRules
 
     private static readonly IReadOnlyList<string> Fields = ["key", "kind", "what", "when", "cards", "request", "done"];
 
-    [GeneratedRegex("^[a-z0-9-]{1,40}$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
     private static partial Regex KeyPattern();
 
     private static readonly char[] LineBreaks = ['\r', '\n', '\v', '\f', '\u0085', '\u2028', '\u2029'];

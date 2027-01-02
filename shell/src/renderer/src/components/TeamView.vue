@@ -7,13 +7,16 @@ import { shownAlerts, teamWaitsOnYou, WaitingOnYouText } from '../teamAlerts';
 import { OVERVIEW_CHANGED, RECONNECTED, sendsChangeEvents, setIfChanged, TEAMS_CHANGED, usePoll } from '../usePoll';
 import { confirmDialog } from '../confirm';
 import TaskAskCard from './TaskAskCard.vue';
-import type { AgentCard as Card, BusAnswerParams, Decision, IntegrationAsk, AskApproveParams, OldDecision, Ident, MoveNotes, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
+import type { AgentCard as Card, Decision, IntegrationAsk, OldDecision, Ident, MoveNotes, ReadyItem, TeamSummary, TeamUid } from '../../../shared/coreTypes';
 import OldQuestions from './OldQuestions.vue';
 import ReadyChecklist from './ReadyChecklist.vue';
 import MoveNotesBox from './MoveNotes.vue';
 import RemovedAliases from './RemovedAliases.vue';
 import { useAliases } from '../aliases';
-import { answerReopening } from '../oldQuestions';
+import DecisionCard from './DecisionCard.vue';
+import IntegrationAskCard from './IntegrationAskCard.vue';
+import OutlookDialog from './OutlookDialog.vue';
+import { OUTLOOK_LABEL, useOutlookSupport } from '../outlook';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { groupedCode } from '../moveKey';
@@ -48,8 +51,6 @@ import UsageWaitNotice from './UsageWaitNotice.vue';
 import CloudPaceNotice from './CloudPaceNotice.vue';
 import { loadCloudPace } from '../cloudPace';
 import { headline, holdOfLimitWait, holdsForTeam, setTeamAgents, usageHolds } from '../usageHolds';
-import { renderMarkdown } from '../markdown';
-import { decisionLayout, questionMarkdown, type DecisionButton } from '../questionFormat';
 import { useImageAttachments } from '../imageAttachments';
 import { useNarrow } from '../narrowScreen';
 import { openDeliverablesPage } from '../deliverables/page';
@@ -93,8 +94,6 @@ const scriptUses = useScriptUses(api, () => props.team.id, () => cards.value.som
 const tileCards = computed(() => orderMembers(cards.value, membersSort.value, (name) => activity.of(name), scriptUses.value));
 const decisions = ref<Decision[]>([]);
 const asks = ref<IntegrationAsk[]>([]);
-const declineNote = ref<Record<string, string>>({});
-const answers = ref<Record<string, string>>({});
 const tell = ref('');
 const told = ref<string | null>(null);
 const error = ref<string | null>(null);
@@ -112,6 +111,9 @@ watch(gitRequest, (r) => {
 }, { immediate: true });
 const showManage = ref(false);
 const showDocs = ref(false);
+// "Before you leave", for this team (OutlookDialog); the button shows only with a core that has the list.
+const outlookKnown = useOutlookSupport(api);
+const showOutlook = ref(false);
 const newAgent = ref({ name: '', cli: 'claude' as AgentCliId });
 
 // The first answer for this team has arrived (later polls keep what is shown: no loading flash).
@@ -285,80 +287,14 @@ const sendTell = busyFor('tell', async () => {
   void loadOpenOnes();
 });
 const resume = busyFor('resume', () => api.call('teams.resume', { teamId: props.team.id }));
-// Every answer goes through answerReopening: a question whose deliverable ended meanwhile (the core says
-// "reopen_needed") asks the person whether to reopen it, and sends again only on yes (no: the typed words stay).
-const send = (params: BusAnswerParams) => answerReopening(api, params);
-const answer = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
-  if (await send({ teamId: props.team.id, seq: d.seq, text: answers.value[d.seq] ?? '' })) delete answers.value[d.seq];
-}, 'answer')();
-// A question's quick answers: Approve, or Approve and remember it for the team (a standing approval the Manager is
-// told in every run), or take it to the Concierge to talk it through first.
-const remembering = ref<Record<string, string>>({});
-const approveDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Approved.' }), 'approve')();
-// A question that offers numbered options gets a button per option instead of Approve (an "Approved." to a choice
-// says nothing about which one). The answer names the option and repeats it, so the agent cannot misread it.
-const chooseOption = (d: Decision, o: { n: number; label: string; text: string }) => busyFor(`decision-${d.seq}`, () => send({
-  teamId: props.team.id, seq: d.seq,
-  text: `Option ${o.n}: ${o.label}.${(answers.value[d.seq] ?? '').trim() ? ` ${answers.value[d.seq].trim()}` : ''}\n\n(You offered: ${o.text.replace(/\*\*/g, '')})`,
-}).then((sent) => { if (sent) delete answers.value[d.seq]; }), `option-${o.n}`)();
-// An option the asker gave (needs_decision options): its reply is the answer, with its index so core applies the
-// option's action (if any) first. The text is only the words typed in the box; the core puts the option's
-// reply before them, once (sending the reply too made the agent read it twice).
-const answerWith = (d: Decision, b: DecisionButton) => busyFor(`decision-${d.seq}`, () => send({
-  teamId: props.team.id, seq: d.seq, optionIndex: b.optionIndex, text: (answers.value[d.seq] ?? '').trim(),
-}).then((sent) => { if (sent) delete answers.value[d.seq]; }), `option-${b.optionIndex}`)();
-const skipDecision = (d: Decision) => busyFor(`decision-${d.seq}`, () => send({ teamId: props.team.id, seq: d.seq, text: 'Skip it.' }), 'skip')();
-function clickButton(d: Decision, b: DecisionButton) {
-  if (b.kind === 'option') return answerWith(d, b);
-  if (b.kind === 'numbered') return chooseOption(d, { n: b.n!, label: b.label.replace(/^\d+\.\s*/, ''), text: b.text ?? b.reply });
-  if (b.kind === 'skip') return skipDecision(d);
-  return approveDecision(d);
-}
-const buttonKey = (b: DecisionButton) => (b.kind === 'option' ? `option-${b.optionIndex}` : b.kind === 'numbered' ? `option-${b.n}` : b.kind);
-const buttonTest = (b: DecisionButton) => (b.kind === 'option' ? `decision-choice-${b.optionIndex}` : b.kind === 'numbered' ? `decision-option-${b.n}` : `decision-${b.kind}`);
-const layout = (d: Decision) => decisionLayout(d);
-function startRemember(d: Decision) {
-  const first = (d.summary?.trim() || d.question).split(/(?<=[.?!])\s/)[0].replace(/^(do you |can you |may i |shall i )/i, '').replace(/\?$/, '');
-  remembering.value[d.seq] = first.slice(0, 200);
-}
-const approveAlways = (d: Decision) => busyFor(`decision-${d.seq}`, async () => {
-  const text = (remembering.value[d.seq] ?? '').trim();
-  await api.call('teams.addApproval', { teamId: props.team.id, text });
-  const sent = await send({
-    teamId: props.team.id, seq: d.seq,
-    text: `Approved. I have also approved this for the team once and for all: "${text}". Do not ask me about it again; go ahead and tell me what you did.`,
-  });
-  if (sent) delete remembering.value[d.seq];
-}, 'remember')();
-const md = (text: string) => renderMarkdown(questionMarkdown(text));
-// An ask's remember choice: once, or always / ask (a choice saved on the row) scoped to this team or every team; declining may be "never".
-type Scope = 'team' | 'all';
-const askScope = ref<Record<number, Scope>>({});
-const scopeOf = (a: IntegrationAsk): Scope => askScope.value[a.id] ?? 'team';
-// Identical calls that joined one ask: who asked, by member name, the first asker first ("Asked by Ada, Bob, Ada").
-const askedByTitle = (a: IntegrationAsk) => `Asked by ${(a.askedBy?.length ? a.askedBy : [a.member]).map((m) => m.split('/')[1] ?? m).join(', ')}`;
-// Read-only GitHub lookups, allowed as a kind: where. A repository outside the team's leaves only "any".
-type ReadWhere = 'team' | 'any';
-const readWhere = ref<Record<number, ReadWhere>>({});
-const lookupOf = (a: IntegrationAsk) => (a.alwaysReason ? null : a.readOnlyLookup ?? null);
-const whereOf = (a: IntegrationAsk): ReadWhere => (lookupOf(a)?.teamRepo ? readWhere.value[a.id] ?? 'team' : 'any');
-function scopeTitle(a: IntegrationAsk) {
-  const lookup = lookupOf(a);
-  const names = [
-    ...(lookup ? ['Always allow read-only GitHub lookups'] : a.alwaysReason ? [] : ['Always allow']),
-    ...(a.commitShape && !a.alwaysReason ? ['Always allow, any commit'] : []),
-    'Keep asking',
-  ];
-  const title = `Applies to ${names.join(', ')} and Never`;
-  return lookup?.teamRepo ? `${title}. With every team, "the team's repositories" means those of whichever team makes the call` : title;
-}
+// How the question and call cards carry out an answer here: held by this team's busy state, then the page is read again.
+const runCard = (key: string, work: () => Promise<unknown>, action: string) => busy.run(key, () => act(work), action);
+// A program's approval (TaskAskCard); a command-line or API call's is IntegrationAskCard.
 // A host task's approval that could not run answers "refused" (it does not fail): its words show as the error.
-const approve = (a: IntegrationAsk, remember: NonNullable<AskApproveParams['remember']>, scope: Scope = 'team') => busyFor(`ask-${a.id}`, async () => {
-  const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope });
+const approve = (a: IntegrationAsk, remember: 'once' | 'always') => busyFor(`ask-${a.id}`, async () => {
+  const r = await api.call('integrations.approve', remember === 'once' ? { id: a.id, remember } : { id: a.id, remember, scope: 'team' });
   if (r.kind === 'refused') throw new Error(r.text);
 }, remember)();
-const decline = (a: IntegrationAsk, remember?: 'never', scope?: Scope) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline',
-  { id: a.id, note: declineNote.value[a.id] || undefined, ...(remember ? { remember, scope: scope ?? 'team' } : {}) }), remember ?? 'decline')();
 const declineTask = (a: IntegrationAsk, note: string) => busyFor(`ask-${a.id}`, () => api.call('integrations.decline', { id: a.id, note: note || undefined }), 'decline')();
 // The "New member" tile, last in the grid: its + opens the New member dialog; Add closes it once the member is
 // there (a refused add keeps the dialog and what was typed, the error shows in it), Cancel, Escape or its close closes it.
@@ -552,6 +488,7 @@ defineExpose({ refresh, openDocuments });
         <span class="more-wrap">
           <button class="hbtn" data-test="team-more" title="More" aria-label="More team actions" aria-haspopup="menu" :aria-expanded="moreOpen" @click="moreOpen = !moreOpen"><Icon name="more" :size="18" /></button>
           <span v-if="moreOpen" class="menu" role="menu" data-test="team-more-menu">
+            <button v-if="outlookKnown && !team.archived" role="menuitem" data-test="open-outlook-menu" @click="moreOpen = false; showOutlook = true"><Icon name="clock" :size="18" />{{ OUTLOOK_LABEL }}</button>
             <button role="menuitem" data-test="open-documents-menu" @click="moreOpen = false; openDocuments()"><Icon name="docs" :size="18" />Documents</button>
             <button role="menuitem" data-test="open-deliverables-menu" title="Opens the Deliverables page with this team's deliverables" @click="moreOpen = false; openDeliverablesPage({ teamId: team.id })"><Icon name="deliverable" :size="18" />Deliverables</button>
             <button role="menuitem" data-test="open-triggers" @click="moreOpen = false; showTriggers = true"><Icon name="clock" :size="18" />Triggers</button>
@@ -561,6 +498,7 @@ defineExpose({ refresh, openDocuments });
         </span>
       </div>
       <div v-else class="actions">
+        <button v-if="outlookKnown && !team.archived" data-test="open-outlook" title="What waits for you, and what will probably stop before morning" @click="showOutlook = true"><Icon name="clock" :size="14" /> {{ OUTLOOK_LABEL }}</button>
         <button data-test="open-documents" title="What the team writes for you, and what you add" @click="openDocuments"><Icon name="docs" :size="14" /> Documents</button>
         <button data-test="open-deliverables" title="Opens the Deliverables page with this team's deliverables" @click="openDeliverablesPage({ teamId: team.id })"><Icon name="deliverable" :size="14" /> Deliverables</button>
         <button data-test="open-triggers" title="Work on a schedule" @click="showTriggers = true">⏰ Triggers</button>
@@ -588,6 +526,7 @@ defineExpose({ refresh, openDocuments });
     <TriggersDialog v-if="showTriggers" :api="api" :team="team" :agents="cards" @close="showTriggers = false" />
     <GitDialog v-if="showGit" :api="api" :team="team" :focus-branch="gitBranch" @close="showGit = false; gitBranch = null" />
     <DocumentsDialog v-if="showDocs" :api="api" :team="team" @close="showDocs = false" />
+    <OutlookDialog v-if="showOutlook" :api="api" :team-id="team.id" @close="showOutlook = false" @discuss="(_id, d) => emit('discuss', d)" />
     <CodeDialog v-if="codeTarget" :api="api" />
     <TeamManageDialog v-if="showManage" :api="api" :team="team" @close="showManage = false" @changed="emit('changed')"
       @deleted="showManage = false; emit('deleted')" />
@@ -631,66 +570,8 @@ defineExpose({ refresh, openDocuments });
     <TaskAskCard v-for="a in asks.filter((x) => x.task)" :key="`task-ask-${a.id}`" :ask="a" :api="api" :team="team.name" :busy="busy.is(`ask-${a.id}`)"
       :pending="busy.is(`ask-${a.id}`, 'once') ? 'once' : busy.is(`ask-${a.id}`, 'always') ? 'always' : busy.is(`ask-${a.id}`, 'decline') ? 'decline' : null"
       @once="approve(a, 'once')" @always="approve(a, 'always')" @decline="(n: string) => declineTask(a, n)" />
-    <div v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" class="decision ask" data-test="integration-ask">
-      <p><strong>{{ a.member.split('/')[1] }} asks to run</strong> <code>{{ a.command }}</code> <span class="muted">in {{ a.repo ?? 'the main repository' }} — {{ a.reason }}</span></p>
-      <p v-if="(a.askedCount ?? 1) > 1" class="muted small" data-test="ask-asked-count" :title="askedByTitle(a)">asked {{ a.askedCount }} times: one answer covers every run that asked</p>
-      <p v-if="a.action" class="muted small" data-test="ask-action">{{ lookupOf(a) || a.alwaysReason ? 'Keep asking and Never remember as' : 'remembers as' }} <code>{{ a.action }}</code></p>
-      <div class="row" :class="{ lookups: lookupOf(a) }">
-        <input v-model="declineNote[a.id]" class="grow" placeholder="A note if you decline (optional)" />
-        <button class="primary" v-change data-test="ask-approve" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'once')"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'once')" text="Approving…">Approve once</BusyLabel></button>
-        <span v-if="lookupOf(a)" class="read-lookup">
-          <button v-change data-test="ask-always-read" title="Approve, and from now on run read-only GitHub lookups without asking" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, `always-read-${whereOf(a)}`, scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, `always-read-${whereOf(a)}`)" text="Approving…">Always allow read-only GitHub lookups</BusyLabel></button>
-          <span class="read-where" role="radiogroup" aria-label="Where read-only lookups are allowed" data-test="ask-read-where">
-            <label><input type="radio" :name="`read-where-${a.id}`" data-test="ask-read-team" :checked="whereOf(a) === 'team'" :disabled="!lookupOf(a)!.teamRepo" @change="readWhere[a.id] = 'team'" /> the team's repositories</label>
-            <label><input type="radio" :name="`read-where-${a.id}`" data-test="ask-read-any" :checked="whereOf(a) === 'any'" @change="readWhere[a.id] = 'any'" /> any repository your GitHub sign-in can read</label>
-          </span>
-        </span>
-        <button v-else-if="a.canAlways !== false && !a.alwaysReason" v-change data-test="ask-always" title="Approve, and let this run without asking from now on" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always')" text="Approving…">Always allow</BusyLabel></button>
-        <button v-if="a.commitShape && !a.alwaysReason" v-change data-test="ask-always-commit" title="Approve, and from now on run this exact line with any commit of the team's repository without asking (never a forced update)" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'always-commit', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'always-commit')" text="Approving…">Always allow, any commit</BusyLabel></button>
-        <button v-change data-test="ask-keep-asking" title="Approve this one and keep asking each time" :disabled="busy.is(`ask-${a.id}`)" @click="approve(a, 'ask', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'ask')" text="Approving…">Keep asking</BusyLabel></button>
-        <button v-change data-test="ask-decline" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a)"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'decline')" text="Declining…">Decline</BusyLabel></button>
-        <button v-change data-test="ask-never" title="Decline, and never allow this" :disabled="busy.is(`ask-${a.id}`)" @click="decline(a, 'never', scopeOf(a))"><BusyLabel :busy="busy.is(`ask-${a.id}`, 'never')" text="Declining…">Never</BusyLabel></button>
-        <select :value="scopeOf(a)" data-test="ask-scope" :title="scopeTitle(a)" @change="askScope[a.id] = ($event.target as HTMLSelectElement).value as Scope">
-          <option value="team">this team</option>
-          <option value="all">every team</option>
-        </select>
-      </div>
-      <p v-if="lookupOf(a) && !lookupOf(a)!.teamRepo" class="small read-note" data-test="ask-read-outside">{{ lookupOf(a)!.repo }} is not one of the team's repositories, so the lookups can only be allowed in any repository your GitHub sign-in can read.</p>
-      <p v-if="lookupOf(a) && whereOf(a) === 'any'" class="small warn read-note" data-test="ask-read-any-warning">Any repository includes your other private repositories: the agents can read what is in them.</p>
-      <p v-if="a.alwaysReason" class="muted small read-note" data-test="ask-always-reason">{{ a.alwaysReason }}</p>
-      <p v-if="a.commitShape && !a.alwaysReason" class="muted small" data-test="ask-commit-shape">Any commit remembers as <code>{{ a.commitShape }}</code></p>
-    </div>
-    <!-- Header, the plain ask (summary), the answer buttons (+ Discuss), the free-text answer, then a collapsed
-         Details (the findings; for an old question everything but the paragraph that asks). -->
-    <div v-for="d in decisions" :key="d.seq" class="decision" data-test="decision" :data-decision-seq="d.seq">
-      <p><strong>{{ d.from }} needs a decision</strong></p>
-      <div class="question md" data-test="decision-question" v-html="md(layout(d).summary)"></div>
-      <div class="row quick">
-        <span v-for="b in layout(d).buttons" :key="buttonKey(b)" class="choice">
-          <button :class="{ primary: b.kind !== 'skip' }" v-change :title="b.disabled ? b.disabledReason : b.text" :data-test="buttonTest(b)"
-            :disabled="b.disabled || busy.is(`decision-${d.seq}`)" @click="clickButton(d, b)"><BusyLabel :busy="busy.is(`decision-${d.seq}`, buttonKey(b))" text="Answering…">{{ b.label }}</BusyLabel></button>
-          <small v-if="b.disabled" class="muted note" data-test="decision-choice-unavailable">{{ b.disabledReason }}</small>
-          <small v-else-if="b.actionNote" class="muted note" data-test="decision-choice-note">{{ b.actionNote }}</small>
-        </span>
-        <button v-if="layout(d).approval" v-change data-test="decision-always" title="Approve, and let the team go ahead with this kind of thing from now on without asking" @click="startRemember(d)">Always approve for this team…</button>
-        <button data-test="decision-discuss" title="Talk it through with the Concierge first" @click="emit('discuss', d)">Discuss with the Concierge</button>
-      </div>
-      <div v-if="remembering[d.seq] !== undefined" class="row remember" data-test="decision-remember">
-        <label class="grow">What the team may do from now on without asking
-          <input v-model="remembering[d.seq]" maxlength="500" data-test="decision-remember-text" />
-        </label>
-        <button class="primary" v-change data-test="decision-remember-save" :disabled="!(remembering[d.seq] ?? '').trim() || busy.is(`decision-${d.seq}`)" @click="approveAlways(d)"><BusyLabel :busy="busy.is(`decision-${d.seq}`, 'remember')" text="Approving…">Approve and remember</BusyLabel></button>
-        <button @click="delete remembering[d.seq]">Cancel</button>
-      </div>
-      <div class="row">
-        <input v-model="answers[d.seq]" class="grow" placeholder="Or answer in your own words…" data-test="decision-answer" @keydown.enter="(answers[d.seq] ?? '').trim() && answer(d)" />
-        <button v-change data-test="decision-send" :disabled="!(answers[d.seq] ?? '').trim() || busy.is(`decision-${d.seq}`)" @click="answer(d)"><BusyLabel :busy="busy.is(`decision-${d.seq}`, 'answer')" text="Answering…">Answer</BusyLabel></button>
-      </div>
-      <details v-if="layout(d).details" class="details" data-test="decision-details">
-        <summary>Details</summary>
-        <div class="question md" data-test="decision-details-body" v-html="md(layout(d).details)"></div>
-      </details>
-    </div>
+    <IntegrationAskCard v-for="a in asks.filter((x) => !x.task)" :key="`ask-${a.id}`" :ask="a" :api="api" :busy="busy" :run="runCard" />
+    <DecisionCard v-for="d in decisions" :key="d.seq" :decision="d" :api="api" :team-id="team.id" :busy="busy" :run="runCard" @discuss="emit('discuss', $event)" />
     <!-- Questions left in deliverables that have ended: collapsed, apart from the open ones (not in Needs You). -->
     <OldQuestions :decisions="oldDecisions" :team-id="team.id" :api="api" @changed="oldAnswered" @closed="oldClosed" />
 
@@ -804,37 +685,11 @@ h2 { font-size: 16px; margin: 0; }
 .add label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
 .add input, .add select { font: inherit; font-size: 13px; }
 .add-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
-.decision { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; }
-.decision p { margin: 0 0 6px; }
-.decision > .row { margin-top: 6px; }
-.question { font-size: 13.5px; background: var(--surface); border: 1px solid var(--warn-line-soft); border-radius: 6px; padding: 4px 10px; overflow-x: auto; }
-.question :deep(table) { border-collapse: collapse; width: 100%; margin: 6px 0; font-size: 13px; }
-.question :deep(th), .question :deep(td) { border: 1px solid var(--line-soft); padding: 4px 8px; text-align: left; vertical-align: top; }
-.question :deep(th) { background: var(--warn-bg-soft); font-weight: 600; }
-.question :deep(td:first-child), .question :deep(th:first-child) { width: 28px; color: var(--muted); }
-.quick { gap: 6px; flex-wrap: wrap; align-items: flex-start; }
-/* An action option's one-line note (what it allows) or why it is off sits under its button. */
-.choice { display: inline-flex; flex-direction: column; gap: 2px; max-width: 320px; }
-.choice .note { font-size: 11.5px; line-height: 1.3; }
-.details { margin-top: 6px; font-size: 13px; }
-.details > summary { cursor: pointer; color: var(--ink-soft); }
-.details > .question { margin-top: 4px; }
 .thumbs { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .thumb { position: relative; width: 56px; height: 56px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); }
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .thumb .x { position: absolute; top: 2px; right: 2px; width: 18px; height: 18px; padding: 0; border: 0; border-radius: 50%; background: var(--scrim); color: var(--on-scrim); font-size: 10px; line-height: 18px; }
 .error { color: var(--bad); }
-.remember label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-soft); }
-.remember input { font: inherit; font-size: 13px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 6px; }
-.read-lookup { display: inline-flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; min-width: 0; }
-/* The lookups button and its choice are wide: the row wraps rather than squeezing the note and the other buttons. */
-.decision > .row.lookups { flex-wrap: wrap; }
-.row.lookups > button { white-space: nowrap; }
-.row.lookups > input.grow { min-width: min(16rem, 100%); }
-.read-where { display: inline-flex; flex-direction: column; gap: 2px; font-size: 12px; }
-.read-where label { display: flex; align-items: center; gap: 4px; }
-.decision.ask p.read-note { margin: 6px 0 0; overflow-wrap: anywhere; }
-.decision.ask code { background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
 .muted { color: var(--muted); }
 .paused { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; margin: 0 0 10px; }
 .small { font-size: 12px; }
@@ -884,10 +739,6 @@ h2 { font-size: 16px; margin: 0; }
     padding: 0 12px; height: 44px; min-height: 44px; flex: none; font-size: 14px; white-space: nowrap; }
   .menu button:hover { background: var(--hover); }
   .actions button, .row button, .row input, .row select, .paused button { min-height: 44px; box-sizing: border-box; }
-  /* The two choices: each label is the 44 px target, the radio keeps its own 22 px box. */
-  .read-where label { min-height: 44px; }
-  .read-where input[type=radio] { min-height: 22px; flex: none; }
-  .read-lookup button { white-space: normal; }
   .row { flex-wrap: wrap; }
   /* Tell the Manager: one row, the box beside the two 44 px icon buttons (its short placeholder fits at 375 px). */
   .tell { flex-wrap: nowrap; gap: 6px; min-height: 44px; }

@@ -11,7 +11,7 @@ import { openHostRun } from '../hostRuns';
 import { runLabel } from '../../../shared/hostTasks';
 import {
   axisEnd, between, buildAxis, categoryLabel, categoryVar, clock, clockSec, closeTimeline, cutMs, endedHowLabel, formatDuration,
-  formatShort, isoMs, liveOverallMs, markerLabel, placeBreakLabels, shares, TimeCategories, timelineTarget, useNow, type TimelineTarget,
+  formatShort, isoMs, liveOverallMs, markerLabel, placeBreakLabels, shares, TimeCategories, timelineTarget, useNow, waitedSays, type TimelineTarget,
 } from './time';
 
 // The one Timeline dialog (mounted once in App.vue, like the Code dialog), opened by clicking an overall time on a
@@ -194,6 +194,7 @@ const unpick = (key: string) => { if (picked.value?.key === key) picked.value = 
           <div class="small" data-test="timeline-started">
             {{ startLine.join(' · ') }}<span v-if="beforeStart" class="muted" data-test="timeline-before-start"> · {{ formatShort(beforeStart) }} before it started</span>
           </div>
+          <div v-if="time.waitedForYou" class="small" data-test="timeline-waited">{{ waitedSays(time.waitedForYou) }}</div>
           <p v-if="time.rebuilt" class="note small" data-test="timeline-rebuilt">Rebuilt from history: this {{ isCard ? 'card' : 'deliverable' }} is older than the timeline, so its times come from its trail lines and are close, not exact.</p>
         </section>
 

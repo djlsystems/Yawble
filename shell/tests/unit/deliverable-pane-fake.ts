@@ -41,7 +41,7 @@ export function paneCore(rows: () => DeliverableRow[], o: { messages?: Record<st
     },
     onEvent: () => () => {},
   } as unknown as YawbleApi;
-  const reads = new Set(['deliverables.list', 'deliverables.get', 'goals.list', 'stats.workSeries']);
+  const reads = new Set(['deliverables.list', 'deliverables.get', 'goals.list', 'stats.workSeries', 'needs.outlook']);
   return { api, calls, methods: () => calls.map((c) => c.method).filter((m) => !reads.has(m)) };
 }
 
