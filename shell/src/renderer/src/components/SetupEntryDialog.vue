@@ -4,6 +4,7 @@ import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
 import SetupCliStep from './SetupCliStep.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
+import SetupMcpStep from './SetupMcpStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
 import { asCandidate, asConfirmed, confirmable, keyGuide, missingParts, sameService, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
@@ -26,7 +27,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [left: boolean]; next: [link: ImportLink] }>();
 const api = resolveApi(props.api);
 
-const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep, cli: SetupCliStep };
+const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep, cli: SetupCliStep, mcp: SetupMcpStep };
 const kind = setupStepOf(props.link);
 const step = kind ? STEPS[kind] : null;
 

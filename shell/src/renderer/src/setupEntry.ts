@@ -14,19 +14,19 @@
 //       done(SetupDone)    it is set up: the frame reads it (integrations.linkTarget) and links it;
 //       close()            the person pressed the step's own Cancel.
 //     The step draws the buttons of its own part; the frame draws them only before the confirmation and at the end.
-import type { Connection, ImportLink, LinkCandidate, LinkTarget, LinkType, SetupConnectionKind } from '../../shared/coreTypes';
+import type { Connection, ImportLink, LinkCandidate, LinkTarget, LinkType, LinkUses, SetupConnectionKind } from '../../shared/coreTypes';
 import type { YawbleApi } from '../../shared/ipc';
 
 // ---- which entries the dialog can walk through
 
-export type SetupStepKind = 'connection' | 'cli';
+export type SetupStepKind = 'connection' | 'cli' | 'mcp';
 
 /** The kind of Connection the entry is set up with here: its own, or an email account for a mailbox. */
 export const connectionKindOf = (link: ImportLink): SetupConnectionKind | null =>
   (link.type === 'email' ? (link.setup ? 'email' : null) : link.type === 'connection' ? link.setup?.connectionKind ?? null : null);
 
 export function setupStepOf(link: ImportLink): SetupStepKind | null {
-  if (link.setup && link.type === 'cli') return link.type;
+  if (link.setup && (link.type === 'cli' || link.type === 'mcp')) return link.type;
   return connectionKindOf(link) ? 'connection' : null;
 }
 
@@ -157,6 +157,26 @@ export interface SetupStepProps {
   /** The service as the person confirmed it, by ServiceField key. */
   service: Record<string, string>;
   made: SetupMade | null;
+}
+
+/** What McpAddDialog's form is filled with when the guided setup embeds it. The program or address is not editable there. */
+export interface McpSetup {
+  name: string;
+  /** Saved here before under this name: a retry saves the same server. */
+  savedName: string | null;
+  remote: boolean;
+  command: string; args: string[]; url: string;
+  signIn: 'oauth' | 'token' | 'none';
+  /** The token's header when it is not Authorization: Bearer, else ''. */
+  header: string;
+  /** The variables the file names, without values. */
+  env: { name: string; secret: boolean }[];
+  /** The Connection the file says it uses. */
+  uses: LinkUses | null;
+  /** A Connection made here before, picked again. */
+  connection: Connection | null;
+  /** The file the person is shown and approves; null: none would run, so nothing can be approved. Unused for a remote server. */
+  expectPath: string | null;
 }
 
 /** What was set up, as a row lists it among its choices. */

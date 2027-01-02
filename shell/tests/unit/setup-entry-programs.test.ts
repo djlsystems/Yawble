@@ -84,6 +84,216 @@ const text = (w: VueWrapper, t: string) => w.get(`[data-test=${t}]`).text();
 const disabled = (w: VueWrapper, t: string) => w.get(`[data-test=${t}]`).attributes('disabled') !== undefined;
 const refusal = (code: string, message: string) => Object.assign(new Error(message), { code });
 
+const value = (w: VueWrapper, t: string) => (w.get(`[data-test=${t}]`).element as HTMLInputElement).value;
+const escape = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })); await flushPromises(); };
+/** What may start a program or call an address. */
+const STARTS = ['integrations.detect', 'integrations.choosePath', 'integrations.enable', 'integrations.openLogin', 'integrations.discover', 'integrations.mcpSignIn', 'integrations.mcpCheck', 'integrations.mcpSave'];
+const NODE = 'C:\\Program Files\\nodejs\\npx.cmd';
+
+describe('Set up: an MCP server on this computer', () => {
+  const local = (over: Partial<ImportLink> = {}, s: Partial<LinkSetup> = {}) => missing({
+    fields: [{ key: 'TICKETS_TOKEN', label: 'Token', secret: true }], setup: setup({ command: 'npx', args: ['-y', 'tickets server'], ...s }), ...over,
+  });
+  /** A fake core's servers: a save adds or edits one by name. */
+  function servers(found: { path: string | null } = { path: NODE }, check?: (p: any) => unknown, here: string[] = []): Script {
+    const rows = here.map((name, i) => ({ id: 90 + i, name, url: null as string | null }));
+    return {
+      'integrations.setupLook': () => ({ path: found.path, folder: 'C:\\app', install: null }),
+      'integrations.mcpList': () => rows.map((r) => ({ ...r })),
+      'integrations.mcpSave': (p) => { if (!rows.some((r) => r.name === p.name)) rows.push({ id: 5, name: p.name, url: p.url ?? null }); return { ok: true }; },
+      'integrations.mcpCheck': check ?? (() => ({ ok: true, tools: 2 })),
+    };
+  }
+
+  it('shows the exact file, arguments and folder, starts nothing before "Approve and run", then checks exactly that', async () => {
+    const { w, calls, names, sent } = await open(local(), servers());
+    expect(calls).toEqual([]);
+    await click(w, 'setup-confirm');
+    expect(names().filter((n) => STARTS.includes(n))).toEqual([]);
+    expect([...names()].sort()).toEqual(['integrations.connections', 'integrations.mcpList', 'integrations.setupLook']);
+    expect(sent('integrations.setupLook')).toEqual([{ kind: 'mcp', command: 'npx' }]);
+    expect(text(w, 'setup-file')).toBe(NODE);
+    expect(w.get('[data-test=setup-args]').findAll('div').map((d) => d.text())).toEqual(['-y', 'tickets server']);
+    expect(text(w, 'setup-folder')).toBe('C:\\app');
+    expect(has(w, 'f-command')).toBe(false);
+    expect(has(w, 'mcp-import')).toBe(false);
+    expect(value(w, 'env-value')).toBe('');
+    await type(w, 'env-value', 'secret-1');
+    expect(text(w, 'save-discover')).toBe('Approve and run');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')).toEqual([{
+      name: 'tickets', command: 'npx', args: ['-y', 'tickets server'], env: [{ name: 'TICKETS_TOKEN', secret: true }], secrets: { TICKETS_TOKEN: 'secret-1' },
+    }]);
+    expect(sent('integrations.mcpCheck')).toEqual([{ name: 'tickets', expect: { path: NODE, command: 'npx', args: ['-y', 'tickets server'] } }]);
+    expect(sent('integrations.linkTarget')).toEqual([{ type: 'mcp', id: 5 }]);
+    expect(sent('teams.readyLink')).toHaveLength(1);
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it('what is typed in step 2 is one list: trimmed, empty lines dropped, shown, saved and approved', async () => {
+    const { w, sent } = await open(local({ fields: [] }), servers());
+    await type(w, 'setup-service-args', '  -y \n\n other  ');
+    await click(w, 'setup-confirm');
+    expect(value(w, 'setup-service-args')).toBe('-y\nother');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')[0].args).toEqual(['-y', 'other']);
+    expect(sent('integrations.mcpCheck')[0].expect.args).toEqual(['-y', 'other']);
+  });
+
+  it('a program that is not found cannot be approved; an edit takes the approval away', async () => {
+    const found = { path: null as string | null };
+    const { w, names } = await open(local({ fields: [] }), servers(found));
+    await click(w, 'setup-confirm');
+    expect(text(w, 'setup-not-found')).toContain('without an ending');
+    expect(disabled(w, 'save-discover')).toBe(true);
+    found.path = NODE;
+    await click(w, 'setup-look-again');
+    expect(disabled(w, 'save-discover')).toBe(false);
+    await type(w, 'setup-service-args', '-y\nsomething else');
+    expect(has(w, 'save-discover')).toBe(false);
+    expect(names().filter((n) => STARTS.includes(n))).toEqual([]);
+  });
+
+  it('program_changed shows the new file and asks again; the retry saves the same server', async () => {
+    const found = { path: NODE };
+    const other = 'C:\\other\\npx.cmd';
+    const { w, sent } = await open(local(), servers(found, (p) => {
+      if (p.expect.path !== other) { found.path = other; throw refusal('program_changed', 'What would run now is not what you approved'); }
+      return { ok: true, tools: 1 };
+    }));
+    await click(w, 'setup-confirm');
+    await type(w, 'env-value', 'secret-1');
+    await click(w, 'save-discover');
+    expect(has(w, 'setup-program-changed')).toBe(true);
+    expect(text(w, 'setup-file')).toBe(other);
+    expect(sent('teams.readyLink')).toEqual([]);
+    expect(value(w, 'env-value')).toBe('secret-1');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave').map((p) => p.name)).toEqual(['tickets', 'tickets']);
+    expect(sent('integrations.mcpCheck')[1].expect.path).toBe(other);
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it('a name another server has is refused, and another one can be given', async () => {
+    const { w, sent } = await open(local({ fields: [] }), servers({ path: NODE }, undefined, ['Tickets']));
+    await click(w, 'setup-confirm');
+    await click(w, 'save-discover');
+    expect(text(w, 'mcp-add-error')).toContain('give this one another name');
+    expect(sent('integrations.mcpSave')).toEqual([]);
+    await type(w, 'f-name', 'tickets-2');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')[0].name).toBe('tickets-2');
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it('nothing is saved while the servers here cannot be listed', async () => {
+    const { w, sent } = await open(local({ fields: [] }), { ...servers(), 'integrations.mcpList': () => { throw new Error('Offline.'); } });
+    await click(w, 'setup-confirm');
+    expect(disabled(w, 'save-discover')).toBe(true);
+    expect(text(w, 'f-blocked')).toContain('Offline.');
+    expect(sent('integrations.mcpSave')).toEqual([]);
+  });
+
+  it('a failed check keeps what was typed and says why, without the secret; Escape waits for it', async () => {
+    let reject: (e: Error) => void = () => {};
+    const { w, sent } = await open(local(), servers({ path: NODE }, () => new Promise((_, r) => { reject = r; })));
+    await click(w, 'setup-confirm');
+    await type(w, 'env-value', 'secret-1');
+    await click(w, 'save-discover');
+    await escape();
+    expect(has(w, 'setup-entry')).toBe(true);
+    reject(new Error('401 for secret-1'));
+    await flushPromises();
+    expect(text(w, 'mcp-add-error')).toContain('401 for');
+    expect(w.text()).not.toContain('secret-1');
+    expect(value(w, 'env-value')).toBe('secret-1');
+    expect(sent('teams.readyLink')).toEqual([]);
+    await escape();
+    expect(has(w, 'setup-entry')).toBe(false);
+  });
+
+  it('picks the Connection it uses among those of that kind, or makes it in the same dialog', async () => {
+    const uses = { name: 'Tickets login', connectionKind: 'secret' as const, account: null, fields: [{ key: 'TICKETS_TOKEN', label: 'Token', secret: true }], note: '', hidden: [], imap: null, smtp: null };
+    const here = [{ id: 1, name: 'A key', kind: 'secret', fields: [] }, { id: 2, name: 'A mail account', kind: 'email', fields: [] }];
+    const { w, sent } = await open(local({}, { uses }), {
+      ...servers(),
+      'integrations.connections': () => here,
+      'integrations.connectionSave': (p) => ({ id: 8, name: p.name, kind: 'secret', status: 'untested', fields: [], usedBy: [] }),
+    });
+    await click(w, 'setup-confirm');
+    const options = () => w.get('[data-test=f-connection]').findAll('option').map((o) => o.text());
+    expect(options()).toEqual(['Paste a new one above', 'A key', 'New connection…']);
+    await w.get('[data-test=f-connection]').setValue('new');
+    await flushPromises();
+    await flushPromises();
+    expect(value(w, 'connection-name')).toBe('Tickets login');
+    await w.get('[data-test=connection-dialog] input[type=password]').setValue('shared-1');
+    await click(w, 'connection-save');
+    expect((w.get('[data-test=f-connection]').element as HTMLSelectElement).value).toBe('8');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')[0]).toMatchObject({ connectionId: 8 });
+    expect(sent('integrations.mcpSave')[0].secrets).toBeUndefined();
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it('a read-only view has no button to run it', async () => {
+    const { w } = await open(local(), servers());
+    readOnly.value = true;
+    await flushPromises();
+    expect(has(w, 'save-discover')).toBe(false);
+  });
+});
+
+describe('Set up: an MCP server at an address', () => {
+  const URL_ = 'https://mcp.example.com/mcp';
+  const remote = (s: Partial<LinkSetup>) => missing({ setup: setup({ address: URL_, ...s }) });
+  const script = (): Script => {
+    const rows: { id: number; name: string; url: string }[] = [];
+    return {
+      'integrations.mcpList': () => rows.map((r) => ({ ...r })),
+      'integrations.mcpSave': (p) => { rows.push({ id: 6, name: p.name, url: p.url }); return { ok: true }; },
+      'integrations.mcpSignIn': () => ({ ok: true }),
+      'integrations.mcpCheck': () => ({ ok: true, tools: 3 }),
+    };
+  };
+
+  it('nothing is called before the address is confirmed; a token goes in its header, and the check has no expect', async () => {
+    const { w, calls, sent } = await open(remote({ authType: 'header', authName: 'X-API-Key' }), script());
+    expect(calls).toEqual([]);
+    await click(w, 'setup-confirm');
+    expect(sent('integrations.setupLook')).toEqual([]);
+    expect(has(w, 'f-url')).toBe(false);
+    expect(value(w, 'f-header')).toBe('X-API-Key');
+    await type(w, 'f-token', 'tok');
+    expect(text(w, 'save-discover')).toBe('Save and check');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')).toEqual([{ name: 'tickets', transport: 'http', url: URL_, auth: { type: 'header', header: 'X-API-Key' }, secrets: { token: 'tok' } }]);
+    expect(sent('integrations.mcpCheck')).toEqual([{ name: 'tickets' }]);
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it('OAuth signs in, then checks; no sign-in only checks', async () => {
+    const oauth = await open(remote({ authType: 'oauth' }), script());
+    await click(oauth.w, 'setup-confirm');
+    await click(oauth.w, 'save-discover');
+    expect(oauth.sent('integrations.mcpSignIn')).toEqual([{ name: 'tickets' }]);
+    expect(has(oauth.w, 'setup-linked')).toBe(true);
+    const none = await open(remote({ authType: 'none' }), script());
+    await click(none.w, 'setup-confirm');
+    await click(none.w, 'save-discover');
+    expect(none.sent('integrations.mcpSignIn')).toEqual([]);
+    expect(none.sent('integrations.mcpCheck')).toHaveLength(1);
+  });
+
+  it('a remote view says the OAuth sign-in is done at the computer and has no button', async () => {
+    const { w, sent } = await open(remote({ authType: 'oauth' }), script(), { remote: true });
+    await click(w, 'setup-confirm');
+    expect(text(w, 'f-signin-at-computer')).toContain('on the computer');
+    expect(has(w, 'save-discover')).toBe(false);
+    expect(sent('integrations.mcpSignIn')).toEqual([]);
+  });
+});
+
 describe('Set up: a command-line tool', () => {
   const GH = 'C:\\Program Files\\GitHub CLI\\gh.exe';
   const cli = () => missing({ key: 'cli:1', type: 'cli', name: 'gh', setup: setup({ command: 'gh' }) });
