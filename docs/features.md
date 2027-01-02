@@ -1681,7 +1681,13 @@ for it; if the app restarts first, a waiting run does not run and whoever asked 
   heavy-work lease or run memory, at any setting.
 - **The same run twice.** A request for the same entry, team and values as a run that is running or waiting (a commit
   compared as its full sha, at the same checkout commit and pinned files) starts nothing: it **joins** that run, and
-  everyone who asked gets its result and is woken with it ("joined run 12 (same task and values)").
+  everyone who asked gets its result and is woken with it ("joined run 12 (same task and values)"). A run that has
+  ended answers a request on identical inputs (files, command and values) when it **passed**, or when it failed and
+  **reported tests** (a passed or failed test counted, or a failing test named); nothing starts and the answer names
+  the run. It does not when the failure tested nothing (no counts, only zeros or skipped tests: a server or the network
+  may have been missing), when the program never reports tests (a build, a deploy), or when the run was stopped or
+  timed out. The latest run decides: after a failure that tested nothing, no older run answers either, and the next
+  request runs (the run cap per deliverable still applies). A request with `runAnyway` always runs.
 - **An older commit.** A waiting request whose commit is an ancestor of the commit of a newer waiting or running run
   of the same entry and team, every other value equal, is **covered** by it: checked when it is asked for and again
   when its turn comes ("covered by run 12 (1a2b3c4d is an ancestor of 5e6f7a8b)"). When that run passes (exit 0), so

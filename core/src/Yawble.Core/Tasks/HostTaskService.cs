@@ -434,7 +434,7 @@ public sealed class HostTaskService
 
         if (BindingRefusal(eval!, null, member, deliverable, Actor.Current, fill) is { } unbound) return Refused(task, 9, unbound);
 
-        // A run of this program passed on the same files, command and values: nothing starts and the person is not asked.
+        // A run of this program on the same files, command and values passed, or failed and reported tests: nothing starts and the person is not asked.
         if (reuse && ReuseEarlierPasses && !runAnyway && await ReusableAsync(eval!, fill!, ct) is { } passed)
         {
             var text = ReusedText(passed);
@@ -1864,8 +1864,8 @@ public sealed class HostTaskService
             var cover = CoverText(c);
             if (run is not null && (c.Relation == CoverRelations.Same ? ran : passed))
             {
-                _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
                 _store.CopyRunReport(runId, c.RunId);
+                _store.FinishRun(c.RunId, run.State, run.ExitCode, run.TimedOut, run.KilledBy, run.OutputBytes, run.Truncated, run.LogPath, run.LogSha256, run.HeadAfter, run.DirtyAfter);
                 _store.MarkAttached(runId, c.RunId);
                 var row = _store.Run(c.RunId);
                 if (_store.TaskById(c.TaskId) is { } t) _store.Call(t, c.Member, c.Deliverable, c.Decision, cover, row, c.Who);
@@ -2156,7 +2156,7 @@ public sealed class HostTaskService
         return behind;
     }
 
-    /// <summary>The latest run of the task on the same input hash as a run of <paramref name="eval"/> would have that passed or failed on its own (a stopped or timed-out one never counts); null when none or nothing can be compared.</summary>
+    /// <summary>The run that answers a request on the input hash a run of <paramref name="eval"/> would have (<see cref="HostTaskStore.EndedRun"/>); null when none does or nothing can be compared.</summary>
     private async Task<TaskRunRow?> ReusableAsync(TaskEvaluation eval, ParamFill fill, CancellationToken ct)
     {
         var (hash, _) = await InputHashOfAsync(eval, fill, ct);
@@ -2342,10 +2342,11 @@ public sealed class HostTaskService
             bool? dirtyAfter = eval.InRepo
                 ? await SafeAsync(async () => (bool?)((await eval.Git.ChangesAsync(CancellationToken.None)).Stdout.Length > 0))
                 : null;
+            // The counts go in before the result: a request that sees the result decides by them whether to reuse it.
+            StoreReport(runId, task.Def, options.WorkingDirectory);
             // A run the person stopped is recorded as stopped, not done.
             _store.FinishRun(runId, result?.KilledBy == "person" ? "stopped" : "done", result?.ExitCode, result?.TimedOut ?? false, result?.KilledBy, result?.OutputBytes, result?.Truncated ?? false,
                 result is null ? null : options.LogPath, result?.LogSha256, headAfter, dirtyAfter);
-            StoreReport(runId, task.Def, options.WorkingDirectory);
             var run = _store.Run(runId)!;
             _store.Call(task, member, deliverable, decision, null, run, who);
             var end = new TaskWake(task.TeamId, member ?? "", deliverable, causation, WakeText(task, run, result, error, options, headAfter, dirtyAfter, missing, behind))

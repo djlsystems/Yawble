@@ -34,7 +34,8 @@ always allowed, and then ask for the program (`program_request`), not for a manu
 
 Before any full or long run, read `test_runs` (filter by program, commit, inputHash, result):
 - a run that passed on the same commit, or on identical inputs (same inputHash), already answers it: reuse it;
-- an identical request (same program, commit and values) returns the T number of the run going or already ended, passed or failed, and starts nothing; a failed answer says so, and `runAnyway` reruns it;
+- an identical request (same program, commit and values) returns the T number of the run going or already ended, passed or failed with tests reported, and starts nothing; a failed answer says so, and `runAnyway` reruns it;
+- a failure that tested nothing (no test passed or failed and none named: a build, a fetch or a server that was not there) is not reused, so the same request runs again;
 - ask for a run with `runAnyway` only for a real reason (a suspected flake, an environment change) and say the reason;
 - a hand-back or card comment names the run: `full suite passed on <commit>`, `reused run T<n>` or `ran T<n>`.
 
