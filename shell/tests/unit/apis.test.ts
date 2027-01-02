@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { flushPromises, mount } from '@vue/test-utils';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SIGN_IN_AT_COMPUTER } from '../../src/renderer/src/atComputer';
 import { applyRemoteAccess, READ_ONLY_TITLE } from '../../src/renderer/src/remoteAccess';
 import { stopConfirmStubs, stubConfirm } from './confirm-stub';
 import ConnectionDialog from '../../src/renderer/src/components/ConnectionDialog.vue';
@@ -55,6 +56,31 @@ const checklist = (nodes: unknown[] = [], runs = 1) => ({
   kind: 'api', offeredAll: false, offeredTeams: [], counts: { allowed: 0, ask: 0, off: 0, undecided: nodes.length }, nodes, otherRules: [],
 });
 const stubs = { TasksPanel: true };
+
+describe('Settings in a remote view, which has the sign-in buttons', () => {
+  it('an OAuth Connection says the browser opens on the computer', () => {
+    const { api } = fakeApi({}, true);
+    const w = mount(ConnectionDialog, { props: { api, startKind: 'oauth' } });
+    expect(w.find('[data-test=oauth-at-computer]').text()).toBe(SIGN_IN_AT_COMPUTER);
+  });
+
+  it.each([
+    ['api', 'api-oauth-at-computer', 'api-oauth-signin', { auth: { type: 'oauth2', name: null, description: null }, signIn: null, connection: null,
+      oauth: { authorizeUrl: 'https://login.pets.test/authorize', tokenUrl: 'https://login.pets.test/token', neededScopes: [], missingScopes: [] } }],
+    ['website', 'website-at-computer', 'website-login-pick', { kind: 'website', auth: null, signIn: null, connection: null }],
+  ] as const)('an %s says the same', async (kind, sentence, control, row) => {
+    const { api } = fakeApi({
+      'integrations.apiList': () => [apiRow(row as Partial<ApiRow>)],
+      'integrations.connections': () => [],
+      'integrations.checklist': () => checklist(),
+      'integrations.discoverStatus': () => ({ state: 'idle' }),
+    }, true);
+    const w = mount(IntegrationDialog, { props: { api, kind: 'api', name: 'pets', teams, website: kind === 'website' } });
+    await flushPromises();
+    expect(w.find(`[data-test=${sentence}]`).text()).toBe(SIGN_IN_AT_COMPUTER);
+    expect(w.find(`[data-test=${control}]`).exists()).toBe(true);
+  });
+});
 
 describe('APIs and Connections', () => {
   it('ApisPanel_ShowsCountsAndSignInStatus', async () => {

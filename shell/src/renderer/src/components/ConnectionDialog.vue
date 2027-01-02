@@ -6,7 +6,7 @@ import { useEscapeClose } from '../escapeClose';
 import type { Connection } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
-import { SIGN_IN_AT_COMPUTER } from '../atComputer';
+import { SIGN_IN_AT_COMPUTER, SIGN_IN_NOT_FROM_HERE } from '../atComputer';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
 import { sameService } from '../setupEntry';
 
@@ -350,7 +350,7 @@ async function save() {
       </template>
       <template v-else-if="kind === 'oauth'">
         <p v-if="remote" class="muted small" data-test="oauth-remote">{{ READ_ONLY_TITLE }}</p>
-        <p v-else-if="api.remote" class="muted small" data-test="oauth-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
+        <p v-else-if="api.remote" class="muted small" data-test="oauth-at-computer">{{ embedded ? SIGN_IN_NOT_FROM_HERE : SIGN_IN_AT_COMPUTER }}</p>
         <template v-else>
           <div class="row">
             <label class="small grow">Provider address

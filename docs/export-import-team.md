@@ -431,8 +431,11 @@ When what would run changes after you saw it, nothing is started: the dialog sho
 - What you save stays when you close part way. The row then offers it, if it is the same service as the file's.
 - The file's text is never trusted: it is shown as plain text, and an address in it is not a link. A row whose name or
   service has characters that cannot be seen gets no **Set up**, and says why.
-- In a view through the Cloud Link, a website's sign-in window opens on the computer, and an OAuth sign-in, a terminal
-  sign-in and choosing a program's file are done there. A read-only view has no **Set up**.
+- In a view through the Cloud Link, **Set up** has no button for some steps, and says to do them in the Yawble window on
+  the computer: an OAuth sign-in (of a Connection, an API or an MCP server), making a new website login, signing in again
+  after a failed website or OAuth API test, and choosing a program's file. A terminal sign-in is also done on the
+  computer. An API's OAuth sign-in that is already there can be picked, and a website Connection set up on its own has
+  **Sign in** after **Save**, whose window opens on the computer. A read-only view has no **Set up**.
 
 ### Programs that read a Connection
 

@@ -4,7 +4,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
-import { SIGN_IN_AT_COMPUTER } from '../../src/renderer/src/atComputer';
+import { SIGN_IN_AT_COMPUTER, SIGN_IN_NOT_FROM_HERE } from '../../src/renderer/src/atComputer';
 import { sameService, serverParts, withPort } from '../../src/renderer/src/setupEntry';
 import type { Connection, ImportLink, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -328,8 +328,16 @@ describe('Set up: an OAuth sign-in', () => {
     const { w, sent } = await open(oauthLink(), {}, true);
     await type(w, 'setup-service-provider', 'https://accounts.example.com');
     await click(w, 'setup-confirm');
-    expect(w.get('[data-test=oauth-at-computer]').text()).toBe(SIGN_IN_AT_COMPUTER);
+    expect(w.get('[data-test=oauth-at-computer]').text()).toBe(SIGN_IN_NOT_FROM_HERE);
     expect(has(w, 'oauth-signin')).toBe(false);
     expect(sent('integrations.oauthSignIn')).toEqual([]);
+  });
+
+  it('the window has the button and neither remote sentence', async () => {
+    const { w } = await open(oauthLink());
+    await type(w, 'setup-service-provider', 'https://accounts.example.com');
+    await click(w, 'setup-confirm');
+    expect(has(w, 'oauth-at-computer')).toBe(false);
+    expect(has(w, 'oauth-signin')).toBe(true);
   });
 });

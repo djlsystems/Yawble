@@ -5,6 +5,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ImportTeamDialog from '../../src/renderer/src/components/ImportTeamDialog.vue';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
+import { SIGN_IN_NOT_FROM_HERE } from '../../src/renderer/src/atComputer';
 import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { confirmable, serviceFields } from '../../src/renderer/src/setupEntry';
 import type { ImportLink, ImportPreviewAnswer, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
@@ -282,8 +283,40 @@ describe('Set up: an API', () => {
     expect(has(f.w, 'setup-linked')).toBe(true);
 
     const away = await added(apiLink({ authType: 'oauth2' }), world, { remote: true });
-    expect(text(away.w, 'api-oauth-at-computer')).toContain('on the computer');
+    expect(text(away.w, 'api-oauth-at-computer')).toBe(SIGN_IN_NOT_FROM_HERE);
     expect(has(away.w, 'api-oauth-signin')).toBe(false);
+  });
+
+  it('OAuth: "Sign in first" is said in the window only, and a saved sign-in is named only when there is one', async () => {
+    const world: World = { spec: { type: 'oauth2' } };
+    const saved = (id: number) => ({ id, name: `Saved ${id}`, kind: 'oauth', status: 'works', statusReason: null, testedAt: null, usedBy: [], fields: [] });
+
+    const window_ = await added(apiLink({ authType: 'oauth2' }), world);
+    expect(text(window_.w, 'setup-api-blocked')).toBe('Sign in first, or pick a sign-in that is here.');
+    expect(has(window_.w, 'api-oauth-at-computer')).toBe(false);
+
+    const none = await added(apiLink({ authType: 'oauth2' }), world, { remote: true });
+    expect(text(none.w, 'setup-api-blocked')).toBe('Do the sign-in in the Yawble window on the computer.');
+
+    const some = await added(apiLink({ authType: 'oauth2' }), { ...world, connections: [saved(30)] }, { remote: true });
+    expect(text(some.w, 'setup-api-blocked')).toBe('Pick a sign-in that is here, or do the sign-in in the Yawble window on the computer.');
+    await type(some.w, 'setup-api-oauth-pick', '30');
+    expect(has(some.w, 'api-oauth-at-computer')).toBe(false);
+    expect(has(some.w, 'setup-api-blocked')).toBe(false);
+  });
+
+  it('a failed OAuth test says where to sign in again in a remote view', async () => {
+    const saved = (id: number) => ({ id, name: `Saved ${id}`, kind: 'oauth', status: 'works', statusReason: null, testedAt: null, usedBy: [], fields: [] });
+    const refused = () => ({ status: 'needs_reconnect', reason: 'refused', changed: true });
+    const failed = async (ids: number[], remote: boolean) => {
+      const f = await added(apiLink({ authType: 'oauth2' }), { spec: { type: 'oauth2' }, connections: ids.map(saved), test: refused }, { remote });
+      await type(f.w, 'setup-api-oauth-pick', '30');
+      await click(f.w, 'setup-api-finish');
+      return text(f.w, 'setup-test-failed');
+    };
+    expect(await failed([30], true)).toBe('The test failed: refused. Sign in again in the Yawble window on the computer, then press Save and test again.');
+    expect(await failed([30, 31], true)).toBe('The test failed: refused. Sign in again in the Yawble window on the computer, then press Save and test again, or pick another sign-in.');
+    expect(await failed([30], false)).toBe('The test failed: refused. Check the key or the sign-in above and press Save and test again.');
   });
 
   it('an address the core stored differently is not linked; a changed service edits the same entry', async () => {
@@ -346,7 +379,8 @@ describe('Set up: a website', () => {
     Object.assign(f.connections[0], { status: 'needs_reconnect', statusReason: 'the site showed its sign-in page', testedAt: 't1' });
     f.emit({ event: 'connections.changed' });
     await flushPromises();
-    expect(text(f.w, 'setup-test-failed')).toContain('sign-in page');
+    expect(text(f.w, 'setup-test-failed')).toContain('sign-in page. Sign in to the login again, or pick another one.');
+    expect(has(f.w, 'website-at-computer')).toBe(false);
     expect(has(f.w, 'setup-api-sign-in-again')).toBe(true);
     await click(f.w, 'setup-api-add');
     expect(f.sent('integrations.apiSave')[1].create).toBeUndefined();
@@ -359,8 +393,18 @@ describe('Set up: a website', () => {
   it('a remote view has no new website login to sign in to', async () => {
     const f = await open(siteLink(), {}, { remote: true });
     await click(f.w, 'setup-confirm');
-    expect(text(f.w, 'website-at-computer')).toContain('on the computer');
+    expect(text(f.w, 'website-at-computer')).toBe('A new website login is made in the Yawble window on the computer.');
     expect(f.w.get('[data-test=website-login-pick]').findAll('option').map((o) => o.text())).toEqual(['None (public site)']);
+  });
+
+  it('a failed check in a remote view says to sign in to the login on the computer', async () => {
+    const f = await open(siteLink(), { connections: [login()], test: () => ({ status: 'needs_reconnect', reason: 'signed out', changed: true }) }, { remote: true });
+    await click(f.w, 'setup-confirm');
+    await type(f.w, 'website-login-pick', '30');
+    await click(f.w, 'setup-api-add');
+    expect(text(f.w, 'setup-test-failed')).toBe('The test failed: signed out. Sign in to the login again in the Yawble window on the computer, then press Check again, or pick another one.');
+    expect(text(f.w, 'setup-api-add')).toBe('Check again');
+    expect(has(f.w, 'setup-api-sign-in-again')).toBe(false);
   });
 });
 

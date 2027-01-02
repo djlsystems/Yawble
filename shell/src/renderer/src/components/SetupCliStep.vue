@@ -110,7 +110,7 @@ async function copy(text: string) { try { await navigator.clipboard.writeText(te
       <template v-if="look"><dt>Starts in</dt><dd class="mono" data-test="setup-folder"><bdi>{{ look.folder }}</bdi></dd></template>
     </dl>
     <div v-if="look && !file" class="small" data-test="setup-not-found">
-      <p class="warn"><bdi>{{ name }}</bdi> was not found on this computer. If it is installed, give its name above without an ending such as .exe, or choose its file.</p>
+      <p class="warn"><bdi>{{ name }}</bdi> was not found on this computer. If it is installed, give its name above without an ending such as .exe<template v-if="!api.remote">, or choose its file</template>.</p>
       <template v-if="look.install">
         <p>Install it yourself, then press Look again. Instructions: <span class="mono" data-test="setup-install-page">{{ look.install.page }}</span></p>
         <div v-if="look.install.command" class="row">

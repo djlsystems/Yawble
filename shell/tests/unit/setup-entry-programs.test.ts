@@ -8,6 +8,7 @@ import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { asConfirmed, confirmable, serviceFields } from '../../src/renderer/src/setupEntry';
 import type { ImportLink, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
+import { SIGN_IN_NOT_FROM_HERE } from '../../src/renderer/src/atComputer';
 import { importLink } from './link-fixtures';
 
 const setup = (over: Partial<LinkSetup>): LinkSetup => ({
@@ -323,9 +324,35 @@ describe('Set up: an MCP server at an address', () => {
   it('a remote view says the OAuth sign-in is done at the computer and has no button', async () => {
     const { w, sent } = await open(remote({ authType: 'oauth' }), script(), { remote: true });
     await click(w, 'setup-confirm');
-    expect(text(w, 'f-signin-at-computer')).toContain('on the computer');
+    expect(text(w, 'f-signin-at-computer')).toBe(SIGN_IN_NOT_FROM_HERE);
     expect(has(w, 'save-discover')).toBe(false);
     expect(sent('integrations.mcpSignIn')).toEqual([]);
+    // a token can be finished here: no sentence, and the button is back
+    await w.get('[data-test=signin-token]').setValue(true);
+    expect(has(w, 'f-signin-at-computer')).toBe(false);
+    expect(has(w, 'save-discover')).toBe(true);
+  });
+
+  /** What the core answers for a server that wants an OAuth sign-in it was not given. */
+  const WANTS_SIGN_IN = () => { throw refusal('failed', 'the server asks for a sign-in: choose "The server signs me in" and save'); };
+
+  it('a remote view says where to sign in when the check asks for it, not to save again', async () => {
+    const { w, sent } = await open(remote({ authType: 'none' }), { ...script(), 'integrations.mcpCheck': WANTS_SIGN_IN }, { remote: true });
+    await click(w, 'setup-confirm');
+    await click(w, 'save-discover');
+    expect(has(w, 'save-discover')).toBe(false);
+    expect(text(w, 'mcp-add-info')).toBe('This server asks you to sign in.');
+    expect(text(w, 'f-signin-at-computer')).toBe(SIGN_IN_NOT_FROM_HERE);
+    expect(sent('integrations.mcpSignIn')).toEqual([]);
+  });
+
+  it('the window says to save again', async () => {
+    const { w } = await open(remote({ authType: 'none' }), { ...script(), 'integrations.mcpCheck': WANTS_SIGN_IN });
+    await click(w, 'setup-confirm');
+    await click(w, 'save-discover');
+    expect(text(w, 'mcp-add-info')).toBe('This server asks you to sign in. Choose “The server signs me in” and save again.');
+    expect(has(w, 'f-signin-at-computer')).toBe(false);
+    expect(has(w, 'save-discover')).toBe(true);
   });
 });
 
@@ -358,7 +385,12 @@ describe('Set up: a command-line tool', () => {
     let path: string | null = null;
     const { w, sent } = await open(cli(), script({ 'integrations.setupLook': () => found(path) }));
     await click(w, 'setup-confirm');
-    expect(text(w, 'setup-not-found')).toContain('without an ending');
+    expect(text(w, 'setup-not-found')).toContain('without an ending such as .exe, or choose its file.');
+    const away = await open(cli(), script({ 'integrations.setupLook': () => found(null) }), { remote: true });
+    await click(away.w, 'setup-confirm');
+    expect(text(away.w, 'setup-not-found')).toContain('without an ending such as .exe.');
+    expect(text(away.w, 'setup-not-found')).not.toContain('choose its file');
+    expect(text(away.w, 'choose-cli-elsewhere')).toContain('the Yawble window on the computer');
     expect(text(w, 'setup-install-command')).toBe('winget install --id GitHub.cli');
     expect(text(w, 'setup-install-page')).toBe('https://cli.github.com');
     expect(has(w, 'setup-install-copy')).toBe(true);
