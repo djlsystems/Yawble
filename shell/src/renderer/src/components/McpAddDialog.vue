@@ -88,7 +88,7 @@ const envRows = ref<EnvRow[]>((setup?.env ?? []).map((e) => ({ id: nextRow++, na
 const url = ref(setup?.url ?? '');
 const signIn = ref<'oauth' | 'token' | 'none'>(setup?.signIn ?? 'none');
 const token = ref('');
-const otherHeader = ref(!!setup?.header);
+const otherHeader = ref(!!setup?.header || !!setup?.headerMissing);
 const headerName = ref(setup?.header ?? '');
 const connections = ref<Connection[]>([]);
 /** A website login signs in a website in this app's window, never an MCP server: not offered. */
@@ -128,6 +128,9 @@ const blockedBy = computed(() => {
     if (envRows.value.some((r) => !r.name.trim())) return 'Each environment variable needs a name.';
     const missing = envRows.value.find((r) => r.value === '' && (r.needed || (r.secret && !remote.value)) && !(r.secret && usesConnection.value));
     if (missing) return missing.secret ? `Paste a value for ${missing.name} or pick a Connection.` : `Fill in ${missing.name} first.`;
+  } else if (setup && needsToken.value && otherHeader.value && !headerName.value.trim()) {
+    // never sent as another header without a word
+    return 'The name of the header that carries the token is missing: type it, or use Authorization: Bearer.';
   } else if (needsToken.value && token.value === '' && !usesConnection.value) return 'Paste the token or pick a Connection.';
   return null;
 });
@@ -378,6 +381,7 @@ if (!setup) useEscapeClose(() => emit('close'));
                 <label v-else class="fld">Header name
                   <input v-model="headerName" class="mono" placeholder="X-API-Key" data-test="f-header" />
                 </label>
+                <button v-if="setup && otherHeader" type="button" class="link" data-test="usual-header" @click="otherHeader = false">use Authorization: Bearer instead</button>
               </div>
             </div>
             <label class="check small"><input v-model="signIn" type="radio" value="none" data-test="signin-none" /> No sign-in</label>

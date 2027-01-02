@@ -272,6 +272,26 @@ describe('Set up: an MCP server at an address', () => {
     expect(has(w, 'setup-linked')).toBe(true);
   });
 
+  it('a header the file does not name is asked for: nothing is saved until it is typed or the usual sign-in is picked', async () => {
+    const named = await open(remote({ authType: 'header', hidden: ['authName'] }), script());
+    await click(named.w, 'setup-confirm');
+    await type(named.w, 'f-token', 'tok');
+    expect(value(named.w, 'f-header')).toBe('');
+    expect(text(named.w, 'f-blocked')).toContain('header that carries the token is missing');
+    expect(disabled(named.w, 'save-discover')).toBe(true);
+    expect(named.sent('integrations.mcpSave')).toEqual([]);
+    await type(named.w, 'f-header', 'X-Key');
+    await click(named.w, 'save-discover');
+    expect(named.sent('integrations.mcpSave')[0].auth).toEqual({ type: 'header', header: 'X-Key' });
+
+    const usual = await open(remote({ authType: 'header' }), script());
+    await click(usual.w, 'setup-confirm');
+    await type(usual.w, 'f-token', 'tok');
+    await click(usual.w, 'usual-header');
+    await click(usual.w, 'save-discover');
+    expect(usual.sent('integrations.mcpSave')[0].auth).toEqual({ type: 'bearer' });
+  });
+
   it('OAuth signs in, then checks; no sign-in only checks', async () => {
     const oauth = await open(remote({ authType: 'oauth' }), script());
     await click(oauth.w, 'setup-confirm');

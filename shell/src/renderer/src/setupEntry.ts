@@ -169,6 +169,8 @@ export interface McpSetup {
   signIn: 'oauth' | 'token' | 'none';
   /** The token's header when it is not Authorization: Bearer, else ''. */
   header: string;
+  /** The file says a header carries the token and does not name it: the name is typed, or the usual sign-in picked. */
+  headerMissing: boolean;
   /** The variables the file names, without values. */
   env: { name: string; secret: boolean }[];
   /** The Connection the file says it uses. */

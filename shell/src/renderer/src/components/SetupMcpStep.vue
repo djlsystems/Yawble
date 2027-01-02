@@ -46,6 +46,7 @@ const setup = computed<McpSetup>(() => ({
   url: props.service.address ?? '',
   signIn: about.authType === 'oauth' ? 'oauth' : about.authType === 'bearer' || about.authType === 'header' ? 'token' : 'none',
   header: about.authType === 'header' ? about.authName ?? '' : '',
+  headerMissing: about.authType === 'header' && !about.authName,
   env: remoteServer ? [] : props.link.fields.map((f) => ({ name: f.key, secret: f.secret })),
   uses: about.uses,
   connection: props.made?.connection ?? null,
