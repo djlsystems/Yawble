@@ -8,6 +8,8 @@ namespace Yawble.Core.Agents;
 /// What the Agents dialog sees (agents.detect): the detection, with Grok's sign-in turned to not signed in while the
 /// gateway's latest Grok request was refused as a credential problem. Only the window's view gets this: the
 /// launcher keeps the plain detection, so a refusal never stops a run that could clear it once the person signs in again.
+/// The same for GitHub Copilot while the stored token is one GitHub refused (<see cref="CopilotRefusedSignIn"/>):
+/// signIn.reason "expired" and <see cref="CopilotSignInCheck.Expired"/> as the detail.
 /// The shell reads it in the fields it already has: signIn.status ("not-signed-in") and signIn.detail (starting with
 /// <see cref="SignInCatalog.GrokNotSignedIn"/>).
 /// Yawble Agent's sign-in is its model source's status (<see cref="SignInCatalog.YawbleAgent"/>), read here from
@@ -28,10 +30,23 @@ public sealed class GatewaySignInOverlay(ICliDetector inner, GrokSignInWatch? gr
     {
         if (yawbleAgent is not null && string.Equals(cli.CliId, AgentClis.YawbleAgent, StringComparison.OrdinalIgnoreCase))
             return cli with { SignIn = SignInCatalog.YawbleAgent(yawbleAgent) };
+        if (string.Equals(cli.CliId, AgentClis.Copilot, StringComparison.OrdinalIgnoreCase)) return Copilot(cli);
         if (grok is null || !(string.Equals(cli.CliId, AgentClis.Grok, StringComparison.OrdinalIgnoreCase) || string.Equals(cli.CliId, AgentClis.GrokUnified, StringComparison.OrdinalIgnoreCase))) return cli;
         if (cli.SignIn is not { Status: SignInStatus.SignedIn } signIn || signIn.Files.FirstOrDefault() is not { } file) return cli;
         var refusal = grok.Current(GrokHome.Parse(_read(file.Path)));
         return refusal is null ? cli : cli with { SignIn = SignInCatalog.GrokRefused(signIn, refusal, unified: string.Equals(cli.CliId, AgentClis.GrokUnified, StringComparison.OrdinalIgnoreCase)) };
+    }
+
+    // The token is read only while a refusal is remembered, never asking the person. A Mac that needs permission is not
+    // signed in as detected, so it keeps saying that.
+    private static DetectedCli Copilot(DetectedCli cli)
+    {
+        var refused = CopilotRefusedSignIn.Current;
+        if (!refused.Any || cli.SignIn is not { Status: SignInStatus.SignedIn } signIn) return cli;
+        var where = signIn.Files.FirstOrDefault(f => f.Access == SignInAccess.HostStore)?.Path;
+        return SignInCatalog.CopilotReader.Read(where).Token is { } stored && refused.StillHolds(stored)
+            ? cli with { SignIn = signIn with { Status = SignInStatus.NotSignedIn, Detail = CopilotSignInCheck.Expired, Reason = GrokSignInReason.Expired } }
+            : cli;
     }
 
     private static string? ReadFile(string path)
