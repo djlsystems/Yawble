@@ -155,15 +155,17 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
     /// Every deliverable the page's filters keep (the same filters, in the same order, as <see cref="ReadPage"/>), without
     /// the page's row cap and without its rows' summaries: stats.workSeries counts exactly what the list shows.
     /// </summary>
-    internal IReadOnlyList<MatchedDeliverable> MatchAll(BusStore store, EngineView view, long? teamId, string? q, string? state, Func<long, bool>? include, bool retros)
+    /// <returns>Replaced: the rows a deleted copy of a team left that the page leaves out, each with the row that came back (<see cref="DeliverableKeys.Replaced"/>).</returns>
+    internal (IReadOnlyList<MatchedDeliverable> Matched, IReadOnlyDictionary<long, long> Replaced) MatchAll(BusStore store, EngineView view, long? teamId, string? q, string? state,
+        Func<long, bool>? include, bool retros)
     {
         var read = Match(store, view, teamId, q, state, only: null, include, retros);
-        return [.. read.Matching.Select(c => new MatchedDeliverable(c.Head, c.Team.Id, c.Status))];
+        return ([.. read.Matching.Select(c => new MatchedDeliverable(c.Head, c.Team.Id, c.Status))], read.Replaced);
     }
 
     private sealed record Matched(DateTimeOffset Now, Dictionary<long, IReadOnlyList<MemberRef>> ByTeam, IReadOnlyList<BusStore.PendingRow> Pending,
         Dictionary<long, IReadOnlyList<Message>> Threads, IReadOnlyDictionary<long, int> Wakes, Dictionary<string, int> Counts, List<Candidate> Matching,
-        Dictionary<long, long> RetroOf);
+        Dictionary<long, long> RetroOf, IReadOnlyDictionary<long, long> Replaced);
 
     /// <summary>Steps 1 to 5 of the page: which deliverables, their filters, statuses and the chips' counts.</summary>
     /// <remarks><paramref name="zone"/>: the zone whose local day counts["completedToday"] counts (null: this computer's).</remarks>
@@ -182,6 +184,10 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         // 1. Which deliverables, and whose (HeadsOfTeams), and the goal filter.
         var heads = HeadsOfTeams(store.DeliverableHeads(), teamById, teamByName, byQualified, teamId, only);
         if (include is not null) heads = heads.Where(h => include(h.Head.Id)).ToList();
+        // A team that moved away and came back has its deliverables twice: the ones its deleted copy left are not shown or counted.
+        // Before the other filters: which of the two rows is the one that counts does not depend on them.
+        var replaced = ReplacedOf(store, heads, teamById);
+        if (replaced.Count > 0) heads = heads.Where(h => !replaced.ContainsKey(h.Head.Id)).ToList();
         var retroOf = new Dictionary<long, long>();
         foreach (var (h, _, _) in heads)
             if (h.Root is { } root && BusStore.RetroOf(root) is { } of) retroOf[h.Id] = of;
@@ -260,7 +266,7 @@ internal sealed class DeliverablesPageReader(BusOptions options, Func<Board.Boar
         foreach (var s in new[] { DeliverableStatuses.Running, DeliverableStatuses.Waiting, DeliverableStatuses.Idle, DeliverableStatuses.Stopped, DeliverableStatuses.Completed, DeliverableStatuses.Expired })
             counts[s] = candidates.Count(c => c.Status == s);
         var matching = candidates.Where(c => StateFilterMatches(state, c.Status)).ToList(); // heads are newest activity first
-        return new Matched(now, byTeam, pending, threads, wakes, counts, matching, retroOf);
+        return new Matched(now, byTeam, pending, threads, wakes, counts, matching, retroOf, replaced);
     }
 
     /// <summary>DeliverableSummary from what <see cref="ReadPage"/> read (as <c>Summary</c> computes it, without a query of its own).</summary>
