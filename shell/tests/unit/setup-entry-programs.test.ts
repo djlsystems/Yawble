@@ -401,10 +401,12 @@ describe('Set up: a command-line tool', () => {
     const link = kind === 'cli' ? { ...cli(), rules: ['list_*', 'purge_all'] }
       : missing({ setup: setup({ command: 'npx' }), rules: ['list_*', 'purge_all'] });
     const now = { items: [{ link: { ...link, candidates: [{ id: 3, name: 'gh', service: '', account: null, match: 'same', works: true }] } }] };
+    let saved = false;
     const here: Script = {
       'teams.readyChecklist': () => now, 'teams.readyLink': () => ({ ok: true, notes: [note] }),
       'integrations.linkTarget': () => ({ id: 3, name: link.name, service: '', account: null, works: true }),
-      'integrations.mcpList': () => [{ id: 3, name: 'tickets', url: null }], 'integrations.mcpSave': () => ({ ok: true }), 'integrations.mcpCheck': () => ({ ok: true, tools: 1 }),
+      'integrations.mcpList': () => (saved ? [{ id: 3, name: 'tickets', url: null }] : []),
+      'integrations.mcpSave': () => { saved = true; return { ok: true }; }, 'integrations.mcpCheck': () => ({ ok: true, tools: 1 }),
     };
     const { w, sent } = await open(link, script(here));
     await click(w, 'setup-confirm');
