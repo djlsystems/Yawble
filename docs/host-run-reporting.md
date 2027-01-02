@@ -47,6 +47,9 @@ When a run ends, its record (`TaskRunRow`, and the `test_runs` row) gets `testsP
 2. else from the program's `::yawble result` line (the counts it gave) and its `::yawble failure` lines;
 3. else nothing: the values stay empty, as for a run that reports nothing.
 
+A failed run answers a later request on identical inputs only if its record shows tests, so a program that reports no
+tests has its failures run again.
+
 The events and the results file as read are kept with the run (`host_task_runs.report_json`, schema step 0115), so the
 report of an ended run is the same after the app restarts. A run that was answered by another run (a request it joined)
 takes over that run's report and counts.
