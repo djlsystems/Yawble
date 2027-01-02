@@ -42,6 +42,26 @@ Give in the request:
 These descriptive fields are fields of `program_request`. Each is optional, none of them changes what runs, and the
 person sees each one that is set in the approval dialog. Leave one out when you do not know it.
 
+## A short trial first
+
+A long program that needs an approval, asked for only when it is ready, often waits for hours and then fails on its setup.
+So have a trial made early, and ask for it while the person is likely there:
+
+1. Plan the script with a `trial` mode: the SAME script, about 2 minutes, that does all the setup (sign-in, tools, folders,
+   connections, the build) and a tiny part of the work. Make the mode a parameter:
+   `{"name":"mode","kind":"choice","choices":["trial","full"]}`.
+2. Put the long run on the `person_needs` list as an expected `program` line with a rough time, and ask for the trial
+   with `program_request` as soon as the script can run there (a script in a repository runs from its base branch, so it
+   must be merged first).
+3. Fix what the trial shows, then ask for the long run. It stays on the list as expected until you do.
+
+A yes to the trial is not a yes to the long run: ask for that one too. The exception is a program the person chose Always
+allow for and whose `mode` parameter covers both: Always allow covers every value that passes the check, so the long run
+then starts without asking. Say in the reason of the trial that the same program also has the long mode, so the person
+knows what Always allow would cover. A changed script asks again.
+
+Releases, deploys, deleting and spending money still ask each time. Never make a trial that does one of these for real.
+
 ## Test names
 
 A filter program takes a `names` parameter (shown to the person as "test names"): `{"name":"tests","kind":"names","max":50}`.
