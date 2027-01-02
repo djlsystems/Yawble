@@ -232,8 +232,8 @@ function testName(r: MoveWaitRow): string {
   return `${isPairRow(r) ? 'move-pair' : 'move-key'}-${side}${isHidden(r) ? '-hidden' : ''}`;
 }
 function tone(r: MoveWaitRow): string {
-  if (isFailedRow(r)) return 'bad';
-  return isUncheckedRow(r) || (isPairRow(r) && r.keyChanged && !isHidden(r)) ? 'warn' : '';
+  if (isFailedRow(r)) return 'tone-bad';
+  return isUncheckedRow(r) || (isPairRow(r) && r.keyChanged && !isHidden(r)) ? 'tone-warn' : '';
 }
 </script>
 
@@ -320,8 +320,9 @@ function tone(r: MoveWaitRow): string {
 .move-key { display: flex; flex-direction: column; }
 .banner { padding: 6px 18px; margin: 0; }
 .key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; border-left: 3px solid var(--accent); background: var(--info-bg); }
-.key-row.warn { border-left-color: var(--warn-edge); background: var(--warn-bg); }
-.key-row.bad { border-left-color: var(--bad-line); background: var(--bad-bg); }
+/* Not .warn: the app's own class of that name colours the text too. */
+.key-row.tone-warn { border-left-color: var(--warn-edge); background: var(--warn-bg); }
+.key-row.tone-bad { border-left-color: var(--bad-line); background: var(--bad-bg); }
 .key-row p { margin: 0; }
 .text { flex: 1 1 100%; min-width: 0; overflow-wrap: anywhere; }
 .code { flex: 1 1 100%; }

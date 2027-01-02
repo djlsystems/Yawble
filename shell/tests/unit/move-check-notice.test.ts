@@ -95,7 +95,7 @@ describe('the code of the two computers', () => {
     expect(n.text('move-pair-changed')).toBe(`Harbor has a new key. It is not the one you compared on ${DAY}. That happens when Yawble was set up again on that computer `
       + 'or its saved key was lost, or when this is another computer with the same name. If none of these is so, choose Not the same.');
     expect(n.text('move-pair-lead')).toBe('Moving the team Atlas here from Harbor. Compare this code with the one Harbor shows in its own Yawble window.');
-    expect(n.w.get('[data-test=move-pair-new]').classes()).toContain('warn');
+    expect(n.w.get('[data-test=move-pair-new]').classes()).toContain('tone-warn');
     expect(n.w.text()).not.toContain('first move');
   });
 
@@ -223,7 +223,7 @@ describe('a package that did not pass its check', () => {
   it('is said until dismissed, and dismissing says nothing more', async () => {
     const n = await open([FAILED]);
     expect(n.text('move-failed-text')).toBe('The move of Atlas from Harbor was stopped: the package did not pass its check. Nothing was unpacked. The team stays on Harbor.');
-    expect(n.w.get('[data-test=move-failed]').classes()).toContain('bad');
+    expect(n.w.get('[data-test=move-failed]').classes()).toContain('tone-bad');
     await n.poll();
     expect(n.has('move-failed')).toBe(true);
     await n.click('move-failed-dismiss');
