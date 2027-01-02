@@ -92,7 +92,7 @@ public static class TeamLinkMatch
         }
         var note = TeamLinkClean.Cut(TeamLinkClean.Text(Str(o, "note"), hidden, "note"), TeamLinks.MaxNote);
         var connection = Str(o, "connection").Trim() is { Length: > 0 } c && c.Length <= 100 ? c : null;
-        return new LinkEntryData(key, type, name, service, account, fields, scopes, connection, neededBy, note, Ordered(hidden), rules);
+        return new LinkEntryData(key, type, name, service, account, fields, scopes, connection, neededBy, note, Ordered(hidden), rules) { Setup = TeamLinkGuide.FromFile(o["setup"], type, service) };
     }
 
     private static readonly string[] HiddenOrder = ["address", "args", "account", "note", "label"];
@@ -156,6 +156,20 @@ public static class TeamLinkMatch
         var name = TeamLinkClean.Cut(TeamLinkClean.Text(c.Name, hidden, "label"), TeamLinks.MaxName);
         var account = string.IsNullOrWhiteSpace(c.Account) ? null : CleanAccount(c.Account.Trim(), hidden);
         return c with { Name = name, Service = CleanService(c.Service, hidden), Account = account };
+    }
+
+    /// <summary>
+    /// Whether the person's choice may be linked for the matched entry, the one rule for an import and for <c>teams.readyLink</c>: a candidate may. Any
+    /// other target only when the person confirmed its service (<see cref="LinkChoice.ConfirmedService"/>): it is here, has the entry's type and its
+    /// service line is still that text. Its rules never come along then: a rule written for one service does not go to another.
+    /// </summary>
+    /// <param name="here">What this computer has now; asked only for a target that is no candidate.</param>
+    public static bool MayLink(LinkMatchResult match, LinkChoice choice, Func<IReadOnlyList<LinkCandidateData>> here)
+    {
+        if (match.Candidates.Any(c => c.Id == choice.TargetId)) return true;
+        if (choice.ConfirmedService is not { } confirmed || choice.WithRules) return false;
+        return here().FirstOrDefault(c => c.Id == choice.TargetId && c.Type == match.Entry.Type) is { } target
+            && string.Equals(Clean(target).Service.Line(), confirmed, StringComparison.Ordinal);
     }
 
     private static LinkMatchResult ByName(LinkEntryData entry, List<LinkCandidateData> here)
@@ -287,7 +301,8 @@ public static class TeamLinkMatch
     public static JsonObject ToJson(LinkMatchResult r, IReadOnlyList<LinkEntryData> all)
     {
         var e = r.Entry;
-        var connection = e.Connection is { } k ? all.FirstOrDefault(x => x.Key == k && x.Type == TeamLinks.Connection)?.Name : null;
+        var used = e.Uses ?? (e.Connection is { } k ? all.FirstOrDefault(x => x.Key == k && x.Type == TeamLinks.Connection) : null);
+        var connection = used?.Name;
         static JsonArray Strings(IEnumerable<string> items) => new(items.Select(s => (JsonNode?)s).ToArray());
         return new JsonObject
         {
@@ -301,6 +316,7 @@ public static class TeamLinkMatch
                 ["id"] = c.Id, ["name"] = c.Name, ["service"] = c.Service, ["account"] = c.Account, ["match"] = c.Match, ["works"] = c.Works,
             }).ToArray()),
             ["suggestedId"] = r.SuggestedId, ["differs"] = r.Differs,
+            ["setup"] = TeamLinkGuide.ToJson(e, used),
         };
     }
 }

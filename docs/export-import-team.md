@@ -166,6 +166,9 @@ every team. A Connection that only an integration uses has a description of its 
 - the account, when it is known. It is never guessed, and a CLI's is never known, because a CLI signs in by itself;
 - what its sign-in asks for (the names of the fields, never a value), its scopes, and its path parameters (which parameter of an address is filled from which field of the
   Connection, such as the account number of an address; a binding that does not fit the rules is left out);
+- how it is set up: what kind of Connection it is (a secret, a browser sign-in, a website or a mailbox), how an API or an MCP
+  server at an address signs in and the name of the header or parameter that carries the key, and the address of an API's
+  documentation. Never a value;
 - the Connection it uses, and what in the team needs it;
 - its setup note;
 - the team's allowed actions: what the team may do with it without asking. One that is too long, or that may hold a

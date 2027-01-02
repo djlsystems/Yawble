@@ -329,8 +329,27 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
     /// <summary>The entry a link item holds, or null when it cannot be read.</summary>
     public static LinkEntryData? EntryOf(string json)
     {
-        try { return JsonNode.Parse(json) is JsonObject o ? TeamLinkMatch.Parse(new JsonArray(o), out _).FirstOrDefault() : null; }
+        try
+        {
+            if (JsonNode.Parse(json) is not JsonObject o) return null;
+            // The Connection it uses, kept beside it since the import; an item stored before that has none.
+            var uses = o[UsesField] as JsonObject;
+            o.Remove(UsesField);
+            var used = uses is null ? null : TeamLinkMatch.Parse(new JsonArray(uses), out _).FirstOrDefault(e => e.Type == TeamLinks.Connection);
+            return TeamLinkMatch.Parse(new JsonArray(o), out _).FirstOrDefault() is { } entry ? entry with { Uses = used } : null;
+        }
         catch (System.Text.Json.JsonException) { return null; }
+    }
+
+    private const string UsesField = "uses";
+
+    /// <summary>What a link item stores of its entry: the entry as the file wrote it, with the name of the Connection it uses (not its key) and that Connection's own entry.</summary>
+    public static string StoredEntry(LinkEntryData entry, IReadOnlyList<LinkEntryData> all)
+    {
+        var used = entry.Connection is { } k ? all.FirstOrDefault(x => x.Key == k && x.Type == TeamLinks.Connection) : null;
+        var stored = TeamLinks.ToFileJson([entry with { Connection = used?.Name }])[0]!.AsObject();
+        if (used is not null) stored[UsesField] = TeamLinks.ToFileJson([used])[0]!.DeepClone();
+        return stored.ToJsonString();
     }
 
     /// <summary>
