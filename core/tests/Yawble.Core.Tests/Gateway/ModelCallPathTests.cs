@@ -58,4 +58,15 @@ public sealed class ModelCallPathTests
         Assert.Equal([null], told);
     }
 
+    /// <summary>The gateway's own refusal is a failed call with its status, never "no connection".</summary>
+    [Theory]
+    [InlineData(Vhosts.Model, "/v1/responses")]
+    [InlineData(Vhosts.Copilot, "/v1/messages")]
+    [InlineData("nothing.yawble.internal", "/v1/messages")] // a model host with no upstream
+    public async Task ARefusedCall_IsToldWithItsStatus(string vhost, string path)
+    {
+        var (status, told) = await PostAsync(vhost, path, Messages);
+        Assert.Equal(403, status);
+        Assert.Equal(["status 403"], told);
+    }
 }

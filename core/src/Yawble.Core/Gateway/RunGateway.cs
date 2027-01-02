@@ -259,6 +259,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         var agentModel = IsAgentModel(vhost);
         if (!_spec.ModelVhosts.Contains(vhost) || !agentModel && !_host.Options.Upstreams.TryGetValue(vhost, out upstream))
         {
+            call?.Failed(403);
             Write(GatewayEventKinds.HostDenied, true, vhost, head.Method, Redact(head.Target), 403, "host not served by this run's gateway");
             // Plain http is never forwarded; a host name off the allowlist is still reported (allowed, it is reachable over https).
             // Only a real outside host is told to use https: a gateway virtual host (*.yawble.internal) has no https address.
@@ -289,6 +290,7 @@ public sealed partial class RunGateway : IAsyncDisposable
 
         if (!Vhosts.PathAllowlists.TryGetValue(vhost, out var allowed) || !allowed.Contains((head.Method, path)))
         {
+            call?.Failed(403);
             Write(GatewayEventKinds.PathDenied, true, vhost, head.Method, pathAndQuery, 403, "path not on the allowlist");
             await HttpWire.RespondJsonAsync(s, 403, "Forbidden", Error($"{head.Method} {path} is not allowed on {vhost}"), keepAlive, ct);
             return keepAlive;
