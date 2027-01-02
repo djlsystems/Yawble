@@ -408,7 +408,7 @@ internal sealed class GatewayFixture : IAsyncDisposable
 
     public static async Task<GatewayFixture> StartAsync(bool allowPrivateConnect = false, IReadOnlySet<int>? connectPorts = null, GrokKeeperOptions? keeper = null,
         ClaudeHostSession? claudeHost = null, Func<string?>? copilotToken = null, CodexHostSession? codexHost = null, bool realLoopback = false,
-        bool realSandbox = false, bool copilotFromReader = false)
+        bool realSandbox = false, bool copilotFromReader = false, Func<IConnectDialer, IConnectDialer>? wrapDialer = null)
     {
         // A real sandbox (the tests gated on RealSandbox.SkipUnlessAvailable) reaches the gateway over slirp4netns, i.e. on
         // a real 127.0.0.1 port: an in-memory listener's port is bound by nothing, so the sandbox's connection was refused
@@ -437,7 +437,7 @@ internal sealed class GatewayFixture : IAsyncDisposable
             // In memory unless real loopback was asked for: the same gateway pipeline, no port bound.
             Listener = realLoopback ? null : () => new InMemoryGatewayListener(),
             UpstreamHandler = f.Upstream.Handler,
-            ConnectDialer = f.Dialer,
+            ConnectDialer = f.Dialer is { } fake && wrapDialer is not null ? wrapDialer(fake) : f.Dialer,
         });
         return f;
     }
