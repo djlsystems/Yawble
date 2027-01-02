@@ -39,16 +39,17 @@ public sealed record CliSignIn(
     IReadOnlyList<CliSignInFile> Files,               // what the sandbox is granted (empty when Pending)
     IReadOnlyDictionary<string, string> Environment, // how the CLI inside finds the host's files
     DateTimeOffset? RefusedAt = null,                 // UTC; set only when the gateway's last Grok request was refused (Detail names no time)
-    string? Reason = null,                            // grok-unified only (GrokSignInReason.*); null when signed in and for every other CLI
+    string? Reason = null,                            // grok-unified (GrokSignInReason.*), and "expired" for a Copilot sign-in GitHub refused (agents.detect only); null otherwise
     string? SignInCommand = null,                     // grok-unified only: the exact command to type in this system's shell
     string? SignInNote = null,                        // grok-unified only: what to know before signing in; null when nothing
     bool NeedsPermission = false)                     // Copilot on macOS only: signed in, but the person must first let Yawble read it
 {
     /// <summary>
     /// Copilot only: its store could not be looked in or used (a locked, missing or silent keyring), so whether the person is
-    /// signed in is not known. Detail is the reader's sentence, which says what to do. Not in agents.detect's answer.
+    /// signed in is not known. Detail is the reader's sentence, which says what to do. In agents.detect's answer
+    /// (signIn.storeProblem), where the pickers say "Sign-in could not be read" for it.
     /// </summary>
-    internal bool StoreProblem { get; init; }
+    public bool StoreProblem { get; init; }
 }
 
 public static class SignInStatus
