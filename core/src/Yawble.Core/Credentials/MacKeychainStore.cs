@@ -17,17 +17,31 @@ namespace Yawble.Core.Credentials;
 public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredentialIndex
 {
     private readonly string service;
+    private readonly MacKeychainInteraction _interaction;
+    private readonly NativeCalls _native;
 
     public MacKeychainStore(string service = CredentialService.ServiceName)
     {
         ForeignKeychainItems.EnsureWritable(service, "a credential store");
         this.service = service;
+        _interaction = MacKeychainItems.Interaction;
+        _native = new NativeCalls(GetNow, SetNow, HasNow, DeleteNow);
     }
+
+    /// <summary>For tests: the same store over other calls than macOS's.</summary>
+    internal MacKeychainStore(MacKeychainInteraction interaction, NativeCalls native) : this()
+    {
+        _interaction = interaction;
+        _native = native;
+    }
+
+    /// <summary>What the store asks of macOS, by slot key.</summary>
+    internal sealed record NativeCalls(Func<string, string?> Get, Action<string, string> Set, Func<string, bool> Has, Func<string, bool> Delete);
 
     /// <summary>The legacy SecKeychain calls here look entries up by exact account only; the doctor asks <see cref="Has"/> for each issued key.</summary>
     public IReadOnlyList<string> KeysWithPrefix(string prefix) => throw new NotSupportedException("the macOS keychain store cannot list its keys");
 
-    public bool Has(string key) => MacKeychainItems.Interaction.Ordinary(() => HasNow(key));
+    public bool Has(string key) => _interaction.Ordinary(() => _native.Has(key));
 
     private bool HasNow(string key)
     {
@@ -47,7 +61,7 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
 
     public string Kind => "macos-keychain";
 
-    public string? Get(string key) => MacKeychainItems.Interaction.Ordinary(() => GetNow(key));
+    public string? Get(string key) => _interaction.Ordinary(() => _native.Get(key));
 
     private string? GetNow(string key)
     {
@@ -73,9 +87,9 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
     {
         ArgumentException.ThrowIfNullOrEmpty(value);
         ForeignKeychainItems.EnsureWritable(service, "a write");
-        MacKeychainItems.Interaction.Ordinary(() =>
+        _interaction.Ordinary(() =>
         {
-            SetNow(key, value);
+            _native.Set(key, value);
             return true;
         });
     }
@@ -115,7 +129,7 @@ public sealed partial class MacKeychainStore : ICredentialStore, Ops.ICredential
     public bool Delete(string key)
     {
         ForeignKeychainItems.EnsureWritable(service, "a delete");
-        return MacKeychainItems.Interaction.Ordinary(() => DeleteNow(key));
+        return _interaction.Ordinary(() => _native.Delete(key));
     }
 
     private bool DeleteNow(string key)
