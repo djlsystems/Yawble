@@ -383,6 +383,38 @@ describe('Set up: a command-line tool', () => {
     expect(has(w, 'setup-linked')).toBe(true);
   });
 
+  it('a file whose name has a Windows ending: the core\'s name without it is what is looked up and chosen', async () => {
+    const other = 'D:\\tools\\gh.exe';
+    const link = { ...cli(), service: 'gh.exe' };
+    const { w, sent } = await open(link, script({ 'integrations.choosePath': () => detected('signed in: ann', other) }), { pickFile: async () => other });
+    await click(w, 'setup-confirm');
+    await click(w, 'choose-cli-file');
+    await click(w, 'setup-approve');
+    expect(sent('integrations.setupLook')).toEqual([{ kind: 'cli', command: 'gh' }]);
+    expect(sent('integrations.choosePath')).toEqual([{ name: 'gh', path: other }]);
+    expect(sent('teams.readyLink')).toHaveLength(1);
+    expect(has(w, 'setup-linked')).toBe(true);
+  });
+
+  it.each(['cli', 'mcp'] as const)('a %s whose allowed action the core refused: the end names it', async (kind) => {
+    const note = "The allowed action 'purge_all' of tool was not added: blocked";
+    const link = kind === 'cli' ? { ...cli(), rules: ['list_*', 'purge_all'] }
+      : missing({ setup: setup({ command: 'npx' }), rules: ['list_*', 'purge_all'] });
+    const now = { items: [{ link: { ...link, candidates: [{ id: 3, name: 'gh', service: '', account: null, match: 'same', works: true }] } }] };
+    const here: Script = {
+      'teams.readyChecklist': () => now, 'teams.readyLink': () => ({ ok: true, notes: [note] }),
+      'integrations.linkTarget': () => ({ id: 3, name: link.name, service: '', account: null, works: true }),
+      'integrations.mcpList': () => [{ id: 3, name: 'tickets', url: null }], 'integrations.mcpSave': () => ({ ok: true }), 'integrations.mcpCheck': () => ({ ok: true, tools: 1 }),
+    };
+    const { w, sent } = await open(link, script(here));
+    await click(w, 'setup-confirm');
+    await click(w, kind === 'cli' ? 'setup-approve' : 'save-discover');
+    await w.get('[data-test=setup-with-rules]').setValue(true);
+    await click(w, 'setup-link-again');
+    expect(sent('teams.readyLink')[0].withRules).toBe(true);
+    expect(text(w, 'setup-rules-note')).toBe(note);
+  });
+
   it('a program that changed since the approval shows the new one and asks again', async () => {
     let path = GH;
     const { w, sent } = await open(cli(), script({

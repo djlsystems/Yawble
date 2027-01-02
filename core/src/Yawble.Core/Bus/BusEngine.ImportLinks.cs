@@ -225,11 +225,13 @@ public sealed partial class BusEngine
     /// <summary>
     /// <c>teams.readyLink</c>: links the entry the Ready box lists under <paramref name="key"/> to <paramref name="targetId"/>, matched again now.
     /// Refuses with the reason (<c>no_such_item</c>, <c>bad_link</c>, <c>link_failed</c>); the item goes once it is linked.
+    /// Answers a line for each allowed action that was asked for and not added.
     /// </summary>
     /// <param name="confirmedService">The service line the person confirmed of a target that is no candidate (<see cref="LinkChoice.ConfirmedService"/>).</param>
-    public Task ReadyLinkAsync(long teamId, string key, long targetId, bool withRules, CancellationToken ct = default, string? confirmedService = null) =>
-        Task.Run(() =>
+    public Task<IReadOnlyList<string>> ReadyLinkAsync(long teamId, string key, long targetId, bool withRules, CancellationToken ct = default, string? confirmedService = null) =>
+        Task.Run<IReadOnlyList<string>>(() =>
         {
+            var ruleNotes = new List<string>();
             var item = ReadyChecklist.StoredLink(teamId, key) ?? throw new BusRefusal("no_such_item", "the Ready box has nothing to link for this entry");
             var entry = TeamReadyChecklist.EntryOf(item.LinkEntry) ?? throw new BusRefusal("no_such_item", "the Ready box has nothing to link for this entry");
             // An item from an older file is matched by name, as it was at the import.
@@ -239,12 +241,12 @@ public sealed partial class BusEngine
                 var choice = new LinkChoice(key, targetId, withRules, confirmedService);
                 if (!MayLink(match, choice))
                     throw new BusRefusal("bad_link", $"what you chose for {entry.Name} is gone or no longer fits it: choose again");
-                var ruleNotes = new List<string>();
                 if (TryLink(match, choice, teamId, ruleNotes) is { } why) throw new BusRefusal("link_failed", why);
                 // The other items of the team learn that this target was linked for this entry: it does not clear them.
                 if (entry.Type != TeamLinks.Connection) ReadyChecklist.NoteLinked(teamId, key, entry.Type, targetId);
                 else ReadyChecklist.ForgetReplacedConnection(teamId, entry.Name);
             }
             ReadyChecklist.RemoveLink(teamId, key);
+            return ruleNotes;
         }, ct);
 }

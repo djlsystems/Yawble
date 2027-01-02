@@ -26,6 +26,8 @@ interface World {
   /** What the API's description says about signing in. */
   spec?: { type: string; name?: string | null; authorizeUrl?: string; tokenUrl?: string } | null;
   actions?: string[];
+  /** What teams.readyLink says it did not add (none: an older core's answer). */
+  notes?: string[];
   readFails?: string;
   test?: (p: any) => unknown;
   connections?: any[];
@@ -106,7 +108,7 @@ function core(link: ImportLink, w: World = {}, o: { remote?: boolean } = {}) {
         };
         case 'teams.readyLink': {
           if (p.withRules && read) allowed.push(...link.rules.filter((r) => (w.actions ?? []).includes(r)));
-          return { ok: true };
+          return { ok: true, ...(p.withRules && w.notes ? { notes: w.notes } : {}) };
         }
         case 'integrations.checklist': return { nodes: (read ? w.actions ?? [] : []).map((path) => ({ path, teamDecision: allowed.includes(path) ? 'allow' : null })) };
         default: throw new Error(`unexpected ${method}`);
@@ -390,6 +392,21 @@ describe('Set up: the allowed actions of the file', () => {
     expect(f.sent('teams.readyLink')).toEqual([{ teamId: 'team-uid', key: 'api:1', targetId: 5, withRules: true }]);
     expect(text(f.w, 'setup-rules-note')).toContain('not taken over: getInvoice.');
     expect(text(f.w, 'setup-rules-note')).not.toContain('listInvoices');
+  });
+
+  it('an action the core\'s note names is said once, and one it says nothing about is still named', async () => {
+    const note = "The allowed action 'getInvoice' of billing was not added: it is not one of its actions";
+    const all = await finished({ match: 'same', actions: ['listInvoices'], notes: [note] });
+    await all.w.get('[data-test=setup-with-rules]').setValue(true);
+    await click(all.w, 'setup-link-again');
+    expect(text(all.w, 'setup-rules-note')).toBe(note);
+
+    const some = await finished({ match: 'same', actions: [], notes: [note] });
+    await some.w.get('[data-test=setup-with-rules]').setValue(true);
+    await click(some.w, 'setup-link-again');
+    expect(text(some.w, 'setup-rules-note')).toContain(note);
+    expect(text(some.w, 'setup-rules-note')).toContain('not taken over: listInvoices.');
+    expect(text(some.w, 'setup-rules-note').match(/getInvoice/g)).toHaveLength(1);
   });
 
   it.each([null, 'nameOnly' as const])('for another service (match %s) they are not offered, and the end says so', async (match) => {

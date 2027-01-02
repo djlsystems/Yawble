@@ -308,13 +308,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             catch (Teams.MoveRemoveRefused e) { throw new RpcException(e.Code, e.Message); }
         });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
-        // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
+        // here: { teamId, key, targetId, withRules } -> { ok: true, notes: string[] }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
         // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.
+        // notes: a line for each allowed action that withRules asked for and was not added; [] when all were.
         // confirmedService?: as in a choice of importStart.
         routes.Change("teams.readyLink", async (p, ct) =>
         {
-            await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct, ConfirmedServiceOf(p["confirmedService"]));
-            return new JsonObject { ["ok"] = true };
+            var notes = await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct, ConfirmedServiceOf(p["confirmedService"]));
+            return new JsonObject { ["ok"] = true, ["notes"] = new JsonArray([.. notes.Select(n => (JsonNode?)n)]) };
         });
         // The person says that the value this computer already has for a Connection is right: { teamId, name } -> { ok: true }, or refused: no_such_item
         // (the Ready box lists nothing for that name), no_value (no value is here to keep). Takes the entry a move left for it away and does NOT confirm

@@ -110,6 +110,31 @@ public partial class TeamImportLinksTests
         Assert.DoesNotContain(await pc.LinkItems(second.TeamId), i => i.Link!["key"]!.GetValue<string>() == key);
     }
 
+    [Theory]
+    [InlineData("cli", "auth token")]
+    [InlineData("mcp", "delete_*")]
+    public async Task ReadyLink_AnswersALineForEachAllowedActionThatWasNotAdded(string sort, string refused)
+    {
+        var (pc, _, file, id) = await WithRule(sort, refused);
+        // a server's pattern has no check that a file's pattern can fail: the database refuses this one
+        if (sort == "mcp") pc.Sql($"CREATE TRIGGER block_rule BEFORE INSERT ON mcp_rules WHEN NEW.pattern = '{refused}' BEGIN SELECT RAISE(ABORT, 'blocked on purpose'); END");
+        var rpc = RpcOf(pc);
+        async Task<(long Team, JsonObject Answer)> LinkCopy(string name, bool withRules)
+        {
+            var copy = await pc.Engine.ImportTeamAsync(file, name, Ct, goAheadAnyway: true, asCopy: true, linking: ImportLinking.None);
+            var answer = await rpc.DispatchAsync("teams.readyLink", new JsonObject { ["teamId"] = copy.TeamId, ["key"] = Key(sort, id), ["targetId"] = id, ["withRules"] = withRules }, Ct);
+            return (copy.TeamId, answer!.AsObject());
+        }
+
+        var (team, said) = await LinkCopy("With rules", true);
+
+        Assert.True(said["ok"]!.GetValue<bool>());
+        var note = Assert.Single(said["notes"]!.AsArray())!.GetValue<string>();
+        Assert.StartsWith($"The allowed action '{refused}' of {sort}-one was not added: ", note);
+        Assert.Equal(1, RuleCount(pc, sort, id, team));
+        Assert.Empty((await LinkCopy("Without rules", false)).Answer["notes"]!.AsArray());
+    }
+
     [Fact]
     public async Task LinkTarget_SaysWhatACandidateSays_AndItsServiceSentBackIsAcceptedByTheReadyBox()
     {

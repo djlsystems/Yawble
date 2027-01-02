@@ -119,7 +119,7 @@ function close() {
         <p data-test="setup-linked"><bdi>{{ linked.name }}</bdi>: {{ linkedText }}</p>
         <p v-if="done?.tested === 'noTest'" class="small muted" data-test="setup-no-test">There is no test for this. You will see whether it works when the team first uses it.</p>
         <p v-if="done?.tested === 'unproven'" class="small muted" data-test="setup-unproven">The test did not prove that it works. You will see when the team first uses it.</p>
-        <p v-if="note" class="small warn" data-test="setup-rules-note">{{ note }}</p>
+        <p v-if="note" class="small warn lines" data-test="setup-rules-note">{{ note }}</p>
         <p v-if="next" class="small" data-test="setup-next-named">Also not on this computer: <bdi>{{ next.name }}</bdi> ({{ linkTypeWords(next.type) }}).</p>
         <div class="row" data-focus>
           <span class="grow" />
@@ -206,6 +206,7 @@ section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .note { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }
 .note ul { margin: 2px 0 4px; padding-left: 18px; white-space: normal; }
 .small { font-size: 12px; }
+.lines { white-space: pre-line; }
 .muted { color: var(--muted); }
 .warn { color: var(--warn); }
 .error { color: var(--bad); }

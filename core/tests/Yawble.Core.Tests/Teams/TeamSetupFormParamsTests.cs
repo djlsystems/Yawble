@@ -142,11 +142,12 @@ public sealed class TeamSetupFormParamsTests : IAsyncDisposable
     }
 
     /// <summary>What the window does once a step is done: linkTarget's service goes back as the confirmed one.</summary>
-    private static async Task Link(Pc pc, long team, string key, string type, long id, bool withRules = false)
+    private static async Task<IReadOnlyList<string>> Link(Pc pc, long team, string key, string type, long id, bool withRules = false)
     {
         var target = await pc.Call("integrations.linkTarget", new JsonObject { ["type"] = type, ["id"] = id });
-        await pc.Engine.ReadyLinkAsync(team, key, id, withRules, Ct, withRules ? null : target["service"]!.GetValue<string>());
+        var notes = await pc.Engine.ReadyLinkAsync(team, key, id, withRules, Ct, withRules ? null : target["service"]!.GetValue<string>());
         Assert.DoesNotContain(await pc.Engine.ReadyChecklistAsync(team, Ct), i => i.Link?["key"]?.GetValue<string>() == key);
+        return notes;
     }
 
     private static async Task<long> McpId(Pc pc, string name) =>
@@ -348,10 +349,27 @@ public sealed class TeamSetupFormParamsTests : IAsyncDisposable
         var (pc, team, keys) = await Imported();
         await pc.Call("integrations.apiSave", new JsonObject { ["name"] = "billing", ["baseUrl"] = ApiUrl, ["create"] = true });
 
-        // answers ok all the same: the window says which were not taken over by reading the checklist
-        await Link(pc, team, keys["billing"], "api", (await ApiRow(pc, "billing"))["id"]!.GetValue<long>(), withRules: true);
+        // linked all the same, and the answer names the action that was left out
+        var notes = await Link(pc, team, keys["billing"], "api", (await ApiRow(pc, "billing"))["id"]!.GetValue<long>(), withRules: true);
 
+        Assert.Contains("'listInvoices'", Assert.Single(notes));
         Assert.Null(pc.Text("SELECT pattern FROM api_rules"));
+    }
+
+    // ---- a website at an address that is no web address
+
+    [Theory]
+    [InlineData("javascript:alert(1)")]
+    [InlineData("file:///c:/windows/win.ini")]
+    [InlineData("data:text/html,x")]
+    public async Task AWebsiteAtAnAddressThatIsNoWebAddress_IsNotSaved(string address)
+    {
+        var pc = await NewPc("target");
+
+        await Assert.ThrowsAnyAsync<Exception>(() => pc.Call("integrations.apiSave",
+            new JsonObject { ["name"] = "intranet", ["kind"] = "website", ["url"] = address, ["connectionId"] = null, ["create"] = true }));
+
+        Assert.Empty((await pc.Call("integrations.apiList", [])).AsArray());
     }
 
     [Fact]

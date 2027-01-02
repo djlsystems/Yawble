@@ -10,6 +10,7 @@ import { candidateName, hasChoice, useLinkChoices } from '../linkChoices';
 import { loadNotOffered } from '../notOffered';
 import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords, toCheck } from '../readiness';
 import { closeReady, readyClosed, reopenReady } from '../readyClosed';
+import { addReadyNotes, closeReadyNotes, readyNotes } from '../readyNotes';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
 import { nextToSetUp, type RulesOffer } from '../setupEntry';
@@ -23,6 +24,7 @@ import type { YawbleApi } from '../../../shared/ipc';
  * after a link, `linked` asks the page to read the list again. A read-only viewer sees no link row. While the entry is
  * `missing`, the core's `fails` and `fix` say that it is not on this computer and what to do: the row does not repeat it.
  * The X closes the box to one small line that opens it again; it comes back by itself when it lists something new (readyClosed.ts).
+ * What a link did not take over (the core's notes) stays above it until closed, also once the box is gone (readyNotes.ts).
  */
 const props = defineProps<{ items: ReadyItem[]; teamId?: TeamUid; api?: YawbleApi }>();
 const emit = defineEmits<{ linked: [] }>();
@@ -61,15 +63,18 @@ async function doLink(link: ImportLink) {
   if (!c || !props.teamId || linking.value !== null) return;
   linking.value = link.key;
   refused.value = null;
+  const teamId = props.teamId;
   try {
-    await sendLink(link.key, c.target.id, c.withRules, c.confirmedService);
+    addReadyNotes(teamId, await sendLink(link.key, c.target.id, c.withRules, c.confirmedService));
     emit('linked');
   } catch (e) {
     refused.value = { key: link.key, text: errorText(e) };
   } finally { linking.value = null; }
 }
-async function sendLink(key: string, targetId: number, withRules: boolean, confirmedService?: string) {
-  await resolveApi(props.api).call('teams.readyLink', { teamId: props.teamId!, key, targetId, withRules, ...(confirmedService !== undefined ? { confirmedService } : {}) });
+/** Links, and answers the core's notes about allowed actions it did not add (an older core sends none). */
+async function sendLink(key: string, targetId: number, withRules: boolean, confirmedService?: string): Promise<string[]> {
+  const r = await resolveApi(props.api).call('teams.readyLink', { teamId: props.teamId!, key, targetId, withRules, ...(confirmedService !== undefined ? { confirmedService } : {}) });
+  return r?.notes ?? [];
 }
 
 // "Set up" on a row: the guided setup, which links at once. The list is read again when it closes, so the row stays under it.
@@ -78,10 +83,12 @@ const setUpLinked = ref(false);
 async function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string, withRules: boolean) {
   // a target the file's matches list is an ordinary link; anything else goes with the service the person confirmed.
   // With the rules it is one of the matches as they are now (offerRules), whatever the row was read with.
-  await sendLink(link.key, target.id, withRules, withRules || link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
+  const notes = await sendLink(link.key, target.id, withRules, withRules || link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
   setUpLinked.value = true;
   linkedNow.value.add(link.key);
-  if (withRules) return rulesNotTaken(link, target);
+  const left = withRules ? await rulesNotTaken(link, target, notes) : undefined;
+  // The dialog shows them at its end, where they stay until it is closed.
+  return [...notes, ...(left ? [left] : [])].join('\n') || undefined;
 }
 /** The file's allowed actions go to the file's service only: the entry is matched again now that the target is here. */
 async function offerRules(link: ImportLink, target: LinkCandidate): Promise<RulesOffer> {
@@ -91,17 +98,17 @@ async function offerRules(link: ImportLink, target: LinkCandidate): Promise<Rule
   return now && now.match !== 'nameOnly' ? 'offer' : 'notSame';
 }
 /**
- * The core answers ok also when it left a rule out, which it does for an API or website whose actions were never read: the
- * team's checklist says which are allowed now.
+ * For an API or website the team's checklist is also read: it says which actions are allowed now, also when the core named
+ * none (an older core answers ok without a word). One that a note already names is not said again.
  */
-async function rulesNotTaken(link: ImportLink, target: LinkCandidate): Promise<string | undefined> {
+async function rulesNotTaken(link: ImportLink, target: LinkCandidate, notes: readonly string[]): Promise<string | undefined> {
   if (link.type !== 'api' && link.type !== 'website') return undefined;
   let allowed: string[] = [];
   try {
     const list = await resolveApi(props.api).call('integrations.checklist', { kind: 'api', name: target.name, teamId: props.teamId! });
     allowed = list.nodes.filter((n) => n.teamDecision === 'allow').map((n) => n.path);
   } catch { /* its actions were never read: none was taken over */ }
-  const left = link.rules.filter((p) => !allowed.includes(p.trim()));
+  const left = link.rules.filter((p) => !allowed.includes(p.trim()) && !notes.some((n) => n.includes(`'${p}'`)));
   return left.length ? `Linked, but these allowed actions were not taken over: ${left.join(', ')}. Allow them in Settings > Integrations.` : undefined;
 }
 // The list is read again only when the dialog closes: what was linked since is not offered as the next one.
@@ -133,6 +140,10 @@ async function keepValue(it: ReadyItem) {
 </script>
 
 <template>
+  <div v-if="teamId && readyNotes(teamId).length" class="ready notes" role="status" data-test="ready-notes">
+    <button type="button" class="close" aria-label="Close this note" title="Close" data-test="ready-notes-close" @click="closeReadyNotes(teamId)">✕</button>
+    <p v-for="n in readyNotes(teamId)" :key="n" class="small warn"><bdi>{{ n }}</bdi></p>
+  </div>
   <button v-if="items.length && teamId && readyClosed(teamId, items)" type="button" class="reopen small muted" data-test="ready-reopen" @click="reopenReady(teamId)">Ready on this computer: {{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</button>
   <section v-else-if="items.length" class="ready" role="region" aria-label="Ready on this computer" data-test="ready-checklist">
     <p class="title"><strong>Ready on this computer</strong> <span class="muted small">{{ items.length === 1 ? '1 thing' : `${items.length} things` }} to do</span><button v-if="teamId" type="button" class="close" aria-label="Close Ready on this computer" title="Close" data-test="ready-close" @click="closeReady(teamId, items)">✕</button></p>
@@ -163,6 +174,8 @@ async function keepValue(it: ReadyItem) {
 
 <style scoped>
 .ready { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 8px; padding: 6px 12px; margin: 8px 0; background: var(--surface); }
+.notes { display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.notes .close { align-self: flex-end; }
 .title { display: flex; align-items: baseline; gap: 6px; margin: 2px 0; font-size: 13px; }
 .close { margin-left: auto; border: 0; background: none; color: var(--muted); padding: 2px 6px; cursor: pointer; }
 .close:hover { color: inherit; }
