@@ -236,6 +236,21 @@ describe('Set up: an MCP server on this computer', () => {
     expect(has(w, 'setup-linked')).toBe(true);
   });
 
+  it('a picked Connection the core refuses shows that refusal and keeps what was typed', async () => {
+    const refused = "that connection has no 'TICKETS_TOKEN' value; choose another or enter it here";
+    const { w, sent } = await open(local(), {
+      ...servers(), 'integrations.connections': () => [{ id: 1, name: 'A key', kind: 'secret', fields: [] }],
+      'integrations.mcpSave': () => { throw refusal('bad_params', refused); },
+    });
+    await click(w, 'setup-confirm');
+    await w.get('[data-test=f-connection]').setValue('1');
+    await click(w, 'save-discover');
+    expect(sent('integrations.mcpSave')[0]).toMatchObject({ connectionId: 1 });
+    expect(text(w, 'mcp-add-error')).toContain(refused);
+    expect((w.get('[data-test=f-connection]').element as HTMLSelectElement).value).toBe('1');
+    expect(sent('integrations.mcpCheck')).toEqual([]);
+  });
+
   it('a read-only view has no button to run it', async () => {
     const { w } = await open(local(), servers());
     applyRemoteAccess('read');
