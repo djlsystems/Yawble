@@ -159,7 +159,8 @@ export const integrationsTips = {
     'A CLI is a command-line tool installed on this computer, such as gh (GitHub) or az (Azure). It runs outside the sandbox with your own sign-in; ' +
     'agents ask to run its commands and get only the output. For example, add gh and allow "gh pr list" so agents can see your pull requests. ' +
     'When an ask names a commit, "Always allow, any commit" allows that exact line with any commit of the team\'s repository; ' +
-    'its rule shows <commit> in place of the commit.',
+    'its rule shows <commit> in place of the commit. ' +
+    '"Always allow read-only GitHub lookups" lets gh api reads run without asking, in the team\'s repositories or in any repository your sign-in can read.',
   api:
     'An API is a web service agents call by its address, signing in with a Connection; Yawble reads its description and lists its actions. ' +
     "A website is a site an agent uses in a browser window here. For example, add https://api.example.com as an API, or your company's intranet as a website.",

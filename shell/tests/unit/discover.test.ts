@@ -385,6 +385,29 @@ describe('discover checklist', () => {
     w2.unmount();
   });
 
+  it('a read-only lookups rule is shown in plain words with where, and removes like any other rule', async () => {
+    let rules = [
+      { id: 31, teamId: 'ops-uid', pattern: 'api <read-only:team>', decision: 'allow' as const, readOnly: 'team' as const },
+      { id: 32, teamId: null, pattern: 'api <read-only:any>', decision: 'allow' as const, readOnly: 'any' as const },
+      // without the field, the pattern alone says what it is
+      { id: 33, teamId: null, pattern: 'api <read-only:team>', decision: 'allow' as const },
+    ];
+    const f = fakeApi({ 'integrations.checklist': () => checklist({ otherRules: rules }), 'integrations.discoverStatus': idle,
+      'integrations.deleteRule': (p) => { rules = rules.filter((r) => r.id !== p.id); return { ok: true }; } });
+    const w2 = mount(DiscoverChecklist, { props: { api: f.api, cli: 'gh', teams, teamIds: ['ops-uid'] } });
+    await flushPromises();
+    expect(w2.get('[data-test=other-pattern-31]').text()).toBe("Read-only GitHub lookups in the team's repositories → allow");
+    expect(w2.get('[data-test=other-pattern-32]').text()).toBe('Read-only GitHub lookups in any repository your GitHub sign-in can read → allow');
+    expect(w2.get('[data-test=other-pattern-33]').text()).toBe("Read-only GitHub lookups in each team's own repositories → allow");
+    expect(w2.get('[data-test=discover-other]').text()).not.toContain('<read-only');
+    expect(w2.get('[data-test=other-remove-31]').attributes('aria-label')).toBe("Remove rule Read-only GitHub lookups in the team's repositories");
+    await w2.get('[data-test=other-remove-31]').trigger('click');
+    await flushPromises();
+    expect(f.calls.find((c) => c.method === 'integrations.deleteRule')!.params).toEqual({ id: 31 });
+    expect(w2.find('[data-test=other-31]').exists()).toBe(false);
+    w2.unmount();
+  });
+
   it('an exact rule with arguments under a discovered command is listed in full with its scope and removed, for a team and for every team', async () => {
     let rules = [
       { id: 21, teamId: 'ops-uid', pattern: 'pr list --state open', decision: 'allow' as const },
