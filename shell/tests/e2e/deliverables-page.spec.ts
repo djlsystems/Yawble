@@ -8,8 +8,9 @@
 import { expect, test, type Browser } from './phone/fixtures';
 import { mkdirSync } from 'node:fs';
 import path from 'node:path';
-import { type Access } from './phone/fake-core';
+import { answers, dv, type Access } from './phone/fake-core';
 import { buildRenderer, builtDir, fakeRemote } from './phone/server';
+import { settled } from './settle';
 
 test.use({ channel: 'chrome', headless: true, actionTimeout: 8_000 });
 test.setTimeout(60_000);
@@ -83,7 +84,93 @@ for (const [access, w, h, theme] of [['full', 1280, 800, 'light'], ['full', 1280
   });
 }
 
-test('the item link opens the Backlog at that item; the filters live in the address', async ({ browser }) => {
+/** One waiting line of each kind in ENG-D10's list, with the longest forms of the approval: any commit, the lookups. */
+function waitingLines() {
+  const line = (key: string, kind: string, ask: { kind: string; id: number | string }) => ({ key, kind, what: `Waiting: ${key}`, when: null, state: 'waiting', ask, since: new Date().toISOString(), cards: [] });
+  const lines = [
+    line('network', 'host', { kind: 'network', id: 7 }), line('tool', 'tool', { kind: 'tool', id: 4 }), line('folder', 'folder', { kind: 'folder', id: 21 }),
+    line('program', 'program', { kind: 'approval', id: 31 }), line('cloud', 'cloud', { kind: 'approval', id: 9 }), line('lookups', 'cloud', { kind: 'approval', id: 10 }),
+    line('question', 'decision', { kind: 'question', id: 77 }), line('blocked', 'other', { kind: 'blocked', id: dv(10) }),
+  ];
+  return { at: new Date().toISOString(), waiting: lines.length, expected: 0, unlisted: 0,
+    teams: [{ teamId: 'tm1', team: 'payments', other: [], deliverables: [{ deliverable: dv(10), title: 'Partial refunds', item: null, listed: true, updatedAt: null, lines }] }] };
+}
+
+for (const [w, h] of [[1280, 800], [844, 390]] as const)
+  test(`at ${w}x${h} every answer of a waiting line is readable and inside the deliverable's pane`, async ({ browser }) => {
+    const original = { ...answers };
+    answers['needs.outlook'] = waitingLines;
+    answers['integrations.asks'] = (p, access) => (original['integrations.asks']!(p, access) as { id: number }[]).flatMap((a) => (a.id !== 9 ? [a] : [
+      { ...a, commitShape: 'git push origin <commit>:refs/heads/release' },
+      { ...a, id: 10, command: 'gh api repos/contoso/payments/pulls/12/comments --paginate', action: 'api get', readOnlyLookup: { repo: 'contoso/payments', teamRepo: true } },
+    ]));
+    const { s, page, ctx, errors } = await open(browser, 'full', w, h, 'light');
+    try {
+      s.core.setAsks(true);
+      s.core.setProgramAsks(true);
+      s.core.setFolderAsks(true);
+      s.core.setNeedsYouEntries([{ kind: 'blocked', team: 'payments', teamId: 'tm1', deliverable: dv(10), deliverableTitle: 'Partial refunds', member: 'Manager', ask: 'Merge the pull request.', sentence: 'Merge the pull request.', links: [], at: new Date().toISOString(), actions: ['reply', 'open'] }]);
+      await page.locator('[data-test=deliverables-row][data-wf="ENG-D10"]').click();
+      const pane = page.locator('[data-test=deliverable-pane]');
+      const lines = pane.locator('[data-test=outlook-line]');
+      await expect(lines).toHaveCount(8);
+      for (const part of ['network-ask', 'tool-ask', 'folder-ask', 'task-ask', 'ask-approve', 'ask-always-read', 'decision-send', 'needs-you-reply'])
+        await expect(pane.locator(`[data-test=${part}]`).first()).toBeVisible();
+      for (const note of await lines.locator('input:not([type=radio]):not([type=checkbox]), textarea').all())
+        await note.fill('Not before the release is out, and then only for the payments repository, please.');
+      await settled(page);
+
+      // Each control inside the pane, no word of a button split over two lines, and no choice narrower than its words.
+      const wrong = await pane.evaluate((p) => {
+        const out: string[] = [];
+        const edge = p.getBoundingClientRect();
+        for (const e of p.querySelectorAll<HTMLElement>('[data-test=outlook-line] :is(button, input, select, textarea, label)')) {
+          const r = e.getBoundingClientRect();
+          if (!r.width) continue;
+          const line = e.closest<HTMLElement>('[data-test=outlook-line]')!;
+          const name = `${line.dataset.key}: ${e.tagName} ${(e.textContent || e.getAttribute('data-test') || '').trim().slice(0, 30)}`;
+          const box = line.getBoundingClientRect();
+          if (r.left < Math.max(edge.left, box.left) - 1 || r.right > Math.min(edge.right, box.right) + 1) out.push(`${name}: outside, ${Math.round(r.left)}..${Math.round(r.right)} of ${Math.round(box.left)}..${Math.round(box.right)}`);
+          if (e.tagName === 'SELECT') {
+            const free = e.cloneNode(true) as HTMLElement;
+            free.setAttribute('style', 'position:absolute; width:max-content');
+            e.parentElement!.append(free);
+            if (r.width < free.getBoundingClientRect().width - 1) out.push(`${name}: choice cut, ${Math.round(r.width)}px`);
+            free.remove();
+          }
+          if (e.tagName !== 'BUTTON') continue;
+          const texts = document.createTreeWalker(e, NodeFilter.SHOW_TEXT);
+          for (let t = texts.nextNode(); t; t = texts.nextNode())
+            for (const word of t.textContent!.matchAll(/[^\s-]+/g)) {
+              const range = document.createRange();
+              range.setStart(t, word.index);
+              range.setEnd(t, word.index + word[0].length);
+              if (range.getClientRects().length > 1) { out.push(`${name}: a word is split`); break; }
+            }
+        }
+        if (p.scrollWidth > p.clientWidth + 1) out.push(`the pane scrolls sideways: ${p.scrollWidth} > ${p.clientWidth}`);
+        return out;
+      });
+      // The pictures start at each line's answers: a short window shows little of the pane at once.
+      const answersOf = { network: 'network-ask-deny', folder: 'folder-ask-read', cloud: 'ask-approve', lookups: 'ask-approve', question: 'decision-send' };
+      if (shots) for (const [key, id] of Object.entries(answersOf)) {
+        await pane.locator(`[data-test=outlook-line][data-key=${key}] [data-test=${id}]`).evaluate((e) => (e.closest('.row') ?? e).scrollIntoView({ block: 'start' }));
+        await page.screenshot({ path: path.join(shots, `asks-${key}-${w}.png`) });
+      }
+      expect(wrong).toEqual([]);
+      expect(await noSideScroll(page), 'the page never scrolls sideways').toBe(true);
+      expect(errors).toEqual([]);
+    } finally {
+      for (const k of Object.keys(answers)) if (!(k in original)) delete answers[k];
+      Object.assign(answers, original);
+      s.core.setProgramAsks(false);
+      s.core.setFolderAsks(false);
+      s.core.setNeedsYouEntries([]);
+      await ctx.close();
+    }
+  });
+
+test('the item link opens the Backlog at that item; the filters live in the address',async ({ browser }) => {
   const { page, ctx, errors } = await open(browser, 'full', 1280, 800, 'light', '#deliverables?q=refund');
   await expect(page.locator('[data-test=deliverables-search]')).toHaveValue('refund');
   await expect(page.locator('[data-test=deliverables-hit]').first()).toBeVisible();
