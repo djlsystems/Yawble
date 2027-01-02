@@ -308,6 +308,8 @@ describe('the link row in the Ready box', () => {
     await w.setProps({ items: [] });
     expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
     expect(w.get('[data-test=ready-notes]').text()).toContain(note);
+    // the close button stands beside the notes, not in a row of its own above them
+    expect([...w.get('[data-test=ready-notes]').element.children].map((e) => e.className)).toEqual(['said', 'close']);
     // the page of another team and back: still there
     w.unmount();
     const again = mount(ReadyChecklist, { props: { items: [], teamId: 'tm-notes' as any, api } });

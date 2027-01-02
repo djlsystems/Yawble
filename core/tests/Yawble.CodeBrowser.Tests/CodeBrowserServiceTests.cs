@@ -322,7 +322,9 @@ public class CodeBrowserServiceTests : IAsyncDisposable
         File.SetLastWriteTimeUtc(Path.Combine(_clone, "README.md"), DateTime.UtcNow.AddHours(-3));
         var recording = new RecordingGit(git);
         var host = new FakeHost(_clone, new BranchSource([team], "main", "members/ada"), recording);
-        await using var service = new CodeBrowserService(host, new CodeBrowserOptions { Tracker = new TrackerOptions { Watch = false } }, _clock);
+        // Past the default wait the service answers without the markers, and git can take longer than that on a busy computer.
+        var options = new CodeBrowserOptions { Tracker = new TrackerOptions { Watch = false }, BranchWait = TimeSpan.FromMinutes(5) };
+        await using var service = new CodeBrowserService(host, options, _clock);
         var s = (await service.DispatchAsync("code.open", new JsonObject { ["team"] = "web", ["member"] = "Ada" }, Window, Ct))!["session"]!.GetValue<string>();
         var list = (await service.DispatchAsync("code.list", new JsonObject { ["session"] = s, ["path"] = "" }, Window, Ct))!["entries"]!.AsArray();
         Assert.Equal("branch", list.Single(e => e!["name"]!.GetValue<string>() == "src")!["marker"]!.GetValue<string>());
@@ -332,5 +334,38 @@ public class CodeBrowserServiceTests : IAsyncDisposable
         Assert.Equal("branch", line["kind"]!.GetValue<string>());
         Assert.Equal(1, line["from"]!.GetValue<int>());
         Assert.All(recording.Calls, c => Assert.False(SafeTree.IsUnder(Path.GetFullPath(c.Repository), _clone)));
+    }
+
+    /// <summary>A git that answers nothing until the test lets it.</summary>
+    private sealed class HeldGit : IGitReader
+    {
+        public TaskCompletionSource Asked { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<GitReadResult> Answer { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task<GitReadResult> RunAsync(string repository, IReadOnlyList<string> args, CancellationToken ct)
+        {
+            Asked.TrySetResult();
+            return Answer.Task;
+        }
+    }
+
+    [Fact]
+    public async Task ALateGitGivesTheListWithoutBranchMarkers()
+    {
+        var team = _tmp.Sub("team");
+        Directory.CreateDirectory(Path.Combine(team, ".git"));
+        var git = new HeldGit();
+        var host = new FakeHost(_clone, new BranchSource([team], "main", "members/ada"), git);
+        var options = new CodeBrowserOptions { Tracker = new TrackerOptions { Watch = false }, BranchWait = TimeSpan.FromMilliseconds(1) };
+        await using var service = new CodeBrowserService(host, options, _clock);
+        try
+        {
+            var s = (await service.DispatchAsync("code.open", new JsonObject { ["team"] = "web", ["member"] = "Ada" }, Window, Ct))!["session"]!.GetValue<string>();
+            await git.Asked.Task.WaitAsync(TimeSpan.FromMinutes(1), Ct); // the comparison is running, and stays unanswered
+            var list = (await service.DispatchAsync("code.list", new JsonObject { ["session"] = s, ["path"] = "" }, Window, Ct).WaitAsync(TimeSpan.FromMinutes(1), Ct))!["entries"]!.AsArray();
+            Assert.Equal(["src", ".env", "README.md"], list.Select(e => e!["name"]!.GetValue<string>()));
+            Assert.All(list, e => Assert.Null(e!["marker"]));
+        }
+        finally { git.Answer.TrySetResult(new GitReadResult(1, "")); }
     }
 }
