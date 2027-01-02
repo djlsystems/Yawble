@@ -170,6 +170,12 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
         }
     }
 
+    /// <summary>
+    /// Called when the person detaches an attached computer here (set by the host), and only then: not when the site says it
+    /// is detached or refuses the connection.
+    /// </summary>
+    public Action? PersonDetached { get; set; }
+
     /// <summary>The "yawble-agent" allowance (Settings > Cloud Link): on unless the person turned it off.</summary>
     public bool AllowsYawbleAgent
     {
@@ -632,6 +638,14 @@ public sealed class CloudLink : IAsyncDisposable, IOrgStepCalls
             SaveFile();
         }
         ForgetKeys();
+        if (s is not null)
+        {
+            try { PersonDetached?.Invoke(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _log?.Invoke($"Cloud Link: the list of compared computers was not emptied: {e.Message}");
+            }
+        }
         AccessEnded();
         PublishState();
     }

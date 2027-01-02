@@ -84,6 +84,7 @@ public static class TeamDataFiles
         new("backups", "data/backups/**", TeamFileMove.No, "data/backups/b.zip"),
         new("credentials", "data/credentials.json", TeamFileMove.No, "data/credentials.json"),
         new("cloud-link", "data/cloud-link*.json", TeamFileMove.No, "data/cloud-link.json"),
+        new("move-identity", "data/move-*.json*", TeamFileMove.No, "data/move-peers.json"),
         new("git-config", "data/git/**", TeamFileMove.No, "data/git/empty.gitconfig"),
     ];
 

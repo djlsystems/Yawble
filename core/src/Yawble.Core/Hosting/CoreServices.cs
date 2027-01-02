@@ -113,6 +113,8 @@ public sealed class CoreServices : IAsyncDisposable
     public Yawble.Core.Launch.LaunchWiring Launch { get; private set; } = null!;
     public Yawble.Core.Credentials.CredentialService Credentials { get; private set; } = null!;
     public Yawble.Core.Teams.TeamEnvVault TeamEnv { get; private set; } = null!;
+
+    public Yawble.Core.Teams.TeamMoveIdentity MoveIdentity { get; private set; } = null!;
     public Yawble.Core.Skills.SkillCatalog Skills { get; private set; } = null!;
     public Yawble.Core.Bus.BusEngine Bus { get; private set; } = null!;
     public ScriptStore ScriptStore { get; private set; } = null!;
@@ -258,6 +260,8 @@ public sealed class CoreServices : IAsyncDisposable
         // the bus or a run reads any.
         TeamEnv = new Yawble.Core.Teams.TeamEnvVault(Credentials.Store, _log);
         TeamEnv.SealStored(_database);
+        // Team moves: this computer's key and the computers it compared codes with. Nothing is read or made until first use.
+        MoveIdentity = new Yawble.Core.Teams.TeamMoveIdentity(Credentials.Store, _dataDir, log: line => _log?.Invoke("team moves: " + line));
         // Every sandbox the launcher registers streams into its member's terminal channel (live output and replay).
         _memberDirectory = new Yawble.Core.Launch.SqliteMemberDirectory(_database, envVault: TeamEnv);
         Own(new Yawble.Core.Ui.RunTerminalBridge(Runs, Terminals, (team, member) => _memberDirectory.Find(team, member)?.Id,
@@ -1257,6 +1261,7 @@ public sealed class CoreServices : IAsyncDisposable
         Bus.MovesIn = moveTarget;
         Link.TeamMoves = new Yawble.Core.Link.TeamMoveLink(moveSource, () => Link.AllowsTeamMoves, line => _log?.Invoke("Cloud Link: " + line), moveTarget,
             () => Link.AllowsTeamMovesLinks);
+        Link.PersonDetached = MoveIdentity.ForgetAll;
         Dispatcher.Changed = () => { Changes.Teams(); Changes.Overview(); };
         Doctor.FailCountChanged = Changes.Overview;
     }
@@ -1338,6 +1343,7 @@ public sealed class CoreServices : IAsyncDisposable
             .Required(_dispatcherForLink)
             .Required("ConciergeApprovals.Changed", approvals.Changed, nameof(SubscribeDispatcherChanges))
             .Required("RpcDispatcher.Changed", Dispatcher.Changed, nameof(SubscribeDispatcherChanges))
+            .Required("CloudLink.PersonDetached", Link.PersonDetached, nameof(SubscribeDispatcherChanges))
             .Required("DoctorService.FailCountChanged", Doctor.FailCountChanged, nameof(SubscribeDispatcherChanges))
             .Required("UiRpc.ChangeEvents", Window.ChangeEvents ? this : null, nameof(BindDispatcherToWindow))
             .Required("UiRpc.Dispatch", Window.Dispatch, nameof(BindDispatcherToWindow))

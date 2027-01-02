@@ -51,7 +51,8 @@ public static class TeamMoveCheck
         return form.ToArray();
     }
 
-    private static void Field(MemoryStream form, ReadOnlySpan<byte> bytes)
+    /// <summary>One field of a form: its length (4 bytes, big-endian), then its bytes.</summary>
+    internal static void Field(MemoryStream form, ReadOnlySpan<byte> bytes)
     {
         Span<byte> length = stackalloc byte[4];
         BinaryPrimitives.WriteInt32BigEndian(length, bytes.Length);
@@ -60,10 +61,13 @@ public static class TeamMoveCheck
     }
 
     /// <summary>The code of a form (see <see cref="Form"/>).</summary>
-    internal static string Code(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default, string? kind = null)
+    internal static string Code(string label, string moveId, ReadOnlySpan<byte> secretsKey, ReadOnlySpan<byte> packageSha256 = default, string? kind = null) =>
+        Base32(SHA256.HashData(Form(label, moveId, secretsKey, packageSha256, kind)), CodeLength);
+
+    /// <summary>The first <paramref name="length"/> times 5 bits of a hash, in Base32 (A-Z, 2-7).</summary>
+    internal static string Base32(ReadOnlySpan<byte> hash, int length)
     {
-        var hash = SHA256.HashData(Form(label, moveId, secretsKey, packageSha256, kind));
-        var code = new char[CodeLength];
+        var code = new char[length];
         int held = 0, bits = 0, next = 0;
         for (var i = 0; i < code.Length; i++)
         {

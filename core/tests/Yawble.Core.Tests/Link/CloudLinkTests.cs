@@ -407,6 +407,27 @@ public class CloudLinkTests
     }
 
     [Fact]
+    public async Task ThePersonsDetachOfAnAttachedComputer_IsTold_AndACancelledRequestIsNot()
+    {
+        using var dir = new TempDb();
+        var cloud = new FakeCloud();
+        var opened = new TaskCompletionSource<LinkSettings>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var link = Link(dir, cloud, opened: opened);
+        var told = 0;
+        link.PersonDetached = () => told++;
+
+        await link.StartPairingAsync(Site, Ct);
+        await link.ForgetAsync(Ct);
+        Assert.Equal(0, told);
+
+        await link.StartPairingAsync(Site, Ct);
+        cloud.Poll = Approved();
+        await opened.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        await link.ForgetAsync(Ct);
+        Assert.Equal(1, told);
+    }
+
+    [Fact]
     public async Task APairingTheSiteRefuses_IsSaid_AndNothingIsKept()
     {
         using var dir = new TempDb();
@@ -731,6 +752,8 @@ public class CloudLinkTests
             lock (calls) calls.Add(method);
             return Task.FromResult<JsonNode?>(new JsonObject { ["echo"] = method, ["teamId"] = p?["teamId"]?.DeepClone() });
         }, events);
+        // The site's own detach is not the person's: the list of compared computers stays.
+        link.PersonDetached = () => Assert.Fail("a detach by the site was told as the person's");
 
         var pairing = await link.StartPairingAsync(site.Url, Ct);
         Assert.Equal("starting", pairing["state"]!.GetValue<string>());
