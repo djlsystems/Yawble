@@ -750,7 +750,7 @@ export const CORE_METHODS = {
   // Keeps the value this computer already has for a Connection whose secret a move skipped.
   'teams.readyKeepValue': m<{ teamId: TeamUid; name: string }, { ok: true }>(),
   // Links one checklist item's entry (its link.key) to a Connection or integration on this computer, or refuses with the reason.
-  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean; confirmedService?: string }, { ok: true }>(),
+  'teams.readyLink': m<{ teamId: TeamUid; key: string; targetId: number; withRules: boolean; confirmedService?: string }, { ok: true; notes?: string[] }>(),
   'teams.removeApproval': m<{ teamId: TeamUid; id: number }, { ok: true }>(),
   // left: what could not be removed from this computer.
   'teams.removeRepo': m<{ teamId: TeamUid; name: string }, { left: string[] }>(),

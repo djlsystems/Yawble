@@ -336,12 +336,13 @@ not named under **Will be linked** beside the Import button.
 | One or more CLIs | the same command is set up here. A CLI signs in by itself, so its account is not known | **Later** |
 | One or more Connections whose service is not known | the file does not know the service either. Only a mailbox's Connection has a known one | **Later** |
 | *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
-| *Not on this computer* | nothing here fits | nothing to choose now: it is left for later, in [Ready on this computer](#ready-on-this-computer) |
+| *Not on this computer* | nothing here fits | **Set up** (see [Set up](#set-up)); or leave it for later, in [Ready on this computer](#ready-on-this-computer) |
 | *Nothing to do* | the same service and account is on for every team here. For a CLI, the same command is enough | nothing to choose |
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
 - **The same service** means the same address: the same `http` or `https`, host, port and path. Another subdomain or
-  another path is another service. For a program it means the same file name and arguments, for a mailbox the same servers.
+  another path is another service. For a program it means the same file name and arguments (a Windows ending, `.exe`, `.cmd`,
+  `.bat` or `.com`, does not count in the name), for a mailbox the same servers.
   The name does not count. When one here has the same name but another address, the row says both addresses and does not
   offer it.
 - **A Connection whose service is not known** is never chosen for you, also when the account is the same: one address can
@@ -360,8 +361,8 @@ not named under **Will be linked** beside the Import button.
 - Your choices stay while you change the name or the key. Another file starts afresh.
 - Linking makes no new Connection or integration, starts no program and calls no address. It is the same as offering the
   integration to the team in **Settings > Integrations**, or choosing the Connection for a program yourself.
-- **A file import never creates a Connection or an integration.** Only [Move team](move-team.md), between two computers
-  that confirmed the Team moves words, makes them.
+- **A file import never creates a Connection or an integration by itself.** [Move team](move-team.md), between two
+  computers that confirmed the Team moves words, makes them, and you make one yourself with [Set up](#set-up).
 - When a link cannot be made, the team is imported all the same and [Ready on this computer](#ready-on-this-computer)
   lists it with the reason.
 - The text in the rows comes from the file and is shown as plain text. A file someone sent you can say anything, so check
@@ -369,6 +370,69 @@ not named under **Will be linked** beside the Import button.
 
 **A file from an older Yawble** gives only the names of the Connections the team's programs read, so only those have a row.
 The dialog says so, and it chooses nothing for you: check that each one is the same service.
+
+### Set up
+
+A Connection, a mailbox, a command-line tool, an MCP server, an API or a website that is not on this computer has a **Set up** button, in
+[Connect this team](#connect-this-team) and in [Ready on this computer](#ready-on-this-computer). A row that offers others has it too, for when none of them is
+the one you want. It opens one dialog that walks you through making it:
+
+1. **What it is**: its name, what it is for, what in the team needs it, what to get, and the file's note.
+2. **Check the service.** You confirm where the sign-in goes: the IMAP and SMTP servers of an email account, the site of a
+   website login, or the provider of an OAuth sign-in. The file gives a mailbox's servers; it has no address for a website
+   or OAuth Connection, so you type it. A part the file hid or cut is named and left empty. No password or secret field and
+   no sign-in button is there before you confirm. To change a confirmed value, change it here, and confirm again.
+3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. A
+   mailbox can also use an email account that is already here.
+4. **Test.** An email account signs in to its servers; a website login is checked after you sign in; for OAuth the sign-in
+   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. When a test fails, what you
+   typed stays, and trying again changes the same Connection. When a test proves nothing, you can link it as it is.
+5. **Linked.** In the import it is listed under **Will be linked** and linked when you import. In the Ready box it is
+   linked at once. When what was saved is not what you confirmed, the dialog shows both and asks before it links. It then
+   offers the next one that can be set up.
+
+For a program, steps 2 to 4 are these. Nothing is started, and no address is called, before you say so. A file written on
+Windows names the program with its ending (`gh.exe`, `npx.cmd`): the dialog fills in the name without it.
+
+- **A command-line tool.** You confirm the program's name. The dialog then shows the file that name would run and the
+  folder it would start in. **Approve and run** starts that file to read its version, whether it is signed in and its help.
+  When it is not signed in, sign in in a terminal from the dialog and press **Check again**, or link it as it is. When it
+  is not found, the dialog shows how to install `gh`, `git` or `az` (you run that yourself), and **Look again**. In the
+  window on the computer itself, **Choose file…** picks the program's file instead; **Approve and run** then runs it.
+- **An MCP server on this computer.** You confirm the program and its arguments, one per line. When the file left the
+  arguments out, type them or say that it takes none. The dialog then shows the exact file, arguments and folder. You type
+  the values of its variables, or pick or make the Connection it uses. **Approve and run** saves the server, starts that
+  program and reads its tools.
+- **An MCP server at an address.** You confirm the address. Then you give its token, or sign in in the browser, as the file
+  says, and the dialog calls the server. A server of that name that is already here is never changed: give this one
+  another name. When the file says a header carries the token and does not name it, type its name or pick the usual
+  `Authorization: Bearer`.
+
+For an API or a website, the dialog uses the same form as **Settings > Integrations**.
+
+- **An API.** You confirm the service address and the documentation address, which may be empty. **Add and read its
+  actions** then saves the API and reads its description. The sign-in starts from what the file says. When the
+  description says something else, you pick which to use. A header or parameter the file does not name is asked for. For
+  OAuth the sign-in and token addresses are shown in full above the fields for your app. Then type the key, pick a
+  Connection or make one, and press **Save and test**. The service address saved is the one you confirmed.
+- **A website.** You confirm the site's address, then pick or make a website login, or none for a public site. **Add and
+  check** saves the website and checks the login.
+- **The test** of an API calls one of its `GET` actions that needs nothing and is already allowed. A new API usually has
+  none, so there is no test. When other APIs use the same Connection, or the service gives no clear answer, the dialog
+  says that nothing was proved. A refused sign-in keeps what you typed, and trying again changes the same entry.
+- **The actions the original team could do without asking** are offered only when what you set up is the file's service.
+  In the Ready box you get an unticked **Allow the same for this team** before the link; in the import, the row has its
+  own tick box once the dialog is closed. For another service the dialog says that they were not taken over. An API or
+  website whose actions could not be read does not get them, and the dialog names those left out. The dialog also names any
+  allowed action of any type that was refused, with the reason.
+
+When what would run changes after you saw it, nothing is started: the dialog shows the new file and asks again.
+
+- What you save stays when you close part way. The row then offers it, if it is the same service as the file's.
+- The file's text is never trusted: it is shown as plain text, and an address in it is not a link. A row whose name or
+  service has characters that cannot be seen gets no **Set up**, and says why.
+- In a view through the Cloud Link, a website's sign-in window opens on the computer, and an OAuth sign-in, a terminal
+  sign-in and choosing a program's file are done there. A read-only view has no **Set up**.
 
 ### Programs that read a Connection
 
@@ -425,6 +489,13 @@ is not listed. The team can work while items are open.
   [Connect this team](#connect-this-team), matched again with what is on this computer now. Choose one and click **Link**.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
+- A Connection that a program reads and that is not on this computer at all is listed once, by that row: it names the
+  programs that cannot run without it, and has **Set up**. Whether you give the new Connection the same name or another,
+  nothing about it stays in the box. A Connection that is here but lacks a value is listed as its secret to enter; its
+  row comes back when the value is there and a program still has no Connection.
+- When you link with **Allow the same for this team** and an allowed action is refused, the link is made and a note names
+  the action and the reason. After **Link** the note stands above the box, also when the box has nothing left, until you
+  close it with **✕** (or close the app). After **Set up** it is at the end of the dialog.
 - A team that uses the **Grok (unified)** agent (Grok 2.x) keeps that setting, and the box has an **Agent not offered** item
   for it, whether or not a Grok CLI is installed here. It says who uses the agent, and: "Yawble does not offer Grok 2.x yet.
   Switch to Grok Build (xAI), which uses Grok 1.0.x." The switch is one click where the agent is set (see
@@ -466,8 +537,8 @@ is not listed. The team can work while items are open.
   - What is **not** made by a move or **not carried** is in the move notes, not in this box. See
     [What a move brings](move-team.md#what-a-move-brings).
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
-  it, its note included, but has no **Link** button. Set it up in **Settings > Integrations**; the item then offers it, and
-  you link it here.
+  it, its note included, but has no **Link** button. It has **Set up**, which links it when it is done (see
+  [Set up](#set-up)). What you add in **Settings > Integrations** instead is offered by the item, and you link it here.
 - A Connection has a row when a program of the team reads it and has none yet. While the box says that a Connection of that
   name does not work here, only that item is shown.
 - From an older file, each Connection the team's programs read is listed, matched by its name. Its integrations are listed

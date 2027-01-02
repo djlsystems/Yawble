@@ -697,22 +697,68 @@ public partial class TeamImportLinksTests : IDisposable
     }
 
     [Fact]
-    public async Task AConnectionNothingHereFits_IsAnItem_AndWhileTheBoxListsItAsNotWorkingOnlyThatOneShows()
+    public async Task AConnectionThatIsNotHere_IsListedOnce_ByItsLinkItem_WhichNamesTheProgram()
     {
         var (file, ids) = await ProgramFile("Release keys");
         var target = await NewPc("target", programs: true);
 
         var imported = await target.Engine.ImportTeamAsync(file, "Alpha", Ct, goAheadAnyway: true, linking: ImportLinking.None);
 
-        // nothing here fits it (missing) and the box lists the Connection as not working: that one item only
+        // not on this computer at all: the link item, which can set it up, and no plain "enter the secret" beside it
         var shown = (await target.Items(imported.TeamId)).Where(i => i.Name == "Release keys").ToList();
-        Assert.Equal("secret", Assert.Single(shown).Kind);
-        // once that one clears (a Connection of that name is usable) the link item appears, as the binding is still open
+        var only = Assert.Single(shown);
+        Assert.Equal("notLinked", only.Kind);
+        Assert.EndsWith("Without it the program build cannot run", only.Fails);
+        // a Connection of that name is usable: the link item stays, as the binding is still open
         var here = target.NewConnection("Release keys");
         target.Probe.Connections.Add((imported.TeamId, "Release keys"));
         var items = (await target.Items(imported.TeamId)).Where(i => i.Name == "Release keys").ToList();
         var link = Assert.Single(items);
         Assert.Equal("notLinked", link.Kind);
         Assert.Equal(Key("connection", ids["Release keys"]), link.Link!["key"]!.GetValue<string>());
+    }
+
+    /// <summary>The app's own dependency check over this computer's Connections.</summary>
+    private static DependencyProbe RealProbe(Pc pc)
+    {
+        Yawble.Core.Connections.ConnectionService connections = pc.Conns!;
+        return new DependencyProbe(
+            connectionExists: (_, name) => connections.Index().Any(c => string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)),
+            connectionState: (_, name, fields) => ConnectionReadiness.Of(connections, name, fields));
+    }
+
+    [Theory]
+    [InlineData("Release keys")]
+    [InlineData("Build keys")]
+    public async Task AMissingConnectionSetUpFromTheBox_LeavesNoItem_AndTheProgramReadsIt(string setUpAs)
+    {
+        var (file, ids) = await ProgramFile("Release keys");
+        var target = await NewPc("target", programs: true);
+        target.Engine.DependencyProbe = RealProbe(target);
+        var imported = await target.Engine.ImportTeamAsync(file, "Alpha", Ct, goAheadAnyway: true, linking: ImportLinking.None);
+        async Task<List<ReadyItem>> Keys() => [.. (await target.Items(imported.TeamId)).Where(i => i.Name.EndsWith(" keys", StringComparison.Ordinal))];
+        var item = Assert.Single(await Keys());
+        Assert.Equal(("notLinked", "missing"), (item.Kind, item.Link!["state"]!.GetValue<string>()));
+        Assert.Contains("the program build cannot run", item.Fails);
+
+        var here = target.NewConnection(setUpAs);
+        await target.Engine.ReadyLinkAsync(imported.TeamId, Key("connection", ids["Release keys"]), here, false, Ct);
+
+        Assert.Empty(await Keys());
+        var (values, problems) = TaskProcess.ReadBindings(target.Bindings(imported.TeamId, "build"), target.Conns);
+        Assert.Empty(problems);
+        Assert.Equal(Pc.Secret, values["VAR0"]);
+    }
+
+    [Fact]
+    public async Task AConnectionThatIsHereWithoutItsValue_KeepsTheSecretItemOnly()
+    {
+        var (file, _) = await ProgramFile("Release keys");
+        var target = await NewPc("target", programs: true);
+        target.Engine.DependencyProbe = new DependencyProbe(connectionExists: (_, _) => true, connectionState: (_, _, _) => ConnectionState.NotWorking);
+
+        var imported = await target.Engine.ImportTeamAsync(file, "Alpha", Ct, goAheadAnyway: true, linking: ImportLinking.None);
+
+        Assert.Equal("secret", Assert.Single(await target.Items(imported.TeamId), i => i.Name == "Release keys").Kind);
     }
 }

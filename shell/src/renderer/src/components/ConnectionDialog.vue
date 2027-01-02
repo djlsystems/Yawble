@@ -8,6 +8,7 @@ import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
 import { SIGN_IN_AT_COMPUTER } from '../atComputer';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
+import { sameService } from '../setupEntry';
 
 /**
  * A Connection: a name and the sign-in values (secret by default) that APIs use. The app never receives a stored secret: when editing,
@@ -17,20 +18,36 @@ const props = defineProps<{
   api?: YawbleApi; connection?: Connection | null; startKind?: 'secret' | 'website' | 'oauth' | 'email';
   /** true: only an API key or token can be made here (no kind choice) */ secretOnly?: boolean;
   /** a new website login's site, prefilled (Add website's address) */ startSite?: string;
+  /** true: the form alone inside another dialog (the guided setup). It stays open after a save, and saving again edits what it saved. */
+  embedded?: boolean;
+  /** A new Connection's name, a key's or token's fields and a mailbox's address, as a team file gives them (never a secret). */
+  prefill?: { name: string; fields: { key: string; label: string; secret: boolean }[]; address?: string };
+  /** The service the person confirmed in the guided setup: shown, sent as it is, and not editable here. */
+  locked?: { site?: string; provider?: string; imapHost?: string; imapPort?: string; smtpHost?: string; smtpPort?: string };
+  /** true while the dialog around it runs a call of its own: Save waits. */
+  waiting?: boolean;
 }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'saved', c: Connection): void }>();
-useEscapeClose(() => emit('close'));
+const emit = defineEmits<{
+  (e: 'close'): void; (e: 'saved', c: Connection): void; (e: 'busy', on: boolean): void;
+  /** A sign-in ended: a website login's window was closed, or an OAuth sign-in answered (with what it says). */
+  (e: 'signedIn', connectionId: number, status?: string): void;
+}>();
+useEscapeClose(() => emit('close'), () => !props.embedded);
+/** A save closes the dialog; embedded, the one around it decides. */
+const closeAfterSave = () => { if (!props.embedded) emit('close'); };
 const api = resolveApi(props.api);
 
 interface FieldRow { key: string; label: string; secret: boolean; value: string; existing: boolean; shown: string | null; replacing: boolean; auto?: boolean }
 
 const editing = props.connection ?? null;
-const name = ref(editing?.name ?? '');
+/** What a save writes to: the Connection being edited, or the one this dialog has made. */
+let savedId = editing?.id;
+const name = ref(editing?.name ?? props.prefill?.name ?? '');
 /** 'secret' = an API key or token; 'website' = a login to a website, signed in once in the app's own browser session (no secret here). */
 const kind = ref<'secret' | 'website' | 'oauth' | 'email'>(editing
   ? (editing.kind === 'website' || editing.kind === 'oauth' || editing.kind === 'email' ? editing.kind : 'secret')
   : (props.startKind ?? 'secret'));
-const site = ref(editing?.kind === 'website' ? (editing.fields.find((f) => f.key === 'site')?.shown ?? '') : (props.startSite ?? ''));
+const site = ref(props.locked?.site ?? (editing?.kind === 'website' ? (editing.fields.find((f) => f.key === 'site')?.shown ?? '') : (props.startSite ?? '')));
 /** OAuth and website sign-ins: not in a read-only view (a Visitor). A remote view's sign-in opens a browser on the computer. */
 const remote = computed(() => readOnly.value);
 /** The saved website login, once saved: Sign in and Done need its id. */
@@ -38,16 +55,20 @@ const savedLogin = ref<Connection | null>(editing?.kind === 'website' ? editing 
 const signingIn = ref(false);
 // the window was closed by hand (or the check ran): the status changed, so there is nothing to press Done for
 let off: (() => void) | null = null;
-onMounted(() => { off = api.onEvent?.((e) => { if (e.event === 'connections.changed') signingIn.value = false; }) ?? null; });
+onMounted(() => { off = api.onEvent?.((e) => { if (e.event === 'connections.changed' && signingIn.value) { signingIn.value = false; signedIn(); } }) ?? null; });
+const signedIn = () => { if (savedLogin.value) emit('signedIn', savedLogin.value.id); };
 onBeforeUnmount(() => off?.());
 const fields = ref<FieldRow[]>(editing
   ? editing.fields.map((f) => ({ key: f.key, label: f.label, secret: f.secret, value: f.secret ? '' : (f.shown ?? ''), existing: true, shown: f.shown, replacing: false }))
-  : [{ key: 'token', label: 'API key or token', secret: true, value: '', existing: false, shown: null, replacing: true }]);
+  : (props.prefill?.fields.length ? props.prefill.fields : [{ key: 'token', label: 'API key or token', secret: true }])
+    .map((f) => ({ key: f.key, label: f.label, secret: f.secret, value: '', existing: false, shown: null, replacing: true })));
+// a typed secret lives only as long as the dialog
+onBeforeUnmount(() => { for (const f of fields.value) if (f.secret) f.value = ''; });
 const error = ref<string | null>(null);
 const busy = ref(false);
 /** What is running while busy (find, save, oauth, signin, done): that button shows the spinner. */
 const doing = ref<string | null>(null);
-watch(busy, (b) => { if (!b) doing.value = null; });
+watch(busy, (b) => { if (!b) doing.value = null; emit('busy', b); }, { flush: 'sync' });
 /** The setup note of a saved Connection. Every save stores it first: one that could not be stored keeps the dialog open. */
 const noteField = ref<InstanceType<typeof SetupNoteField> | null>(null);
 const noteSaved = async () => (noteField.value ? noteField.value.save() : true);
@@ -95,22 +116,24 @@ async function signInDone() {
   error.value = null;
   if (busy.value) return;
   busy.value = true; doing.value = 'done';
-  try { await api.call('integrations.websiteSignInDone', { connectionId: savedLogin.value.id }); signingIn.value = false; }
+  try { await api.call('integrations.websiteSignInDone', { connectionId: savedLogin.value.id }); signingIn.value = false; signedIn(); }
   catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 
 // ---- OAuth sign-in: the person's own app, signed in through the browser. Remote viewers cannot do it (the core refuses).
 const field = (key: string) => editing?.kind === 'oauth' ? (editing.fields.find((f) => f.key === key)?.shown ?? '') : '';
-const provider = ref(field('provider'));
+const provider = ref(props.locked?.provider ?? field('provider'));
+// another provider than the stored one: its sign-in and token addresses are not used again
+const moved = !!props.locked?.provider && !sameService('provider', props.locked.provider, field('provider'));
 const found = ref<boolean | null>(null);
 const issuerHost = ref('');
 const offered = ref<string[]>([]);
 const scopeFilter = ref('');
 const ticked = ref(new Set<string>());
 const advanced = ref(editing?.kind === 'oauth');
-const authorizeUrl = ref(field('authorize_endpoint'));
-const tokenUrl = ref(field('token_endpoint'));
+const authorizeUrl = ref(moved ? '' : field('authorize_endpoint'));
+const tokenUrl = ref(moved ? '' : field('token_endpoint'));
 const scopesText = ref(field('granted_scopes'));
 const clientId = ref(field('client_id'));
 const clientSecret = ref('');
@@ -151,18 +174,20 @@ async function oauthSignIn() {
     if (!(await noteSaved())) return;
     oauthProgress.value = true;
     const r = await api.call('integrations.oauthSignIn', {
-      ...(editing ? { connectionId: editing.id } : {}),
+      ...(savedId !== undefined ? { connectionId: savedId } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
       ...(provider.value.trim() ? { provider: provider.value.trim() } : {}),
       authorizeUrl: authorizeUrl.value.trim(), tokenUrl: tokenUrl.value.trim(), clientId: clientId.value.trim(),
       ...(clientSecret.value ? { clientSecret: clientSecret.value } : {}), scopes,
     });
-    clientSecret.value = '';
+    // embedded, the dialog stays: the next sign-in is into the same Connection, with what was typed
+    if (props.embedded) savedId = r.connection.id; else clientSecret.value = '';
     let granted: number | null = null;
     try {
       const c = (await api.call('integrations.connections', {})).find((x) => x.id === r.connection.id);
       if (c) { granted = (c.fields.find((f) => f.key === 'granted_scopes')?.shown ?? '').split(/[\s,]+/).filter(Boolean).length; emit('saved', c); }
     } catch { /* the card follows connections.changed */ }
+    emit('signedIn', r.connection.id, r.connection.status);
     oauthResult.value = `${r.connection.status === 'works' ? 'works' : r.connection.status === 'needs_reconnect' ? 'needs reconnect' : 'untested'}${granted !== null ? `, ${granted} ${granted === 1 ? 'scope' : 'scopes'} granted` : ''}`;
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; oauthProgress.value = false; }
@@ -193,12 +218,14 @@ const GMAIL = { imapHost: 'imap.gmail.com', imapPort: '993', smtpHost: 'smtp.gma
 const GMAIL_NOTE = 'Use a Google app password; it needs 2-Step Verification';
 const mailField = (key: string) => editing?.kind === 'email' ? (editing.fields.find((f) => f.key === key)?.shown ?? '') : '';
 const mail = ref({
-  address: mailField('address'), imapHost: mailField('imapHost'), imapPort: mailField('imapPort'),
-  smtpHost: mailField('smtpHost'), smtpPort: mailField('smtpPort'),
+  address: mailField('address') || (props.prefill?.address ?? ''),
+  imapHost: props.locked?.imapHost ?? mailField('imapHost'), imapPort: props.locked?.imapPort ?? mailField('imapPort'),
+  smtpHost: props.locked?.smtpHost ?? mailField('smtpHost'), smtpPort: props.locked?.smtpPort ?? mailField('smtpPort'),
   // a user that is the address is shown as the default (empty), so it follows a new address
   user: mailField('user') && mailField('user') !== mailField('address') ? mailField('user') : '',
 });
 const mailPassword = ref('');
+onBeforeUnmount(() => { mailPassword.value = ''; clientSecret.value = ''; });
 const hasMailPassword = editing?.kind === 'email' && !!editing.fields.find((f) => f.key === 'password')?.set;
 const isGmail = computed(() => mail.value.imapHost.trim().toLowerCase() === GMAIL.imapHost || mail.value.smtpHost.trim().toLowerCase() === GMAIL.smtpHost);
 function gmailPreset() { mail.value = { ...mail.value, ...GMAIL }; }
@@ -212,26 +239,29 @@ async function saveEmail() {
   if (!Number.isInteger(imapPort) || !Number.isInteger(smtpPort) || imapPort < 1 || smtpPort < 1 || imapPort > 65535 || smtpPort > 65535) {
     error.value = 'The ports are numbers from 1 to 65535.'; return;
   }
-  if (!editing && !mailPassword.value) { error.value = 'Give the password.'; return; }
+  if (savedId === undefined && !mailPassword.value) { error.value = 'Give the password.'; return; }
   if (busy.value) return;
   busy.value = true; doing.value = 'save';
   try {
     if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', {
       kind: 'email',
-      ...(editing ? { id: editing.id } : {}),
+      ...(savedId !== undefined ? { id: savedId } : {}),
       ...(name.value.trim() ? { name: name.value.trim() } : {}),
       address: m.address.trim(), imapHost: m.imapHost.trim(), imapPort, smtpHost: m.smtpHost.trim(), smtpPort, user: m.user.trim(),
       ...(mailPassword.value ? { password: mailPassword.value } : {}),
     });
-    mailPassword.value = '';
+    // embedded, a failed test keeps what was typed; it is emptied when the dialog goes
+    if (!props.embedded) mailPassword.value = '';
+    savedId = c.id;
     emit('saved', c);
-    emit('close');
+    closeAfterSave();
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 
 async function save() {
+  if (props.waiting) return;
   if (kind.value === 'website') { await saveWebsite(); return; }
   if (kind.value === 'email') { await saveEmail(); return; }
   error.value = null;
@@ -246,7 +276,7 @@ async function save() {
   const secrets: Record<string, string> = {};
   for (const { f, key } of out) if (f.secret && f.value.length > 0) secrets[key] = f.value;
   const params = {
-    ...(editing ? { id: editing.id } : {}),
+    ...(savedId !== undefined ? { id: savedId } : {}),
     name: name.value.trim(),
     fields: out.map(({ f, key }) => ({ key, label: f.label.trim() || key, secret: f.secret, ...(f.secret ? {} : { value: f.value }) })),
     secrets,
@@ -256,20 +286,21 @@ async function save() {
   try {
     if (!(await noteSaved())) return;
     const c = await api.call('integrations.connectionSave', params);
+    savedId = c.id;
     emit('saved', c);
-    emit('close');
+    closeAfterSave();
   } catch (e) { error.value = errorText(e); }
   finally { busy.value = false; }
 }
 </script>
 
 <template>
-  <div class="overlay" data-test="connection-dialog" role="dialog" aria-modal="true" aria-label="Connection">
+  <div :class="embedded ? 'embedded' : 'overlay'" data-test="connection-dialog" :role="embedded ? undefined : 'dialog'" :aria-modal="embedded ? undefined : 'true'" :aria-label="embedded ? undefined : 'Connection'">
     <div class="box">
-      <h3>{{ editing ? 'Edit connection' : 'Add connection' }}</h3>
+      <h3 v-if="!embedded">{{ editing ? 'Edit connection' : 'Add connection' }}</h3>
       <p class="muted small">A sign-in that APIs can share. It is kept on this computer; agents never see it.</p>
       <p v-if="error" class="error" data-test="connection-error">{{ error }}</p>
-      <div v-if="!editing && !secretOnly" class="row" data-test="connection-kind">
+      <div v-if="!editing && !secretOnly && !embedded" class="row" data-test="connection-kind">
         <label class="check small"><input v-model="kind" type="radio" value="secret" :disabled="!!savedLogin" data-test="connection-kind-secret" /> API key or token</label>
         <label class="check small"><input v-model="kind" type="radio" value="website" :disabled="!!savedLogin" data-test="connection-kind-website" /> Website login</label>
         <label class="check small"><input v-model="kind" type="radio" value="email" :disabled="!!savedLogin" data-test="connection-kind-email" /> Email account</label>
@@ -278,29 +309,29 @@ async function save() {
       <label class="small block">Name
         <input v-model="name" :placeholder="kind === 'website' ? 'optional, e.g. Intranet login' : kind === 'email' ? 'optional; the address when empty' : 'e.g. Stripe key'" data-test="connection-name" />
       </label>
-      <SetupNoteField v-if="editing && editing.setupNote !== undefined" ref="noteField" :api="api" type="connection" :id="editing.id" :note="editing.setupNote" :disabled="remote" />
+      <SetupNoteField v-if="!embedded && editing && editing.setupNote !== undefined" ref="noteField" :api="api" type="connection" :id="editing.id" :note="editing.setupNote" :disabled="remote" />
       <template v-if="kind === 'email'">
         <label class="small block">Email address
           <input v-model="mail.address" type="email" autocomplete="off" placeholder="name@example.com" data-test="email-address" />
         </label>
         <div class="row">
           <span class="muted small grow">Servers</span>
-          <button data-test="email-preset-gmail" @click="gmailPreset">Gmail</button>
+          <button v-if="!locked" data-test="email-preset-gmail" @click="gmailPreset">Gmail</button>
         </div>
         <div class="row">
           <label class="small grow">IMAP server
-            <input v-model="mail.imapHost" class="mono" placeholder="imap.example.com" data-test="email-imap-host" />
+            <input v-model="mail.imapHost" :readonly="!!locked" class="mono" placeholder="imap.example.com" data-test="email-imap-host" />
           </label>
           <label class="small port">Port
-            <input v-model="mail.imapPort" class="mono" inputmode="numeric" placeholder="993" data-test="email-imap-port" />
+            <input v-model="mail.imapPort" :readonly="!!locked" class="mono" inputmode="numeric" placeholder="993" data-test="email-imap-port" />
           </label>
         </div>
         <div class="row">
           <label class="small grow">SMTP server
-            <input v-model="mail.smtpHost" class="mono" placeholder="smtp.example.com" data-test="email-smtp-host" />
+            <input v-model="mail.smtpHost" :readonly="!!locked" class="mono" placeholder="smtp.example.com" data-test="email-smtp-host" />
           </label>
           <label class="small port">Port
-            <input v-model="mail.smtpPort" class="mono" inputmode="numeric" placeholder="465" data-test="email-smtp-port" />
+            <input v-model="mail.smtpPort" :readonly="!!locked" class="mono" inputmode="numeric" placeholder="465" data-test="email-smtp-port" />
           </label>
         </div>
         <label class="small block">User name
@@ -314,7 +345,7 @@ async function save() {
         <div class="row">
           <span class="grow" />
           <button data-test="connection-cancel" @click="emit('close')">Cancel</button>
-          <button class="primary" :disabled="busy" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+          <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
         </div>
       </template>
       <template v-else-if="kind === 'oauth'">
@@ -323,7 +354,7 @@ async function save() {
         <template v-else>
           <div class="row">
             <label class="small grow">Provider address
-              <input v-model="provider" class="mono" placeholder="https://accounts.example.com" data-test="oauth-provider" />
+              <input v-model="provider" :readonly="!!locked" class="mono" placeholder="https://accounts.example.com" data-test="oauth-provider" />
             </label>
             <button :disabled="busy" data-test="oauth-find" @click="find"><BusyLabel :busy="doing === 'find'" text="Finding…">Find</BusyLabel></button>
           </div>
@@ -363,25 +394,26 @@ async function save() {
         <div class="row">
           <span class="grow" />
           <button data-test="connection-cancel" @click="emit('close')">{{ oauthResult ? 'Close' : 'Cancel' }}</button>
-          <button v-if="editing && !remote" :disabled="busy" data-test="oauth-save" @click="saveOAuth"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
-          <button v-if="!remote && !serverBound" class="primary" :disabled="busy" data-test="oauth-signin" @click="oauthSignIn"><BusyLabel :busy="doing === 'oauth'" text="Signing in…">Sign in</BusyLabel></button>
+          <button v-if="editing && !remote && !embedded" :disabled="busy" data-test="oauth-save" @click="saveOAuth"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+          <button v-if="!remote && !serverBound && !(embedded && api.remote)" class="primary" :disabled="busy || waiting" data-test="oauth-signin" @click="oauthSignIn"><BusyLabel :busy="doing === 'oauth'" text="Signing in…">Sign in</BusyLabel></button>
         </div>
       </template>
       <template v-else-if="kind === 'website'">
         <label class="small block">Site
-          <input v-model="site" class="mono" placeholder="https://intranet.example.com" data-test="connection-site" />
+          <input v-model="site" :readonly="!!locked" class="mono" placeholder="https://intranet.example.com" data-test="connection-site" />
         </label>
         <p class="muted small">You sign in once in a window of this app, which keeps the session on this computer. Agents use the site, never your password.</p>
+        <p v-if="embedded && api.remote" class="muted small" data-test="connection-signin-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
         <p v-if="signingIn && !remote" class="small" data-test="connection-signin-note">A sign-in window is open. Sign in there, then press Done.</p>
         <div v-if="savedLogin && !remote" class="row">
-          <button v-if="!signingIn" :disabled="busy" data-test="connection-signin" @click="signIn"><BusyLabel :busy="doing === 'signin'" text="Opening…">Sign in</BusyLabel></button>
+          <button v-if="!signingIn" :disabled="busy || waiting" data-test="connection-signin" @click="signIn"><BusyLabel :busy="doing === 'signin'" text="Opening…">Sign in</BusyLabel></button>
           <button v-else class="primary" :disabled="busy" data-test="connection-signin-done" @click="signInDone"><BusyLabel :busy="doing === 'done'" text="Checking…">Done</BusyLabel></button>
         </div>
         <p v-else-if="savedLogin && remote" class="muted small" data-test="connection-signin-remote">{{ READ_ONLY_TITLE }}</p>
         <div class="row">
           <span class="grow" />
           <button data-test="connection-cancel" @click="emit('close')">{{ savedLogin ? 'Close' : 'Cancel' }}</button>
-          <button class="primary" :disabled="busy" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+          <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
         </div>
       </template>
       <template v-else>
@@ -399,7 +431,7 @@ async function save() {
         <button data-test="connection-add-field" @click="addField">+ Add field</button>
         <span class="grow" />
         <button data-test="connection-cancel" @click="emit('close')">Cancel</button>
-        <button class="primary" :disabled="busy" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+        <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
       </div>
       </template>
     </div>
@@ -409,6 +441,8 @@ async function save() {
 <style scoped>
 .overlay { position: fixed; inset: 0; background: var(--backdrop); background-clip: padding-box; border-top: var(--own-bar-top) solid var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--dialog-top) - var(--own-bar-top)) 16px 40px; overflow: auto; z-index: 60; }
 .box { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: min(560px, 100%); box-sizing: border-box; }
+.embedded { min-width: 0; }
+.embedded .box { padding: 0; width: 100%; }
 h3 { margin: 0 0 4px; font-size: 16px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 6px 0; }
 .block { display: block; }

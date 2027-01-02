@@ -297,6 +297,35 @@ describe('the link row in the Ready box', () => {
     expect(w.emitted('linked')).toHaveLength(1);
   });
 
+  it("after Link, what the core did not add stays until closed, also with the row and the box gone", async () => {
+    const note = "The allowed action 'purge_all' of Billing was not added: blocked";
+    const props = { items: [linkItem(importLink({ rules: ['purge_all'] }))], teamId: 'tm-notes' as any };
+    const { api } = fakeApi({ 'teams.readyLink': () => ({ ok: true, notes: [note] }) });
+    const w = mount(ReadyChecklist, { props: { ...props, api } });
+    await w.get('[data-test=link-with-rules]').setValue(true);
+    await w.get('[data-test=ready-link]').trigger('click');
+    await flushPromises();
+    await w.setProps({ items: [] });
+    expect(w.find('[data-test=ready-checklist]').exists()).toBe(false);
+    expect(w.get('[data-test=ready-notes]').text()).toContain(note);
+    // the page of another team and back: still there
+    w.unmount();
+    const again = mount(ReadyChecklist, { props: { items: [], teamId: 'tm-notes' as any, api } });
+    expect(again.get('[data-test=ready-notes]').text()).toContain(note);
+    await again.get('[data-test=ready-notes-close]').trigger('click');
+    expect(again.find('[data-test=ready-notes]').exists()).toBe(false);
+  });
+
+  it('an answer without notes (an older core) or with none shows nothing', async () => {
+    for (const answer of [{ ok: true }, { ok: true, notes: [] }]) {
+      const { w } = box([linkItem(importLink())], () => answer);
+      await w.get('[data-test=ready-link]').trigger('click');
+      await flushPromises();
+      expect(w.emitted('linked')).toHaveLength(1);
+      expect(w.find('[data-test=ready-notes]').exists()).toBe(false);
+    }
+  });
+
   it('nothing chosen holds Link; an entry with nothing to choose has no button', async () => {
     const { w, calls } = box([linkItem(chooseLink())]);
     expect(w.get('[data-test=ready-link]').attributes('disabled')).toBeDefined();

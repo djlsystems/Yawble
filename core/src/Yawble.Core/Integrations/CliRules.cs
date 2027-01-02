@@ -421,7 +421,7 @@ public static class CliCatalog
         [("--version", Decisions.Allow), ("version", Decisions.Allow), ("--help", Decisions.Allow), ("* --help", Decisions.Allow),
          .. MakesPullRequests(name) ? new[] { ("pr_status*", Decisions.Allow), ("pr_open*", Decisions.Ask) } : []], HelpFlag: "--help");
 
-    /// <summary>System and destructive programs that can never be added as a CLI integration (Ruling 11), compared without .exe/.cmd/.bat.</summary>
+    /// <summary>System and destructive programs that can never be added as a CLI integration (Ruling 11), compared without .exe/.cmd/.bat/.com.</summary>
     private static readonly HashSet<string> Denied = new(StringComparer.OrdinalIgnoreCase)
     {
         "shutdown", "restart", "format", "diskpart", "bcdedit", "reg", "del", "erase", "rd", "rmdir", "rm", "taskkill", "sc", "net", "vssadmin",
@@ -431,10 +431,7 @@ public static class CliCatalog
     /// <summary>Why a name cannot be added as a CLI integration (a system or destructive program), or null.</summary>
     public static string? Refused(string name)
     {
-        var n = (name ?? "").Trim();
-        foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
-            if (n.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) { n = n[..^ext.Length]; break; }
-        return Denied.Contains(n)
+        return Denied.Contains(Teams.TeamLinkClean.WithoutWindowsEnding((name ?? "").Trim()))
             ? $"'{name}' is a system program that can shut down, erase or reconfigure this computer: it cannot be added as an integration"
             : null;
     }
