@@ -259,6 +259,12 @@ h4 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .05e
 .what { font-weight: 600; font-size: 13.5px; }
 /* A narrow pane: a program's note takes its own row rather than being squeezed beside the buttons. */
 .single :deep(.task-ask .buttons input) { flex-basis: 100%; }
+/* A command's approval and a question wrap their rows there too, else a button shrinks to a letter a line or leaves the
+   pane. Under 760 px their cards already wrap. */
+@media (min-width: 760px) {
+  .single :deep(.decision > .row) { flex-wrap: wrap; }
+  .single :deep(.ask > .row > input.grow) { flex-basis: 100%; }
+}
 .not-asked { color: var(--muted); font-style: italic; }
 ul { margin: 0; padding-left: 18px; }
 .elsewhere { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; }
