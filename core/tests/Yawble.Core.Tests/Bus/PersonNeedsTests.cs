@@ -127,6 +127,19 @@ public class PersonNeedsTests
 
         public async Task<JsonObject> Outlook() => await Rpc("needs.outlook");
 
+        /// <summary>The bell's needsYou, and its alerts of the kind.</summary>
+        public async Task<(int NeedsYou, List<JsonObject> Alerts)> Bell(string kind)
+        {
+            var overview = await Rpc("app.overview");
+            return (overview["needsYou"]!.GetValue<int>(), [.. overview["alerts"]!.AsArray().Select(a => a!.AsObject()).Where(a => a["kind"]!.GetValue<string>() == kind)]);
+        }
+
+        public Task Dismiss(JsonObject alert) => Rpc("alerts.dismiss",
+            new { kind = alert["kind"]!.GetValue<string>(), id = alert["id"]!.GetValue<string>(), fingerprint = alert["fingerprint"]!.GetValue<string>() });
+
+        public Task<string> NeedsYouTool() => new Yawble.Core.Concierge.ConciergeReadTools(Engine, (method, p, ct) => _rpc.DispatchAsync(method, p, ct), remote: false)
+            .CallAsync(Yawble.Core.Concierge.ConciergeReadTools.NeedsYou, [], Ct);
+
         /// <summary>The outlook's row of the deliverable whose number is <paramref name="deliverable"/>.</summary>
         public static JsonObject Of(JsonObject outlook, long deliverable) => outlook["teams"]!.AsArray()
             .SelectMany(t => t!["deliverables"]!.AsArray()).Select(d => d!.AsObject())
@@ -375,6 +388,85 @@ public class PersonNeedsTests
         Assert.Equal($"network-{waits}", Assert.Single(team["other"]!.AsArray())!["key"]!.GetValue<string>());
     }
 
+    // ------------------------------------------------------------------ the bell
+
+    [Fact]
+    public async Task TheBell_FoldsAListedDeliverablesAsks_IntoOneEntry_ThatComesBackOnlyForANewRequest()
+    {
+        await using var r = await Rig.Make();
+        long first = 0, second = 0;
+        var d = await r.Run(run =>
+        {
+            first = r.HostAsk(run.Deliverable, "first.example");
+            second = r.HostAsk(run.Deliverable, "second.example");
+            return Task.CompletedTask;
+        });
+
+        // Without a list: an entry per ask.
+        var (before, hosts) = await r.Bell("host");
+        Assert.Equal((2, 2), (before, hosts.Count));
+        Assert.False(hosts[0].ContainsKey("asks"));
+
+        await r.Needs(Lines(Line("one", "host", "Allow the first host", $"host:{first}"), Line("later", "merge", "Merge the pull request")), d);
+        var (counted, entries) = await r.Bell("approval-list");
+        var entry = Assert.Single(entries);
+        Assert.Equal(1, counted);
+        Assert.Empty((await r.Bell("host")).Alerts);
+        Assert.Equal(("2 answers needed: go", 2, 1, false), (entry["title"]!.GetValue<string>(), entry["waiting"]!.GetValue<int>(),
+            entry["expected"]!.GetValue<int>(), entry["info"]!.GetValue<bool>()));
+        Assert.Equal(d, Ident.Read(entry["deliverable"]!.GetValue<string>())!.Number);
+        Assert.Equal($"{r.F.TeamId}/{d}", entry["id"]!.GetValue<string>());
+        Assert.Equal([first.ToString(), second.ToString()], entry["asks"]!.AsArray().Select(a => a!["id"]!.GetValue<string>()).Order());
+
+        var text = await r.NeedsYouTool();
+        Assert.Contains("[approval-list] 2 answers needed: go", text);
+        Assert.Contains($"- [host] first.example | request: {first}", text);
+        Assert.Contains($"- [host] second.example | request: {second}", text);
+
+        // Dismissed, it stays away through a reworded line and an answered ask; a new request brings it back.
+        await r.Dismiss(entry);
+        Assert.Equal((0, 0), ((await r.Bell("approval-list")).NeedsYou, (await r.Bell("approval-list")).Alerts.Count));
+        await r.Needs(Lines(Line("one", "host", "Allow that first host", $"host:{first}")), d);
+        r.Insert("UPDATE network_asks SET state = 'allowed' WHERE id = $id;", ("$id", first));
+        Assert.Empty((await r.Bell("approval-list")).Alerts);
+        r.HostAsk(d, "third.example");
+        var (again, back) = await r.Bell("approval-list");
+        Assert.Equal((1, "2 answers needed: go"), (again, Assert.Single(back)["title"]!.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task WithOnlyExpectedLines_TheEntryIsQuiet_AndAnEmptyListHasNone()
+    {
+        await using var r = await Rig.Make();
+        var d = await r.Run(async run => await Call(run, "person_needs", Lines(Line("later", "merge", "Merge the pull request"))));
+        var (counted, entries) = await r.Bell("approval-list");
+        var quiet = Assert.Single(entries);
+        Assert.Equal((0, true, 0), (counted, quiet["info"]!.GetValue<bool>(), quiet["waiting"]!.GetValue<int>()));
+        Assert.Equal(1, (await r.Rpc("app.overview"))["notifications"]!.GetValue<int>());
+        Assert.Null((await r.Rpc("app.overview"))["newest"]);
+
+        await r.Dismiss(quiet);
+        Assert.Empty((await r.Bell("approval-list")).Alerts);
+        await r.Needs(Lines(), d);
+        Assert.Empty((await r.Bell("approval-list")).Alerts);
+    }
+
+    [Fact]
+    public async Task PlanningACard_SaysToListTheNeeds_UntilThereIsAList()
+    {
+        await using var r = await Rig.Make();
+        (string Text, bool Error) before = default, after = default;
+        await r.Run(async run =>
+        {
+            before = await Call(run, "board", new { action = "plan", title = "One" });
+            await Call(run, "person_needs", Lines());
+            after = await Call(run, "board", new { action = "plan", title = "Two" });
+        });
+        Assert.Contains("with person_needs", before.Text);
+        Assert.False(after.Error, after.Text);
+        Assert.DoesNotContain("person_needs", after.Text);
+    }
+
     [Fact]
     public async Task AManagerBlockedOnThePerson_IsALine_AnsweredByItsDeliverable()
     {
@@ -385,5 +477,12 @@ public class PersonNeedsTests
         var line = Assert.Single(Rig.Of(await r.Outlook(), d)["lines"]!.AsArray())!.AsObject();
         Assert.Equal(("other", "blocked"), (line["kind"]!.GetValue<string>(), line["ask"]!["kind"]!.GetValue<string>()));
         Assert.Equal(d, Ident.Read(line["ask"]!["id"]!.GetValue<string>())!.Number);
+
+        // With a list, the blocked report is inside the deliverable's one entry.
+        Assert.Single((await r.Bell("blocked")).Alerts);
+        await r.Needs(Lines(), d);
+        Assert.Empty((await r.Bell("blocked")).Alerts);
+        var (counted, entries) = await r.Bell("approval-list");
+        Assert.Equal((1, "blocked"), (counted, Assert.Single(Assert.Single(entries)["asks"]!.AsArray())!["kind"]!.GetValue<string>()));
     }
 }

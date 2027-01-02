@@ -257,6 +257,28 @@ The window has light and dark themes: the sun or moon button right of the Cloud 
   lane, system_status and Reply alike, also when it was already listed. The `app.needsYou` and `app.overview` blocked
   entry carries `sentence` (text, or null for an older report) and `closes` (`[{deliverable, title}]`, the still open
   ones, `[]` when none) next to `ask`, which keeps the full text.
+  **What a deliverable will need from the person.** The Manager says it early with `person_needs` (Manager only, for its
+  run's deliverable): `action` `set` (the default) stores the whole list, `show` reads it. A list holds at most 20
+  lines of `key` (at most 40 characters, unique), `kind` (`program`, `cloud`, `host`, `folder`, `tool`, `sign-in`,
+  `merge`, `decision`, `other`), `what` (one line, at most 160), `when` (at most 80), `cards` (at most 20 cards of the
+  deliverable), `request` (`host:`, `network:`, `tool:`, `folder:` or `ask:` and its number, of this team and this
+  deliverable or of no deliverable) and `done`. A list that breaks a limit is refused and nothing is stored. A line
+  is **never an approval**: nothing runs because of one, and releases, deploys, deleting and spending money still ask
+  each time. A line's state comes from its request: `waiting`, `allowed`, `declined` (also a closed or gone request),
+  otherwise `done` or `expected`. Waiting requests, open questions and blocked reports no line names are added by the
+  app. `board` `plan` says to write the list while the deliverable has none. Team export and move do not carry lists;
+  removing a team removes them.
+  `needs.outlook` (`{teamId?}`, read only) answers the open deliverables of one team or of all: `{at, waiting,
+  expected, unlisted, teams: [{teamId, team, deliverables: [{deliverable, title, item, listed, updatedAt, lines}],
+  other}]}`, a line being `{key, kind, what, when, state, ask: {kind, id}|null, since, cards: [{card, title}]}`.
+  `other` holds the team's waiting asks of no open deliverable. A waiting line is answered only by the method that
+  answers its request.
+  In the bell, a deliverable **with** a list has one `approval-list` entry in `app.overview` instead of one per ask:
+  `{kind, id, fingerprint, title, team, teamId, at, deliverable, waiting, expected, asks: [{kind, id, title, at}]}`.
+  It counts as 1 in `needsYou`, so it rings when the count goes from nothing waiting to something waiting. Dismissed, it
+  comes back when a new request joins, not when a line is reworded or an ask is answered. With only expected lines it is
+  a quiet notification, not counted; with neither it is not there. The Concierge's `needs_you` names each request under
+  it. A deliverable **without** a list keeps one entry per ask.
   **What the person sees.** A blocked entry in the Board's **Needs You** lane reads as one plain sentence first (without one:
   "<member> needs an answer from you"), with the team, the deliverable, its title on one line and the age small under it; the
   heading opens the deliverable. When the report lists deliverables to close, their titles show with **Close** and

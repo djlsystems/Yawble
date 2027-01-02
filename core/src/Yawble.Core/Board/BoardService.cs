@@ -912,7 +912,9 @@ public sealed partial class BoardService(BoardStore store, BusEngine bus, Action
                     && run.Deliverable != 0 && own != run.Deliverable
                     ? $" Warning: {owner.Label} is deliverable {own}'s item, and you are planning it under deliverable {run.Deliverable}. Prefer doing its cards in deliverable {own}; " +
                       $"if they are done here, {owner.Label}'s own deliverable is completed with this one, citing where the work landed." : "";
-                return $"ok: planned card {C(card.Id)} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {C(card.Id)})." + elsewhere +
+                var unlisted = run.Deliverable != 0 && !await bus.HasPersonNeedsAsync(run.Member.TeamId, run.Deliverable, ct)
+                    ? " Say early what this deliverable will need from the person, with person_needs." : "";
+                return $"ok: planned card {C(card.Id)} \"{card.Title}\" in To Do, unassigned. Give it to a member with tell (member, instruction, card: {C(card.Id)})." + elsewhere + unlisted +
                        (hosts is { Count: > 0 } ? $" Its hosts ({string.Join(", ", hosts)}) not already allowed are asked in one Needs you entry when you tell the member." : "");
             }
             case "move":
