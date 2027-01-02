@@ -68,7 +68,8 @@ public sealed partial class BusEngine
     /// <param name="Items">The items for the Ready box: an entry left for later, and a link that failed.</param>
     /// <param name="Notes">Rules that were asked for and could not be added.</param>
     /// <param name="States">Entry key to "open" (an item lists it), "linked" or "rules" (linked, with its rules asked for); an entry with none is ready or comes through its integration.</param>
-    private sealed record LinkOutcome(List<ReadyItem> Items, List<string> Notes, Dictionary<string, string> States);
+    /// <param name="Replaced">The names of the Connection entries that were linked: their secret items may go once the list is written.</param>
+    private sealed record LinkOutcome(List<ReadyItem> Items, List<string> Notes, Dictionary<string, string> States, List<string> Replaced);
 
     /// <summary>
     /// After the team is committed: links each choice, and answers an item for each entry left for later (not ready, with something to link it
@@ -81,12 +82,13 @@ public sealed partial class BusEngine
         var notes = new List<string>();
         var states = new Dictionary<string, string>(StringComparer.Ordinal);
         var linkedTargets = new List<string>();
+        var replaced = new List<string>();
         IReadOnlyList<LinkMatchResult> matches;
         try { matches = MatchLinksNow(entries, old); }
         catch (Exception e) when (e is SqliteException or IOException)
         {
             Log($"team {result.Name}: the links of the file were not matched: {e.Message}");
-            return new LinkOutcome(items, notes, states);
+            return new LinkOutcome(items, notes, states, replaced);
         }
         foreach (var m in matches)
         {
@@ -110,8 +112,9 @@ public sealed partial class BusEngine
             states[m.Entry.Key] = choice.WithRules ? "rules" : "linked";
             notes.AddRange(ruleNotes);
             if (m.Entry.Type != TeamLinks.Connection) linkedTargets.Add(TeamReadyChecklist.TakenKey(m.Entry.Type, choice.TargetId));
+            else replaced.Add(m.Entry.Name);
         }
-        return new LinkOutcome([.. items.Select(i => i with { LinkEntry = TeamReadyChecklist.WithExtras(i.LinkEntry, old, linkedTargets) })], notes, states);
+        return new LinkOutcome([.. items.Select(i => i with { LinkEntry = TeamReadyChecklist.WithExtras(i.LinkEntry, old, linkedTargets) })], notes, states, replaced);
     }
 
     /// <summary>

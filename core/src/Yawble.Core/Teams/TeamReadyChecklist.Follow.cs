@@ -146,8 +146,9 @@ public sealed partial class TeamReadyChecklist
     /// <summary>
     /// Whether the item records users of a Connection that was deleted, and one of them is still there: on for the team and without another Connection.
     /// True when the item records none. A record that cannot be read throws, so the caller says that the item could not be checked.
+    /// <paramref name="callsOnly"/> leaves the programs out: only what calls through the Connection counts.
     /// </summary>
-    private bool AnyRecordedUserLeft(long teamId, ReadyItem item)
+    private bool AnyRecordedUserLeft(long teamId, ReadyItem item, bool callsOnly = false)
     {
         if (item.LinkEntry.Length == 0) return true;
         if (JsonNode.Parse(item.LinkEntry) is not JsonObject o || o["users"] is null) return true;
@@ -158,6 +159,7 @@ public sealed partial class TeamReadyChecklist
         {
             if (user is not JsonObject u || u["t"] is not JsonValue tv || !tv.TryGetValue<string>(out var type) || u["id"] is not JsonValue iv || !iv.TryGetValue<long>(out var id))
                 throw new InvalidOperationException("the recorded users cannot be read");
+            if (callsOnly && type == UserProgram) continue;
             var sql = type switch
             {
                 UserApi => "SELECT count(*) FROM apis a WHERE a.id = $i AND a.connection_id IS NULL AND (a.enabled_all = 1 OR EXISTS (SELECT 1 FROM api_teams x WHERE x.api_id = a.id AND x.team_id = $t));",

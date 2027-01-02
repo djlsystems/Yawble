@@ -147,15 +147,34 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
 
     /// <summary>
     /// Takes the plain secret items of the Connection an entry calls <paramref name="entryName"/> off the stored list, after another Connection
-    /// was linked in its place: the Connection is not on this computer and no program of the team still reads it. Nothing else would clear them.
+    /// was linked in its place, when nothing of the team uses that name: no program still reads it unlinked, no recorded user of a deleted
+    /// Connection is left and, when a Connection of that name is here, nothing of the team uses it. Nothing else would clear them.
+    /// It never fails, since the link is already made: an item that cannot be checked stays.
     /// </summary>
     public void ForgetReplacedConnection(long teamId, string entryName)
     {
-        using var c = Db.Open(connectionString);
-        if (ProgramsReadingUnlinked(c, teamId, entryName).Count > 0) return;
-        foreach (var item in Stored(teamId).Where(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && SameEntry(i.Name, entryName) && !ConnectionIsHere(teamId, i.Name)))
-            c.Exec("DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND name = $n AND subject = $s;",
-                ("$t", teamId), ("$k", Secret), ("$n", item.Name), ("$s", StoredSubject(item)));
+        try
+        {
+            using var c = Db.Open(connectionString);
+            if (ProgramsReadingUnlinked(c, teamId, entryName).Count > 0) return;
+            foreach (var item in Stored(teamId).Where(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && SameEntry(i.Name, entryName)))
+            {
+                // An item that records no user has an empty record.
+                if (item.LinkEntry.Length > 0 && AnyRecordedUserLeft(teamId, item)) continue;
+                if (c.Query("SELECT id, name FROM connections;", r => (Id: r.GetInt64(0), Name: r.GetString(1)))
+                    .Any(x => string.Equals(x.Name, item.Name, StringComparison.OrdinalIgnoreCase) && UsersOf(c, null, x.Id, teamId).Count > 0)) continue;
+                c.Exec("DELETE FROM team_ready_items WHERE team_id = $t AND kind = $k AND name = $n AND subject = $s;",
+                    ("$t", teamId), ("$k", Secret), ("$n", item.Name), ("$s", StoredSubject(item)));
+            }
+        }
+        catch (Exception e) when (e is SqliteException or System.Text.Json.JsonException or InvalidOperationException) { }
+    }
+
+    /// <summary>Whether the item records an API, website, MCP server or mailbox that still has no Connection; false when the record cannot be read.</summary>
+    private bool LeavesCallsFailing(long teamId, ReadyItem item)
+    {
+        try { return item.LinkEntry.Length > 0 && AnyRecordedUserLeft(teamId, item, callsOnly: true); }
+        catch (Exception e) when (e is SqliteException or System.Text.Json.JsonException or InvalidOperationException) { return false; }
     }
 
     /// <summary>The stored item of a secret a move left unwritten for the Connection <paramref name="name"/>, or null.</summary>
@@ -192,8 +211,13 @@ public sealed partial class TeamReadyChecklist(string connectionString, TimeProv
         // A Connection is listed once. One that is not on this computer at all keeps its link item, which can set it up, in place of the
         // plain secret item; one that is here and lacks a value keeps the secret item, and its link item waits until that one clears.
         var links = open.Where(i => i.Link is not null && i.Kind == NotLinked && i.Subject == LinkSubject && i.Link["type"]?.GetValue<string>() == TeamLinks.Connection).ToList();
-        open.RemoveAll(i => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && links.Any(l => SameEntry(i.Name, l.Name)) && !ConnectionIsHere(teamId, i.Name));
+        bool StandsFor(ReadyItem link, ReadyItem i) => i.Kind == Secret && i.Subject is ConnectionSubject or TokenSubject && SameEntry(i.Name, link.Name) && !ConnectionIsHere(teamId, i.Name);
+        // The row that stands for a secret item it hides also says what that item would, when more than a program is left without the Connection.
+        var callsFail = links.Where(l => open.Any(i => StandsFor(l, i) && LeavesCallsFailing(teamId, i))).ToList();
+        open.RemoveAll(i => links.Any(l => StandsFor(l, i)));
         open.RemoveAll(i => links.Contains(i) && open.Any(o => o.Kind == Secret && IsConnectionSubject(o.Subject) && SameEntry(o.Name, i.Name)));
+        foreach (var link in callsFail)
+            if (open.IndexOf(link) is var at and >= 0) open[at] = link with { Fails = $"{link.Fails}. Calls through the Connection {link.Name} fail" };
         // A mailbox that still lacks a value cannot be tested yet: its Connection's own item asks for the value first.
         open.RemoveAll(i => i.Subject == MadeMailbox && open.Any(o => LacksValueOf(o, i)));
         return open;
