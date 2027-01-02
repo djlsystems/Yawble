@@ -20,6 +20,8 @@ public static class RemoteAccess
         // A host task run's report (its events and results), read by any viewer; the other hostTasks methods stay on the computer.
         "hostTasks.runReport",
         "ops.backups",
+        // What the open deliverables need from the person: a read, as app.needsYou.
+        "needs.outlook",
         // Network asks: listed and answered like the other policy changes (policy. is a screen prefix above).
         "network.",
         // Host tool asks: listed and answered Not now like the network asks; installed by a full viewer.
