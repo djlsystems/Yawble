@@ -479,7 +479,11 @@ public sealed partial class RunGateway : IAsyncDisposable
             }
             Write(GatewayEventKinds.Forward,false, vhost, head.Method, pathAndQuery, status,
                 credential.Header is null ? $"credential: {credential.Kind} <redacted>" : $"credential swapped: {credential.Kind} <redacted>");
-            if (status == 401 && !credential.Cloud) UpstreamRefused(vhost, head.Method, pathAndQuery);
+            // The Copilot token that was really sent (the store may hold a newer one by now).
+            var copilotSent = _spec.CopilotFromHost && vhost.Equals(Vhosts.Copilot, StringComparison.OrdinalIgnoreCase)
+                && credential.Value?.StartsWith("Bearer ", StringComparison.Ordinal) == true ? credential.Value["Bearer ".Length..] : null;
+            if (copilotSent is not null && status is >= 200 and < 300) _host.Credentials.CopilotSignInAccepted(copilotSent);
+            if (status == 401 && !credential.Cloud) UpstreamRefused(vhost, head.Method, pathAndQuery, copilotSent);
             else if (status is >= 200 and < 300 && IsGrok(vhost)) _host.GrokSignIn.Succeeded();
             Launch.UsageReset? limitedBy = null;
             if (status == 429)
@@ -626,7 +630,7 @@ public sealed partial class RunGateway : IAsyncDisposable
     }
 
     /// <summary>An upstream 401: the card reason for the person, and for Grok a refresh by the keeper.</summary>
-    private void UpstreamRefused(string vhost, string method, string target)
+    private void UpstreamRefused(string vhost, string method, string target, string? copilotSent)
     {
         // The session refused, read before a renewal below can replace it.
         var refused = IsGrok(vhost) ? _host.Credentials.StoredGrokSession() : null;
@@ -644,7 +648,7 @@ public sealed partial class RunGateway : IAsyncDisposable
         }
         else if (_spec.CopilotFromHost && vhost.Equals(Vhosts.Copilot, StringComparison.OrdinalIgnoreCase))
         {
-            _host.Credentials.CopilotSignInRefused();
+            if (copilotSent is not null) _host.Credentials.CopilotSignInRefused(copilotSent);
             reason = "GitHub Copilot's sign-in on this computer was refused (expired or revoked): run 'copilot' in your own terminal and sign in again with /login";
         }
         else if (_spec.HostSignIn)

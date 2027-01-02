@@ -2,7 +2,7 @@
 import { flushPromises, mount } from '@vue/test-utils';
 import { describe, expect, it, vi } from 'vitest';
 import AgentsDialog from '../../src/renderer/src/components/AgentsDialog.vue';
-import { agentAvailability } from '../../src/renderer/src/agentClis';
+import { agentAvailability, needsSignInPermission, signInOffer } from '../../src/renderer/src/agentClis';
 import type { DetectedCli } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
 import { isUiMethod } from '../../src/shared/methods';
@@ -221,6 +221,13 @@ describe('agents screen: detection', () => {
       expect(agentAvailability(offered())).toEqual(no('Not signed in'));
       expect(agentAvailability(signedIn())).toEqual({ ready: true, unavailableReason: null });
     });
+  });
+
+  it("a Copilot sign-in GitHub refused is \"Sign-in expired\", with no Sign in button and no permission banner", () => {
+    const copilot: DetectedCli = { ...claude, cliId: 'copilot', signIn: { status: 'not-signed-in', detail: 'it has expired', reason: 'expired' } };
+    expect(agentAvailability(copilot)).toEqual({ ready: false, unavailableReason: 'Sign-in expired' });
+    expect(signInOffer(copilot)).toBeNull();
+    expect(needsSignInPermission(copilot)).toBe(false);
   });
 
   it('the Command line dialog shows what the sandbox gets for the CLI', async () => {

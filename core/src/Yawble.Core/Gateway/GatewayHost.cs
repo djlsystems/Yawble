@@ -34,8 +34,14 @@ public interface IGatewayCredentials
     /// <summary>The same read, with the reason when there is no token and one is known.</summary>
     CopilotTokenRead CopilotHostSignIn() => CopilotTokenRead.Of(CopilotHostToken());
 
-    /// <summary>After an upstream 401: a Copilot token kept in memory is dropped, so the next request reads the store again.</summary>
-    void CopilotSignInRefused() { }
+    /// <summary>
+    /// After an upstream 401 for <paramref name="sent"/>: a Copilot token kept in memory is dropped, so the next request reads
+    /// the store again, and the window says the sign-in has expired.
+    /// </summary>
+    void CopilotSignInRefused(string sent) { }
+
+    /// <summary>A Copilot request with <paramref name="sent"/> was answered 2xx: a remembered refusal of it is over.</summary>
+    void CopilotSignInAccepted(string sent) { }
 
     /// <summary>The person's own Codex sign-in on this computer (renewed through the host's codex near expiry); null when none.</summary>
     Task<CodexHostToken?> CodexHostTokenAsync(CancellationToken ct) => Task.FromResult<CodexHostToken?>(null);
@@ -92,7 +98,13 @@ public sealed class GatewayCredentials(CredentialService credentials, GrokHome g
     public CopilotTokenRead CopilotHostSignIn() =>
         copilotToken is null ? Agents.SignInCatalog.CopilotReader.Read() : CopilotTokenRead.Of(copilotToken());
 
-    public void CopilotSignInRefused() => Agents.SignInCatalog.CopilotReader.Forget();
+    public void CopilotSignInRefused(string sent)
+    {
+        Agents.SignInCatalog.CopilotReader.Forget();
+        CopilotRefusedSignIn.Current.Refused(sent);
+    }
+
+    public void CopilotSignInAccepted(string sent) => CopilotRefusedSignIn.Current.Accepted(sent);
 
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
 

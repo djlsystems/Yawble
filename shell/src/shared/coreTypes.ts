@@ -343,7 +343,7 @@ export interface DetectedCli {
   /** Whether the person is signed in to this CLI on this computer (the core's sign-in detection). */
   signIn?: {
     status: 'signed-in' | 'not-signed-in' | 'pending' | string; detail: string | null; refusedAt?: string | null;
-    /** Grok (unified) only, with the two below: why it is not signed in. Null for another CLI; absent from an older core. */
+    /** Why it is not signed in: Grok (unified), with the two below; GitHub Copilot only 'expired' (GitHub refused its sign-in). Null otherwise; absent from an older core. */
     reason?: 'none' | 'cursor-only' | 'expired' | 'unreadable' | 'refused' | null;
     /** The exact command agents.signIn runs, for that computer's shell. Null while the app's sign-in cannot help: no Sign in then, the detail says what to do. */
     signInCommand?: string | null;
