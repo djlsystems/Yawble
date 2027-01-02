@@ -350,6 +350,8 @@ public class AuditClassificationTests
     [InlineData("integrations.mcpImportScan")]
     [InlineData("integrations.mcpCheck")]
     [InlineData("integrations.aliases")]
+    [InlineData("integrations.setupLook")]
+    [InlineData("integrations.linkTarget")]
     [InlineData("agents.resolveModel")]
     [InlineData("deliverables.list")]
     [InlineData("deliverables.get")]

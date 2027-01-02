@@ -162,7 +162,9 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
             return method switch
             {
                 "integrations.list" => await ListAsync(ct),
-                "integrations.detect" => await DetectAsync(Str(p, "name"), ct),
+                "integrations.detect" => await DetectAsync(Str(p, "name"), ct, OptTextStrict(p, "expectPath")),
+                "integrations.setupLook" => SetupLook(p),
+                "integrations.linkTarget" => LinkTargetLook(p),
                 ChoosePathMethod => await ChoosePathAsync(p, ct),
                 "integrations.enable" => await EnableAsync(Str(p, "name"), p?["all"]?.GetValue<bool>(), OptLong(p, "teamId"), p?["on"]?.GetValue<bool>() ?? true, ct),
                 "integrations.remove" => Remove(Str(p, "name")),
@@ -295,13 +297,13 @@ public sealed partial class IntegrationService(string connectionString, BusEngin
         && r.Path is { Length: > 0 } p && File.Exists(p));
 
     /// <summary>Looks at a CLI again: where it is, its version, whether it is signed in (its own status command), its help.</summary>
-    private async Task<JsonNode> DetectAsync(string name, CancellationToken ct)
+    /// <param name="expectPath">The file the person approved: refused (<see cref="ProgramChangedCode"/>) before anything starts when another one, or none, would run.</param>
+    private async Task<JsonNode> DetectAsync(string name, CancellationToken ct, string? expectPath = null)
     {
         var entry = AddableEntry(name);
-        var stored = Rows().FirstOrDefault(r => string.Equals(r.Name, entry.Name, StringComparison.OrdinalIgnoreCase))?.Path;
-        // the stored program first (the one the calls run), then the lookup
-        var path = (stored is { Length: > 0 } && File.Exists(stored) ? stored : null) ?? CliRunner.Find(entry.Name)
-            ?? throw new RpcException(CliNotFoundCode, CliLookup.NotFoundSentence(entry.Name));
+        var found = CliFileOf(entry);
+        if (expectPath is not null && found != expectPath) throw ProgramChanged();
+        var path = found ?? throw new RpcException(CliNotFoundCode, CliLookup.NotFoundSentence(entry.Name));
         return await DetectAtAsync(entry, path, ct);
     }
 
