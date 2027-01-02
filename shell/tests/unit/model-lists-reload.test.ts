@@ -45,6 +45,36 @@ const later = (ms: number) => vi.setSystemTime(Date.now() + ms);
 const at = (w: VueWrapper, t: string) => w.get(`[data-test="${t}"]`);
 const listed = (w: VueWrapper, t: string) => at(w, t).findAll('option').map((o) => o.attributes('value')).filter((v) => v && !v.startsWith('__'));
 const value = (w: VueWrapper, t: string) => (at(w, t).element as HTMLSelectElement).value;
+/** happy-dom opens no list: the picker says it is open (or not) when asked. */
+function setOpen(w: VueWrapper, t: string, open: boolean) {
+  const el = at(w, t).element;
+  Object.defineProperty(el, 'matches', { configurable: true, value: (sel: string) => (sel === ':open' ? open : Element.prototype.matches.call(el, sel)) });
+}
+/** The picker is opened while the core is asked, and the list comes while it is open: it waits for the next opening. */
+async function heldWhileOpen(f: ReturnType<typeof fakeCore>, w: VueWrapper, picker: string, before: string[], chosen: string) {
+  const el = at(w, picker).element;
+  const html = () => at(w, picker).findAll('option').map((o) => o.html());
+  let answer!: (models: string[]) => void;
+  f.core.models = new Promise((r) => { answer = r; });
+  f.core.fails = false;
+  later(MODELS_FRESH_MS);
+  await at(w, picker).trigger('mousedown');
+  setOpen(w, picker, true);
+  await flushPromises();
+  const options = html();
+  answer(['new-1', 'old-1', 'old-2']);
+  await flushPromises();
+  await at(w, picker).trigger('keydown', { key: 'ArrowUp' });
+  await flushPromises();
+  expect(html()).toEqual(options);
+  expect([listed(w, picker), value(w, picker)]).toEqual([before, chosen]);
+  // Escape: closed, and the focus never left. The next key finds it closed and brings the list before it opens.
+  setOpen(w, picker, false);
+  await at(w, picker).trigger('keydown', { key: 'ArrowDown', altKey: true });
+  expect(listed(w, picker)).toEqual(['new-1', 'old-1', 'old-2']);
+  expect(value(w, picker)).toBe('old-2');
+  expect(at(w, picker).element).toBe(el);
+}
 
 describe('the model lists', () => {
   const names = (m: ReturnType<typeof useAgentModels>) => m.modelsOf('claude').map((o) => o.model);
@@ -97,8 +127,9 @@ describe('Settings > Teams', () => {
   const ROLES: RoleRow[] = [{ name: 'Developer', job: 'Writes the code.', agent: 'claude', model: 'old-2' }];
   const agents = [{ id: 'claude', label: 'Claude Code' }];
 
-  async function role() {
+  async function role(fails = false) {
     const f = fakeCore();
+    f.core.fails = fails;
     const w = mount(RolesSection, { props: { api: f.api, roles: ROLES, agents, models: useAgentModels(f.api) }, attachTo: document.body });
     await at(w, 'role-edit-Developer').trigger('click');
     await flushPromises();
@@ -119,6 +150,31 @@ describe('Settings > Teams', () => {
     expect(listed(w, 'role-model')).toEqual(['new-1', 'new-2', 'old-2']);
     expect(value(w, 'role-model')).toBe('old-2');
     expect(at(w, 'role-model').element).toBe(before); // not rebuilt: it keeps the focus and stays open
+  });
+
+  it('a list that comes while the role\'s picker is open waits for the next opening', async () => {
+    const { f, w } = await role();
+    await heldWhileOpen(f, w, 'role-model', ['old-1', 'old-2'], 'old-2');
+  });
+
+  it('so does the first list, when the call before it failed: until then the name is a custom one', async () => {
+    const { f, w } = await role(true);
+    await heldWhileOpen(f, w, 'role-model', [], '__custom__');
+    expect(w.find('[data-test="role-model-text"]').exists()).toBe(false);
+  });
+
+  it.each([[true, 'hire-model'], [false, 'hire-model-0']])('so do a newer and a first list in the hire list\'s picker (in a dialog: %s)', async (dialogs, picker) => {
+    for (const first of [false, true]) {
+      const f = fakeCore();
+      f.core.fails = first;
+      const rows = reactive<HireRow[]>([{ role: 'Developer', agent: 'claude', model: 'old-2' }]);
+      const w = mount(HireListEditor, { props: { api: f.api, rows, roles: ROLES, agents, models: useAgentModels(f.api), testId: 'hire', dialogs }, attachTo: document.body });
+      await flushPromises();
+      if (dialogs) await at(w, 'hire-edit-0').trigger('click');
+      await flushPromises();
+      await heldWhileOpen(f, w, picker, first ? [] : ['old-1', 'old-2'], first ? '__custom__' : 'old-2');
+      expect(rows[0]!.model).toBe('old-2');
+    }
   });
 
   it('a chosen model the new list does not name, and a custom name, stay', async () => {
@@ -217,6 +273,11 @@ describe('the script\'s Concierge', () => {
     expect(f.asked()).toBe(2);
     expect(listed(w, 'script-code-model')).toEqual(['old-2', 'new-1']);
     expect(value(w, 'script-code-model')).toBe('old-2');
+  });
+
+  it('a list that comes while its model picker is open waits for the next opening', async () => {
+    const { f, w } = await pane();
+    await heldWhileOpen(f, w, 'script-code-model', ['old-1', 'old-2'], 'old-2');
   });
 
   it('asks again when another script is picked, also one with the same agent', async () => {

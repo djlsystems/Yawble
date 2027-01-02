@@ -94,8 +94,7 @@ const remove = (r: RoleRow) => run('roles.remove', { name: r.name });
             <option v-if="!agents.some((o) => o.id === draft.agent)" :value="draft.agent">{{ models.agentText(draft.agent, cliLabel(draft.agent)) }}</option>
           </select></label>
         <label>Suggested model
-          <!-- Made anew when the first list comes, never when a newer one replaces it: that would close it under the person. -->
-          <AgentModelPicker :key="`${draft.agent}-${models.modelsOf(draft.agent).length > 0}`" v-model="draft.model" test-id="role-model" :models="models.modelsOf(draft.agent)" @open="models.loadModels(draft.agent)"
+          <AgentModelPicker :key="draft.agent" v-model="draft.model" test-id="role-model" :models="models.modelsOf(draft.agent)" @open="models.loadModels(draft.agent)"
             :default-label="models.defaultLabel(draft.agent)" :offered="models.offeredOf(draft.agent)" :note="false" @incomplete="incomplete = $event" /></label>
       </div>
       <NotOfferedNotice :api="api" :agent="draft.agent" :model="draft.model" :profiles="models.profiles.value" :disabled="busy" @switch="switchDraft" />

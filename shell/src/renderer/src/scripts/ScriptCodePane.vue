@@ -16,6 +16,7 @@ import BusyLabel from '../components/BusyLabel.vue';
 import NotOfferedNotice from '../components/NotOfferedNotice.vue';
 import type { AgentOption } from '../components/Composer.vue';
 import { useAgentModels } from '../agentModels';
+import { useHeldWhileOpen } from '../heldWhileOpen';
 import { modelOptionText, type ModelOption } from '../modelOptions';
 import { changeRows, type CodeChat, type CodeMessage, type CodeTurn } from './scripts';
 
@@ -82,6 +83,8 @@ const defaultModelText = computed(() => {
   const d = agentModels.profiles.value.find((p) => p.name === agent.value)?.defaultModel;
   return d ? `Default model (${d})` : 'Default model';
 });
+const { select: modelSelect, shown: modelShown, refresh: refreshModels } = useHeldWhileOpen(() => ({ choices: modelChoices.value, defaultText: defaultModelText.value, model: model.value }));
+function openModels() { refreshModels(); void askModels(); }
 
 function scrollDown() { void nextTick(() => { if (scroller.value) scroller.value.scrollTop = scroller.value.scrollHeight; }); }
 
@@ -215,9 +218,9 @@ watch(() => props.first, (f) => { if (f && chat.value && !running.value) { emit(
         <option v-if="!choices.length" :value="agent">{{ agentsLoaded ? 'No agent CLI found (Settings > Agents)' : 'Finding agents…' }}</option>
         <option v-for="a in choices" :key="a.id" :value="a.id" :disabled="!a.ready">{{ a.label }}{{ a.ready ? '' : ` (${a.unavailableReason || 'Unavailable'})` }}</option>
       </select>
-      <select v-if="agent" v-change class="agent" :value="model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel" @focus="askModels" @mousedown="askModels" @keydown="askModels">
-        <option value="">{{ defaultModelText }}</option>
-        <option v-for="o in modelChoices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
+      <select v-if="agent" ref="modelSelect" v-change class="agent" :value="modelShown.model" :disabled="running" data-test="script-code-model" aria-label="The model that agent runs with" title="The model that agent runs with, from the next message on" @change="pickModel" @focus="openModels" @mousedown="openModels" @keydown="openModels">
+        <option value="">{{ modelShown.defaultText }}</option>
+        <option v-for="o in modelShown.choices" :key="o.model" :value="o.model">{{ modelOptionText(o) }}</option>
       </select>
     </div>
     <NotOfferedNotice :api="api" :agent="agent" :model="model" :profiles="agentModels.profiles.value" :disabled="running" @switch="switchAgent" />
