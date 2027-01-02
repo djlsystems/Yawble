@@ -490,9 +490,13 @@ is not listed. The team can work while items are open.
   When the link is refused, the row says why. A read-only viewer sees the item without the choice. There is one row for
   each, for a copy too.
 - A Connection that a program reads and that is not on this computer at all is listed once, by that row: it names the
-  programs that cannot run without it, and has **Set up**. Whether you give the new Connection the same name or another,
-  nothing about it stays in the box. A Connection that is here but lacks a value is listed as its secret to enter; its
-  row comes back when the value is there and a program still has no Connection.
+  programs that cannot run without it, and has **Set up**. When an API, website, MCP server or mailbox of the team still
+  used a Connection of that name that you deleted, the row also says that calls through the Connection fail. A
+  Connection that is here but lacks a value is listed as its secret to enter; its row comes back when the value is there
+  and a program still has no Connection.
+- When you link that row to another Connection, or link one during the import, the secret item of the old name goes
+  too if nothing of the team uses that name any more. While an API, website, MCP server or mailbox still needs it, the
+  item stays.
 - When you link with **Allow the same for this team** and an allowed action is refused, the link is made and a note names
   the action and the reason. After **Link** the note stands above the box, also when the box has nothing left, until you
   close it with **✕** (or close the app). After **Set up** it is at the end of the dialog.

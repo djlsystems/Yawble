@@ -129,6 +129,7 @@ public sealed partial class BusEngine
             (IReadOnlyList<LinkEntryData> Entries, bool Old) fileLinks = file is null ? ([], true) : TeamPackageImport.LinksOfFile(file);
             if (linking is not null && file is not null) (entries, old) = fileLinks;
             var states = new Dictionary<string, string>(StringComparer.Ordinal);
+            List<string> replaced = [];
             if (checks)
             {
                 items.AddRange(TeamReadyChecklist.Items(needs!.Needs, probe!, result.TeamId, result.Secrets.SetAgainItems));
@@ -144,11 +145,14 @@ public sealed partial class BusEngine
                 items.AddRange(outcome.Items);
                 notes.AddRange(outcome.Notes);
                 states = outcome.States;
+                replaced = outcome.Replaced;
             }
             // The import restored no allowed action: each one that no open item holds and no link took is said to be not restored.
             // A move that creates writes the rules of the entries it made or reused itself, and says what happened to them: nothing is "not restored" here.
             if (file is not null && !creating) notes.AddRange(RulesNotRestored(TeamPackageImport.ApprovalsOfFile(file), fileLinks.Entries, states));
             if (checks || items.Count > 0) ReadyChecklist.Write(result.TeamId, items);
+            // The links were made before the list was written, so what they replaced is taken off it now.
+            foreach (var name in replaced) ReadyChecklist.ForgetReplacedConnection(result.TeamId, name);
         }
         catch (Exception e) when (e is not OutOfMemoryException)
         {
