@@ -36,6 +36,9 @@ public sealed record DigestInput(
     /// <summary>From the same time split: the host run it waited on longest; null when it never waited on one.</summary>
     public HostRunWaited? HostRunWait { get; init; }
 
+    /// <summary>From the same time split: how long something asked of the person was open; null when nothing was asked.</summary>
+    public WaitedForYou? WaitedForYou { get; init; }
+
     /// <summary>Which part of the deliverable the digest covers (whole deliverable, since a checkpoint, between two checkpoints); null says nothing.</summary>
     public string? Window { get; init; }
 }
@@ -148,6 +151,8 @@ public static partial class DeliverableDigest
         if (input.MostWaitedOn is { } mostWaitedOn) lines.Add(mostWaitedOn.Text);
         // The time it waited on a program run on this computer (not blocked, not idle), and on which run; absent when none.
         if (input.HostRunWait is { } hostRun) lines.Add($"Time {hostRun.Text}: {WaitedOn.Span(hostRun.Ms)}");
+        // How long the person's answers were waited for, and how much of it nothing else went on; absent when nothing was asked.
+        if (input.WaitedForYou is { } person) lines.Add(person.Text);
 
         // The testers' verdicts, each on the card the completion check records it on, with the hand-back it came from.
         var verdicts = TesterVerdicts.Recorded(thread, input.Team, input.Testers, input.Cards ?? TesterVerdicts.CardsOf([], thread));

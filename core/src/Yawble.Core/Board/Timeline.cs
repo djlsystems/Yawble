@@ -67,7 +67,8 @@ public sealed record TimeShare(string Category, long Ms);
 /// </summary>
 public sealed record TimeSummary(
     string CreatedAt, string? StartedAt, string? EndedAt, string? EndedHow, bool Open, long OverallMs, bool Rebuilt,
-    IReadOnlyList<TimeShare> Breakdown, WaitedOn? MostWaitedOn = null, HostRunWaited? HostRunWait = null)
+    IReadOnlyList<TimeShare> Breakdown, WaitedOn? MostWaitedOn = null, HostRunWaited? HostRunWait = null,
+    WaitedForYou? WaitedForYou = null)
 {
     public JsonObject ToJson()
     {
@@ -81,6 +82,8 @@ public sealed record TimeSummary(
         if (MostWaitedOn is { } w) o["mostWaitedOn"] = new JsonObject { ["member"] = w.Member, ["ms"] = w.Ms };
         // Absent when nothing waited on a host run.
         if (HostRunWait is { } h) o["hostRunWait"] = new JsonObject { ["runId"] = h.RunId, ["task"] = h.Task, ["ms"] = h.Ms, ["text"] = h.Text };
+        // Absent when nothing was ever asked of the person, and on a card.
+        if (WaitedForYou is { } y) o["waitedForYou"] = new JsonObject { ["ms"] = y.Ms, ["stoodStillMs"] = y.StoodStillMs };
         return o;
     }
 }
@@ -152,8 +155,9 @@ public sealed record LooseInput(string Member, IReadOnlyList<RunSpan> Runs, IRea
 public sealed record DeliverableEnd(DateTimeOffset EndAt, string How, DateTimeOffset? ReopenAt = null, DateTimeOffset? ExpiredAt = null);
 
 /// <param name="HostRuns">The host task runs its members asked in it (null: none): their span is Waiting on a host run.</param>
+/// <param name="Asked">When something asked of the person was open in it (null: nothing was): see <see cref="TimelineCalculator.Deliverable"/>.</param>
 public sealed record DeliverableTimelineInput(long Id, DateTimeOffset Created, IReadOnlyList<DeliverableEnd> Ends, IReadOnlyList<CardTimeline> Cards, IReadOnlyList<LooseInput> Loose,
-    IReadOnlyList<HostRunSpan>? HostRuns = null);
+    IReadOnlyList<HostRunSpan>? HostRuns = null, IReadOnlyList<ActivitySpan>? Asked = null);
 
 /// <summary>A row of a deliverable's timeline: a card (with its member and title), or a member's card-less work.</summary>
 public sealed record TimelineRow(long? Card, string? Member, string? Title, IReadOnlyList<TimeBand> Bands);
@@ -171,7 +175,8 @@ public sealed record DeliverableTimeline(long Id, TimeSummary Time, IReadOnlyLis
 ///   before a reopen is Was done.</item>
 /// <item>A deliverable: created (its first message) to its last end (completed, closed, expired: an expired one's last
 ///   activity), or now while open. Each moment takes the highest category of its cards not in Done and of its card-less
-///   runs; nothing at all is Idle; time between an end and the work that reopened it is Was done.</item>
+///   runs; nothing at all is Idle; time between an end and the work that reopened it is Was done. While something asked
+///   of the person is open, a moment that would be Waiting on a teammate or lower is Waiting on you.</item>
 /// </list>
 /// </summary>
 public static class TimelineCalculator
@@ -308,7 +313,10 @@ public static class TimelineCalculator
             .Where(h => h.End > h.Start).ToList();
         items.AddRange(hostRuns.Select(h => new Seg(TimeCategories.WaitingOnHostRun, false, h.Start, h.End)));
         var done = w.Ends.Where(e => e.ReopenAt is not null).Select(e => (Start: Ms(e.EndAt), End: Ms(e.ReopenAt!.Value))).ToList();
-        var summary = Merge(items, done, created, end);
+        // What was asked of the person in it, before its end: an ask made after it is none of its time.
+        var asked = (w.Asked ?? []).Select(a => (Start: Math.Max(Ms(a.Start), created), End: Math.Min(Ms(a.End), end), At: Ms(a.Start)))
+            .Where(a => a.At <= end && a.End >= a.Start).Select(a => (a.Start, a.End)).ToList();
+        var summary = Merge(items, done, asked, created, end);
 
         var rows = new List<TimelineRow>();
         foreach (var card in w.Cards)
@@ -326,8 +334,40 @@ public static class TimelineCalculator
         var time = new TimeSummary(Iso(w.Created), startedAt, open ? null : Iso(At(end)), open ? null : final!.How, open,
             end - created, w.Cards.Any(c => c.Time.Rebuilt), Breakdown(summary),
             MostWaitedOn(summary, w.Cards.SelectMany(c => c.Live).Where(b => b.Category == TimeCategories.WaitingOnTeammate && b.On is not null).ToList()),
-            LongestHostRun(summary, hostRuns.Select(h => (h.Run, h.Start, h.End)).ToList()));
+            LongestHostRun(summary, hostRuns.Select(h => (h.Run, h.Start, h.End)).ToList()),
+            WaitedForYouOf(summary, asked));
         return new DeliverableTimeline(w.Id, time, rows, summary, [.. markers.OrderBy(m => m.At)]);
+    }
+
+    /// <summary>
+    /// How long it waited for the person: the time something asked was open, its own time in Done left out, and how much of
+    /// that is Waiting on you in the summary (a card's open question is asked time too, so the second is never more than
+    /// the first). Null when nothing was asked.
+    /// </summary>
+    private static WaitedForYou? WaitedForYouOf(IReadOnlyList<TimeBand> summary, IReadOnlyList<(long Start, long End)> asked)
+    {
+        long open = 0, still = 0;
+        foreach (var band in summary)
+        {
+            long from = Ms(band.Start), to = Ms(band.End);
+            if (band.Category == TimeCategories.WasDone) continue;
+            if (band.Category == TimeCategories.WaitingOnYou)
+            {
+                open += to - from;
+                still += to - from;
+                continue;
+            }
+            // The union of the asks inside the band.
+            var at = from;
+            foreach (var a in asked.OrderBy(a => a.Start))
+            {
+                long start = Math.Max(a.Start, at), end = Math.Min(a.End, to);
+                if (end <= start) continue;
+                open += end - start;
+                at = end;
+            }
+        }
+        return asked.Count == 0 && still == 0 ? null : new WaitedForYou(open, still);
     }
 
     /// <summary>
@@ -396,12 +436,13 @@ public static class TimelineCalculator
         return st.Done ? (TimeCategories.WasDone, true) : (st.Category, false);
     }
 
-    /// <summary>Each moment from <paramref name="from"/> to <paramref name="to"/>: Was done inside <paramref name="done"/>, else the highest item there, else Idle.</summary>
-    private static IReadOnlyList<TimeBand> Merge(IReadOnlyList<Seg> items, IReadOnlyList<(long Start, long End)> done, long from, long to)
+    /// <summary>Each moment from <paramref name="from"/> to <paramref name="to"/>: Was done inside <paramref name="done"/>, else the highest item there, else Idle; Waiting on a teammate and lower is Waiting on you inside <paramref name="asked"/>.</summary>
+    private static IReadOnlyList<TimeBand> Merge(IReadOnlyList<Seg> items, IReadOnlyList<(long Start, long End)> done, IReadOnlyList<(long Start, long End)> asked, long from, long to)
     {
+        var lowest = TimeCategories.Rank(TimeCategories.WaitingOnTeammate);
         var cuts = new SortedSet<long> { from, to };
         foreach (var s in items) { if (s.Start > from && s.Start < to) cuts.Add(s.Start); if (s.End > from && s.End < to) cuts.Add(s.End); }
-        foreach (var d in done) { if (d.Start > from && d.Start < to) cuts.Add(d.Start); if (d.End > from && d.End < to) cuts.Add(d.End); }
+        foreach (var d in done.Concat(asked)) { if (d.Start > from && d.Start < to) cuts.Add(d.Start); if (d.End > from && d.End < to) cuts.Add(d.End); }
         var points = cuts.ToList();
         var segs = new List<Seg>();
         for (var i = 0; i + 1 < points.Count; i++)
@@ -415,6 +456,7 @@ public static class TimelineCalculator
                 var best = TimeCategories.Rank(category);
                 foreach (var s in items)
                     if (s.Start <= a && a < s.End && TimeCategories.Rank(s.Category) < best) (category, best) = (s.Category, TimeCategories.Rank(s.Category));
+                if (best >= lowest && asked.Any(x => x.Start <= a && a < x.End)) category = TimeCategories.WaitingOnYou;
             }
             Add(segs, new Seg(category, false, a, points[i + 1]));
         }
