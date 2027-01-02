@@ -336,7 +336,7 @@ not named under **Will be linked** beside the Import button.
 | One or more CLIs | the same command is set up here. A CLI signs in by itself, so its account is not known | **Later** |
 | One or more Connections whose service is not known | the file does not know the service either. Only a mailbox's Connection has a known one | **Later** |
 | *check that this is the same service* | an older file, and one here has the same type and name | **Later** |
-| *Not on this computer* | nothing here fits | **Set up** for a Connection, a mailbox, a CLI or an MCP server (see [Set up](#set-up)); else nothing to choose now: it is left for later, in [Ready on this computer](#ready-on-this-computer) |
+| *Not on this computer* | nothing here fits | **Set up** (see [Set up](#set-up)); or leave it for later, in [Ready on this computer](#ready-on-this-computer) |
 | *Nothing to do* | the same service and account is on for every team here. For a CLI, the same command is enough | nothing to choose |
 | *Nothing to choose* | only an integration uses this Connection, and the integration here brings its own | nothing to choose |
 
@@ -372,7 +372,7 @@ The dialog says so, and it chooses nothing for you: check that each one is the s
 
 ### Set up
 
-A Connection, a mailbox, a command-line tool or an MCP server that is not on this computer has a **Set up** button, in
+A Connection, a mailbox, a command-line tool, an MCP server, an API or a website that is not on this computer has a **Set up** button, in
 [Connect this team](#connect-this-team) and in [Ready on this computer](#ready-on-this-computer). A row that offers others has it too, for when none of them is
 the one you want. It opens one dialog that walks you through making it:
 
@@ -403,7 +403,25 @@ For a program, steps 2 to 4 are these. Nothing is started, and no address is cal
   program and reads its tools.
 - **An MCP server at an address.** You confirm the address. Then you give its token, or sign in in the browser, as the file
   says, and the dialog calls the server. A server of that name that is already here is never changed: give this one
-  another name.
+  another name. When the file says a header carries the token and does not name it, type its name or pick the usual
+  `Authorization: Bearer`.
+
+For an API or a website, the dialog uses the same form as **Settings > Integrations**.
+
+- **An API.** You confirm the service address and the documentation address, which may be empty. **Add and read its
+  actions** then saves the API and reads its description. The sign-in starts from what the file says. When the
+  description says something else, you pick which to use. A header or parameter the file does not name is asked for. For
+  OAuth the sign-in and token addresses are shown in full above the fields for your app. Then type the key, pick a
+  Connection or make one, and press **Save and test**. The service address saved is the one you confirmed.
+- **A website.** You confirm the site's address, then pick or make a website login, or none for a public site. **Add and
+  check** saves the website and checks the login.
+- **The test** of an API calls one of its `GET` actions that needs nothing and is already allowed. A new API usually has
+  none, so there is no test. When other APIs use the same Connection, or the service gives no clear answer, the dialog
+  says that nothing was proved. A refused sign-in keeps what you typed, and trying again changes the same entry.
+- **The actions the original team could do without asking** are offered only when what you set up is the file's service.
+  In the Ready box you get an unticked **Allow the same for this team** before the link; in the import, the row has its
+  own tick box once the dialog is closed. For another service the dialog says that they were not taken over. An API or
+  website whose actions could not be read does not get them, and the dialog names those left out.
 
 When what would run changes after you saw it, nothing is started: the dialog shows the new file and asks again.
 
@@ -412,7 +430,6 @@ When what would run changes after you saw it, nothing is started: the dialog sho
   service has characters that cannot be seen gets no **Set up**, and says why.
 - In a view through the Cloud Link, a website's sign-in window opens on the computer, and an OAuth sign-in, a terminal
   sign-in and choosing a program's file are done there. A read-only view has no **Set up**.
-- APIs and websites have no **Set up** yet: add them in **Settings > Integrations**.
 
 ### Programs that read a Connection
 
@@ -510,9 +527,8 @@ is not listed. The team can work while items are open.
   - What is **not** made by a move or **not carried** is in the move notes, not in this box. See
     [What a move brings](move-team.md#what-a-move-brings).
 - One that is not on this computer is listed too, whatever its type. Its item says so and shows what the file says about
-  it, its note included, but has no **Link** button. A Connection, a mailbox, a CLI or an MCP server has **Set up**,
-  which links it when it is done (see [Set up](#set-up)). Set up anything else in **Settings > Integrations**; the item then offers it, and you link
-  it here.
+  it, its note included, but has no **Link** button. It has **Set up**, which links it when it is done (see
+  [Set up](#set-up)). What you add in **Settings > Integrations** instead is offered by the item, and you link it here.
 - A Connection has a row when a program of the team reads it and has none yet. While the box says that a Connection of that
   name does not work here, only that item is shown.
 - From an older file, each Connection the team's programs read is listed, matched by its name. Its integrations are listed
