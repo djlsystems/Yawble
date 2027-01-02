@@ -211,6 +211,9 @@ public sealed partial class TeamMoveIdentity(
         Peers().Any(p => p.Fingerprint != peer.Fingerprint && string.Equals(p.Name, peer.Name, StringComparison.OrdinalIgnoreCase))
             ? $"{peer.Name} ({peer.DeviceId[..5]} {peer.DeviceId[5..]})" : peer.Name;
 
+    /// <summary>The name kept with this key, or <paramref name="cloudName"/> when no record has it.</summary>
+    public string KeptName(ReadOnlySpan<byte> publicKey, string cloudName) => Find(publicKey) is { } peer ? ShownName(peer) : cloudName;
+
     /// <summary>
     /// Puts the name of the computer with this key into a window's row, under <paramref name="field"/>: the name kept with the key,
     /// and the cloud's as <c>cloudName</c> only when it differs. Without a record the cloud's name is the only one.

@@ -242,7 +242,7 @@ public sealed partial class TeamMoveTarget
             held = found;
             if (held.MoveId != moveId || CodeOf(held) != code)
                 throw new MoveRefusal(TeamMoveSource.PairChanged, "The code of this move is not the one that was shown. Compare the codes again.");
-            name = held.SourceName;
+            name = Keys().KeptName(held.SourceKey, held.SourceName);
             if (same)
             {
                 try { name = Keys().ShownName(Keys().Confirm(held.SourceKey, held.SourceName, held.SourceId, moveId)); }
@@ -270,8 +270,11 @@ public sealed partial class TeamMoveTarget
         {
             if (!Expects().TryGetValue(moveId, out var held)) return;
             if (held.MoveId != moveId || held.Answer == TeamMovePairs.Refused || Keys().Find(held.SourceKey) is null)
+            {
+                var source = Keys().KeptName(held.SourceKey, held.SourceName);
                 throw new MoveRefusal(PairNotConfirmedImport,
-                    $"The code of {held.SourceName} and this computer was not compared in both windows, so nothing was unpacked and the team stays on {held.SourceName}.");
+                    $"The code of {source} and this computer was not compared in both windows, so nothing was unpacked and the team stays on {source}.");
+            }
             Keys().TryMarkUsed(held.SourceKey);
         }
     }

@@ -545,6 +545,8 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
         {
             KeyChecks();
             Pairs();
+            // A "Don't send" past its two days: nothing else reads the file of a move that does not come again.
+            foreach (var file in TeamMovePairs.Files(stateDir, NoSendFiles)) NotSent(Path.GetFileNameWithoutExtension(file));
         }
         foreach (var f in Directory.EnumerateFiles(stateDir, "*.json").ToList())
         {

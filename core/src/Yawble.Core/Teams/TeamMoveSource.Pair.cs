@@ -233,7 +233,8 @@ public sealed partial class TeamMoveSource
             held = found;
             if (held.MoveId != moveId || held.Code != code)
                 throw new MoveRefusal(PairChanged, "The code of this move is not the one that was shown. Compare the codes again.");
-            name = held.TargetName;
+            // The name kept with a known key, read before a "Not the same" takes away a record this move added.
+            name = Keys().KeptName(held.TargetKey!, held.TargetName);
             if (same)
             {
                 try { name = Keys().ShownName(Keys().Confirm(held.TargetKey, held.TargetName, held.TargetId, moveId)); }
@@ -261,7 +262,7 @@ public sealed partial class TeamMoveSource
             pairs.TryGetValue(moveId, out var held);
             if (held is not null && held.TeamUid != teamUid) throw new MoveRefusal(PairChanged, "the comparison of this move was for another team");
             if (_lapsed.Contains(moveId) || held is { Answer: TeamMovePairs.Refused } || held is { Shown: true })
-                throw new MoveRefusal(PairNotConfirmed, $"The code of {ComputerName} and {(held is { TargetName.Length: > 0 } ? held.TargetName : "the new computer")} "
+                throw new MoveRefusal(PairNotConfirmed, $"The code of {ComputerName} and {(held is { TargetKey: { } key, TargetName.Length: > 0 } ? Keys().KeptName(key, held.TargetName) : "the new computer")} "
                     + $"was not compared in both windows, so the move was stopped and the team stays on {ComputerName}.");
         }
     }
