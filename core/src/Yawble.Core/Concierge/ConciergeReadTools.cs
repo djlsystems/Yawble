@@ -150,6 +150,14 @@ public sealed class ConciergeReadTools(
             sb.AppendLine();
             sb.AppendLine($"    why it needs the person: {guide.Why}");
             sb.AppendLine($"    what resolves it: {guide.Resolves}");
+            // An entry that folds several requests still names each, so each can be explained and answered.
+            foreach (var ask in (a["asks"] as JsonArray ?? []).OfType<JsonObject>())
+            {
+                var askKind = S(ask, "kind");
+                var askId = NeedsYouIds.Show(askKind, S(ask, "id"), S(a, "teamId") is { Length: > 0 } askUid ? askUid : null, keys);
+                sb.AppendLine($"    - [{askKind}] {S(ask, "title")} | request: {(askId.Length > 0 ? askId : "none (reply to the blocked deliverable)")} | at {ConciergeTime.Text(S(ask, "at"))}");
+                sb.AppendLine($"      what resolves it: {NeedsYouGuide.For(askKind).Resolves}");
+            }
         }
         if (alerts.Count == 0) sb.AppendLine(notices.Count == 0 ? "Nothing is listed in the bell." : "No ask is listed in the bell.");
         if (counted > alerts.Count)
@@ -283,7 +291,7 @@ public sealed class ConciergeReadTools(
             case "question" or "program" or "approval" or "host" or "tool" or "folder" when id.Length > 0:
                 yield return ("request", id);
                 break;
-            case "stalled" when id.Split('/') is [var team, var deliverable]:
+            case "stalled" or "approval-list" when id.Split('/') is [var team, var deliverable]:
                 yield return ("team uid", team);
                 yield return ("deliverable", deliverable);
                 break;

@@ -21,7 +21,7 @@ public sealed class McpBusServer : IBusEndpoint
 
     public static readonly IReadOnlyList<string> ToolNames =
         ["tell", "progress", "handback", "blocked", "needs_decision", "deliverable_complete", "status", "hiring", "hire", "board", "backlog", "skills_get", "skills_list", "wake_me", "deliverable_show", "deliverable_digest", "lease", "repo", "request_host", "request_tool",
-         "request_folder", "team_retros_write", "team_lessons_topic_write", "scripts_list", "script_run", "script_result", "script_propose"];
+         "request_folder", "team_retros_write", "team_lessons_topic_write", "scripts_list", "script_run", "script_result", "script_propose", "person_needs"];
 
     private readonly RunContext run;
 
@@ -139,6 +139,7 @@ public sealed class McpBusServer : IBusEndpoint
                     .RequestFromAgentAsync(run.Member, a.Text("path", trim: false), a.Text("access", trim: false), a.Text("reason", trim: false), a.OptText("member", trim: false),
                         run.Correlation, run.Causation, ct),
                 "team_retros_write" => await run.TeamRetrosWriteAsync(a.Text("text", trim: false), ct),
+                "person_needs" => await run.Engine.PersonNeedsAsync(run, args, ct),
                 "team_lessons_topic_write" => await run.TeamLessonsTopicWriteAsync(a.Text("topic", trim: false), a.OptText("about", trim: false), a.OptText("text", trim: false) ?? "", ct),
                 "scripts_list" => Scripts().List(run.Member),
                 "script_run" => await Scripts().RunAsync(run, a.Text("name", trim: false), ScriptInput(args["input"]), ct),
@@ -560,7 +561,44 @@ public sealed class McpBusServer : IBusEndpoint
             ("replaces", "string", "The repeated work it takes over: which deliverables, which steps, how often.", true),
             ("trigger", "string", "What should start it, in words (e.g. 'every push to the team branch', 'every 5 minutes'). Optional.", false),
             ("files", "object", "Optional draft files: an object of path to text, e.g. { \"main.js\": \"...\", \"script.json\": \"...\" }.", false)),
+        PersonNeedsTool(),
     ];
+
+    /// <summary>person_needs: the Manager's whole list of what this run's deliverable will need from the person.</summary>
+    private static JsonObject PersonNeedsTool()
+    {
+        var tool = Tool("person_needs",
+            "The Manager: tell the person early what this deliverable will need from them, so they can answer while they are there. set (default) " +
+            "writes the WHOLE list, replacing the former one (a line whose key was there is updated, a key left out is taken off; [] says nothing is " +
+            "needed); show reads it with each line's state. A line approves nothing: each request is still made and answered as before.",
+            ("action", "string", "set (default) or show.", false));
+        var line = new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = new JsonObject
+            {
+                ["key"] = Field("string", $"Names the line: a-z, 0-9 and '-', at most {PersonNeedRules.MaxKey}, unique in the list."),
+                ["kind"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. PersonNeedRules.Kinds.Select(k => (JsonNode)JsonValue.Create(k)!)]) },
+                ["what"] = Field("string", $"One line of plain words for the person, at most {PersonNeedRules.MaxWhat} characters."),
+                ["when"] = Field("string", $"Optional: one line, at most {PersonNeedRules.MaxWhen} characters, e.g. 'probably this evening'."),
+                ["cards"] = new JsonObject { ["type"] = "array", ["items"] = new JsonObject { ["type"] = "integer" }, ["description"] = $"Optional: up to {PersonNeedRules.MaxCards} cards of this deliverable held until it is answered." },
+                ["request"] = Field("string", "Optional: the waiting request it became (host:97, tool:3, folder:2, ask:12), of this team and deliverable."),
+                ["done"] = Field("boolean", "Optional: settled without a request (the person merged it, say)."),
+            },
+            ["required"] = new JsonArray("key", "kind", "what"),
+            ["additionalProperties"] = false,
+        };
+        tool["inputSchema"]!["properties"]!["lines"] = new JsonObject
+        {
+            ["type"] = "array",
+            ["description"] = $"set: the whole list, at most {PersonNeedRules.MaxLines} lines.",
+            ["maxItems"] = PersonNeedRules.MaxLines,
+            ["items"] = line,
+        };
+        return tool;
+
+        static JsonObject Field(string type, string description) => new() { ["type"] = type, ["description"] = description };
+    }
 
     /// <summary>A long report is shown formatted on the card and in the deliverable: a summary line first, then Markdown.</summary>
     private static ToolParam CardParam => ToolParam.Of("card", "integer",

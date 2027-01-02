@@ -136,6 +136,7 @@ public static class BusLimits
     {
         "board" => Text(args["action"]) is "plan" or "edit" or "move" or "comment",
         "backlog" => Text(args["action"]) == "add",
+        "person_needs" => Text(args["action"]) != "show",
         _ when integration => tool != "cli_commands",
         _ => WriteTools.Contains(tool),
     };
