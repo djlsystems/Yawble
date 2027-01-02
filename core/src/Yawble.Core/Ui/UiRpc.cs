@@ -104,7 +104,7 @@ public sealed class UiRpc
     internal Action<string, string>? DeleteDocument { get => _docs.DeleteDocument; set => _docs.DeleteDocument = value; }
 
     /// <summary>The methods here, by prefix, deliverableExtend under its contract name (also bus.deliverableExtend), and runs.processes.</summary>
-    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "deliverableExtend" or RunRoutes.Processes or RunRoutes.CloudPace;
+    public static bool Handles(string method) => Prefixes.Any(p => method.StartsWith(p, StringComparison.Ordinal)) || method is "needs.outlook" or "deliverableExtend" or RunRoutes.Processes or RunRoutes.CloudPace;
 
     /// <summary>Scripts, their files, versions and runs ("scripts."); null: not in this core.</summary>
     public ScriptsRpc? Scripts { get; set; }

@@ -15,6 +15,8 @@ public static class NeedsYouGuide
     {
         ["question"] = new("A team asked the person a question and is waiting for the answer before it goes on.",
             "Answer it (in the bell or on the deliverable), or close the deliverable if it is obsolete."),
+        ["approval-list"] = new("A deliverable with a list of what it needs from the person: everything that waits in it is shown as one entry (with nothing waiting, what may be asked later).",
+            "Answer each waiting request as its own kind says; nothing answers them all at once, and what is only expected needs nothing yet."),
         ["blocked"] = new("A Manager or member reported it is blocked on the person (a decision, a file to review or a reply) and cannot go on without them.",
             "Reply to the blocked deliverable (that tells the team's Manager), or do what the ask says; it clears when the team moves again."),
         ["stalled"] = new("The stall watcher found a deliverable with no progress for longer than its grace and raised it to the person.",

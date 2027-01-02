@@ -258,6 +258,11 @@ public static class OrgSummary
             {
                 time.Remove("overallMs");
                 foreach (var share in (time["breakdown"] as JsonArray ?? []).OfType<JsonObject>()) share.Remove("ms");
+                if (time["waitedForYou"] is JsonObject waited)
+                {
+                    waited.Remove("ms");
+                    waited.Remove("stoodStillMs");
+                }
             }
             return flows.ToJsonString();
         }

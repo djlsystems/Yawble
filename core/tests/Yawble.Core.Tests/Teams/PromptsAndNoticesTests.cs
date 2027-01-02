@@ -32,6 +32,24 @@ public class PromptsAndNoticesTests
         Assert.True(manager.IndexOf("## Keep the brief moving", StringComparison.Ordinal) < manager.IndexOf("## Finish", StringComparison.Ordinal));
     }
 
+    /// <summary>The Manager asks early: the short rule in its role text, the detail in the board and host-programs skills. None reads a listed line as an approval.</summary>
+    [Fact]
+    public void ManagerTexts_AskThePersonEarly_AndNeverCallAnExpectedLineAnApproval()
+    {
+        static string Flat(string name) => string.Join(' ', global::Yawble.Core.Skills.SkillCatalog.BuiltIns.Single(s => s.Name == name).Body
+            .Split((char[])['\n', '\r', ' '], StringSplitOptions.RemoveEmptyEntries));
+        string manager = Flat("manager"), board = Flat("board"), programs = Flat("host-programs");
+        foreach (var needle in new[] { "list with `person_needs` what you will need from them", "An empty list is a valid answer", "Ask at once for what you can already ask exactly",
+                     "gets a short trial early (the `host-programs` skill)", "name the held cards on its line", "only when nothing else can move" })
+            Assert.Contains(needle, manager);
+        foreach (var needle in new[] { "`lines: []`", "`program`, `cloud`, `host`, `folder`, `tool`, `sign-in`, `merge`, `decision` or `other`", "Each call gives the WHOLE list", "`done: true`" })
+            Assert.Contains(needle, board);
+        foreach (var needle in new[] { "`trial` mode: the SAME script, about 2 minutes", "A yes to the trial is not a yes to the long run", "Always allow for and whose `mode` parameter covers both" })
+            Assert.Contains(needle, programs);
+        foreach (var text in new[] { manager, board }) Assert.Contains("An expected line is not an approval", text);
+        foreach (var text in new[] { manager, board, programs }) Assert.Contains("eleases, deploys, deleting and spending money still ask each time", text);
+    }
+
     [Fact]
     public void RoleTexts_TellTheManagerHowToSplitAndDeclare_AndTheMemberToCommitAndNeverPush()
     {

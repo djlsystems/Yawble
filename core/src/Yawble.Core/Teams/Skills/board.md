@@ -31,6 +31,30 @@ them with the `board` tool.
 - A backlog item dispatched to your team is a spec: read it with `backlog` (`item: B007`), then plan its
   pieces with `item: B007`.
 
+## List what you will need from the person
+
+When you plan, go through the cards and ask of each: will it need the person? Give the answers with `person_needs`
+(`lines`), so they see at the start what is coming and can answer while they are there.
+
+- One line per thing: a `key` of your own (`load-test`), the `kind` (`program`, `cloud`, `host`, `folder`, `tool`,
+  `sign-in`, `merge`, `decision` or `other`), and `what` in plain words, at most 160 characters. Add `when`, a rough time
+  ("probably this evening"), and `cards`, the cards held until it is answered.
+- Nothing needed: give an empty list (`lines: []`). That is an answer too; no list means "not known".
+- What you can already ask exactly, ask now with its own tool (`program_request`, `request_host`, `request_folder`,
+  `request_tool`, `needs_decision`), and put the request's id on the line as `request` (`ask:12`, `host:97`, `folder:2`,
+  `tool:3`). A question has no such id: leave `request` out.
+- The rest stays expected. An expected line is not an approval and lets nothing run: when the time comes, the request is
+  made and answered like any other. Releases, deploys, deleting and spending money still ask each time.
+
+Keep the list current. Each call gives the WHOLE list: a line with the same `key` is updated, one left out is taken off.
+- A request was made: give its line the `request`. The app then works out whether it waits, was allowed or was declined.
+- Something is settled without a request (the person merged it, signed in): `done: true`.
+- No longer needed: leave the line out. Something new turned up: add a line, and ask at once if you can.
+- `person_needs` `action: show` gives the list as it stands.
+
+While a line waits, go on with every card that does not depend on it and keep the held cards named in `cards`. Call
+`blocked` only when nothing else can move.
+
 ## Keep cards current
 
 - Cards move by themselves as members work. Move one yourself when the board would otherwise mislead: work you

@@ -280,6 +280,54 @@ public sealed partial class BoardStore(string connectionString, TimeProvider? cl
         return rows.GroupBy(x => x.Deliverable).ToDictionary(g => g.Key, g => (IReadOnlyList<HostRunSpan>)[.. g.Select(x => x.Run)]);
     }
 
+    /// <summary>
+    /// The requests the person answers in Needs you that were made in these deliverables, answered or not: programs and CLI/API
+    /// calls (an ask another deliverable joined counts in both), hosts, tools and folders; and those <paramref name="named"/>
+    /// by key wherever they were made. One statement.
+    /// </summary>
+    public IReadOnlyList<RequestSpan> RequestsOfDeliverables(IReadOnlyCollection<long> deliverables, IReadOnlyCollection<string> named)
+    {
+        if (deliverables.Count == 0) return [];
+        const string Mine = "IN (SELECT value FROM json_each($ids))", Named = "IN (SELECT value FROM json_each($named))";
+        try
+        {
+            return Query(
+                $"""
+                 SELECT deliverable, 'ask:' || id, at, decided_at, state FROM integration_asks WHERE deliverable {Mine} OR 'ask:' || id {Named}
+                 UNION ALL
+                 SELECT j.deliverable, 'ask:' || a.id, j.at, a.decided_at, a.state FROM integration_ask_joins j JOIN integration_asks a ON a.id = j.ask_id WHERE j.deliverable {Mine}
+                 UNION ALL
+                 SELECT deliverable, 'host:' || id, at, decided_at, state FROM network_asks WHERE deliverable {Mine} OR 'host:' || id {Named}
+                 UNION ALL
+                 SELECT deliverable, 'tool:' || id, at, decided_at, state FROM tool_asks WHERE deliverable {Mine} OR 'tool:' || id {Named}
+                 UNION ALL
+                 SELECT deliverable, 'folder:' || id, at, decided_at, state FROM folder_asks WHERE deliverable {Mine} OR 'folder:' || id {Named};
+                 """,
+                r =>
+                {
+                    var at = Time(r.GetString(2));
+                    // A tool being installed still waits; a decided request with no time recorded counts for nothing.
+                    DateTimeOffset? end = r.GetString(4) is "pending" or "installing" ? null : r.IsDBNull(3) ? at : Time(r.GetString(3));
+                    return new RequestSpan(r.LongOrNull(0), r.GetString(1), at, end);
+                },
+                ("$ids", Ids(deliverables)), ("$named", System.Text.Json.JsonSerializer.Serialize(named)));
+        }
+        // A database without these tables (an older schema) has no requests to wait for.
+        catch (SqliteException e) when (e.Message.Contains("no such table", StringComparison.OrdinalIgnoreCase))
+        {
+            return [];
+        }
+    }
+
+    /// <summary>Each team's Manager, by the team's name (any letter case). One statement.</summary>
+    public IReadOnlyDictionary<string, string> Managers()
+    {
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (team, name) in Query("SELECT t.name, m.name FROM members m JOIN teams t ON t.id = m.team_id WHERE m.role = 'manager';", r => (r.GetString(0), r.GetString(1))))
+            map[team] = name;
+        return map;
+    }
+
     public DateTimeOffset UtcNow() => _clock.GetUtcNow();
 
     public static DateTimeOffset Time(string iso) =>

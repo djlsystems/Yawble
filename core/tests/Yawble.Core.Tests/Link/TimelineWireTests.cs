@@ -123,6 +123,12 @@ public class TimelineWireTests
         var tick = OrgSummary.Build(Facts(Time(open: true, 62_000, 30_000), ended), Now);
         Assert.DoesNotContain("deliverables", OrgSummary.Changed(last, tick));
 
+        // So does its wait for the person; that something is asked now is a change.
+        var asked = OrgSummary.Build(Facts(Time(open: true, 60_000, 30_000) with { WaitedForYou = new WaitedForYou(40_000, 30_000) }, ended), Now);
+        var askedLater = OrgSummary.Build(Facts(Time(open: true, 60_000, 32_000) with { WaitedForYou = new WaitedForYou(42_000, 32_000) }, ended), Now);
+        Assert.DoesNotContain("deliverables", OrgSummary.Changed(asked, askedLater));
+        Assert.Contains("deliverables", OrgSummary.Changed(last, asked));
+
         // A category it was not in before is a change.
         var moreOpen = Time(open: true, 62_000, 30_000) with
         {
