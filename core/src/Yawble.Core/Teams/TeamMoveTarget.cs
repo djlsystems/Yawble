@@ -456,7 +456,7 @@ public sealed partial class TeamMoveTarget(BusEngine engine, ITeamMoveTargetClou
             rec = new Record(moveId, Downloading, rec?.Team, rec?.Uid, from)
             {
                 TeamId = rec?.TeamId, TeamLeft = rec?.TeamLeft ?? false, LeftPausedAt = rec?.LeftPausedAt,
-                TeamName = expect?.TeamName ?? AskOf(moveId)?.TeamName, CloudName = cloudName,
+                TeamName = expect?.TeamName, CloudName = cloudName,
             };
             Save(rec);
             var run = new Running(new CancellationTokenSource());

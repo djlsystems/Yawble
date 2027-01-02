@@ -545,6 +545,8 @@ public class TeamMovePackageCheckTests : IDisposable
     public async Task ASignatureWithoutAnExpectation_IsRefused_WithoutAQuestion_AndOneThatCannotBeReadIsABadRequest()
     {
         var (harbor, lantern, uid) = await Compared();
+        // The downgrade that takes the source's key from the preview: its question names the team, the failed check does not.
+        await Preview(lantern, uid, Later);
         var package = await Export(harbor, uid, Later);
         Assert.Equal("bad_request", Reason(await SendImport(lantern, package with { Signature = "not a signature" })));
         await Refused(harbor, lantern, await Import(lantern, package with { Signature = Convert.ToBase64String(new byte[64]) }), TeamMoveTarget.PackageCheckFailed);
