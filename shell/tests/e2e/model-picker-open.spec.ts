@@ -24,6 +24,7 @@ async function open(browser: Browser, o: { model?: string; fails?: boolean } = {
     'agents.detect': () => [{ cliId: 'claude', found: true, launcherPath: '/a', executablePath: '/a', path: '/a', version: '2.0.0', installKind: 'other', readOnlyFolders: [], configFolders: [], problems: [], installHelp: '', signIn: { status: 'signed-in', detail: null } }],
     'agentProfiles.list': () => [{ id: 0, name: 'claude', baseCli: 'claude', custom: false, defaultModel: '', argsBefore: [], argsAfter: [], removedArgs: [] }],
     'roles.list': () => [{ name: 'Developer', job: 'Writes the code.', agent: 'claude', model: chosen }],
+    'teams.defaults': () => ({ manager: { name: 'Manager', cli: 'claude' }, members: [], memberNames: ['Ana'], countries: [{ code: 'en-US', label: 'United States' }], country: 'en-US', usedCount: 0, hireList: [] }),
     'scripts.list': () => [script], 'scripts.proposals': () => [], 'scripts.breakpoints': () => [], 'scripts.debugState': () => ({ runId: null, paused: null }),
     'scripts.get': () => ({ ...script, unsaved: false, use: null, manifest: { name: 'Refund report', description: '', main: 'main.js', settings: [] }, files: [{ path: 'main.js', size: 10, folder: false }] }),
     'scripts.read': (p) => ({ path: p.path, text: 'let a = 1;\n', hash: 'h1' }), 'scripts.runs': () => [],
