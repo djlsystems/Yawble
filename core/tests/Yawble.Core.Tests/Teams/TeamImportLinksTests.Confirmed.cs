@@ -157,7 +157,7 @@ public partial class TeamImportLinksTests
         TestContext.Current.TestOutputHelper?.WriteLine("READY " + item.ToJson().ToJsonString());
 
         // as a version before this one stored it
-        pc.Sql("UPDATE team_ready_items SET link_entry = json_remove(link_entry, '$.uses', '$.setup')");
+        pc.Sql("UPDATE team_ready_items SET link_entry = json_remove(link_entry, '$.uses', '$.setup') WHERE link_entry <> ''");
         var old = (await Item()).Link!;
         Assert.Null(old["setup"]!["uses"]);
         Assert.Null(old["setup"]!["authType"]);
