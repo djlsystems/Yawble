@@ -3103,9 +3103,42 @@ export interface LinkCandidate {
   match: 'same' | 'otherAccount' | 'unconfirmed' | 'nameOnly'; works: boolean;
 }
 /** An entry with its match. differs: same name and sort but another address, in the core's words. */
-export interface ImportLink extends LinkEntry { state: ImportLinkState; candidates: LinkCandidate[]; suggestedId: number | null; differs: string | null }
-/** The person's choice for one entry; an entry with none is left for later. withRules: take over the original's rules too. */
-export interface LinkChoice { key: string; targetId: number; withRules: boolean }
+export interface ImportLink extends LinkEntry {
+  state: ImportLinkState; candidates: LinkCandidate[]; suggestedId: number | null; differs: string | null;
+  /** What the guided setup starts from. Absent from an older core: then there is no guided setup. */
+  setup?: LinkSetup;
+}
+export type SetupConnectionKind = 'secret' | 'oauth' | 'website' | 'email';
+/** The Connection an integration of the file uses, as the file describes it. Text from the file, never trusted. */
+export interface LinkUses {
+  /** '' when it was hidden or cut (hidden then names label), as is note. */
+  name: string; connectionKind: SetupConnectionKind; account: string | null; fields: LinkField[]; note: string;
+  /** The parts that are not here, or not whole. */
+  hidden: string[];
+  imap: string | null; smtp: string | null;
+}
+/** What the guided setup fills its forms from. Text from the file, never trusted. */
+export interface LinkSetup {
+  /** Of an entry of type connection only. */
+  connectionKind: SetupConnectionKind | null;
+  address: string | null; command: string | null; args: string[]; imap: string | null; smtp: string | null; provider: string | null;
+  docsUrl: string | null; authType: string | null; authName: string | null;
+  /** Null when it uses none, or when that is not known (an item stored by an older version). */
+  uses: LinkUses | null;
+  /** The parts left empty above because something was left out of them or they were cut: address, args, label, docsUrl, authName. */
+  hidden: string[];
+  /** Why nothing may be filled in (hidden characters in the file's text), else null. When set, all the rest is null or empty. */
+  blocked: string | null;
+}
+/**
+ * The person's choice for one entry; an entry with none is left for later. withRules: take over the original's rules too.
+ * confirmedService: the service line of what the person set up at another address and confirmed, which need not be a candidate; never with withRules.
+ */
+export interface LinkChoice { key: string; targetId: number; withRules: boolean; confirmedService?: string }
+/** integrations.setupLook: the file that would run and the folder it would start in; nothing was started. install: the app's own instructions, null for a program it does not know. */
+export interface SetupLookResult { path: string | null; folder: string; install: { page: string; command: string | null } | null }
+/** integrations.linkTarget: one Connection or integration here, in the words a candidate has. */
+export type LinkTarget = Omit<LinkCandidate, 'match'>;
 
 /**
  * What importing a team file would do (teams.importPreview): nothing is changed; a blocking issue disables Import until a

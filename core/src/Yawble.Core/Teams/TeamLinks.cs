@@ -35,7 +35,14 @@ public sealed record LinkService(string? Address = null, string? Command = null,
 /// </summary>
 /// <param name="Connection">The key of the entry for the Connection it uses, or null.</param>
 public sealed record LinkEntryData(string Key, string Type, string Name, LinkService Service, string? Account, IReadOnlyList<LinkField> Fields, IReadOnlyList<string> Scopes,
-    string? Connection, IReadOnlyList<string> NeededBy, string Note, IReadOnlyList<string> Hidden, IReadOnlyList<string> Rules);
+    string? Connection, IReadOnlyList<string> NeededBy, string Note, IReadOnlyList<string> Hidden, IReadOnlyList<string> Rules)
+{
+    /// <summary>What the file says about how it is set up, cleaned; null in an older file.</summary>
+    public LinkFileSetup? Setup { get; init; }
+
+    /// <summary>The entry of the Connection it uses, kept with a stored Ready item (the file's other entries are gone by then). Never read from a manifest.</summary>
+    public LinkEntryData? Uses { get; init; }
+}
 
 /// <summary>
 /// The Connections and integrations a team uses, described for a team file (and for <c>teams.exportLinks</c>): one entry for each Connection, CLI,
@@ -119,11 +126,11 @@ public static class TeamLinks
             }
 
         if (Has(c, "mcp_servers"))
-            foreach (var (id, name, command, args, url, env, conn, note, all, team) in c.Query("""
-                SELECT s.id, s.name, s.command, s.args, s.url, s.env, s.connection_id, s.setup_note, s.enabled_all, EXISTS (SELECT 1 FROM mcp_server_teams t WHERE t.server_id = s.id AND t.team_id = $t)
+            foreach (var (id, name, command, args, url, env, conn, note, all, team, auth) in c.Query("""
+                SELECT s.id, s.name, s.command, s.args, s.url, s.env, s.connection_id, s.setup_note, s.enabled_all, EXISTS (SELECT 1 FROM mcp_server_teams t WHERE t.server_id = s.id AND t.team_id = $t), s.auth
                 FROM mcp_servers s WHERE $e = 1 OR s.enabled_all = 1 OR EXISTS (SELECT 1 FROM mcp_server_teams t WHERE t.server_id = s.id AND t.team_id = $t) ORDER BY s.name COLLATE NOCASE;
                 """, r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? null : r.GetString(4), r.GetString(5), r.IsDBNull(6) ? (long?)null : r.GetInt64(6),
-                    r.GetString(7), r.GetInt64(8) != 0, r.GetInt64(9) != 0), ("$t", teamId), ("$e", everything ? 1 : 0)))
+                    r.GetString(7), r.GetInt64(8) != 0, r.GetInt64(9) != 0, r.IsDBNull(10) ? null : r.GetString(10)), ("$t", teamId), ("$e", everything ? 1 : 0)))
             {
                 var hidden = new HashSet<string>(StringComparer.Ordinal);
                 LinkService service;
@@ -134,16 +141,18 @@ public static class TeamLinks
                     .Where(v => v.Name.Length > 0).Take(MaxFields)
                     .Select(v => new LinkField(TeamLinkClean.Cut(v.Name, MaxLabel), TeamLinkClean.Cut(v.Name, MaxLabel), v.Secret || TeamLinkClean.SecretName(v.Name))).ToList();
                 var rules = RulesOf(c, "mcp_rules", "server_id", id, teamId, hidden);
-                entries.Add(Build(Mcp, id, name, service, AccountOf(conn, connections, hidden), fields, [], Key(conn), [Linked(all, team)], note, hidden, rules));
+                var mcpAuth = ParseObject(auth);
+                entries.Add(Build(Mcp, id, name, service, AccountOf(conn, connections, hidden), fields, [], Key(conn), [Linked(all, team)], note, hidden, rules,
+                    new LinkFileSetup(AuthType: mcpAuth is null ? "none" : Str(mcpAuth, "type"), AuthName: mcpAuth is null ? null : Str(mcpAuth, "header"))));
                 Need(conn, "integration " + name);
             }
 
         if (Has(c, "apis"))
-            foreach (var (id, name, baseUrl, kind, conn, auth, note, all, team) in c.Query("""
-                SELECT a.id, a.name, a.base_url, a.kind, a.connection_id, a.auth, a.setup_note, a.enabled_all, EXISTS (SELECT 1 FROM api_teams t WHERE t.api_id = a.id AND t.team_id = $t)
+            foreach (var (id, name, baseUrl, kind, conn, auth, note, all, team, docs) in c.Query("""
+                SELECT a.id, a.name, a.base_url, a.kind, a.connection_id, a.auth, a.setup_note, a.enabled_all, EXISTS (SELECT 1 FROM api_teams t WHERE t.api_id = a.id AND t.team_id = $t), a.docs_url
                 FROM apis a WHERE $e = 1 OR a.enabled_all = 1 OR EXISTS (SELECT 1 FROM api_teams t WHERE t.api_id = a.id AND t.team_id = $t) ORDER BY a.name COLLATE NOCASE;
                 """, r => (r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetString(3), r.IsDBNull(4) ? (long?)null : r.GetInt64(4), r.IsDBNull(5) ? null : r.GetString(5),
-                    r.GetString(6), r.GetInt64(7) != 0, r.GetInt64(8) != 0), ("$t", teamId), ("$e", everything ? 1 : 0)))
+                    r.GetString(6), r.GetInt64(7) != 0, r.GetInt64(8) != 0, r.IsDBNull(9) ? null : r.GetString(9)), ("$t", teamId), ("$e", everything ? 1 : 0)))
             {
                 var hidden = new HashSet<string>(StringComparer.Ordinal);
                 var authJson = ParseObject(auth);
@@ -152,7 +161,8 @@ public static class TeamLinks
                 var provider = authJson is not null ? ProviderOf(authJson, hidden) : null;
                 var rules = RulesOf(c, "api_rules", "api_id", id, teamId, hidden);
                 entries.Add(Build(kind == "website" ? Website : Api, id, name, new LinkService(Address: address, Provider: provider), AccountOf(conn, connections, hidden), [], scopes, Key(conn),
-                    [Linked(all, team)], note, hidden, rules));
+                    [Linked(all, team)], note, hidden, rules,
+                    new LinkFileSetup(DocsUrl: docs, AuthType: authJson is null ? null : Str(authJson, "type"), AuthName: authJson is null ? null : Str(authJson, "name"))));
                 Need(conn, (kind == "website" ? "website " : "API ") + name);
             }
 
@@ -189,20 +199,21 @@ public static class TeamLinks
             var fields = Array(ParseArray(cr.FieldsJson)).OfType<JsonObject>().Take(MaxFields).Select(f =>
                 new LinkField(TeamLinkClean.Cut(TeamLinkClean.Text(Str(f, "key"), hidden, "label"), MaxLabel), TeamLinkClean.Cut(TeamLinkClean.Text(Str(f, "label"), hidden, "label"), MaxLabel),
                     f["secret"] is JsonValue sv && sv.TryGetValue<bool>(out var b) && b)).ToList();
-            result.Add(Build(Connection, cr.Id, cr.Name, ServiceOf(cr, hidden), AccountOf(cr.Id, connections, hidden), fields, [], null, needs.TryGetValue(cr.Id, out var users) ? users : [], cr.Note, hidden, []));
+            result.Add(Build(Connection, cr.Id, cr.Name, ServiceOf(cr, hidden), AccountOf(cr.Id, connections, hidden), fields, [], null, needs.TryGetValue(cr.Id, out var users) ? users : [], cr.Note, hidden, [],
+                new LinkFileSetup(ConnectionKind: cr.Kind)));
         }
         result.AddRange(entries);
         return [.. result.Take(MaxEntries)];
 
         LinkEntryData Build(string type, long id, string name, LinkService service, string? account, IReadOnlyList<LinkField> fields, IReadOnlyList<string> scopes, string? connection,
-            IReadOnlyList<string> neededBy, string note, HashSet<string> hidden, IReadOnlyList<string> rules)
+            IReadOnlyList<string> neededBy, string note, HashSet<string> hidden, IReadOnlyList<string> rules, LinkFileSetup? setup = null)
         {
             var label = TeamLinkClean.Cut(TeamLinkClean.Text(name, hidden, "label"), MaxName);
             var cleanNote = TeamLinkClean.Cut(TeamLinkClean.Text(note, hidden, "note"), MaxNote);
             var order = new[] { "address", "args", "account", "note", "label" };
             return new LinkEntryData(type + ":" + id.ToString(CultureInfo.InvariantCulture), type, label, service, account, [.. fields.Take(MaxFields)], [.. scopes.Take(MaxList)], connection,
                 [.. neededBy.Take(MaxNeededBy).Select(x => TeamLinkClean.Cut(TeamLinkClean.Text(x, hidden, "label"), MaxName))], cleanNote,
-                [.. order.Where(hidden.Contains)], [.. rules.Take(MaxList)]);
+                [.. order.Where(hidden.Contains)], [.. rules.Take(MaxList)]) { Setup = setup is null ? null : TeamLinkGuide.Clean(type, service, setup) };
         }
     }
 
@@ -314,13 +325,15 @@ public static class TeamLinks
             if (!string.IsNullOrEmpty(e.Service.Imap)) service["imap"] = e.Service.Imap;
             if (!string.IsNullOrEmpty(e.Service.Smtp)) service["smtp"] = e.Service.Smtp;
             if (!string.IsNullOrEmpty(e.Service.Provider)) service["provider"] = e.Service.Provider;
-            list.Add(new JsonObject
+            var entry = new JsonObject
             {
                 ["key"] = e.Key, ["type"] = e.Type, ["name"] = e.Name, ["service"] = service, ["account"] = e.Account,
                 ["fields"] = new JsonArray(e.Fields.Select(f => (JsonNode?)new JsonObject { ["key"] = f.Key, ["label"] = f.Label, ["secret"] = f.Secret }).ToArray()),
                 ["scopes"] = Strings(e.Scopes), ["connection"] = e.Connection, ["neededBy"] = Strings(e.NeededBy), ["note"] = e.Note,
                 ["hidden"] = Strings(e.Hidden), ["rules"] = Strings(e.Rules),
-            });
+            };
+            if (TeamLinkGuide.ToFile(e.Setup) is { } setup) entry["setup"] = setup;
+            list.Add(entry);
         }
         return list;
     }

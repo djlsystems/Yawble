@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
-import type { ImportLink, ImportPreviewAnswer, NotCarriedGroup } from '../../../shared/coreTypes';
+import type { ImportLink, ImportPreviewAnswer, LinkCandidate, NotCarriedGroup } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorCode, errorText, resolveApi } from '../api';
 import { leftOutLine, packageLine } from '../exportTeams';
@@ -8,7 +8,9 @@ import Modal from './Modal.vue';
 import BusyLabel from './BusyLabel.vue';
 import DependencyList from './DependencyList.vue';
 import LinkChoiceRow from './LinkChoiceRow.vue';
-import { candidateName, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
+import SetupEntryDialog from './SetupEntryDialog.vue';
+import { candidateName, entrySeen, linkSuffix, toChoices, useLinkChoices, type LinkPick } from '../linkChoices';
+import { nextToSetUp } from '../setupEntry';
 
 // Import team: pick a .yawble-team file, read its preview (the core changes nothing), settle what blocks it, import.
 // A name that another team on this computer already has (any letter case), or that shares a branch part with one, blocks
@@ -84,6 +86,41 @@ const willLink = computed(() => (linkStep.value ? linkChoices.chosen.value : [])
 const andLink = computed(() => linkSuffix(willLink.value.length));
 /** A new choice can settle what a refused start named, so its words go; the list still says what is missing. */
 function picked(link: ImportLink, pick: LinkPick) { linkChoices.setPick(link, pick); refused.value = ''; }
+
+// "Set up" on a row: the guided setup. There is no team yet, so what it makes becomes the row's choice and the import links it.
+const setting = ref<ImportLink | null>(null);
+function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string) {
+  // the entry as it is now: one that changed or went while the dialog was open gets no choice it was not made for
+  const now = links.value?.find((l) => l.key === link.key);
+  if (!now || entrySeen(now) !== entrySeen(link)) {
+    throw new Error('The file being imported changed. It is saved on this computer; choose it in the list.');
+  }
+  linkChoices.setUp(now, target, confirmedService);
+  setUpLinked = true;
+  refused.value = '';
+}
+// What was made is on this computer now: the preview is read again, so that it is listed among the choices (saved but not
+// linked) or is the candidate it has become (then its allow rules can be ticked, and no confirmed service is sent).
+let setUpLinked = false;
+function readAfterSetUp(left = false) {
+  if (left || setUpLinked) checkAgain();
+  setUpLinked = false;
+}
+function setUpClosed(left: boolean) {
+  setting.value = null;
+  readAfterSetUp(left);
+}
+function setUpNext(link: ImportLink) {
+  setting.value = link;
+  readAfterSetUp();
+}
+const nextSetUp = computed(() => (setting.value
+  ? nextToSetUp(links.value ?? [], setting.value.key, (l) => !!linkChoices.chosenOf(l))
+  : null));
+const setUpId = (l: ImportLink) => {
+  const c = linkChoices.chosenOf(l);
+  return c?.confirmedService !== undefined ? c.target.id : null;
+};
 
 let seq = 0;
 let readPath = '';
@@ -311,7 +348,7 @@ function notCarriedLine(g: NotCarriedGroup): string {
             <p v-if="preview.linksOld" class="small warn" data-test="import-links-old">This file is from an older version and gives only their names. Check that each one is the same service.</p>
             <ul class="links">
               <li v-for="l in links" :key="l.key">
-                <LinkChoiceRow :link="l" :pick="linkChoices.pickOf(l)" :disabled="importing || newFile" @pick="picked(l, $event)" />
+                <LinkChoiceRow :link="linkChoices.viewOf(l)" :pick="linkChoices.pickOf(l)" :set-up-id="setUpId(l)" :disabled="importing || newFile" @pick="picked(l, $event)" @set-up="setting = l" />
               </li>
             </ul>
           </section>
@@ -348,6 +385,8 @@ function notCarriedLine(g: NotCarriedGroup): string {
         </div>
     </div>
   </Modal>
+  <SetupEntryDialog v-if="setting" :key="setting.key" :api="api" :link="setting" linked-text="it will be linked when you import." :next="nextSetUp"
+    :link-it="(target, service) => setUpDone(setting!, target, service)" @next="setUpNext" @close="setUpClosed" />
 </template>
 
 <style scoped>

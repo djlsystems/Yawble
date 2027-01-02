@@ -191,6 +191,8 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
         // one of the candidates at that moment are refused (bad_link) before anything is imported; a missing Connection whose entry has such a
         // choice does not refuse the import. An entry with no choice is left for later: it is an item (kind notLinked, with link) in
         // teams.readyChecklist; so is a link that failed, with the reason in fails. withRules is passed through; the rules are applied by a later step.
+        // A choice may carry confirmedService: the service line of what the person set up at another address and confirmed. That target need not be a
+        // candidate, but must be of the entry's type and still have that line (else bad_link), and never takes rules (bad_link with withRules).
         routes.Change("teams.importApply", async (p, ct) => ImportJson(await bus.ImportTeamAsync(p.Str("path"), p.OptStr("name"), ct, ImportSecretsOf(p), p.Flag("goAheadAnyway"), p.OptStr("key"), p.Flag("asCopy"), LinkingOf(p))));
         // packageProgress: {} -> { op: export|import, step, percent: 0-100, running } of the latest export or import, or { op: null } when
         // none ran; step done, failed or cancelled ends it. Answers while the work runs (it does not wait on the bus gate); the shell polls it.
@@ -306,12 +308,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             catch (Teams.MoveRemoveRefused e) { throw new RpcException(e.Code, e.Message); }
         });
         // An item with link (an entry of the file the team came from, matched against this computer now; at most one item per link.key) is linked
-        // here: { teamId, key, targetId, withRules } -> { ok: true }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
+        // here: { teamId, key, targetId, withRules } -> { ok: true, notes: string[] }, or refused: no_such_item, bad_link (targetId is not a candidate now), link_failed
         // (the reason is the message). The same link, checks and audit entry as by hand; a CLI must already be set up here. The item goes once linked.
+        // notes: a line for each allowed action that withRules asked for and was not added; [] when all were.
+        // confirmedService?: as in a choice of importStart.
         routes.Change("teams.readyLink", async (p, ct) =>
         {
-            await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct);
-            return new JsonObject { ["ok"] = true };
+            var notes = await bus.ReadyLinkAsync(await TeamIdAsync(p, ct), p.Str("key"), p.Long("targetId"), p.Flag("withRules"), ct, ConfirmedServiceOf(p["confirmedService"]));
+            return new JsonObject { ["ok"] = true, ["notes"] = new JsonArray([.. notes.Select(n => (JsonNode?)n)]) };
         });
         // The person says that the value this computer already has for a Connection is right: { teamId, name } -> { ok: true }, or refused: no_such_item
         // (the Ready box lists nothing for that name), no_value (no value is here to keep). Takes the entry a move left for it away and does NOT confirm
@@ -352,10 +356,14 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
                 || o["targetId"] is not JsonValue t || !t.TryGetValue<long>(out var target)
                 || (o["withRules"] is { } w && !(w is JsonValue wv && wv.TryGetValue<bool>(out _))))
                 throw new Ipc.RpcException("bad_params", "links is a list of { key, targetId, withRules }");
-            choices.Add(new Teams.LinkChoice(key, target, o["withRules"]?.GetValue<bool>() ?? false));
+            choices.Add(new Teams.LinkChoice(key, target, o["withRules"]?.GetValue<bool>() ?? false, ConfirmedServiceOf(o["confirmedService"])));
         }
         return new Teams.ImportLinking(choices);
     }
+
+    /// <summary>The optional <c>confirmedService</c> of a choice: null is unset, anything but text is refused.</summary>
+    private static string? ConfirmedServiceOf(JsonNode? node) => node is null ? null
+        : node is JsonValue v && v.TryGetValue<string>(out var s) ? s : throw new Ipc.RpcException("bad_params", "confirmedService is a text");
 
     /// <summary>One background op as the contract's Op object.</summary>
     internal static JsonObject PackageOpJson(Bus.PackageOpInfo o) => new()

@@ -97,6 +97,19 @@ internal static partial class TeamLinkClean
         return cut >= 0 ? c[(cut + 1)..] : c;
     }
 
+    private static readonly string[] WindowsEndings = [".exe", ".cmd", ".bat", ".com"];
+
+    /// <summary>
+    /// A program's name without one Windows ending (.exe, .cmd, .bat, .com, any letter case): the name it is looked up by on any computer.
+    /// A name that is only an ending stays as it is, and other dots stay (python3.12, my.tool).
+    /// </summary>
+    public static string WithoutWindowsEnding(string name)
+    {
+        foreach (var ending in WindowsEndings)
+            if (name.Length > ending.Length && name.EndsWith(ending, StringComparison.OrdinalIgnoreCase)) return name[..^ending.Length];
+        return name;
+    }
+
     // ---- an address
 
     /// <summary>An address with its user:password, its secret query values, its secret path segments and its fragment taken out. Text that is no address is cleaned as text.</summary>

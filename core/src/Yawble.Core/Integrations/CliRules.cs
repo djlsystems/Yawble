@@ -264,6 +264,9 @@ public static class GitFloor
         : options.FirstOrDefault(o => o.StartsWith(name, StringComparison.Ordinal));
 }
 
+/// <summary>The app's own install instructions for a CLI: the maker's page, and the one command when there is one.</summary>
+public sealed record CliInstallText(string Page, string? Command);
+
 /// <summary>The CLIs the app knows well. Others can be enabled by name; they start from "ask for everything".</summary>
 public static class CliCatalog
 {
@@ -377,6 +380,24 @@ public static class CliCatalog
 
     public static CliEntry? Of(string name) => Known.FirstOrDefault(k => string.Equals(k.Name, name, StringComparison.OrdinalIgnoreCase));
 
+    /// <summary>
+    /// How the person installs a known CLI on that system: its maker's page and, where one command does it, that command (Linux: the page only, each
+    /// distribution has its own steps). Shown, never run. Null for a CLI that is not in <see cref="Known"/>.
+    /// </summary>
+    public static CliInstallText? InstallOf(string name, CliLookupOs os) => (name.Trim().ToLowerInvariant(), os) switch
+    {
+        ("gh", CliLookupOs.Windows) => new("https://cli.github.com", "winget install --id GitHub.cli --exact --source winget"),
+        ("gh", CliLookupOs.Mac) => new("https://cli.github.com", "brew install gh"),
+        ("gh", _) => new("https://github.com/cli/cli/blob/trunk/docs/install_linux.md", null),
+        ("git", CliLookupOs.Windows) => new("https://git-scm.com/downloads", "winget install --id Git.Git --exact --source winget"),
+        ("git", CliLookupOs.Mac) => new("https://git-scm.com/downloads", "brew install git"),
+        ("git", _) => new("https://git-scm.com/downloads", null),
+        ("az", CliLookupOs.Windows) => new("https://learn.microsoft.com/cli/azure/install-azure-cli-windows", "winget install --id Microsoft.AzureCLI --exact --source winget"),
+        ("az", CliLookupOs.Mac) => new("https://learn.microsoft.com/cli/azure/install-azure-cli-macos", "brew install azure-cli"),
+        ("az", _) => new("https://learn.microsoft.com/cli/azure/install-azure-cli-linux", null),
+        _ => null,
+    };
+
     /// <summary>The CLIs that make the agents' pull requests (pr_open / pr_status): gh (GitHub), glab (GitLab), az (Azure DevOps, az repos).</summary>
     public static readonly IReadOnlyList<string> PullRequestClis = ["gh", "glab", "az"];
 
@@ -400,7 +421,7 @@ public static class CliCatalog
         [("--version", Decisions.Allow), ("version", Decisions.Allow), ("--help", Decisions.Allow), ("* --help", Decisions.Allow),
          .. MakesPullRequests(name) ? new[] { ("pr_status*", Decisions.Allow), ("pr_open*", Decisions.Ask) } : []], HelpFlag: "--help");
 
-    /// <summary>System and destructive programs that can never be added as a CLI integration (Ruling 11), compared without .exe/.cmd/.bat.</summary>
+    /// <summary>System and destructive programs that can never be added as a CLI integration (Ruling 11), compared without .exe/.cmd/.bat/.com.</summary>
     private static readonly HashSet<string> Denied = new(StringComparer.OrdinalIgnoreCase)
     {
         "shutdown", "restart", "format", "diskpart", "bcdedit", "reg", "del", "erase", "rd", "rmdir", "rm", "taskkill", "sc", "net", "vssadmin",
@@ -410,10 +431,7 @@ public static class CliCatalog
     /// <summary>Why a name cannot be added as a CLI integration (a system or destructive program), or null.</summary>
     public static string? Refused(string name)
     {
-        var n = (name ?? "").Trim();
-        foreach (var ext in new[] { ".exe", ".cmd", ".bat" })
-            if (n.EndsWith(ext, StringComparison.OrdinalIgnoreCase)) { n = n[..^ext.Length]; break; }
-        return Denied.Contains(n)
+        return Denied.Contains(Teams.TeamLinkClean.WithoutWindowsEnding((name ?? "").Trim()))
             ? $"'{name}' is a system program that can shut down, erase or reconfigure this computer: it cannot be added as an integration"
             : null;
     }

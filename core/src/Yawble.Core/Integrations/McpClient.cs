@@ -16,15 +16,28 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
     private readonly SemaphoreSlim _start = new(1, 1);
     private readonly ConcurrentDictionary<long, TaskCompletionSource<JsonObject>> _waiting = new();
     private IntegrationChild? _process;
+    /// <summary>The file (or, when the lookup found none, the bare name) the process was started from.</summary>
+    private string? _startedFrom;
     private long _nextId;
     private readonly StringBuilder _stderr = new();
 
     /// <summary>The server's tools as it lists them (name, description, inputSchema).</summary>
-    public async Task<JsonArray> ListToolsAsync(CancellationToken ct)
+    public Task<JsonArray> ListToolsAsync(CancellationToken ct) => ListToolsAsync(null, ct);
+
+    /// <summary>
+    /// As <see cref="ListToolsAsync(CancellationToken)"/>, from the program the person approved only: <paramref name="approved"/> (a file) is what is
+    /// started, without looking it up again; a server already running from another file is refused (<c>program_changed</c>), never asked. Null: any.
+    /// </summary>
+    internal async Task<JsonArray> ListToolsAsync(string? approved, CancellationToken ct)
     {
-        var result = await RequestAsync("tools/list", new JsonObject(), ct);
+        var process = await EnsureStartedAsync(approved, ct);
+        var result = await SendAsync(process, "tools/list", new JsonObject(), ct);
         return result["tools"] as JsonArray ?? [];
     }
+
+    /// <summary>Whether this client is for that command with exactly those arguments, and what it runs now, if anything, was started from that file.</summary>
+    internal bool IsFor(string file, string forCommand, IReadOnlyList<string> forArgs) =>
+        command == forCommand && args.SequenceEqual(forArgs, StringComparer.Ordinal) && (_process is not { HasExited: false } || _startedFrom == file);
 
     /// <summary>Calls a tool: its content as text, and whether the server said it failed.</summary>
     public async Task<(string Text, bool IsError)> CallToolAsync(string tool, JsonObject arguments, CancellationToken ct)
@@ -37,13 +50,12 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
 
     private async Task<JsonObject> RequestAsync(string method, JsonObject p, CancellationToken ct)
     {
-        await EnsureStartedAsync(ct);
-        return await SendAsync(method, p, ct);
+        var process = await EnsureStartedAsync(null, ct);
+        return await SendAsync(process, method, p, ct);
     }
 
-    private async Task<JsonObject> SendAsync(string method, JsonObject p, CancellationToken ct)
+    private async Task<JsonObject> SendAsync(IntegrationChild process, string method, JsonObject p, CancellationToken ct)
     {
-        var process = _process ?? throw new InvalidOperationException("the MCP server is not running");
         var id = Interlocked.Increment(ref _nextId);
         var waiting = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         _waiting[id] = waiting;
@@ -74,14 +86,15 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
         if (env is null || !env.Keys.Any(k => string.Equals(k, "PATH", StringComparison.Ordinal))) CliLookup.ExtendChildPath(environment, program, host);
     }
 
-    private async Task EnsureStartedAsync(CancellationToken ct)
+    /// <summary>The running server, started first when it is not. With <paramref name="approved"/>: that file, or a refusal when another one runs.</summary>
+    private async Task<IntegrationChild> EnsureStartedAsync(string? approved, CancellationToken ct)
     {
-        if (_process is { HasExited: false }) return;
+        if (approved is null && _process is { HasExited: false } running) return running;
         await _start.WaitAsync(ct);
         try
         {
-            if (_process is { HasExited: false }) return;
-            var psi = new ProcessStartInfo(CliRunner.Find(command) ?? command)
+            if (_process is { HasExited: false } now) return approved is null || _startedFrom == approved ? now : throw IntegrationService.ProgramChanged();
+            var psi = new ProcessStartInfo(approved ?? CliRunner.Find(command) ?? command)
             {
                 RedirectStandardInput = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
                 StandardOutputEncoding = new UTF8Encoding(false), StandardErrorEncoding = Encoding.UTF8,
@@ -101,8 +114,9 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
             }, TaskScheduler.Default);
             process.BeginReading(OnLine, l => { if (l is not null) lock (_stderr) { if (_stderr.Length < 8000) _stderr.AppendLine(l); } });
             _process?.Dispose();
+            _startedFrom = psi.FileName;
             _process = process;
-            var init = await SendAsync("initialize", new JsonObject
+            var init = await SendAsync(process, "initialize", new JsonObject
             {
                 ["protocolVersion"] = "2025-06-18",
                 ["capabilities"] = new JsonObject(),
@@ -114,6 +128,7 @@ public sealed class McpClient(string command, IReadOnlyList<string> args, IReadO
                 process.StandardInput.Flush();
             }
             log?.Invoke($"MCP server {command}: started ({init["serverInfo"]?["name"]?.GetValue<string>() ?? "?"})");
+            return process;
         }
         finally
         {

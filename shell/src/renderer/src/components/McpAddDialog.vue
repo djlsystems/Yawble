@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import { useEscapeClose } from '../escapeClose';
 import type { Connection, McpSaveParams } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
-import { errorText, resolveApi } from '../api';
+import { errorCode, errorText, resolveApi } from '../api';
+import type { McpSetup } from '../setupEntry';
 import { ConnectionDialog } from '../lazy';
 import { SIGN_IN_AT_COMPUTER } from '../atComputer';
 import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
@@ -14,9 +15,16 @@ import { READ_ONLY_TITLE, readOnly } from '../remoteAccess';
  * Add an MCP server: import what Claude Code, Claude Desktop, Cursor or VS Code already have, or fill a simple form (on this computer, or
  * a remote URL), or paste a config and let the form fill itself. Secrets are typed into masked boxes (or a Connection is picked) and are
  * never shown back in full; an import is made by key, so this screen never holds a candidate's secret.
+ * With `setup` it is the form inside the guided setup's dialog: no import and no paste, the program or address as the person
+ * confirmed it, and the check runs exactly the program in `expectPath` (the `approval` slot shows it).
  */
-const props = defineProps<{ api?: YawbleApi }>();
-const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void; (e: 'discover', name: string): void }>();
+const props = defineProps<{ api?: YawbleApi; setup?: McpSetup }>();
+const emit = defineEmits<{
+  (e: 'close'): void; (e: 'saved', name: string): void; (e: 'discover', name: string): void;
+  /** Embedded only. done: the server answered; connection: one was made here; changed: what would run is not the approved file. */
+  (e: 'done', sent: McpSaveParams): void; (e: 'connection', c: Connection): void; (e: 'changed'): void; (e: 'busy', on: boolean): void;
+}>();
+const setup = props.setup;
 const api = resolveApi(props.api);
 /** Imports, a remote server's sign-in and secret values: not in a read-only view (a Visitor). */
 const remote = computed(() => readOnly.value);
@@ -47,7 +55,7 @@ const sourcesText = (c: Candidate) => `from ${c.sources.join(', ')}`;
 /** The first scan of this computer's MCP configs has answered (the import box shows the loading state until then). */
 const scanned = ref(false);
 async function scan() {
-  if (remote.value) return;
+  if (remote.value || setup) return;
   try { candidates.value = await (api.call('integrations.mcpImportScan', {}) as Promise<Candidate[]>); } catch { candidates.value = []; } finally { scanned.value = true; }
 }
 async function importSelected() {
@@ -63,28 +71,37 @@ async function importSelected() {
       ...(r.alreadyAdded ?? []).map((n) => `${n} was already added`),
       ...(r.missing ?? []).map(() => 'One server is no longer in its config file'),
     ];
-    if (imported.value.length) emit('saved');
+    if (imported.value.length) emit('saved', imported.value[0]!);
     await scan();
   } catch (e) { error.value = errorText(e); }
   finally { importing.value = false; }
 }
 
 // ---- the form
-const mode = ref<'local' | 'remote'>('local');
-const name = ref('');
-const command = ref('');
-const argsText = ref('');
+const mode = ref<'local' | 'remote'>(setup?.remote ? 'remote' : 'local');
+const name = ref(setup?.savedName ?? setup?.name ?? '');
+// (embedded, the program and the address are the confirmed ones: saveParams takes them from `setup`)
+const command = ref(setup?.command ?? '');
+const argsText = ref(setup?.args.join('\n') ?? '');
 let nextRow = 1;
-const envRows = ref<EnvRow[]>([]);
-const url = ref('');
-const signIn = ref<'oauth' | 'token' | 'none'>('none');
+const envRows = ref<EnvRow[]>((setup?.env ?? []).map((e) => ({ id: nextRow++, name: e.name, value: '', secret: e.secret, needed: true })));
+const url = ref(setup?.url ?? '');
+const signIn = ref<'oauth' | 'token' | 'none'>(setup?.signIn ?? 'none');
 const token = ref('');
-const otherHeader = ref(false);
-const headerName = ref('');
+const otherHeader = ref(!!setup?.header || !!setup?.headerMissing);
+const headerName = ref(setup?.header ?? '');
 const connections = ref<Connection[]>([]);
 /** A website login signs in a website in this app's window, never an MCP server: not offered. */
-const mcpConnections = computed(() => connections.value.filter((c) => c.kind !== 'website'));
-const pickConnection = ref('');
+const mcpConnections = computed(() => connections.value.filter((c) => c.kind !== 'website' && (!setup?.uses || c.kind === setup.uses.connectionKind)));
+const pickConnection = ref(setup?.connection ? String(setup.connection.id) : '');
+/** The Connection the guided setup makes here: the file's name and fields, empty. */
+const usesKind = setup?.uses?.connectionKind ?? 'secret';
+const usesPrefill = setup?.uses ? {
+  name: setup.uses.name || setup.name,
+  fields: setup.uses.fields.map((f) => ({ key: f.key, label: f.label || f.key, secret: f.secret })),
+  ...(setup.uses.account?.includes('@') ? { address: setup.uses.account } : {}),
+} : undefined;
+const connectionBusy = ref(false);
 const newConnection = ref(false);
 const error = ref<string | null>(null);
 const info = ref<string | null>(null);
@@ -96,9 +113,14 @@ const needsToken = computed(() => mode.value === 'remote' && signIn.value === 't
 const usesConnection = computed(() => pickConnection.value !== '' && (needsToken.value || (mode.value === 'local' && hasSecretRow.value)));
 const existingNames = ref<string[]>([]);
 /** Set after the first successful save here: the name is then fixed (a second save is the same server). */
-const savedName = ref<string | null>(null);
+const savedName = ref<string | null>(setup?.savedName ?? null);
+/** Embedded: nothing is saved until the names here are known, so that no other server is changed. */
+const namesRead = ref(false);
+const namesFailed = ref('');
 watch([mode, signIn], () => { pickConnection.value = ''; });
 const blockedBy = computed(() => {
+  if (setup && !namesRead.value) return namesFailed.value ? `The servers here could not be listed: ${namesFailed.value}` : 'Reading the servers here…';
+  if (setup && mode.value === 'local' && !props.setup!.expectPath) return 'The program has not been found.';
   if (!name.value.trim()) return 'Give the server a name.';
   if (mode.value === 'local' && !command.value.trim()) return 'Give the command that starts the server.';
   if (mode.value === 'remote' && !url.value.trim()) return 'Give the server’s address.';
@@ -106,6 +128,9 @@ const blockedBy = computed(() => {
     if (envRows.value.some((r) => !r.name.trim())) return 'Each environment variable needs a name.';
     const missing = envRows.value.find((r) => r.value === '' && (r.needed || (r.secret && !remote.value)) && !(r.secret && usesConnection.value));
     if (missing) return missing.secret ? `Paste a value for ${missing.name} or pick a Connection.` : `Fill in ${missing.name} first.`;
+  } else if (setup && needsToken.value && otherHeader.value && !headerName.value.trim()) {
+    // never sent as another header without a word
+    return 'The name of the header that carries the token is missing: type it, or use Authorization: Bearer.';
   } else if (needsToken.value && token.value === '' && !usesConnection.value) return 'Paste the token or pick a Connection.';
   return null;
 });
@@ -116,6 +141,17 @@ function removeRow(id: number) { envRows.value = envRows.value.filter((r) => r.i
 async function loadConnections() {
   if (remote.value) return;
   try { connections.value = await api.call('integrations.connections', {}); } catch { connections.value = []; }
+}
+function connectionMade(c: Connection) {
+  connectionSaved(c);
+  newConnection.value = false;
+  emit('connection', c);
+}
+/** An OAuth sign-in answers with the id only: the Connection is read again. */
+async function connectionSignedIn(id: number) {
+  await loadConnections();
+  const c = connections.value.find((x) => x.id === id);
+  if (c) connectionMade(c);
 }
 function onPick(v: string) {
   if (v === 'new') { newConnection.value = true; return; }
@@ -181,14 +217,14 @@ function saveParams(): McpSaveParams {
   const p: McpSaveParams = { name: name.value.trim() };
   if (mode.value === 'remote') {
     p.transport = 'http'; // only a remote server carries one: the Cloud Link refuses a save with a transport on a local one
-    p.url = url.value.trim();
+    p.url = setup ? props.setup!.url : url.value.trim();
     if (!remote.value) {
       p.auth = signIn.value === 'oauth' ? { type: 'oauth' }
         : signIn.value === 'token' ? (otherHeader.value && headerName.value.trim() ? { type: 'header', header: headerName.value.trim() } : { type: 'bearer' })
           : { type: 'none' };
     }
   } else {
-    p.command = command.value.trim();
+    p.command = (setup ? props.setup!.command : command.value).trim();
     p.args = argsText.value.split('\n').map((a) => a.trim()).filter((a) => a.length);
     p.env = envRows.value.map((r) => (r.secret ? { name: r.name.trim(), secret: true } : { name: r.name.trim(), value: r.value, secret: false }));
   }
@@ -212,24 +248,30 @@ async function saveAndDiscover() {
   busy.value = 'Saving…';
   const server = name.value.trim();
   if (server !== savedName.value && existingNames.value.includes(server.toLowerCase())) {
-    error.value = `A server called ${server} already exists; edit it instead.`;
+    error.value = setup ? `A server called ${server} already exists here; give this one another name.` : `A server called ${server} already exists; edit it instead.`;
     busy.value = null;
     return;
   }
+  // what is saved and what is approved are one list
+  const sent = saveParams();
+  const approved = setup && mode.value === 'local' ? { expect: { path: props.setup!.expectPath!, command: sent.command!, args: sent.args! } } : {};
+  /** A core refusal without the secrets that were sent. */
+  const said = (e: unknown) => Object.values(sent.secrets ?? {}).reduce((msg, secret) => msg.replaceAll(secret, '…'), errorText(e));
   try {
-    await api.call('integrations.mcpSave', saveParams());
+    await api.call('integrations.mcpSave', sent);
     savedName.value = server;
     existingNames.value = [...existingNames.value, server.toLowerCase()];
-    emit('saved');
+    emit('saved', server);
     if (mode.value === 'remote' && signIn.value === 'oauth' && !remote.value) {
       busy.value = 'Finish signing in in your browser…';
       try { await api.call('integrations.mcpSignIn', { name: server }); }
-      catch (e) { error.value = `Saved, but signing in didn't finish: ${errorText(e)}. Press Save and discover to try again.`; return; }
+      catch (e) { error.value = `Saved, but signing in didn't finish: ${said(e)}. Press ${runWords.value} to try again.`; return; }
     }
     busy.value = 'Checking the server…';
-    try { await api.call('integrations.mcpCheck', { name: server }); }
+    try { await api.call('integrations.mcpCheck', { name: server, ...approved }); }
     catch (e) {
-      const msg = errorText(e);
+      if (setup && errorCode(e) === 'program_changed') { emit('changed'); return; }
+      const msg = said(e);
       if (mode.value === 'local') {
         const v = missingVariable(msg);
         if (v && !envRows.value.some((r) => r.name === v)) { addRow({ name: v, secret: true, needed: true }); error.value = `${msg} It is saved: fill in ${v} and save again.`; return; }
@@ -243,22 +285,32 @@ async function saveAndDiscover() {
       return;
     }
     token.value = '';
-    emit('discover', server);
-  } catch (e) { error.value = errorText(e); }
+    if (!setup) { emit('discover', server); return; }
+    for (const r of envRows.value) if (r.secret) r.value = '';
+    const { secrets: _gone, ...about } = sent;
+    emit('done', about);
+  } catch (e) { error.value = said(e); }
   finally { busy.value = null; }
 }
+const runWords = computed(() => (!setup ? 'Save and discover' : mode.value === 'local' ? 'Approve and run' : signIn.value === 'oauth' ? 'Sign in' : 'Save and check'));
+/** An OAuth sign-in opens a browser on the computer: the guided setup has no button for it in a remote view. */
+const signInElsewhere = computed(() => !!setup && mode.value === 'remote' && signIn.value === 'oauth' && !!api.remote);
+watch([busy, connectionBusy], () => emit('busy', !!busy.value || connectionBusy.value));
+onBeforeUnmount(() => { token.value = ''; for (const r of envRows.value) if (r.secret) r.value = ''; });
 
 async function loadNames() {
-  try { existingNames.value = (await api.call('integrations.mcpList', {})).map((s) => s.name.toLowerCase()); } catch { existingNames.value = []; }
+  try { existingNames.value = (await api.call('integrations.mcpList', {})).map((s) => s.name.toLowerCase()); namesRead.value = true; }
+  catch (e) { existingNames.value = []; namesFailed.value = errorText(e); }
 }
 onMounted(() => { void scan(); void loadConnections(); void loadNames(); });
-useEscapeClose(() => emit('close'));
+// embedded, the dialog around the form takes Escape
+if (!setup) useEscapeClose(() => emit('close'));
 </script>
 
 <template>
-  <div class="overlay" data-test="mcp-add-dialog" role="dialog" aria-modal="true" aria-label="Add MCP server">
-    <div class="box">
-      <header class="row head">
+  <div :class="setup ? 'embedded' : 'overlay'" data-test="mcp-add-dialog" :role="setup ? undefined : 'dialog'" :aria-modal="setup ? undefined : 'true'" :aria-label="setup ? undefined : 'Add MCP server'">
+    <div :class="{ box: !setup }">
+      <header v-if="!setup" class="row head">
         <h3 class="grow">Add MCP server</h3>
         <button data-test="mcp-add-close" @click="emit('close')">Close</button>
       </header>
@@ -266,6 +318,7 @@ useEscapeClose(() => emit('close'));
       <p v-if="info" class="warn small" data-test="mcp-add-info">{{ info }}</p>
 
       <section v-if="remote" class="muted small" data-test="mcp-import-remote">{{ remoteSentence }}</section>
+      <template v-else-if="setup" />
       <LoadingNote v-else-if="!scanned" text="Looking for MCP servers configured on this computer…" />
       <section v-else-if="candidates.length || imported.length" class="importbox" data-test="mcp-import">
         <b>Import from this computer</b>
@@ -293,7 +346,7 @@ useEscapeClose(() => emit('close'));
       </section>
 
       <section class="form" data-test="mcp-form">
-        <div class="row">
+        <div v-if="!setup" class="row">
           <fieldset class="row modes"><legend class="small">Where it runs</legend>
           <label class="check"><input v-model="mode" type="radio" value="local" data-test="mode-local" /> On this computer</label>
           <label class="check"><input v-model="mode" type="radio" value="remote" data-test="mode-remote" /> Remote (URL)</label></fieldset>
@@ -314,7 +367,7 @@ useEscapeClose(() => emit('close'));
         </label>
 
         <template v-if="mode === 'remote'">
-          <label class="small fld">Address
+          <label v-if="!setup" class="small fld">Address
             <input v-model="url" class="mono" placeholder="https://mcp.example.com/mcp" data-test="f-url" />
           </label>
           <fieldset v-if="!remote" class="signin-box" data-test="f-signin"><legend class="small">Sign-in</legend>
@@ -328,6 +381,7 @@ useEscapeClose(() => emit('close'));
                 <label v-else class="fld">Header name
                   <input v-model="headerName" class="mono" placeholder="X-API-Key" data-test="f-header" />
                 </label>
+                <button v-if="setup && otherHeader" type="button" class="link" data-test="usual-header" @click="otherHeader = false">use Authorization: Bearer instead</button>
               </div>
             </div>
             <label class="check small"><input v-model="signIn" type="radio" value="none" data-test="signin-none" /> No sign-in</label>
@@ -343,10 +397,10 @@ useEscapeClose(() => emit('close'));
         </template>
 
         <template v-else>
-          <label class="small fld">Command
+          <label v-if="!setup" class="small fld">Command
             <input v-model="command" class="mono" placeholder="e.g. npx" data-test="f-command" />
           </label>
-          <label class="small fld">Arguments, one per line
+          <label v-if="!setup" class="small fld">Arguments, one per line
             <textarea v-model="argsText" class="mono" rows="3" placeholder="-y&#10;@some/mcp-server" data-test="f-args"></textarea>
           </label>
           <div class="small"><b>Environment variables</b></div>
@@ -369,18 +423,24 @@ useEscapeClose(() => emit('close'));
           </div>
         </template>
 
+        <ConnectionDialog v-if="setup && newConnection" :api="api" embedded :start-kind="usesKind" :secret-only="usesKind === 'secret'" :prefill="usesPrefill"
+          @close="newConnection = false" @saved="connectionMade" @signed-in="connectionSignedIn" @busy="connectionBusy = $event" />
+        <slot name="approval" />
+        <p v-if="setup && blockedBy" class="small muted" data-test="f-blocked">{{ blockedBy }}</p>
         <div class="row">
           <span class="grow small muted" data-test="f-busy">{{ busy }}</span>
-          <button class="primary" :disabled="!!busy || !!blockedBy" :title="blockedBy ?? ''" data-test="save-discover" :aria-busy="!!busy" @click="saveAndDiscover"><BusyLabel :busy="!!busy" text="Working…">Save and discover</BusyLabel></button>
+          <button v-if="setup" type="button" data-test="setup-cancel" :disabled="!!busy || connectionBusy" @click="emit('close')">Cancel</button>
+          <button v-if="!setup || (!remote && !signInElsewhere)" class="primary" type="button" :disabled="!!busy || !!blockedBy || connectionBusy" :title="blockedBy ?? ''" data-test="save-discover" :aria-busy="!!busy" @click="saveAndDiscover"><BusyLabel :busy="!!busy" text="Working…">{{ runWords }}</BusyLabel></button>
         </div>
       </section>
-      <ConnectionDialog v-if="newConnection" :api="api" secret-only @close="newConnection = false" @saved="connectionSaved" />
+      <ConnectionDialog v-if="!setup && newConnection" :api="api" secret-only @close="newConnection = false" @saved="connectionSaved" />
     </div>
   </div>
 </template>
 
 <style scoped>
 .overlay { position: fixed; inset: 0; background: var(--backdrop); background-clip: padding-box; border-top: var(--own-bar-top) solid var(--backdrop); display: flex; align-items: flex-start; justify-content: center; padding: calc(var(--dialog-top) - var(--own-bar-top)) 16px 28px; overflow: auto; z-index: 50; }
+.embedded { min-width: 0; }
 .box { background: var(--surface); border-radius: 12px; padding: 14px 16px; width: min(760px, 100%); box-sizing: border-box; }
 h3 { margin: 0; font-size: 16px; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 4px 0; }

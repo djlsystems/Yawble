@@ -37,7 +37,7 @@ public sealed partial class IntegrationService : IAsyncDisposable
         "integrations.mcpImportScan" => McpImportScan(),
         "integrations.mcpParse" => McpParse(Str(p, "text")),
         "integrations.mcpImport" => McpImport(p),
-        "integrations.mcpCheck" => await McpCheckAsync(Str(p, "name"), ct),
+        "integrations.mcpCheck" => await McpCheckAsync(Str(p, "name"), ExpectedProgram(p), ct),
         "integrations.mcpSignIn" => await McpSignInAsync(Str(p, "name"), ct),
         "integrations.mcpEnable" => McpEnable(Str(p, "name"), p?["all"]?.GetValue<bool>(), OptLong(p, "teamId"), p?["on"]?.GetValue<bool>() ?? true),
         "integrations.mcpRemove" => await McpRemoveAsync(Str(p, "name"), p?["removeConnection"] is JsonValue rc && rc.TryGetValue<bool>(out var rcv) && rcv),
@@ -340,19 +340,21 @@ public sealed partial class IntegrationService : IAsyncDisposable
     }
 
     /// <summary>Starts the server (or reuses it), lists its tools and keeps them, so they can be offered and ruled on.</summary>
-    private async Task<JsonNode> McpCheckAsync(string name, CancellationToken ct)
+    /// <param name="expect">The program the person approved: refused (<c>program_changed</c>) before anything starts when it is not exactly what the server would run.</param>
+    private async Task<JsonNode> McpCheckAsync(string name, McpProgram? expect, CancellationToken ct)
     {
-        var tools = await ListAndStoreToolsAsync(name, ct);
+        var tools = await ListAndStoreToolsAsync(name, ct, expect);
         return new JsonObject { ["ok"] = true, ["tools"] = tools.Count };
     }
 
     /// <summary>The body of mcpCheck, shared with Discover: starts the server (or reuses it), lists its tools and stores them and the status line.</summary>
-    private async Task<JsonArray> ListAndStoreToolsAsync(string name, CancellationToken ct)
+    private async Task<JsonArray> ListAndStoreToolsAsync(string name, CancellationToken ct, McpProgram? expect = null)
     {
         var s = McpRow(name) ?? throw new ArgumentException($"no MCP server named '{name}'");
+        if (expect is not null) CheckProgram(s, expect);
         try
         {
-            var tools = await WithRefreshAsync(s, () => Client(s).ListToolsAsync(ct), ct);
+            var tools = expect is not null ? await ListApprovedToolsAsync(s, expect, ct) : await WithRefreshAsync(s, () => Client(s).ListToolsAsync(ct), ct);
             McpWorks(s);
             Exec("UPDATE mcp_servers SET tools = $t, status = $s, updated_at = $now WHERE id = $id;",
                 ("$t", tools.ToJsonString()), ("$s", $"running: {tools.Count} tool{(tools.Count == 1 ? "" : "s")}"), ("$now", Now()), ("$id", s.Id));
