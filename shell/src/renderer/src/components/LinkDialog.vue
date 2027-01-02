@@ -10,6 +10,7 @@ import LoadingNote from './LoadingNote.vue';
 import BusyLabel from './BusyLabel.vue';
 import LinkDevicesSection from './LinkDevicesSection.vue';
 import LinkOrgActionsSection from './LinkOrgActionsSection.vue';
+import MovePeersSection from './MovePeersSection.vue';
 import InfoTip from './InfoTip.vue';
 import { linkTips } from '../settingsTips';
 import { awaitingText, endedText, whenText } from '../linkEnded';
@@ -181,6 +182,12 @@ watch(attached, () => { void loadOffer(); });
 function cancelRequest() { return run('link.cancel'); }
 function dismissEnded() { return run('link.dismissEnded'); }
 
+/** Moved on by the person's own detach, which empties the list of compared computers: the list is then read again. */
+const peersRead = ref(0);
+async function detach() {
+  if (await run('link.forget')) peersRead.value++;
+}
+
 onMounted(async () => {
   off = api.onEvent((e) => {
     if (e.event === 'link.state') set(e.data as LinkStatus);
@@ -295,9 +302,9 @@ const stateText = computed(() => {
           </div>
         </div>
         <LinkDevicesSection :api="api" />
-        <LinkOrgActionsSection :api="api" @detach="run('link.forget')" />
+        <LinkOrgActionsSection :api="api" @detach="detach" />
         <div class="row">
-          <button class="danger" data-test="link-forget" :disabled="busy" @click="run('link.forget')"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
+          <button class="danger" data-test="link-forget" :disabled="busy" @click="detach"><BusyLabel :busy="doing === 'link.forget'" text="Detaching…">Detach this computer</BusyLabel></button>
         </div>
       </template>
 
@@ -322,6 +329,8 @@ const stateText = computed(() => {
           <button class="primary" data-test="link-attach" :disabled="busy || !url.trim()" @click="handOver = true">Attach to an organization</button>
         </div>
       </template>
+      <!-- The computers compared for team moves: also while this computer is not attached. -->
+      <MovePeersSection v-if="!handOver" :key="peersRead" :api="api" />
     </template>
   </Modal>
 </template>

@@ -31,6 +31,8 @@ function fake(start: Partial<LinkStatus> = {}) {
   const agent: { state: string | null } = { state: null };
   const api = {
     call: async (method: string, params?: any) => {
+      // The list of compared computers has its own tests (move-peers.test.ts) and is not part of the calls counted here.
+      if (method === 'teams.movePeers') return { deviceId: 'M4KTA7QXRB', peers: [] };
       calls.push({ method, params });
       if (method === 'credentials.status')
         return { claude: { mode: 'subscription' }, grok: { mode: 'login' }, ...(agent.state ? { yawbleAgent: { mode: 'yawbleCloud', cloud: { state: agent.state, message: null, siteHost: 'cloud.yawble.ai', orgName: 'Acme' } } } : {}) };
