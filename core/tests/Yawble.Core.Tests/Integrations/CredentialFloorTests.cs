@@ -92,6 +92,34 @@ public class CredentialFloorTests
         Assert.Equal(Decisions.Allow, CliRules.Decide(["s3", "ls"], null, [Allow("s3 ls*", "team")], []).Decision);
     }
 
+    [Theory]
+    [InlineData("secret", "x", "repos/o/r/actions/s%65cret")]
+    [InlineData("secrets", "x", "repos/o/r/actions/s%65crets%20")] // the decoded space does not make it free text
+    [InlineData("secret", "x", "%73ecret-scanning/alerts")]
+    [InlineData("token", "x", "a?b=t%6Fken")]
+    [InlineData("access key", "x", "acc%65ss%2Dkey")]
+    [InlineData("get key", "g%65t", "key")]
+    [InlineData("token", "x", "%2D%2Dtoken=a")]
+    [InlineData("token", "x", "--t%6Fken=a")]
+    [InlineData("config view --raw", "config", "vi%65w", "--r%61w")]
+    [InlineData("secret", "x", "100%/%zz/s%65cret/%ff")] // what is no %XX stays as it is
+    public void APercentEncodedWord_IsReadAsTypedAndDecoded(string word, params string[] args)
+    {
+        Assert.Equal(word, CredentialFloor.Check(args));
+        foreach (var entry in new[] { null, CliCatalog.Of("gh"), CliCatalog.Of("az"), CliCatalog.Generic("made-cli") })
+            Assert.Equal("floor", CliRules.Decide(args, entry, [Allow("*", "team")], [Allow("*", "global")]).Rule!.Layer);
+    }
+
+    [Fact]
+    public void Decoding_NeverLoosens_AndLeavesValuesAndOtherTextAlone()
+    {
+        Assert.Equal("sas", CredentialFloor.Check(["x", "sas%41"])); // the text as typed still counts: decoded, "sasA" is no hit
+        Assert.Null(CredentialFloor.Check(["search", "issues", "t%6Fken refresh"])); // free text as typed
+        Assert.Null(CredentialFloor.Check(["log", "--author=t%6Fkenizer", "--format=%H%x20%an"]));
+        Assert.Null(CredentialFloor.Check(["api", "repos/o/r/contents/a%20b.txt"]));
+        Assert.NotNull(CliRules.Problem("api repos/o/r/actions/s%65crets", Decisions.Allow)); // no allow rule the floor would refuse anyway
+    }
+
     [Fact]
     public void PerCliFloorsStillApply_AndTheUniversalOneComesFirst()
     {

@@ -36,6 +36,9 @@ public static class RememberChoice
 
     /// <summary>Always allow this passthrough line with any commit of the team's repository in place of its one sha (the ask's commitShape).</summary>
     public const string AlwaysCommit = "always-commit";
+
+    /// <summary>Always allow every read-only lookup (the ask's readOnlyLookup): in the asking team's own repositories, or in any repository.</summary>
+    public const string AlwaysReadTeam = "always-read-team", AlwaysReadAny = "always-read-any";
 }
 
 public sealed record DiscoverJob(string Cli, string State, int Found, int Walked, string Current, double Seconds, string? Error, DiscoverOutcome? Outcome);
@@ -450,13 +453,16 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
     /// Whether an ask can be remembered as an "always" row: false when it has no row (a flag first, or its stored action no longer
     /// holds: <see cref="ActionOf"/>, as <see cref="Remember"/> reads it) or the row reveals a sign-in.
     /// </summary>
-    public bool CanAlways(string cliName, IReadOnlyList<string> args, string? action)
+    public bool CanAlways(string cliName, IReadOnlyList<string> args, string? action) => AlwaysProblem(cliName, args, action) is null;
+
+    /// <summary>Why an ask cannot be remembered as an "always" row, in one sentence, or null when it can (<see cref="CanAlways"/>).</summary>
+    public string? AlwaysProblem(string cliName, IReadOnlyList<string> args, string? action)
     {
         var name = CheckName(cliName);
-        if (IntegrationId(name) is not { } id) return false;
-        if (ActionOf(name, args, action) is not { } path) return false;
+        if (IntegrationId(name) is not { } id) return "This command line tool is no longer set up.";
+        if (ActionOf(name, args, action) is not { } path) return "The app cannot tell exactly which command this is.";
         var (_, locked, group) = ClassOf(id, name, CliCatalog.Of(name) ?? CliCatalog.Generic(name), path);
-        return !locked && !group;
+        return locked ? "This reveals or changes a sign-in." : group ? "This names a group of commands, not one command." : null;
     }
 
     /// <summary>
@@ -535,6 +541,26 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             ("$i", id), ("$t", teamId), ("$p", shape), ("$d", Decisions.Allow), ("$now", now));
         tx.Commit();
         return shape;
+    }
+
+    /// <summary>
+    /// Remembers "Always allow read-only lookups" for a team or every team (null): an allow rule on gh with one of the two patterns of
+    /// <see cref="ReadOnlyLookups"/>, replacing the same pattern at that scope. The caller checked that the ask is such a lookup.
+    /// </summary>
+    public string RememberLookups(string cliName, long? teamId, string pattern)
+    {
+        var name = CheckName(cliName);
+        var id = IntegrationId(name) ?? throw new ArgumentException($"{name} is not set up yet");
+        if (teamId is { } t && !_store.TeamExists(t)) throw new ArgumentException($"no team {t}");
+        if (ReadOnlyLookups.KindOf(pattern) is null) throw new ArgumentException("this is not a rule for read-only lookups");
+        var now = _clock.GetUtcNow().ToString("O", CultureInfo.InvariantCulture);
+        using var c = _store.Open();
+        using var tx = c.BeginTransaction();
+        c.Exec(tx, "DELETE FROM integration_rules WHERE integration_id = $i AND team_id IS $t AND pattern = $p COLLATE NOCASE;", ("$i", id), ("$t", teamId), ("$p", pattern));
+        c.Exec(tx, "INSERT INTO integration_rules (integration_id, team_id, pattern, decision, created_at) VALUES ($i, $t, $p, $d, $now);",
+            ("$i", id), ("$t", teamId), ("$p", pattern), ("$d", Decisions.Allow), ("$now", now));
+        tx.Commit();
+        return pattern;
     }
 
     /// <summary>The MCP twin of <see cref="Remember"/>: the row is the tool, classified from its annotations if the server listed it.</summary>
@@ -685,7 +711,11 @@ public sealed partial class DiscoverService(string connectionString, Func<IComma
             ["suggested"] = n.Suggested, ["defaultDecision"] = n.DefaultDecision, ["teamDecision"] = n.TeamDecision, ["effective"] = n.Effective, ["origin"] = n.Origin,
             ["tag"] = n.Tag, ["method"] = n.Method, ["route"] = n.Route,
         }).ToArray()),
-        ["otherRules"] = new JsonArray(c.OtherRules.Select(r => (JsonNode?)new JsonObject { ["id"] = r.Id, ["teamId"] = r.TeamId, ["pattern"] = r.Pattern, ["decision"] = r.Decision }).ToArray()),
+        ["otherRules"] = new JsonArray(c.OtherRules.Select(r =>
+        {
+            var o = new JsonObject { ["id"] = r.Id, ["teamId"] = r.TeamId, ["pattern"] = r.Pattern, ["decision"] = r.Decision };
+            return (JsonNode?)(c.Kind == "cli" ? IntegrationService.WithRuleKind(o, c.Cli, r.Pattern) : o);
+        }).ToArray()),
     };
 
     public static JsonNode ToJson(DiscoverJob? j) => j is null ? new JsonObject { ["state"] = "idle" } : new JsonObject
