@@ -249,6 +249,9 @@ public class AuditClassificationTests
         "teams.moveRemoveCreated",
         // The person compared the key code of a move with secrets: Same or Not the same (the row holds no code).
         "teams.moveKeyAnswer",
+        // The send question of a move with secrets answered, and a compared computer forgotten.
+        "teams.moveSecretsAnswer",
+        "teams.movePeerForget",
         // A team renamed (its key, folder and branches stay).
         "teams.rename",
         // The release setup checklist: Check again runs the check task (asked as any program), and its line action updates the checkout.

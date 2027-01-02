@@ -158,6 +158,7 @@ public partial class TeamMoveCreatesTests : IDisposable
         public Task<IReadOnlyList<int>> SealAsync(string moveId, CancellationToken ct) => Task.FromResult<IReadOnlyList<int>>([]);
         public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
         public void KeyAnswered(string moveId, bool same) { }
+        public void PairAnswered(string moveId, bool confirmed) { }
         public Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct) => Task.FromResult(Parts[n]);
         public void Ready(MoveReady ready) => Readies.Add(ready);
 

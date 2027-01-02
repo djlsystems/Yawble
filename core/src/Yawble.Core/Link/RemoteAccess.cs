@@ -413,7 +413,7 @@ public static class RemoteAccess
     public static readonly IReadOnlySet<string> MoveWindowOnly = new HashSet<string>(StringComparer.Ordinal)
     {
         "teams.moveKeyPending", "teams.moveKeyAnswer", "integrations.aliasRemove", "teams.moveRemovePreview", "teams.moveRemoveCreated",
-        "teams.readyKeepValue",
+        "teams.readyKeepValue", "teams.moveSecretsAnswer", "teams.movePeers", "teams.movePeerForget",
     };
 
     /// <summary>What a cloud viewer reads for one of those calls.</summary>

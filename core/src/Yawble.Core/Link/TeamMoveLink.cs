@@ -37,9 +37,15 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
     public const string FinishType = "teams.moveFinish";
     public const string KeyCheckType = "teams.moveKeyCheck";
 
+    // The comparison of the two computers' long-lived keys: the source's key and commitment, the target's key and challenge, the source's random value.
+    public const string KeysType = "teams.moveKeys";
+    public const string PairType = "teams.movePair";
+    public const string PairCheckType = "teams.movePairCheck";
+
     /// <summary>Every request the cloud sends a computer for a move, as source or target.</summary>
     public static bool IsSourceMessage(string? type) =>
-        type is BeginType or ExportType or CancelType or StateType or PreviewType or ImportType or ActivateType or FinishType or KeyCheckType;
+        type is BeginType or ExportType or CancelType or StateType or PreviewType or ImportType or ActivateType or FinishType or KeyCheckType
+            or KeysType or PairType or PairCheckType;
 
     /// <summary>Every message the cloud sends this link: the move requests and the answer to move.ask.</summary>
     public static bool IsSiteMessage(string? type) => IsSourceMessage(type) || type == AskResultType;
@@ -90,9 +96,10 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         Volatile.Read(ref _asked)?.TrySetResult(ids);
     }
 
-    // A move this computer holds as a target; anything else is the source's (which answers restored or none for an unknown one).
+    // A move this computer holds as a target, or was told of before its import; anything else is the source's (which answers restored or none for
+    // an unknown one).
     private bool IsTargetMove(string moveId) =>
-        target is not null && moveId.Length > 0 && source.StateOf(moveId) == "none" && target.StateOf(moveId) != "none";
+        target is not null && moveId.Length > 0 && source.StateOf(moveId) == "none" && (target.StateOf(moveId) != "none" || target.ExpectsMove(moveId));
 
     public async Task<JsonObject> HandleAsync(JsonObject message, CancellationToken ct)
     {
@@ -104,7 +111,7 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
         {
             if (!allowed()) throw new MoveRefusal("not_allowed", "Team moves is off on this computer");
             // links: this move creates Connections and integrations. Checked here, before anything is read or changed, whatever the cloud thinks was confirmed.
-            var links = type is PreviewType or ExportType or ImportType or KeyCheckType && Flag(message, "links");
+            var links = type is PreviewType or ExportType or ImportType or KeyCheckType or PairType && Flag(message, "links");
             if (links && linksAllowed?.Invoke() != true)
                 throw new MoveRefusal("not_allowed", "what Team moves covers now is not confirmed on this computer, so a move creates nothing here and reads no Connections");
             switch (type)
@@ -120,7 +127,28 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                     break;
                 case KeyCheckType:
                     // ok says "shown", not "confirmed"; the cloud asks again every few seconds until the person answers, and only the first is logged.
-                    logged = await source.KeyCheckAsync(moveId, Text(message, "secretsKey"), Text(message, "teamUid") ?? "", Text(message, "target"), ct, links);
+                    logged = await source.KeyCheckAsync(moveId, Text(message, "secretsKey"), Text(message, "teamUid") ?? "", Text(message, "target"), ct, links,
+                        Text(message, "secretsKeySignature"));
+                    break;
+                // The three steps of the comparison are sent again on every pass: only the first of each is logged.
+                case KeysType:
+                    var (moveKey, commit, firstKeys) = await source.MoveKeysAsync(moveId, Text(message, "teamUid") ?? "", ct);
+                    answer["moveKey"] = moveKey;
+                    answer["commit"] = commit;
+                    logged = firstKeys;
+                    break;
+                case PairType:
+                    var secretsToo = false;
+                    if (message.ContainsKey("secrets") && !(message["secrets"] is JsonValue s && s.TryGetValue(out secretsToo)))
+                        throw new MoveRefusal("bad_request", "secrets is neither true nor false");
+                    var (paired, sourceRandom, firstPair) = source.MovePair(moveId, Text(message, "teamUid") ?? "", Text(message, "targetName"), Text(message, "targetId"),
+                        Text(message, "targetKey"), Text(message, "challenge"), Flag(message, "targetPaired"), secretsToo, links);
+                    answer["paired"] = paired;
+                    if (sourceRandom is not null) answer["sourceRandom"] = sourceRandom;
+                    logged = firstPair;
+                    break;
+                case PairCheckType:
+                    logged = (target ?? throw new MoveRefusal("not_legal", "this computer is not a target")).PairCheck(moveId, Text(message, "sourceRandom"));
                     break;
                 case ExportType:
                     // secretsKey: the target's one-time public key; with it the team's secrets go sealed to it when the person confirmed it, without it none go.
@@ -153,7 +181,8 @@ public sealed class TeamMoveLink(TeamMoveSource source, Func<bool> allowed, Acti
                                  moveId, Flag(message, "includeSecrets"),
                                  NeedsOf(message["needs"]), (message["repoNames"] as JsonArray)?.Select(n => n?.GetValue<string>() ?? "").Where(n => n.Length > 0).ToList(),
                                  Text(message, "sourceName"), Text(message, "teamName"), links ? message["linkPlan"] : null,
-                                 NameOf(message), links))
+                                 NameOf(message), links,
+                                 message.ContainsKey("sourceKey") ? new MovePairAsk(Text(message, "sourceKey"), Text(message, "sourceCommit"), Text(message, "sourceId")) : null))
                         answer[k] = v?.DeepClone();
                     break;
                 case ImportType:

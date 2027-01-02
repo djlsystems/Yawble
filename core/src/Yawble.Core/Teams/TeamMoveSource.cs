@@ -13,8 +13,11 @@ namespace Yawble.Core.Teams;
 /// that fails or is cancelled before the commit puts the team back as it was (the drain's prior state) and tells the cloud
 /// with a move.progress "failed", so it drops the move. The package never outlives the move on this computer.
 /// </summary>
-public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud cloud, string stateDir)
+public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud cloud, string stateDir, TeamMoveIdentity? identity = null)
 {
+    /// <summary>This computer's move key and compared computers; null: this computer makes no signed move.</summary>
+    public TeamMoveIdentity? Identity => identity;
+
     public const string Draining = "moving:draining";
     public const string Frozen = "moving:frozen";
     public const string Exporting = "exporting";
@@ -212,6 +215,12 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             ["needs"] = JsonNode.Parse(p.Needs.ToJson()), ["repoNames"] = new JsonArray([.. p.RepoNames.Select(n => (JsonNode?)n)]),
         };
         var key = uid.ToString("D");
+        // The dialog and the check at the start also say this computer's key, for the cloud to ask the target whether it knows it.
+        if (string.IsNullOrEmpty(moveId) && identity is not null)
+        {
+            try { answer["moveKey"] = Convert.ToBase64String(identity.Key().PublicKey); }
+            catch (TeamMoveIdentityException) { }
+        }
         if (!string.IsNullOrEmpty(moveId))
         {
             var walked = await _walks.AskAsync(key, _ => new MoveFiles((WalkWith ?? BusEngine.MoveBytes)(p.Folders)),
@@ -256,6 +265,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             throw new MoveRefusal("not_legal", $"this move is {existing.State} on this computer");
         if (!Guid.TryParse(teamUid, out var uid) && (existing is null || !Guid.TryParse(existing.Uid, out uid)))
             throw new MoveRefusal("bad_request", "the team uid is not valid");
+        RequirePair(moveId, uid);
         RequireConfirmedKey(moveId, uid, secrets);
         if (existing is null)
         {
@@ -275,6 +285,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             catch (BusRefusal e) { throw new MoveRefusal(e.Code, e.Message); }
             existing = new Record(moveId, found.Id, found.Name, uid.ToString("D"), targetName, Draining, options);
             Save(existing);
+            MarkPairUsed(moveId);
         }
         var status = await engine.DrainStatusAsync(existing.TeamName, ct).ConfigureAwait(false);
         if (existing.State == Draining && status.State == BusEngine.Drained) existing = SetState(existing, Frozen);
@@ -316,7 +327,11 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             if (_cancelling.Contains(moveId)) throw new MoveRefusal("not_legal", "the move is being cancelled");
             var again = _running.ContainsKey(moveId) || rec.State is Uploaded;
             if (!again && rec.State != Frozen) throw new MoveRefusal("not_legal", $"the team is {rec.State}, not frozen");
-            try { RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key, links); }
+            try
+            {
+                RequirePair(moveId, Guid.Parse(rec.Uid));
+                RequireConfirmedKey(moveId, Guid.Parse(rec.Uid), key is not null, key, links);
+            }
             catch (MoveRefusal e) when (again)
             {
                 // The package is on its way or there already, and this refusal changes nothing about it: no failed move, and not "nothing was sent".
@@ -487,6 +502,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             }
         }
         finally { lock (_lock) _cancelling.Remove(moveId); }
+        EndPair(moveId, reason);
         DropKeyCheck(moveId);
         DeletePackage(moveId);
         return Restored;
@@ -524,8 +540,12 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
     public async Task RecoverAsync(Func<string, Task<bool>> cloudKnowsIt, CancellationToken ct = default)
     {
         if (!Directory.Exists(stateDir)) return;
-        // Drops the key checks a restart or their time ended.
-        lock (_lock) KeyChecks();
+        // Drops the key checks a restart or their time ended, and the comparisons that ran out.
+        lock (_lock)
+        {
+            KeyChecks();
+            Pairs();
+        }
         foreach (var f in Directory.EnumerateFiles(stateDir, "*.json").ToList())
         {
             var id = Path.GetFileNameWithoutExtension(f);

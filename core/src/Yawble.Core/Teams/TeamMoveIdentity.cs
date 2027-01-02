@@ -206,6 +206,49 @@ public sealed partial class TeamMoveIdentity(
         lock (_gate) return Read().Items.Find(p => p.Fingerprint == fingerprint);
     }
 
+    /// <summary>The name a computer is shown by: the one kept with its key, with its ID when another record has the same name.</summary>
+    public string ShownName(TeamMovePeer peer) =>
+        Peers().Any(p => p.Fingerprint != peer.Fingerprint && string.Equals(p.Name, peer.Name, StringComparison.OrdinalIgnoreCase))
+            ? $"{peer.Name} ({peer.DeviceId[..5]} {peer.DeviceId[5..]})" : peer.Name;
+
+    /// <summary>
+    /// Puts the name of the computer with this key into a window's row, under <paramref name="field"/>: the name kept with the key,
+    /// and the cloud's as <c>cloudName</c> only when it differs. Without a record the cloud's name is the only one.
+    /// </summary>
+    public void AddName(JsonObject row, string field, ReadOnlySpan<byte> publicKey, string cloudName)
+    {
+        if (Find(publicKey) is not { } peer) { row[field] = cloudName; return; }
+        row[field] = ShownName(peer);
+        if (peer.Name != cloudName) row["cloudName"] = cloudName;
+    }
+
+    /// <summary>
+    /// What a code's notice says besides the code. A key that is here: the other computer asks to compare again. A key that is not,
+    /// under the cloud id or the name of a record: that computer has a new key. Neither, with other computers here: the hint
+    /// that a comparison may have been made before.
+    /// </summary>
+    public (bool KeyChanged, bool OtherAsks, bool CompareHint, DateTimeOffset? ComparedBefore) Notice(ReadOnlySpan<byte> publicKey, string cloudId, string name)
+    {
+        if (Find(publicKey) is { } known) return (false, true, false, known.ConfirmedAt);
+        var peers = Peers();
+        var old = peers.LastOrDefault(p => p.CloudId == cloudId || string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
+        return old is not null ? (true, false, false, old.ConfirmedAt) : (false, false, peers.Count > 0, null);
+    }
+
+    /// <summary><see cref="MarkUsed"/> where a list that cannot be written changes nothing about the move.</summary>
+    public void TryMarkUsed(ReadOnlySpan<byte> publicKey)
+    {
+        try { MarkUsed(publicKey); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Invoke("the list of compared computers cannot be used: " + e.GetType().Name); }
+    }
+
+    /// <summary><see cref="RemoveAddedBy"/> where a list that cannot be written changes nothing about the move.</summary>
+    public void TryRemoveAddedBy(string moveId)
+    {
+        try { RemoveAddedBy(moveId); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { log?.Invoke("the list of compared computers cannot be used: " + e.GetType().Name); }
+    }
+
     /// <summary>
     /// The person chose Same for a computer's key. A key already known keeps its name, date and move; only the cloud's id of
     /// it is taken anew. Refused for this computer's own key, a 33rd computer, and when the key or the list cannot be used.

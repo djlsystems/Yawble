@@ -184,8 +184,11 @@ public class UiRouteTests
         teams.moveKeyAnswer: change
         teams.moveKeyPending: read
         teams.moveNotesDismiss: change
+        teams.movePeerForget: change
+        teams.movePeers: read
         teams.moveRemoveCreated: change
         teams.moveRemovePreview: read
+        teams.moveSecretsAnswer: change
         teams.packageProgress: read
         teams.pause: change
         teams.push: read, change with on
@@ -253,13 +256,15 @@ public class UiRouteTests
         ["terminal.attach"] = "change",
         ["teams.moveKeyPending"] = "change",
         ["teams.moveRemovePreview"] = "change",
+        ["teams.movePeers"] = "change",
     };
 
     /// <summary>
     /// Routes the Cloud Link's table does not list. A method it does not list is a change to it; these are not on
     /// its allow list either (bus.deliverableExtend is the name a viewer calls; the calls of a team move are RemoteAccess.MoveWindowOnly).
     /// </summary>
-    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.readyKeepValue"];
+    private static readonly string[] NotInTheCloudLinksTable = ["deliverableExtend", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.movePeerForget", "teams.movePeers",
+        "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.moveSecretsAnswer", "teams.readyKeepValue"];
 
     [Fact]
     public void TheScreensMethods_AndHowTheAuditSeesEach_AreTheseExactly()

@@ -1253,9 +1253,9 @@ public sealed class CoreServices : IAsyncDisposable
         // A site that restarts or is busy is waited for: the one retry rule of the four transfer calls, with its waits in the log.
         var moveCloud = new Yawble.Core.Teams.HttpTeamMoveCloud(new HttpClient(), Link.MoveEndpoint, m => Link.TrySendNow(m),
             new Yawble.Core.Teams.MoveRetry { Log = MoveLog });
-        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"));
+        var moveSource = new Yawble.Core.Teams.TeamMoveSource(Bus, moveCloud, Path.Combine(_dataDir, "team-moves"), MoveIdentity);
         var moveCreated = new Yawble.Core.Teams.TeamMoveCreated(_database, Connections, cleanup: Integrations, log: MoveLog);
-        var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"), moveCreated, MoveLog);
+        var moveTarget = new Yawble.Core.Teams.TeamMoveTarget(Bus, moveCloud, Path.Combine(_dataDir, "team-moves-in"), moveCreated, MoveLog, MoveIdentity);
         Bus.MovedAway = moveSource.MovedAway;
         Bus.MovesOut = moveSource;
         Bus.MovesIn = moveTarget;

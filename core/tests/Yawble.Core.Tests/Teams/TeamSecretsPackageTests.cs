@@ -642,6 +642,7 @@ public class TeamSecretsPackageTests : IDisposable
         public void Progress(string moveId, string state, long done, long total, string? note) => Progresses.Add((state, note));
         public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
         public void KeyAnswered(string moveId, bool same) { }
+        public void PairAnswered(string moveId, bool confirmed) { }
     }
 
     private sealed class TargetCloud(SourceCloud source) : ITeamMoveTargetCloud
@@ -652,6 +653,7 @@ public class TeamSecretsPackageTests : IDisposable
             FailParts ? throw new MoveRefusal("gone", "the cloud lost it") : Task.FromResult(source.Parts[n]);
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Ready(MoveReady ready) => Readies.Add(ready);
+        public void PairAnswered(string moveId, bool confirmed) { }
     }
 
     private sealed record Move(Pc Source, Pc Target, TeamMoveSource SourceMove, TeamMoveTarget TargetMove, SourceCloud SourceCloud, TargetCloud TargetCloud, string Uid, long TeamId);

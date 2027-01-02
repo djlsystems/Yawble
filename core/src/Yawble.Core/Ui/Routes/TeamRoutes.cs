@@ -271,24 +271,74 @@ internal sealed class TeamRoutes(BusEngine engine, PolicyStore policies, MemberL
             await bus.DismissMoveNotesAsync(await TeamIdAsync(p, ct), ct, keepCode: !IsTheWindow);
             return new JsonObject { ["ok"] = true };
         });
-        // The key codes of moves with secrets that wait to be compared: {} -> a list, on the old computer { moveId, team, target, code, creates }, on the new one
-        // { moveId, source, team, code, creates }. The code is 20 characters (A-Z, 2-7) without separators; creates is the kind of move it was made for. At this computer's window only.
+        // What of a move waits for the person: {} -> a list. Key codes of moves with secrets, on the old computer { moveId, team, target, code, creates }, on the new one
+        // { moveId, source, team, code, creates }; comparisons of the two computers' keys, { moveId, team, target | source, cloudName?, deviceId, ownDeviceId, code,
+        // pair: true, secrets (old computer), comparedBefore?, keyChanged, otherAsks, compareHint }; and, on the old computer, the send question { moveId, team, target,
+        // cloudName?, deviceId, comparedBefore?, sendSecrets: true, creates }. A code is 20 characters (A-Z, 2-7) without separators. At this computer's window only.
         routes.Read("teams.moveKeyPending", async (_, ct) =>
         {
             AtTheWindow();
             var rows = new JsonArray();
-            foreach (var row in bus.MovesOut is { } outgoing ? await outgoing.PendingKeyChecksAsync(ct) : []) rows.Add((JsonNode)row);
+            if (bus.MovesOut is { } outgoing)
+            {
+                foreach (var row in await outgoing.PendingPairChecksAsync(ct)) rows.Add((JsonNode)row);
+                foreach (var row in await outgoing.PendingKeyChecksAsync(ct)) rows.Add((JsonNode)row);
+            }
+            foreach (var row in bus.MovesIn?.PendingPairChecks() ?? []) rows.Add((JsonNode)row);
             foreach (var row in bus.MovesIn?.PendingKeyCodes() ?? []) rows.Add((JsonNode)row);
             return rows;
         });
-        // { moveId, same, code } -> { ok: true }, on the old computer: code is the one the window showed. Refused: not_found (the check has ended),
-        // key_changed (not the code of this move's key; nothing was changed).
-        routes.Change("teams.moveKeyAnswer", (p, _) =>
+        // { moveId, same, code } -> { ok: true }: the answer to a comparison on either computer, or to a key code on the old one. code is the one the window
+        // showed. Refused: not_found (it has ended), pair_changed or key_changed (not the code of this move; nothing was changed), too_many_peers, same_key,
+        // move_key_unavailable.
+        routes.Change("teams.moveKeyAnswer", async (p, ct) =>
         {
             AtTheWindow();
             var (moveId, same, code) = (p.Str("moveId"), p.Bool("same"), p.Str("code"));
-            try { (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerKeyCheck(moveId, same, code); }
+            try
+            {
+                if (!(bus.MovesOut is { } outgoing && await outgoing.AnswerPairAsync(moveId, same, code, ct)) && bus.MovesIn?.AnswerPair(moveId, same, code) != true)
+                    (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerKeyCheck(moveId, same, code);
+            }
             catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
+            return new JsonObject { ["ok"] = true };
+        });
+        // { moveId, send } -> { ok: true }, on the old computer: the send question. Refused: not_found (no such question waits), not_legal (the export has begun).
+        routes.Change("teams.moveSecretsAnswer", async (p, ct) =>
+        {
+            AtTheWindow();
+            var (moveId, send) = (p.Str("moveId"), p.Bool("send"));
+            try { await (bus.MovesOut ?? throw new Teams.MoveRefusal("not_found", "No team is moving from this computer.")).AnswerSecretsAsync(moveId, send, ct); }
+            catch (Teams.MoveRefusal e) { throw new RpcException(e.Code, e.Message); }
+            return new JsonObject { ["ok"] = true };
+        });
+        // {} -> { deviceId, peers: [{ fingerprint, deviceId, name, confirmedAt }] }: this computer's own ID and the computers it compared codes with.
+        // Refused: move_key_unavailable. At this computer's window only.
+        routes.Read("teams.movePeers", (_, _) =>
+        {
+            AtTheWindow();
+            var identity = bus.MovesOut?.Identity ?? throw new RpcException(Teams.TeamMoveIdentity.Unavailable, "This computer has no move key.");
+            string own;
+            try { own = identity.Key().DeviceId; }
+            catch (Teams.TeamMoveIdentityException e) { throw new RpcException(e.Code, e.Message); }
+            var peers = new JsonArray([.. identity.Peers().Select(peer => (JsonNode)new JsonObject
+            {
+                ["fingerprint"] = peer.Fingerprint, ["deviceId"] = peer.DeviceId, ["name"] = peer.Name,
+                ["confirmedAt"] = peer.ConfirmedAt.ToString("O", System.Globalization.CultureInfo.InvariantCulture),
+            })]);
+            return Task.FromResult<JsonNode?>(new JsonObject { ["deviceId"] = own, ["peers"] = peers });
+        });
+        // { fingerprint } -> { ok: true }: forgets one compared computer. Safe to repeat. Refused: move_key_unavailable (the list cannot be read or written).
+        routes.Change("teams.movePeerForget", (p, _) =>
+        {
+            AtTheWindow();
+            var fingerprint = p.Str("fingerprint");
+            var identity = bus.MovesOut?.Identity ?? throw new RpcException(Teams.TeamMoveIdentity.Unavailable, "This computer has no move key.");
+            try { identity.Forget(fingerprint); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new RpcException(Teams.TeamMoveIdentity.Unavailable, "The list of compared computers cannot be read or written on this computer.");
+            }
             return Task.FromResult<JsonNode?>(new JsonObject { ["ok"] = true });
         });
         // What Remove would do with the Connections and integrations a move made for this team, for its confirmation: { teamId } -> { until, items: [{ kind, name,

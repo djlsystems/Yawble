@@ -124,7 +124,8 @@ public static class SecretSeal
     {
         if (string.IsNullOrEmpty(spkiBase64)) return false;
         try { using var k = ImportPublic(spkiBase64); return true; }
-        catch (Exception e) when (e is FormatException or CryptographicException or ArgumentException) { return false; }
+        // A point that is not on the curve: Windows says the curve is not supported.
+        catch (Exception e) when (e is FormatException or CryptographicException or ArgumentException or PlatformNotSupportedException) { return false; }
     }
 
     /// <summary>Seals the items under a passphrase. A passphrase shorter than <see cref="MinPassphraseLength"/> (or none) is refused with code passphrase_too_short.</summary>

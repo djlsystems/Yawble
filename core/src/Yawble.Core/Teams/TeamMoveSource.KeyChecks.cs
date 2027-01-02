@@ -53,6 +53,9 @@ public sealed partial class TeamMoveSource
         /// <summary>The new computer's name as the cloud sent it, for showing only.</summary>
         public string Target { get; init; } = "";
 
+        /// <summary>The compared key of the new computer, when what waits is the question whether to send the secrets; null: a key code. In memory only.</summary>
+        public byte[]? SendTo { get; init; }
+
         public override string ToString() => $"KeyCheck({MoveId}, {(Confirmed ? "confirmed" : "waiting")})";
     }
 
@@ -149,41 +152,62 @@ public sealed partial class TeamMoveSource
     /// teams.moveKeyCheck: the window shows the code of this key until the person answers. The first key for a move id is the only
     /// one: another key, or another team, is refused (<c>key_changed</c>), before and after the answer. The same key again changes
     /// nothing, and once confirmed the cloud is told so again. True when this call made a new check.
+    /// In a move whose two computers compared their keys, the key must carry the new computer's <paramref name="signature"/>, and
+    /// no code is shown: the person's "Same" of this move confirms it when its notice said the secrets go too, else the window asks
+    /// whether to send them.
     /// </summary>
     /// <param name="target">The new computer's name, shown and never part of the code.</param>
-    public async Task<bool> KeyCheckAsync(string moveId, string? secretsKey, string teamUid, string? target, CancellationToken ct = default, bool links = false)
+    public async Task<bool> KeyCheckAsync(string moveId, string? secretsKey, string teamUid, string? target, CancellationToken ct = default, bool links = false,
+        string? signature = null)
     {
         CheckId(moveId);
-        var key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("no_secrets_key", "the new computer's key for the secrets is not valid");
+        var key = TeamMoveCheck.KeyOf(secretsKey) ?? throw new MoveRefusal("bad_request", "the new computer's key for the secrets is not valid");
         if (!Guid.TryParse(teamUid, out var uid)) throw new MoveRefusal("bad_request", "the team uid is not valid");
         if (await OwnTeamNameAsync(uid, ct).ConfigureAwait(false) is null) throw new MoveRefusal("not_found", "this computer holds no team with that uid");
-        bool confirmed;
+        bool? answer = null;
+        var made = false;
         lock (_lock)
         {
             if (Load(moveId) is { } move && !Open(move.State)) throw new MoveRefusal("not_legal", $"this move is {move.State} on this computer");
-            var checks = KeyChecks();
-            if (!checks.TryGetValue(moveId, out var held))
+            if (NotSent(moveId)) answer = false;
+            else
             {
-                if (checks.Values.Count(c => !c.Confirmed) >= MaxKeyChecks)
-                    throw new MoveRefusal(TooManyKeyChecks, $"{MaxKeyChecks} key codes already wait to be compared on this computer");
-                KeepKeyCheck(new KeyCheck(moveId, HashOf(key), uid, false, Clock.GetUtcNow(), links)
+                // The signature first: a key nobody compared signed opens no question.
+                var pair = SignedSecrets(moveId, uid, key, signature, links);
+                var checks = KeyChecks();
+                if (!checks.TryGetValue(moveId, out var held))
                 {
-                    Code = TeamMoveCheck.KeyCode(moveId, key, links), Target = TeamMoveCheck.DisplayName(target, "another computer"),
-                });
-                return true;
+                    var said = pair is { Answer: TeamMovePairs.Same, Secrets: true };
+                    if (!said && checks.Values.Count(c => !c.Confirmed) >= MaxKeyChecks)
+                        throw new MoveRefusal(TooManyKeyChecks, $"{MaxKeyChecks} key codes already wait to be compared on this computer");
+                    KeepKeyCheck(new KeyCheck(moveId, HashOf(key), uid, said, Clock.GetUtcNow(), links)
+                    {
+                        Code = pair is null ? TeamMoveCheck.KeyCode(moveId, key, links) : null,
+                        Target = pair?.TargetName ?? TeamMoveCheck.DisplayName(target, "another computer"),
+                        SendTo = pair is null || said ? null : pair.TargetKey,
+                    });
+                    made = true;
+                    if (said) answer = true;
+                }
+                else
+                {
+                    if (held.MoveId != moveId || held.TeamUid != uid || held.KeyHash != HashOf(key))
+                        throw new MoveRefusal(KeyChanged, "another key or team came for a move whose key is already here");
+                    if (held.Creates != links) throw new MoveRefusal(MoveChanged, KindChangedText);
+                    if (held.Confirmed) answer = true;
+                }
             }
-            if (held.MoveId != moveId || held.TeamUid != uid || held.KeyHash != HashOf(key))
-                throw new MoveRefusal(KeyChanged, "another key or team came for a move whose key is already here");
-            if (held.Creates != links) throw new MoveRefusal(MoveChanged, KindChangedText);
-            confirmed = held.Confirmed;
         }
-        if (confirmed) cloud.KeyAnswered(moveId, true);
-        return false;
+        if (answer is { } same) cloud.KeyAnswered(moveId, same);
+        return made;
     }
 
     private const string KindChangedText = "The kind of this move changed after its key code was compared. Nothing was sent. Cancel the move and start it again.";
 
-    /// <summary>The key checks that wait for the person, oldest first: <c>{moveId, team, target, code, creates}</c>, the last one the kind the code was made for. The team's name is this computer's own.</summary>
+    /// <summary>
+    /// The key checks that wait for the person, oldest first: <c>{moveId, team, target, code, creates}</c>, the last one the kind the code was made for. The team's
+    /// name is this computer's own. A send question is among them: <c>{moveId, team, target, cloudName?, deviceId, comparedBefore?, sendSecrets, creates}</c>.
+    /// </summary>
     public async Task<IReadOnlyList<JsonObject>> PendingKeyChecksAsync(CancellationToken ct = default)
     {
         List<KeyCheck> waiting;
@@ -191,7 +215,8 @@ public sealed partial class TeamMoveSource
         var rows = new List<JsonObject>();
         foreach (var check in waiting)
             if (await OwnTeamNameAsync(check.TeamUid, ct).ConfigureAwait(false) is { } team)
-                rows.Add(new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code, ["creates"] = check.Creates });
+                rows.Add(check.SendTo is not null ? SendRow(check, team)
+                    : new JsonObject { ["moveId"] = check.MoveId, ["team"] = team, ["target"] = check.Target, ["code"] = check.Code, ["creates"] = check.Creates });
         return rows;
     }
 

@@ -39,6 +39,9 @@ public interface ITeamMoveCloud
 
     /// <summary>The person compared the new computer's key code: move.keyConfirmed ("Same") or move.keyRefused ("Not the same"). Neither has an answer.</summary>
     void KeyAnswered(string moveId, bool same);
+
+    /// <summary>The person answered the comparison of the two computers' keys: move.pairConfirmed ("Same") or move.pairRefused. Neither has an answer.</summary>
+    void PairAnswered(string moveId, bool confirmed);
 }
 
 /// <summary>The cloud's transfer endpoints over HTTPS with this computer's bearer (/api/link/moves/...).</summary>
@@ -113,6 +116,9 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
 
     public void KeyAnswered(string moveId, bool same) =>
         send(new JsonObject { ["type"] = same ? "move.keyConfirmed" : "move.keyRefused", ["moveId"] = moveId });
+
+    public void PairAnswered(string moveId, bool confirmed) =>
+        send(new JsonObject { ["type"] = confirmed ? "move.pairConfirmed" : "move.pairRefused", ["moveId"] = moveId });
 
     public Task<byte[]> GetPartAsync(string moveId, int n, CancellationToken ct) =>
         _retry.RunAsync(moveId, $"part {n}", async t =>

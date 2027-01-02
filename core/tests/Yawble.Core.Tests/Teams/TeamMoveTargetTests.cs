@@ -66,6 +66,7 @@ public class TeamMoveTargetTests : IDisposable
         }
 
         public void Ready(MoveReady ready) => Readies.Add(ready);
+        public void PairAnswered(string moveId, bool confirmed) { }
     }
 
     private async Task<(BusEngine Engine, string Root, string Db)> NewEngine(string name)
@@ -846,5 +847,6 @@ public class TeamMoveTargetTests : IDisposable
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Uploaded(MoveUploaded uploaded) { }
         public void KeyAnswered(string moveId, bool same) { }
+        public void PairAnswered(string moveId, bool confirmed) { }
     }
 }

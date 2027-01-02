@@ -66,6 +66,7 @@ public class TeamMoveKeyCheckTests : IDisposable
         public void Progress(string moveId, string state, long done, long total, string? note) { }
         public void Uploaded(MoveUploaded uploaded) => Told = uploaded;
         public void KeyAnswered(string moveId, bool same) => Answers.Add((moveId, same));
+        public void PairAnswered(string moveId, bool confirmed) { }
     }
 
     private sealed class Rig
@@ -738,8 +739,8 @@ public class TeamMoveKeyCheckTests : IDisposable
     public async Task ABadKeyOrMoveId_IsRefused_AndWithTeamMovesOffNothingIsShown()
     {
         var rig = await NewRig();
-        Assert.Equal("no_secrets_key", await rig.Check("not a key"));
-        Assert.Equal("no_secrets_key", await rig.Ask(TeamMoveLink.KeyCheckType, new JsonObject { ["teamUid"] = rig.Alpha, ["secretsKey"] = 7 }));
+        Assert.Equal("bad_request", await rig.Check("not a key"));
+        Assert.Equal("bad_request", await rig.Ask(TeamMoveLink.KeyCheckType, new JsonObject { ["teamUid"] = rig.Alpha, ["secretsKey"] = 7 }));
         Assert.Equal("bad_request", await rig.Check(K1, "../../evil"));
         Assert.Empty(rig.KeyFiles());
         var off = await new TeamMoveLink(rig.Source, () => false).HandleAsync(
@@ -747,6 +748,16 @@ public class TeamMoveKeyCheckTests : IDisposable
         Assert.Equal("not_allowed", off["reason"]!.GetValue<string>());
         Assert.Empty(await rig.Source.PendingKeyChecksAsync(Ct));
         Assert.True(TeamMoveLink.IsSiteMessage("teams.moveKeyCheck"));
+    }
+
+    [Fact]
+    public async Task AKeyWhosePointIsNotOnTheCurve_IsABadRequest_AndNothingIsShown()
+    {
+        var rig = await NewRig();
+        var off = Convert.FromBase64String(K1);
+        off[^1] ^= 1;
+        Assert.Equal("bad_request", await rig.Check(Convert.ToBase64String(off)));
+        Assert.Empty(rig.KeyFiles());
     }
 
     [Fact]

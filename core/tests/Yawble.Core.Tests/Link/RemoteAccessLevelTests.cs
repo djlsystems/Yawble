@@ -209,7 +209,8 @@ public class RemoteAccessLevelTests
     [Fact]
     public async Task TheKeyCodesOfATeamMove_AreTheComputersWindowsOnly_AtAnyAccess_AndNeverReachTheCoreOverTheLink()
     {
-        string[] methods = ["integrations.aliasRemove", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.moveRemoveCreated", "teams.moveRemovePreview", "teams.readyKeepValue"];
+        string[] methods = ["integrations.aliasRemove", "teams.moveKeyAnswer", "teams.moveKeyPending", "teams.movePeerForget", "teams.movePeers", "teams.moveRemoveCreated",
+            "teams.moveRemovePreview", "teams.moveSecretsAnswer", "teams.readyKeepValue"];
         Assert.Equal(methods, RemoteAccess.MoveWindowOnly.Order(StringComparer.Ordinal));
         await using var fx = new Fixture();
         var p = new JsonObject { ["moveId"] = "move0123456789", ["same"] = true, ["code"] = "AAAAAAAAAAAAAAAAAAAA" };

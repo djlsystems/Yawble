@@ -109,6 +109,7 @@ public class TeamMoveSourceTests : IDisposable
             ToldAll.Add(uploaded);
         }
         public void KeyAnswered(string moveId, bool same) => Calls.Add("key " + same);
+        public void PairAnswered(string moveId, bool confirmed) => Calls.Add("pair " + confirmed);
     }
 
     private sealed record Setup(BusEngine Engine, FakeBundler Git, FakeCloud Cloud, TeamMoveSource Source, string Uid, long TeamId, string StateDir, string TeamRoot);
