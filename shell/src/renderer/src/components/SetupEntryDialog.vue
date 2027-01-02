@@ -2,12 +2,13 @@
 import { computed, nextTick, onMounted, ref, type Component } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import Modal from './Modal.vue';
+import SetupApiStep from './SetupApiStep.vue';
 import SetupCliStep from './SetupCliStep.vue';
 import SetupConnectionStep from './SetupConnectionStep.vue';
 import SetupMcpStep from './SetupMcpStep.vue';
 import { errorText, resolveApi } from '../api';
 import { linkTypeWords } from '../linkChoices';
-import { asCandidate, asConfirmed, confirmable, keyGuide, missingParts, sameService, serviceFields, setupStepOf, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
+import { asCandidate, asConfirmed, confirmable, keyGuide, missingParts, RULES_NOT_SAME, sameService, serviceFields, setupStepOf, type RulesOffer, type SetupDone, type SetupMade, type SetupStepKind } from '../setupEntry';
 import type { ImportLink, LinkCandidate } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -18,7 +19,10 @@ import type { YawbleApi } from '../../../shared/ipc';
  */
 const props = defineProps<{
   api?: YawbleApi; link: ImportLink;
-  linkIt: (target: LinkCandidate, confirmedService: string) => Promise<void> | void;
+  /** withRules: the person ticked the file's allowed actions (only after offerRules said 'offer'). A note is shown at the end. */
+  linkIt: (target: LinkCandidate, confirmedService: string, withRules: boolean) => Promise<string | void> | void;
+  /** Where the link is made at once: whether the file's allowed actions can go with it. Absent: they are ticked on the row. */
+  offerRules?: (target: LinkCandidate) => Promise<RulesOffer>;
   /** The words of step 6. */
   linkedText: string;
   /** Another entry that can be set up, offered by step 6. */
@@ -27,7 +31,7 @@ const props = defineProps<{
 const emit = defineEmits<{ close: [left: boolean]; next: [link: ImportLink] }>();
 const api = resolveApi(props.api);
 
-const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep, cli: SetupCliStep, mcp: SetupMcpStep };
+const STEPS: Record<SetupStepKind, Component> = { connection: SetupConnectionStep, cli: SetupCliStep, mcp: SetupMcpStep, api: SetupApiStep };
 const kind = setupStepOf(props.link);
 const step = kind ? STEPS[kind] : null;
 
@@ -67,6 +71,12 @@ async function confirm() {
   focusFirst();
 }
 
+/** The file's allowed actions are offered here, before the link: unticked. */
+const offered = ref(false);
+const withRules = ref(false);
+/** What the end says about the allowed actions. */
+const note = ref('');
+
 async function linkDone() {
   const d = done.value;
   if (!d || linking.value) return;
@@ -74,7 +84,14 @@ async function linkDone() {
   failure.value = '';
   try {
     const target = asCandidate(await api.call('integrations.linkTarget', { type: d.type, id: d.id }));
-    await props.linkIt(target, target.service);
+    let notSame = false;
+    if (!offered.value && props.offerRules) {
+      const offer = await props.offerRules(target);
+      if (offer === 'offer') { offered.value = true; return; }
+      notSame = offer === 'notSame';
+    }
+    const said = await props.linkIt(target, target.service, offered.value && withRules.value);
+    note.value = notSame ? RULES_NOT_SAME : said || '';
     linked.value = target;
   } catch (e) {
     failure.value = errorText(e);
@@ -87,7 +104,7 @@ const differs = computed(() => {
 });
 function finished(d: SetupDone) { done.value = d; if (!differs.value.length) void linkDone(); }
 /** Back to step 2: the confirmation goes, and the step with it; what it saved is edited next time. */
-function changeService() { done.value = null; failure.value = ''; confirmed.value = false; }
+function changeService() { done.value = null; failure.value = ''; offered.value = withRules.value = false; confirmed.value = false; }
 
 function close() {
   if (busy.value) return;
@@ -101,6 +118,8 @@ function close() {
       <template v-if="linked">
         <p data-test="setup-linked"><bdi>{{ linked.name }}</bdi>: {{ linkedText }}</p>
         <p v-if="done?.tested === 'noTest'" class="small muted" data-test="setup-no-test">There is no test for this. You will see whether it works when the team first uses it.</p>
+        <p v-if="done?.tested === 'unproven'" class="small muted" data-test="setup-unproven">The test did not prove that it works. You will see when the team first uses it.</p>
+        <p v-if="note" class="small warn" data-test="setup-rules-note">{{ note }}</p>
         <p v-if="next" class="small" data-test="setup-next-named">Also not on this computer: <bdi>{{ next.name }}</bdi> ({{ linkTypeWords(next.type) }}).</p>
         <div class="row" data-focus>
           <span class="grow" />
@@ -158,6 +177,11 @@ function close() {
         <template v-else-if="done">
           <p v-if="linking" class="small" data-test="setup-linking">Linking…</p>
           <p v-if="failure" class="error small" role="alert" data-test="setup-link-failed">It is saved, but could not be linked: {{ failure }}</p>
+          <div v-if="offered" class="note small" data-test="setup-rules">
+            <div>The original team could do these without asking:</div>
+            <ul><li v-for="(r, i) in link.rules" :key="i"><code><bdi>{{ r }}</bdi></code></li></ul>
+            <label class="check"><input v-model="withRules" type="checkbox" :disabled="linking" data-test="setup-with-rules" /> Allow the same for this team</label>
+          </div>
           <div class="row">
             <span class="grow" />
             <button type="button" data-test="setup-cancel" :disabled="linking" @click="close">Close</button>
@@ -180,6 +204,7 @@ section { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .check { display: flex; gap: 5px; align-items: center; }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .note { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; }
+.note ul { margin: 2px 0 4px; padding-left: 18px; white-space: normal; }
 .small { font-size: 12px; }
 .muted { color: var(--muted); }
 .warn { color: var(--warn); }

@@ -12,7 +12,7 @@ import { isCliItem, NOT_OFFERED_WORDS, notOfferedItem, readyKindWords, toCheck }
 import { closeReady, readyClosed, reopenReady } from '../readyClosed';
 import { fieldsTypable, readyKey } from '../readyValues';
 import { readOnly } from '../remoteAccess';
-import { nextToSetUp } from '../setupEntry';
+import { nextToSetUp, type RulesOffer } from '../setupEntry';
 import type { ImportLink, LinkCandidate, NotOfferedAgent, ReadyItem, TeamUid } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 
@@ -75,11 +75,34 @@ async function sendLink(key: string, targetId: number, withRules: boolean, confi
 // "Set up" on a row: the guided setup, which links at once. The list is read again when it closes, so the row stays under it.
 const setting = ref<ImportLink | null>(null);
 const setUpLinked = ref(false);
-async function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string) {
-  // a target the file's matches list is an ordinary link; anything else goes with the service the person confirmed
-  await sendLink(link.key, target.id, false, link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
+async function setUpDone(link: ImportLink, target: LinkCandidate, confirmedService: string, withRules: boolean) {
+  // a target the file's matches list is an ordinary link; anything else goes with the service the person confirmed.
+  // With the rules it is one of the matches as they are now (offerRules), whatever the row was read with.
+  await sendLink(link.key, target.id, withRules, withRules || link.candidates.some((c) => c.id === target.id) ? undefined : confirmedService);
   setUpLinked.value = true;
   linkedNow.value.add(link.key);
+  if (withRules) return rulesNotTaken(link, target);
+}
+/** The file's allowed actions go to the file's service only: the entry is matched again now that the target is here. */
+async function offerRules(link: ImportLink, target: LinkCandidate): Promise<RulesOffer> {
+  if (!link.rules.length) return null;
+  const r = await resolveApi(props.api).call('teams.readyChecklist', { teamId: props.teamId! });
+  const now = r.items.find((i) => i.link?.key === link.key)?.link?.candidates.find((c) => c.id === target.id);
+  return now && now.match !== 'nameOnly' ? 'offer' : 'notSame';
+}
+/**
+ * The core answers ok also when it left a rule out, which it does for an API or website whose actions were never read: the
+ * team's checklist says which are allowed now.
+ */
+async function rulesNotTaken(link: ImportLink, target: LinkCandidate): Promise<string | undefined> {
+  if (link.type !== 'api' && link.type !== 'website') return undefined;
+  let allowed: string[] = [];
+  try {
+    const list = await resolveApi(props.api).call('integrations.checklist', { kind: 'api', name: target.name, teamId: props.teamId! });
+    allowed = list.nodes.filter((n) => n.teamDecision === 'allow').map((n) => n.path);
+  } catch { /* its actions were never read: none was taken over */ }
+  const left = link.rules.filter((p) => !allowed.includes(p.trim()));
+  return left.length ? `Linked, but these allowed actions were not taken over: ${left.join(', ')}. Allow them in Settings > Integrations.` : undefined;
 }
 // The list is read again only when the dialog closes: what was linked since is not offered as the next one.
 const linkedNow = ref(new Set<string>());
@@ -135,7 +158,7 @@ async function keepValue(it: ReadyItem) {
     </ul>
   </section>
   <SetupEntryDialog v-if="setting && teamId" :key="setting.key" :api="api" :link="setting" linked-text="linked to this team." :next="nextSetUp"
-    :link-it="(target, service) => setUpDone(setting!, target, service)" @next="setting = $event" @close="setUpClosed" />
+    :link-it="(target, service, withRules) => setUpDone(setting!, target, service, withRules)" :offer-rules="(target) => offerRules(setting!, target)" @next="setting = $event" @close="setUpClosed" />
 </template>
 
 <style scoped>

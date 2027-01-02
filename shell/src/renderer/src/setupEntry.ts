@@ -19,7 +19,7 @@ import type { YawbleApi } from '../../shared/ipc';
 
 // ---- which entries the dialog can walk through
 
-export type SetupStepKind = 'connection' | 'cli' | 'mcp';
+export type SetupStepKind = 'connection' | 'cli' | 'mcp' | 'api';
 
 /** The kind of Connection the entry is set up with here: its own, or an email account for a mailbox. */
 export const connectionKindOf = (link: ImportLink): SetupConnectionKind | null =>
@@ -27,6 +27,7 @@ export const connectionKindOf = (link: ImportLink): SetupConnectionKind | null =
 
 export function setupStepOf(link: ImportLink): SetupStepKind | null {
   if (link.setup && (link.type === 'cli' || link.type === 'mcp')) return link.type;
+  if (link.setup && (link.type === 'api' || link.type === 'website')) return 'api';
   return connectionKindOf(link) ? 'connection' : null;
 }
 
@@ -56,7 +57,9 @@ export function missingParts(link: ImportLink): string[] {
 // ---- step 2: the service the person checks
 
 export interface ServiceField {
-  key: 'address' | 'provider' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string;
+  key: 'address' | 'docsUrl' | 'provider' | 'imap' | 'smtp' | 'command' | 'args'; label: string; value: string;
+  /** May stay empty. */
+  optional?: boolean;
   /** Arguments, one per line: a program may take none. */
   list?: boolean;
   /** The file had some and left them out: empty is confirmed only once the person says there are none (`none`). */
@@ -79,10 +82,10 @@ export const argLines = (value: string): string[] => value.split('\n').map((a) =
 /** The value as it is confirmed, shown and then used. */
 export const asConfirmed = (key: ServiceField['key'], value: string): string => (key === 'args' ? argLines(value).join('\n') : withPort(key, value));
 
-/** Whether the values of step 2 can be confirmed: none empty but a program's arguments, each server with a usable port. */
+/** Whether the values of step 2 can be confirmed: none empty but an optional one and a program's arguments, each server with a usable port. */
 export const confirmable = (fields: readonly ServiceField[]): boolean =>
   fields.every((f) => (f.value.trim() ? f.key !== 'imap' && f.key !== 'smtp' || serverParts(withPort(f.key, f.value)) !== null
-    : !!f.list && (!f.lost || !!f.none)));
+    : f.optional || (!!f.list && (!f.lost || !!f.none))));
 
 /**
  * What step 2 shows in full and lets the person edit: what the sign-in goes to. A key or token alone has no address of its
@@ -92,6 +95,11 @@ export function serviceFields(link: ImportLink): ServiceField[] {
   const s = link.setup;
   if (!s) return [];
   if (link.type === 'cli') return [{ key: 'command', label: 'Program', value: s.command ?? '' }];
+  if (link.type === 'api' || link.type === 'website') {
+    const address: ServiceField = { key: 'address', label: link.type === 'website' ? 'Site address' : 'Service address', value: s.address ?? '' };
+    return link.type === 'website' ? [address]
+      : [address, { key: 'docsUrl', label: 'Documentation address (may be empty)', value: s.docsUrl ?? '', optional: true }];
+  }
   if (link.type === 'mcp') {
     return isRemoteServer(link) ? [{ key: 'address', label: 'Address', value: s.address ?? '' }] : [
       { key: 'command', label: 'Program', value: s.command ?? '' },
@@ -139,7 +147,7 @@ export interface SetupDone {
 export function sameService(key: string, confirmed: string, saved: string): boolean {
   const plain = (v: string) => {
     const t = v.trim();
-    if (key === 'address' || key === 'provider') {
+    if (key === 'address' || key === 'provider' || key === 'docsUrl') {
       try { const u = new URL(t); return u.origin + u.pathname.replace(/\/+$/, ''); } catch { /* not a web address: as it is */ }
     }
     return key === 'command' || key === 'args' ? t : t.toLowerCase();
@@ -180,6 +188,29 @@ export interface McpSetup {
   /** The file the person is shown and approves; null: none would run, so nothing can be approved. Unused for a remote server. */
   expectPath: string | null;
 }
+
+/** What the API panel's form is filled with when the guided setup embeds it. The addresses are not editable there. */
+export interface ApiSetup {
+  name: string;
+  /** Saved here before under this name: a retry edits the same entry. */
+  savedName: string | null;
+  website: boolean;
+  /** The service or site address and the documentation address ('' for none), as confirmed. */
+  address: string; docsUrl: string;
+  /** How the file says it signs in. */
+  authType: string | null; authName: string | null;
+  /** The Connection the file says it uses. */
+  uses: LinkUses | null;
+  /** A Connection made here before. */
+  connection: Connection | null;
+}
+
+/**
+ * Whether the allowed actions of the file can go to what was just set up: 'offer' when it is the file's service, 'notSame'
+ * when it is not, null when the file has none.
+ */
+export type RulesOffer = 'offer' | 'notSame' | null;
+export const RULES_NOT_SAME = 'The allowed actions of the file were not taken over, because the service is not the one in the file.';
 
 /** What was set up, as a row lists it among its choices. */
 export const asCandidate = (t: LinkTarget): LinkCandidate => ({ ...t, match: 'same' });
