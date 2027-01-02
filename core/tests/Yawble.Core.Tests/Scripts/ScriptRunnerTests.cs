@@ -380,8 +380,13 @@ public sealed class ScriptRunnerTests : IDisposable
             new Yawble.Core.Scheduling.RunMemoryUse(Volatile.Read(ref going), Volatile.Read(ref going) * 1024.0), Interlocked.Read(ref budget));
         var runs = new List<long> { runner.Start(scripts[0].Id, "person", null).RunId!.Value };
         await Wait.UntilAsync(() => Volatile.Read(ref going) == 1, "a to go");
-        runs.AddRange(scripts.Skip(1).Select(s => runner.Start(s.Id, "person", null).RunId!.Value));
-        await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for memory")), "b and c to wait for memory");
+        // One at a time: runs started together queue in no fixed order.
+        foreach (var s in scripts.Skip(1))
+        {
+            var id = runner.Start(s.Id, "person", null).RunId!.Value;
+            runs.Add(id);
+            await Wait.UntilAsync(() => _store.Run(id)!.Log.Contains("waiting for memory"), s.Member + " to wait for memory");
+        }
         Assert.Equal(["a"], launched);
         Assert.StartsWith("waiting for memory (1 GB of 1 GB in use)\n", _store.Run(runs[1])!.Log);
 
@@ -528,8 +533,15 @@ public sealed class ScriptRunnerTests : IDisposable
             return FakeLauncher.Done(RunEnd.Completed);
         };
         var runner = Runner();
-        var runs = scripts.Select(s => runner.Start(s.Id, "person", null).RunId!.Value).ToList();
-        await Wait.UntilAsync(() => runs.Skip(1).All(r => _store.Run(r)!.Log.Contains("waiting for a script slot")), "b and c to wait");
+        // One at a time: runs started together take the slot and queue in no fixed order, and a launch follows its slot later.
+        var runs = new List<long> { runner.Start(scripts[0].Id, "person", null).RunId!.Value };
+        await Wait.UntilAsync(() => launched.Count == 1, "a to launch");
+        foreach (var s in scripts.Skip(1))
+        {
+            var id = runner.Start(s.Id, "person", null).RunId!.Value;
+            runs.Add(id);
+            await Wait.UntilAsync(() => _store.Run(id)!.Log.Contains("waiting for a script slot"), s.Member + " to wait");
+        }
         Assert.Equal(["a"], launched);
 
         // Raised to 2: the first waiting run starts with no run ending.

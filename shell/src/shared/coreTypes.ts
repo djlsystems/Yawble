@@ -469,6 +469,32 @@ export interface NeedsYouBlocked {
 export type NeedsYouEntry = NeedsYouStalled | NeedsYouBlocked;
 /** app.needsYou: the stalled and blocked entries, oldest first. */
 export interface NeedsYouList { entries: NeedsYouEntry[] }
+/** What a line of a deliverable's list needs (needs.outlook). */
+export type OutlookKind = 'program' | 'cloud' | 'host' | 'folder' | 'tool' | 'sign-in' | 'merge' | 'decision' | 'other';
+/** Where a line stands, worked out by the core. expected: not asked yet, which approves nothing. */
+export type OutlookState = 'waiting' | 'allowed' | 'declined' | 'done' | 'expected';
+/** The waiting request behind a line: its id exactly as the method that answers it takes it. approval: a program or CLI/API call. */
+export interface OutlookAsk { kind: 'question' | 'approval' | 'network' | 'tool' | 'folder' | 'blocked'; id: string | number }
+export interface OutlookLine {
+  key: string; kind: OutlookKind; what: string; when: string | null; state: OutlookState; ask: OutlookAsk | null;
+  /** When the request was made (ISO UTC). */
+  since: string | null;
+  /** The deliverable's cards held until it is answered. */
+  cards: { card: Ident; title: string }[];
+}
+export interface OutlookDeliverable {
+  deliverable: Ident; title: string; item: string | null;
+  /** False: its Manager gave no list, so what it will need is not known. */
+  listed: boolean;
+  updatedAt: string | null; lines: OutlookLine[];
+}
+export interface OutlookTeam {
+  teamId: TeamUid; team: string; deliverables: OutlookDeliverable[];
+  /** The team's waiting asks that belong to no open deliverable. */
+  other: OutlookLine[];
+}
+/** needs.outlook: what waits for the person now and what will probably be asked, over open deliverables. Read only. */
+export interface NeedsOutlook { at: string; waiting: number; expected: number; unlisted: number; teams: OutlookTeam[] }
 /** Whether a team may be archived or deleted (teams.quiet): what is still working, and its open deliverables. */
 export interface TeamQuiet { quiet: boolean; working: string[]; openDeliverables: Ident[] }
 /** A team's deliverable (bus.deliverables): one piece of work and everything it led to. */
@@ -532,6 +558,11 @@ export interface ItemTime {
    * (test-ref)". Absent when it never waited on one (or an older core).
    */
   hostRunWait?: { runId: HostRunId; task: string; ms: number; text: string } | null;
+  /**
+   * A deliverable: how long something asked of the person was open (ms), and how much of that the work stood still
+   * (stoodStillMs). Absent when nothing was ever asked, on a card, and from an older core.
+   */
+  waitedForYou?: { ms: number; stoodStillMs: number } | null;
 }
 export type TimelineMarkerKind = 'planned' | 'started' | 'reopen' | 'handback' | 'decision-asked' | 'decision-answered' | 'watchdog-end' | 'expired';
 /** One stretch of one category; end null (or absent) while it is still going. */
@@ -1177,7 +1208,12 @@ export interface RunSlots { running: number; limit: number; queued: number; scri
  * info: true for finished work that asks nothing of the person (kind package: a background export or import); outcome: how
  * it ended. A core that does not send info: kind package counts as info.
  */
-export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; cards?: LeftOutAlertCard[] | null; info?: boolean; outcome?: 'done' | 'failed' | null }
+export interface TeamAlert { kind: string; title: string; team: string | null; teamId: TeamUid | null; at: string | null; id?: string | number; fingerprint?: string; cardId?: Ident; cards?: LeftOutAlertCard[] | null; info?: boolean; outcome?: 'done' | 'failed' | null;
+  /**
+   * kind approval-list alone: the one entry of a deliverable that has a list of what it needs. It is opened by teamId and
+   * deliverable (id only dismisses it). waiting 0 with info: nothing waits yet, something is expected.
+   */
+  deliverable?: Ident; waiting?: number; expected?: number; asks?: { kind: string; id: string; title: string; at: string }[] }
 /** One card a "card" alert still names, and why it is out of Done. Lowest id first; null for every other kind, absent from an older core. */
 export interface LeftOutAlertCard { id: Ident; why: string }
 /** alerts.dismiss / alerts.dismissed: one alert the person removed; it stays away until its fingerprint changes. */

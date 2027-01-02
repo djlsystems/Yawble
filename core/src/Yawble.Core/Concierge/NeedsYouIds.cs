@@ -18,7 +18,7 @@ internal static class NeedsYouIds
         {
             case "question" when long.TryParse(id, NumberStyles.None, CultureInfo.InvariantCulture, out var seq):
                 return Ident.Show(KeyOfUid(teams, uid), IdentKind.Message, seq);
-            case "stalled" when Split(id) is (var teamNumber, var rest) && long.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out var deliverable)
+            case "stalled" or "approval-list" when Split(id) is (var teamNumber, var rest) && long.TryParse(rest, NumberStyles.None, CultureInfo.InvariantCulture, out var deliverable)
                 && teams.FirstOrDefault(x => x.TeamId == teamNumber) is { } t:
                 return t.Uid + "/" + Ident.Show(KeyOf(t), IdentKind.Deliverable, deliverable);
             case "release" when Split(id) is (var releaseTeam, var platform) && teams.FirstOrDefault(x => x.TeamId == releaseTeam) is { } r:
@@ -38,7 +38,7 @@ internal static class NeedsYouIds
         {
             case "question" when Ident.Read(id) is { Kind: IdentKind.Message } m:
                 return m.Number.ToString(CultureInfo.InvariantCulture);
-            case "stalled" when id.IndexOf('/') is > 0 and var s && Ident.Read(id[(s + 1)..]) is { Kind: IdentKind.Deliverable } d
+            case "stalled" or "approval-list" when id.IndexOf('/') is > 0 and var s && Ident.Read(id[(s + 1)..]) is { Kind: IdentKind.Deliverable } d
                 && teams.FirstOrDefault(x => string.Equals(x.Uid, id[..s], StringComparison.OrdinalIgnoreCase)) is { } t:
                 return t.TeamId.ToString(CultureInfo.InvariantCulture) + "/" + d.Number.ToString(CultureInfo.InvariantCulture);
             case "release" when id.IndexOf('/') is > 0 and var r && teams.FirstOrDefault(x => string.Equals(x.Uid, id[..r], StringComparison.OrdinalIgnoreCase)) is { } rt:

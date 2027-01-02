@@ -288,6 +288,8 @@ public static class TeamDataRegistry
         R("move_created", H, "", TeamRowKey.None),
         // The name a team's scripts use for a renamed API or mailbox; not carried (an entry is exported under its alias).
         R("integration_aliases", H, "", TeamRowKey.None, columns: [("team_id", T)]),
+        // What a deliverable will need from the person; not carried (its request ids and cards are this computer's).
+        R("person_needs", H, "", TeamRowKey.None, columns: [("team_id", T), ("deliverable", D)]),
         R("schema_migrations", H, "", TeamRowKey.None),
     ];
 }

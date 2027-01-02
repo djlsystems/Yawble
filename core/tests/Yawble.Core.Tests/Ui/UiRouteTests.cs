@@ -107,6 +107,7 @@ public class UiRouteTests
         monitor.readWeb: read
         monitor.snapshot: read
         monitor.steps: read
+        needs.outlook: read
         policy.addTeamFolder: change
         policy.addTeamHost: change
         policy.checkHosts: read

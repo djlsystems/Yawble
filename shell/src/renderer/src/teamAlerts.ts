@@ -21,6 +21,7 @@ const KindWords: Record<string, string> = {
   kernelMemoryHold: 'Runs held',
   card: 'Card not done',
   release: 'Release setup',
+  'approval-list': 'Answers needed',
 };
 
 /** "Question", "Approval", "Program to run", "Network access", "Tool to install", "Folder access", "Action to approve", "Team sync", "Stalled deliverable", "Kernel memory", "Runs held", "Card not done", "Release setup"; anything else reads "Needs you". */
@@ -29,9 +30,10 @@ export const alertKindSays = (kind: string): string => KindWords[kind] ?? 'Needs
 /** Whether an alert only tells the person something (work that finished) and asks nothing. A core that does not say: kind package does. */
 export const isInfo = (a: Pick<TeamAlert, 'kind' | 'info'>): boolean => a.info ?? a.kind === 'package';
 
-/** What a row is called: an ask by its kind; an info item "Done", "Failed" or, with no outcome, "Info". */
+/** What a row is called: an ask by its kind; an info item "Done", "Failed" or, with no outcome, "Info" ("Later" for a deliverable that only expects something). */
 export const alertSays = (a: Pick<TeamAlert, 'kind' | 'info' | 'outcome'>): string => {
   if (!isInfo(a)) return alertKindSays(a.kind);
+  if (a.kind === 'approval-list') return 'Later';
   return a.outcome === 'done' ? 'Done' : a.outcome === 'failed' ? 'Failed' : 'Info';
 };
 
@@ -108,7 +110,7 @@ export const opensGit = (a: Pick<TeamAlert, 'kind'>): boolean => a.kind === 'syn
 
 /** The kinds the core lets the person remove (BusStore.DismissableKinds); a blocked report stays until it is answered. */
 const DismissableKinds = new Set(['question', 'stalled', 'sync', 'kernelMemoryWarn', 'kernelMemoryHold',
-  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card', 'package']);
+  'approval', 'program', 'host', 'tool', 'folder', 'action', 'release', 'card', 'package', 'approval-list']);
 export const canDismiss = (a: Pick<TeamAlert, 'kind' | 'info'>): boolean => isInfo(a) || DismissableKinds.has(a.kind);
 
 /** What an alert is called to the core. A core that gives no id and fingerprint is identified by its team and title. */
@@ -121,6 +123,10 @@ export function withoutDismissed(alerts: TeamAlert[], dismissed: AlertRef[]): Te
   const gone = new Set(dismissed.map(refKey));
   return alerts.filter((a) => !gone.has(refKey(alertRefOf(a))));
 }
+
+/** Asks the title bar's bell to open its list (the "Before you leave" dialog points there for what is in no list of its own). */
+export const bellAsked = ref(0);
+export function openBell(): void { bellAsked.value++; }
 
 /** What the person removed (as the core last said, and as removed here since) and what shows now, for the marks. */
 export const dismissedAlerts = ref<AlertRef[]>([]);

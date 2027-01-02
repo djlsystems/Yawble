@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { deliverableIdLabel } from '../../../shared/deliverableLabel';
-import type { TeamUid } from '../../../shared/coreTypes';
+import type { Decision, TeamUid } from '../../../shared/coreTypes';
+import OutlookList from '../components/OutlookList.vue';
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { usePoll } from '../usePoll';
 import {
@@ -19,7 +20,7 @@ import LoadingNote from '../components/LoadingNote.vue';
 import BusyLabel from '../components/BusyLabel.vue';
 import Icon from '../components/Icon.vue';
 import OverallTime from '../timeline/OverallTime.vue';
-import { formatShort, hasTime, openTimeline } from '../timeline/time';
+import { formatShort, hasTime, openTimeline, waitedSays } from '../timeline/time';
 import LeftOutActions from '../board/LeftOutActions.vue';
 import ItemLink from './ItemLink.vue';
 import DeliverableStatusIcon from './DeliverableStatusIcon.vue';
@@ -33,7 +34,7 @@ import { statusLook, statusTip, timeBar } from './page';
  * with deliverables.get when opened and on every poll.
  */
 const props = defineProps<{ row: DeliverableRow; api: YawbleApi; pollMs?: number; readOnly?: boolean; phone?: boolean; goals?: readonly Goal[] | null }>();
-const emit = defineEmits<{ close: []; card: [id: number]; openTeam: [teamId: TeamUid]; board: [teamId: TeamUid]; changed: [] }>();
+const emit = defineEmits<{ close: []; card: [id: number]; openTeam: [teamId: TeamUid]; board: [teamId: TeamUid]; changed: []; discuss: [teamId: TeamUid, decision: Decision] }>();
 
 const detail = ref<DeliverableDetail | null>(null);
 const error = ref<string | null>(null);
@@ -163,6 +164,10 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
       <button v-if="canClose" :disabled="!!busy" data-test="deliverable-pane-close-wf" title="End it without declaring it complete" @click="act(Actions.close)"><BusyLabel :busy="busy === 'close'" :text="Actions.close.doing">Close</BusyLabel></button>
     </div>
 
+    <!-- What this deliverable waits for and will probably need, answered here; nothing of it for an ended one or an older core. -->
+    <OutlookList v-if="w.state === 'open'" :key="`${w.teamId}:${w.id}`" class="block needs" :api="api" :team-id="w.teamId" :deliverable="w.id"
+      @discuss="(id, d) => emit('discuss', id, d)" />
+
     <LoadingNote v-if="!detail && !error" text="Loading the deliverable…" />
     <template v-if="detail">
       <section v-if="spec" class="block" data-test="deliverable-pane-spec">
@@ -195,6 +200,7 @@ const timeline = () => openTimeline({ kind: 'deliverable', id: w.value.id, title
           <span class="grow" />
           <button class="small" data-test="deliverable-pane-timeline" @click="timeline"><Icon name="clock" :size="13" /> Timeline</button>
         </div>
+        <p v-if="w.time?.waitedForYou" class="waited" data-test="deliverable-pane-waited">{{ waitedSays(w.time.waitedForYou) }}</p>
         <table v-if="breakdown.length" class="mini-table" data-test="deliverable-pane-breakdown">
           <tr v-for="b in breakdown" :key="b.category" data-test="deliverable-pane-breakdown-row">
             <td><span class="sw" :style="{ background: b.color }" />{{ b.label }}</td>
@@ -259,6 +265,7 @@ h4 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing
 .time-head { display: flex; align-items: center; gap: 8px; }
 .time-head :deep(.ot) { font-size: 13px; color: var(--ink); }
 .time-head button { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
+.waited { margin: 6px 0 0; font-size: 12.5px; overflow-wrap: anywhere; }
 .mini-table { border-collapse: collapse; margin-top: 6px; font-size: 12px; width: 100%; }
 .mini-table td { padding: 2px 4px; }
 .mini-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }

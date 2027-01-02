@@ -108,6 +108,7 @@ const NewestKind: Record<string, string> = {
   folder: 'a folder request',
   sync: 'a team sync conflict',
   stalled: 'a stalled deliverable',
+  'approval-list': 'requests for a deliverable',
 };
 
 /**

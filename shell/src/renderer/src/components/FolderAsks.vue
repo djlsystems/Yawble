@@ -13,13 +13,15 @@ import { FOLDER_ASKS_CHANGED, folderAnswerText, folderAskFromConcierge, folderAs
  * team and member names. After an answer the item goes and a short line says what it did ("applies from its next run")
  * (or "from their next runs" for the whole team or all teams) until closed. An older core without folder.asks shows nothing.
  */
-const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string }>();
-const emit = defineEmits<{ count: [n: number] }>();
+/** only: this one ask and no other (the "Before you leave" list answers one request per line). */
+const props = defineProps<{ api: YawbleApi; pollMs?: number; banner?: boolean; team?: string; member?: string; only?: string | number }>();
+const emit = defineEmits<{ count: [n: number]; answered: []; said: [message: string] }>();
 const phone = usePhone();
 
 const asks = ref<FolderAsk[]>([]);
 const shown = computed(() => pendingFolderAsks(asks.value)
-  .filter((a) => (!props.team || a.team === props.team) && (!props.member || folderAskMember(a) === props.member)));
+  .filter((a) => (!props.team || a.team === props.team) && (!props.member || folderAskMember(a) === props.member)
+    && (props.only === undefined || String(a.id) === String(props.only))));
 watch(() => shown.value.length, (n) => emit('count', n), { immediate: true });
 /** The strip's title: agents' asks in their own words; with one the Concierge raised among them, "folder requests". */
 const title = computed(() => {
@@ -51,7 +53,8 @@ async function load() {
 
 function answered(a: FolderAsk, choice: FolderAskChoice, scope: FolderAskScope) {
   done.value = folderAnswerText(a, choice, scope);
-  void load();
+  emit('said', done.value);
+  void load().then(() => emit('answered'));
 }
 
 // The poll: every 5 s from a core that sends no change events. A core that sends them says when an ask is raised or

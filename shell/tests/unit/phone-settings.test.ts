@@ -308,7 +308,7 @@ describe('the 16 px / 44 px phone rule beats the scoped field sizes of other scr
     ['BacklogDispatch.vue', 'dispatch', 'input', '13px'],
     ['BacklogView.vue', 'phone-sort', 'select', '13px'], // Sort by
     ['BacklogView.vue', 'itemform', 'textarea', '12.5px'],
-    ['TeamView.vue', 'remember', 'input', '13px'],
+    ['DecisionCard.vue', 'remember', 'input', '13px'],
     ['ListEditor.vue', 'mono', 'input', '12px'], // Guardrails' Files and folders
     ['IntegrationsPanel.vue', 'add-cli', 'input', '13px'],
     ['BoardView.vue', 'filters', 'select', '13px'],
@@ -395,7 +395,7 @@ describe('a growing field keeps a floor and its row wraps (the decline notes bes
     return out;
   }
   const btn = (n: number): Node[] => Array.from({ length: n }, () => ['button', ''] as Node);
-  // TeamView.vue:258, the integration ask: the note, five buttons and the scope select in one .row.
+  // IntegrationAskCard.vue, the integration ask: the note, five buttons and the scope select in one .row.
   const integrationAsk: Node = ['div', 'decision ask', [['div', 'row', [['input', 'grow', [], 'note'], ...btn(5), ['select', '']], 'row']]];
   /** min(12rem, 100%) at a 16 px root, for a container `room` px wide. */
   const floorOf = (minWidth: string, room: number) => {
@@ -405,7 +405,7 @@ describe('a growing field keeps a floor and its row wraps (the decline notes bes
 
   it.each([[360, 740], [375, 667], [390, 844], [667, 263]])('at %i x %i the Team page decline note is at least 120 px and its row wraps', (width, height) => {
     setScreen(width, height);
-    const { note, row } = build('TeamView.vue', integrationAsk);
+    const { note, row } = build('IntegrationAskCard.vue', integrationAsk);
     const s = getComputedStyle(note);
     expect(s.minWidth).not.toBe('0px'); // at 0 the note is 15 px wide at 390 x 844 and 30 px at 667 x 263
     expect(floorOf(s.minWidth, width - 24 - 20), s.minWidth).toBeGreaterThanOrEqual(120); // page and card padding
@@ -447,7 +447,7 @@ describe('a growing field keeps a floor and its row wraps (the decline notes bes
 
   it('at 1280 px no floor and no forced wrap (desktop unchanged)', () => {
     setScreen(1280, 800);
-    const { note, row } = build('TeamView.vue', integrationAsk);
+    const { note, row } = build('IntegrationAskCard.vue', integrationAsk);
     const s = getComputedStyle(note);
     expect(s.minWidth === '' || s.minWidth === 'auto' || s.minWidth === '0px').toBe(true);
     expect(s.maxWidth === 'none' || s.maxWidth === '').toBe(true);

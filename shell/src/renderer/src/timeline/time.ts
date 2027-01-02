@@ -58,6 +58,16 @@ export function formatShort(ms: number): string {
   return `${s}s`;
 }
 
+/** "Waited for you: 13 h 0 m (work stood still 12 h 40 m)": how long something asked of the person was open. */
+export function waitedSays(w: { ms: number; stoodStillMs: number }): string {
+  const long = (ms: number) => {
+    const m = Math.floor((Number.isFinite(ms) ? ms : 0) / (60 * SEC));
+    if (m < 1) return 'under 1 m';
+    return m < 60 ? `${m} m` : `${Math.floor(m / 60)} h ${m % 60} m`;
+  };
+  return `Waited for you: ${long(w.ms)} (${w.stoodStillMs > 0 ? `work stood still ${long(w.stoodStillMs)}` : 'work did not stand still'})`;
+}
+
 /** Each part's share of the whole in whole percents that add up to exactly 100 (largest remainder); all 0 for nothing. */
 export function shares(ms: number[]): number[] {
   const total = ms.reduce((a, b) => a + Math.max(0, b), 0);

@@ -15,8 +15,12 @@ export const AlertGain = 0.14;
 /** At most one sound in this long, however many things arrive. */
 export const AlertSoundGapMs = 2000;
 
-/** One thing that waits, as a key that stays the same from one overview to the next. */
-export const alertKey = (a: TeamAlert): string => `${a.kind}|${a.teamId ?? ''}|${a.at ?? ''}|${a.title}`;
+/**
+ * One thing that waits, as a key that stays the same from one overview to the next. A deliverable's one entry (its count
+ * and time change as requests join it) is that deliverable: it sounds when it goes from nothing waiting to something.
+ */
+export const alertKey = (a: TeamAlert): string => (a.kind === 'approval-list'
+  ? `${a.kind}|${a.id}` : `${a.kind}|${a.teamId ?? ''}|${a.at ?? ''}|${a.title}`);
 
 /** On unless the person turned it off (stored 'off'). */
 export function readAlertSound(storage: Pick<Storage, 'getItem'> | null = safeStorage()): boolean {
