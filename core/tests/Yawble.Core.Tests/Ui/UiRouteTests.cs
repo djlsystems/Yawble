@@ -358,6 +358,17 @@ public class UiRouteTests
         Assert.Equal(expected, actual);
     }
 
+    /// <summary>The guided setup's two calls are the integrations' own, outside the route table: both read, one of them never for a Visitor.</summary>
+    [Theory]
+    [InlineData("integrations.setupLook", false)]
+    [InlineData("integrations.linkTarget", true)]
+    public void TheGuidedSetupsLooks_AreReads(string method, bool anyViewer)
+    {
+        Assert.Equal(("read", "read"), (AuditKind(method), CloudLinkKind(method)));
+        Assert.Null(RemoteAccess.Refusal(method, null, RemoteAccess.Full));
+        Assert.Equal(anyViewer ? null : RemoteAccess.ReadOnlyRefusal, RemoteAccess.Refusal(method, null, RemoteAccess.Read));
+    }
+
     /// <summary>The routes every area registers. No route is called here, so the areas are given nothing to work with.</summary>
     private static IReadOnlyCollection<Route> Routes() => new UiRpc(null!, null!, null!, null!, null!, null!, null!).Routes;
 

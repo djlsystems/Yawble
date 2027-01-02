@@ -110,6 +110,29 @@ public partial class TeamImportLinksTests
         Assert.DoesNotContain(await pc.LinkItems(second.TeamId), i => i.Link!["key"]!.GetValue<string>() == key);
     }
 
+    [Fact]
+    public async Task LinkTarget_SaysWhatACandidateSays_AndItsServiceSentBackIsAcceptedByTheReadyBox()
+    {
+        var (pc, file, key, target) = await Elsewhere();
+        Task<JsonNode?> Look(JsonNode? type, JsonNode? id) => pc.Engine.Integrations!.DispatchAsync("integrations.linkTarget", new JsonObject { ["type"] = type, ["id"] = id }, Ct);
+
+        var look = (await Look("api", target))!;
+        Assert.Equal($$"""{"id":{{target}},"name":"My billing","service":"https://mine.test","account":null,"works":true}""", look.ToJsonString());
+        var imported = await pc.Engine.ImportTeamAsync(file, null, Ct, goAheadAnyway: true, linking: ImportLinking.None);
+        await pc.Engine.ReadyLinkAsync(imported.TeamId, key, target, false, Ct, look["service"]!.GetValue<string>());
+        Assert.True(pc.IsLinked("api", target, imported.TeamId));
+
+        // a mailbox's Connection, with its servers and account; one that must be connected again
+        pc.Add("email", "Support");
+        var mail = pc.Scalar("SELECT id FROM connections WHERE kind = 'email'");
+        pc.Sql($"UPDATE connections SET status = 'needs_reconnect' WHERE id = {mail}");
+        var box = (await Look("connection", mail))!;
+        Assert.Equal(("imap.x.test:993 \u00b7 smtp.x.test:587", "ann@x.test", false), (box["service"]!.GetValue<string>(), box["account"]!.GetValue<string>(), box["works"]!.GetValue<bool>()));
+
+        foreach (var (type, id) in new (JsonNode?, JsonNode?)[] { ("program", target), (null, target), (5, target), ("website", target), ("api", 999_999), ("api", null), ("api", "x") })
+            Assert.Equal("bad_params", (await Assert.ThrowsAsync<RpcException>(() => Look(type?.DeepClone(), id?.DeepClone()))).Code);
+    }
+
     private static string CodeOf(Exception e) => e is BusRefusal b ? b.Code : Assert.IsType<RpcException>(e).Code;
 
     [Fact]
