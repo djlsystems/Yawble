@@ -40,7 +40,7 @@ public static class CopilotSignInCheck
     public const string Expired =
         "GitHub Copilot's sign-in on this computer has expired or was revoked (GitHub answered 401). Run 'copilot' in your own terminal and sign in again with /login.";
 
-    /// <summary>True only when GitHub answered 401 for this token.</summary>
+    /// <summary>True only when GitHub answered 401 for this token. A refusal is remembered and an acceptance clears it (<see cref="CopilotRefusedSignIn"/>).</summary>
     public static async Task<bool> IsRejectedAsync(string token, CancellationToken ct)
     {
         try
@@ -49,7 +49,10 @@ public static class CopilotSignInCheck
             request.Headers.Authorization = new AuthenticationHeaderValue("token", token);
             request.Headers.UserAgent.Add(new ProductInfoHeaderValue("yawble", CoreInfo.Version));
             using var response = await Send(request, ct);
-            return response.StatusCode == HttpStatusCode.Unauthorized;
+            if (response.IsSuccessStatusCode) CopilotRefusedSignIn.Current.Accepted(token);
+            if (response.StatusCode != HttpStatusCode.Unauthorized) return false;
+            CopilotRefusedSignIn.Current.Refused(token);
+            return true;
         }
         catch (Exception e) when (e is HttpRequestException or TaskCanceledException)
         {

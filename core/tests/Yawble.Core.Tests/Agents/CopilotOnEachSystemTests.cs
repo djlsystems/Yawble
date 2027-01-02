@@ -360,6 +360,48 @@ public class CopilotOnEachSystemTests
         Assert.Equal(("Ada cannot run: the copilot CLI's sign-in cannot be used here", why), ReadyList(computer));
     }
 
+    [Theory]
+    [InlineData("locked")]
+    [InlineData("no keyring")]
+    [InlineData("no libsecret")]
+    [InlineData("silent")]
+    public async Task OnLinuxWithAKeyringProblem_ThePickersAreToldOfTheStore(string problem)
+    {
+        var (keyring, why) = KeyringProblem(problem);
+        var signIn = await DetectAnswerAsync(OnLinux(keyring));
+        Assert.Equal(("not-signed-in", why, true), ((string?)signIn["status"], (string?)signIn["detail"], (bool?)signIn["storeProblem"]));
+    }
+
+    [Theory]
+    [MemberData(nameof(Systems))]
+    public async Task WithoutAKeyringProblem_TheAnswerSaysSo(TargetOs os)
+    {
+        Assert.False((bool?)(await DetectAnswerAsync(On(os)))["storeProblem"]);
+        Assert.False((bool?)(await DetectAnswerAsync(On(os, signedIn: false)))["storeProblem"]);
+    }
+
+    [Theory]
+    [InlineData("locked", RunKind.Headless)]
+    [InlineData("no keyring", RunKind.Headless)]
+    [InlineData("no libsecret", RunKind.Interactive)]
+    [InlineData("silent", RunKind.Interactive)]
+    public async Task ARunWithAKeyringProblem_IsRefusedWithTheReadersSentenceAlone(string problem, RunKind kind)
+    {
+        var (keyring, why) = KeyringProblem(problem);
+        await using var kit = await KitAsync(OnLinux(keyring));
+        var outcome = await RunAsync(kit, kind);
+        Assert.Equal((RunEnd.StartFailed, why), (outcome.End, outcome.Reason));
+        Assert.Empty(kit.Backend.Requests);
+    }
+
+    /// <summary>Copilot's signIn in agents.detect's answer, as the window gets it.</summary>
+    private static async Task<JsonNode> DetectAnswerAsync(ICliDetector clis)
+    {
+        var dispatcher = new RpcDispatcher(new SandboxPlatformInfo(), () => [], agents: new GatewaySignInOverlay(clis, null));
+        var answer = (await dispatcher.DispatchAsync("agents.detect", null, Ct))!.AsArray();
+        return answer.Single(c => (string?)c!["cliId"] == AgentClis.Copilot)!["signIn"]!;
+    }
+
     // ------------------------------------------------------------------ switched off
 
     [Fact]

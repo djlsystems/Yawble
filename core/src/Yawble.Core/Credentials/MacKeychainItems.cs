@@ -65,15 +65,25 @@ public interface IMacKeychainItems
 /// the whole process, so every Keychain call of the core goes through here: a silent call has the process to itself while
 /// the setting is off, and puts back what was there before; calls that need the ordinary setting share.
 /// </summary>
-public sealed class MacKeychainInteraction(Func<bool?> get, Func<bool, bool> set, TimeSpan? wait = null)
+/// <param name="wait">How long a silent call waits for the ordinary ones under way.</param>
+/// <param name="ordinaryWait">How long an ordinary call waits for a silent one; null: <see cref="OrdinaryLimit"/>.</param>
+public sealed class MacKeychainInteraction(Func<bool?> get, Func<bool, bool> set, TimeSpan? wait = null, TimeSpan? ordinaryWait = null)
 {
+    /// <summary>Longer than a caller waits for a silent call (<see cref="MacCopilotSignInReader.CallLimit"/>), so only one that hangs is given up on.</summary>
+    public static readonly TimeSpan OrdinaryLimit = TimeSpan.FromSeconds(10);
+
+    public const string NoAnswerText = "The Keychain did not answer in time, so Yawble could not use the credentials it keeps there: "
+        + "if a Keychain window is open, answer it, then try again, and if this happens again, restart Yawble.";
+
     private readonly ReaderWriterLockSlim _lock = new();
     private readonly TimeSpan _wait = wait ?? TimeSpan.FromSeconds(1);
+    private readonly TimeSpan _ordinaryWait = ordinaryWait ?? OrdinaryLimit;
 
     /// <summary>Runs <paramref name="call"/> with the setting as it is, never with a silent call's.</summary>
+    /// <exception cref="CredentialStoreException">A silent call is under way and does not end. Dialogs may still be off, so the call was not made.</exception>
     public T Ordinary<T>(Func<T> call)
     {
-        _lock.EnterReadLock();
+        if (!_lock.TryEnterReadLock(_ordinaryWait)) throw new CredentialStoreException(NoAnswerText);
         try { return call(); }
         finally { _lock.ExitReadLock(); }
     }
