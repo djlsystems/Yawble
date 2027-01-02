@@ -38,6 +38,9 @@ public sealed partial class TeamMoveSource
         public DateTimeOffset? ComparedBefore { get; init; }
         public DateTimeOffset? AnsweredAt { get; init; }
 
+        /// <summary>The hash of the package this computer signed; the receipt is checked against it. Null before.</summary>
+        public byte[]? PackageSha256 { get; init; }
+
         /// <summary>A code is on the screen, waiting.</summary>
         public bool Shown => TargetKey is not null && Answer == TeamMovePairs.Waiting;
 
@@ -63,6 +66,7 @@ public sealed partial class TeamMoveSource
                 TargetName = o["targetName"]?.GetValue<string>() ?? "", TargetId = o["targetId"]?.GetValue<string>() ?? "",
                 KeyChanged = TeamMovePairs.Flag(o["keyChanged"]), OtherAsks = TeamMovePairs.Flag(o["otherAsks"]), CompareHint = TeamMovePairs.Flag(o["compareHint"]),
                 ComparedBefore = TeamMovePairs.Time(o["comparedBefore"]), AnsweredAt = TeamMovePairs.Time(o["answeredAt"]),
+                PackageSha256 = TeamMovePairs.Bytes(o["packageSha256"]),
             };
         }
         catch (Exception e) when (e is NullReferenceException or InvalidOperationException or FormatException) { return null; }
@@ -78,8 +82,7 @@ public sealed partial class TeamMoveSource
         ["keyChanged"] = pair.KeyChanged, ["otherAsks"] = pair.OtherAsks, ["compareHint"] = pair.CompareHint,
         ["comparedBefore"] = pair.ComparedBefore is { } before ? TeamMovePairs.Text(before) : null,
         ["answeredAt"] = pair.AnsweredAt is { } at ? TeamMovePairs.Text(at) : null,
-        // The hash of the package this computer signed, once it has; the receipt is checked against it.
-        ["packageSha256"] = null,
+        ["packageSha256"] = pair.PackageSha256 is { } hash ? Convert.ToBase64String(hash) : null,
     });
 
     /// <summary>The comparisons that still count, by move id: one that waited too long goes, an answer after two days unless its move is open. Under the lock.</summary>
@@ -264,6 +267,26 @@ public sealed partial class TeamMoveSource
             if (_lapsed.Contains(moveId) || held is { Answer: TeamMovePairs.Refused } || held is { Shown: true })
                 throw new MoveRefusal(PairNotConfirmed, $"The code of {ComputerName} and {(held is { TargetKey: { } key, TargetName.Length: > 0 } ? Keys().KeptName(key, held.TargetName) : "the new computer")} "
                     + $"was not compared in both windows, so the move was stopped and the team stays on {ComputerName}.");
+        }
+    }
+
+    /// <summary>
+    /// This computer's signature over the package, for a move whose comparison ran here (teams.movePair) and whose target is a
+    /// compared computer; null in every other move. The hash goes into the <c>.pair</c> file before the signature leaves.
+    /// </summary>
+    private string? SignPackage(string moveId, Guid teamUid, bool links, byte[] packageSha256)
+    {
+        lock (_lock)
+        {
+            if (!Pairs().TryGetValue(moveId, out var held) || held.MoveId != moveId || held.TeamUid != teamUid || held.TargetKey is null
+                || held.Answer is TeamMovePairs.Waiting or TeamMovePairs.Refused || Keys().Find(held.TargetKey) is null) return null;
+            var own = OwnKey();
+            // A key made anew since the move began signs nothing the other computer would take.
+            if (!own.PublicKey.SequenceEqual(held.SourceKey))
+                throw new MoveRefusal(TeamMoveIdentity.Unavailable, "This computer's move key changed during the move. Move the team again.");
+            var signature = own.Sign(TeamMoveSign.PackageForm(moveId, links, teamUid, held.SourceKey, held.TargetKey, held.Challenge!, packageSha256));
+            KeepPair(held with { PackageSha256 = packageSha256 });
+            return Convert.ToBase64String(signature);
         }
     }
 

@@ -383,6 +383,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             var stored = TeamMoveParts.StoredBytes(plain);
             var hash = await HashAsync(package, ct).ConfigureAwait(false);
             var key = TeamMoveParts.NewKey();
+            var signature = SignPackage(rec.MoveId, Guid.Parse(rec.Uid), links, Convert.FromHexString(hash));
             // Kept with the move, so it is still there once the team is archived and after a restart. No message to the cloud carries it.
             rec = SetState(rec with { PackedSeq = exported.PackedSeq, CheckCode = TeamMoveCheck.PackageCode(rec.MoveId, secretsKey, Convert.FromHexString(hash)) }, Uploading);
 
@@ -404,7 +405,7 @@ public sealed partial class TeamMoveSource(BusEngine engine, ITeamMoveCloud clou
             }
             cloud.Progress(rec.MoveId, "uploading", stored, stored, $"part {parts} of {parts}");
             // Kept before the state says uploaded, so a connect that reads that state finds it. It may then be sent twice, which changes nothing.
-            var told = new MoveUploaded(rec.MoveId, Convert.ToBase64String(key), stored, parts, hash);
+            var told = new MoveUploaded(rec.MoveId, Convert.ToBase64String(key), stored, parts, hash) { Signature = signature };
             lock (_lock) _uploaded[rec.MoveId] = told;
             SetState(rec, Uploaded);
             cloud.Uploaded(told);

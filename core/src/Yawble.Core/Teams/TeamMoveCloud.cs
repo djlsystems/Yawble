@@ -12,7 +12,13 @@ public sealed class MoveRefusal(string code, string message) : Exception(message
 }
 
 /// <summary>What the source tells the cloud once the package is sealed: the content key goes only to the cloud's relay of moveImport, never to its storage.</summary>
-public sealed record MoveUploaded(string MoveId, string ContentKey, long Bytes, int Parts, string ManifestHash);
+public sealed record MoveUploaded(string MoveId, string ContentKey, long Bytes, int Parts, string ManifestHash)
+{
+    /// <summary>This computer's signature over the package, in a move whose two computers compared their keys; null in every other.</summary>
+    public string? Signature { get; init; }
+
+    public override string ToString() => $"MoveUploaded({MoveId}, {Parts} parts)";
+}
 
 /// <summary>Where a team of this computer moved to, and the package's code for the person to compare with the other computer's (null: none was kept).</summary>
 public sealed record MovedTo(string Computer, string? Code)
@@ -143,10 +149,14 @@ public sealed class HttpTeamMoveCloud(HttpClient http, Func<(Uri Site, string Be
         send(message);
     }
 
-    public void Uploaded(MoveUploaded u) =>
-        send(new JsonObject
+    public void Uploaded(MoveUploaded u)
+    {
+        var message = new JsonObject
         {
             ["type"] = "move.uploaded", ["moveId"] = u.MoveId, ["contentKey"] = u.ContentKey, ["bytes"] = u.Bytes,
             ["parts"] = u.Parts, ["manifestHash"] = u.ManifestHash,
-        });
+        };
+        if (u.Signature is { } signature) message["signature"] = signature;
+        send(message);
+    }
 }
