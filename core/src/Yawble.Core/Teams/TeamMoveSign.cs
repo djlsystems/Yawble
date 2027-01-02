@@ -70,9 +70,9 @@ public static partial class TeamMoveSign
             ecdsa.ImportSubjectPublicKeyInfo(key, out var read);
             return read == KeyBytes;
         }
-        catch (CryptographicException)
+        catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException)
         {
-            // The point is not on the curve.
+            // The point is not on the curve: Windows says the curve is not supported.
             return false;
         }
     }

@@ -154,7 +154,7 @@ public sealed partial class TeamMoveIdentity(
             var publicKey = ecdsa.ExportSubjectPublicKeyInfo();
             return TeamMoveSign.IsPublicKey(publicKey) ? new TeamMoveKey(pkcs8, publicKey) : null;
         }
-        catch (Exception e) when (e is FormatException or CryptographicException)
+        catch (Exception e) when (e is FormatException or CryptographicException or PlatformNotSupportedException)
         {
             return null;
         }
