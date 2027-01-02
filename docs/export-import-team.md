@@ -382,10 +382,14 @@ the one you want. It opens one dialog that walks you through making it:
    website login, or the provider of an OAuth sign-in. The file gives a mailbox's servers; it has no address for a website
    or OAuth Connection, so you type it. A part the file hid or cut is named and left empty. No password or secret field and
    no sign-in button is there before you confirm. To change a confirmed value, change it here, and confirm again.
-3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. A
-   mailbox can also use an email account that is already here.
+3. **Sign in or type the value**, in the form **Settings > Integrations > Connections** uses, filled in from the file. The
+   confirmed servers, site or provider are not shown a second time in it. For an OAuth sign-in, the scopes the file asks
+   for are named as the file's; none is ticked or filled in, so you choose the access. A mailbox can also use an email
+   account that is already here: each is listed with its address, and when the one you pick has another address than the
+   file's, the dialog says so before **Use this account**.
 4. **Test.** An email account signs in to its servers; a website login is checked after you sign in; for OAuth the sign-in
-   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. When a test fails, what you
+   is the test. A key or token that nothing here uses yet has no test, and the dialog says so. The reason a test or
+   sign-in failed stands directly above the buttons. When a test fails, what you
    typed stays, and trying again changes the same Connection. When a test proves nothing, you can link it as it is.
 5. **Linked.** In the import it is listed under **Will be linked** and linked when you import. In the Ready box it is
    linked at once. When what was saved is not what you confirmed, the dialog shows both and asks before it links. It then

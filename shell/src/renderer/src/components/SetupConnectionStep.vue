@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import ConnectionDialog from './ConnectionDialog.vue';
+import SetupTestStatus from './SetupTestStatus.vue';
 import { errorText } from '../api';
 import { connectionKindOf, serverParts, type SetupDone, type SetupStepProps } from '../setupEntry';
 import type { Connection } from '../../../shared/coreTypes';
@@ -60,6 +61,12 @@ onMounted(async () => {
   catch (e) { accountsFailed.value = errorText(e); }
 });
 const shown = (c: Connection, key: string) => c.fields.find((f) => f.key === key)?.shown ?? '';
+/** The picked account's address when the file names another one: said before it is used. It does not block. */
+const otherAddress = computed(() => {
+  const c = accounts.value.find((a) => a.id === picked.value);
+  const address = c ? shown(c, 'address') : '';
+  return address && account && address.toLowerCase() !== account.toLowerCase() ? address : '';
+});
 const server = (c: Connection, host: string, port: string) => (shown(c, host) ? `${shown(c, host)}:${shown(c, port)}` : '');
 /** The service as the Connection has it saved: what the frame compares with what was confirmed. */
 function savedService(c: Connection): Record<string, string> | undefined {
@@ -154,7 +161,7 @@ async function onSignedIn(id: number, status?: string) {
 }
 
 async function useAccount() {
-  const c =accounts.value.find((a) => a.id === picked.value);
+  const c = accounts.value.find((a) => a.id === picked.value);
   if (!c) return;
   saved.value = c;
   await test();
@@ -164,6 +171,10 @@ const fix = computed(() => (kind === 'website' ? 'Press Sign in and try again.'
     : kind === 'email' ? (picked.value === '' ? 'Check the address and password and press Save again. To change a server, change it above.' : 'Fix that account in Settings > Integrations, or add it here.')
       : 'Check the value and press Save again.'));
 const again = computed(() => (kind === 'website' ? 'Sign in again' : kind === 'oauth' ? 'Sign in again' : 'Try again'));
+const status = computed(() => ({
+  testing: testing.value, checking: checking.value, refused: refused.value, unclear: unclear.value, mailboxFailed: mailboxFailed.value,
+  fix: fix.value, again: again.value, busy: saving.value || testing.value || making.value, making: making.value,
+}));
 </script>
 
 <template>
@@ -172,42 +183,37 @@ const again = computed(() => (kind === 'website' ? 'Sign in again' : kind === 'o
     <label v-if="mailbox && accounts.length" class="small field">Its email account
       <select v-model="picked" :disabled="saving || testing || making" data-test="setup-account" @change="reset">
         <option value="">Add the account</option>
-        <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }} ({{ server(a, 'imapHost', 'imapPort') }})</option>
+        <option v-for="a in accounts" :key="a.id" :value="a.id">{{ a.name }}{{ shown(a, 'address') && shown(a, 'address') !== a.name ? `, ${shown(a, 'address')}` : '' }} ({{ server(a, 'imapHost', 'imapPort') }})</option>
       </select>
     </label>
-    <div v-if="picked !== ''" class="row">
-      <span class="grow" />
-      <button type="button" data-test="setup-cancel" :disabled="testing || making" @click="emit('close')">Cancel</button>
-      <button type="button" class="primary" data-test="setup-use-account" :disabled="testing || making" @click="useAccount">Use this account</button>
-    </div>
+    <template v-if="picked !== ''">
+      <p v-if="otherAddress" class="small warn" data-test="setup-other-address">This account is <bdi>{{ otherAddress }}</bdi>; the file names <bdi>{{ account }}</bdi>.</p>
+      <SetupTestStatus v-bind="status" @link="finish('unproven')" @mailbox-again="finish(finished ?? 'unproven')" />
+      <div class="row">
+        <span class="grow" />
+        <button type="button" data-test="setup-cancel" :disabled="testing || making" @click="emit('close')">Cancel</button>
+        <button type="button" class="primary" data-test="setup-use-account" :disabled="testing || making" @click="useAccount">Use this account</button>
+      </div>
+    </template>
     <!-- kept while an account is picked: what was typed stays -->
     <div v-show="picked === ''">
       <ConnectionDialog :api="api" embedded :start-kind="kind" :secret-only="kind === 'secret'" :connection="made?.connection ?? null"
-        :prefill="prefill" :locked="locked" :waiting="testing || making"
-        @saved="onSaved" @signed-in="onSignedIn" @busy="saving = $event" @close="emit('close')" />
+        :prefill="prefill" :locked="locked" :waiting="testing || making" :file-scopes="kind === 'oauth' ? link.scopes : undefined"
+        @saved="onSaved" @signed-in="onSignedIn" @busy="saving = $event" @close="emit('close')">
+        <template #status>
+          <SetupTestStatus v-if="picked === ''" v-bind="status" @link="finish('unproven')" @mailbox-again="finish(finished ?? 'unproven')" />
+        </template>
+      </ConnectionDialog>
     </div>
-    <p v-if="testing" class="small" data-test="setup-testing">Testing…</p>
-    <p v-else-if="checking" class="small" data-test="setup-checking">Checking the site…</p>
-    <p v-if="refused" class="error small" role="alert" data-test="setup-test-failed">The test failed: {{ refused }}. {{ fix }}</p>
-    <template v-if="unclear">
-      <p class="small warn" role="alert" data-test="setup-test-unclear">The test did not prove anything: {{ unclear }}. {{ again }}, or link it as it is.</p>
-    </template>
-    <button v-if="unclear || checking" type="button" data-test="setup-link-anyway" :disabled="saving || testing || making" @click="finish('unproven')">Link it as it is</button>
-    <template v-if="mailboxFailed">
-      <p class="error small" role="alert" data-test="setup-mailbox-failed">The account is saved, but the mailbox could not be made: {{ mailboxFailed }}</p>
-      <button type="button" data-test="setup-mailbox-again" :disabled="making" @click="finish(finished ?? 'unproven')">Try again</button>
-    </template>
   </div>
 </template>
 
 <style scoped>
 .connection-step { display: flex; flex-direction: column; gap: 6px; align-items: stretch; min-width: 0; }
 .connection-step p { margin: 0; }
-.connection-step > button { align-self: flex-start; }
 .field { display: flex; flex-direction: column; gap: 2px; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
 .small { font-size: 12px; }
 .warn { color: var(--warn); }
-.error { color: var(--bad); }
 </style>

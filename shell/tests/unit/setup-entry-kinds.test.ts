@@ -22,7 +22,7 @@ const missing = (over: Partial<ImportLink>): ImportLink => importLink({
 const mailLink = () => missing({ account: 'ann@example.com', setup: setup({ connectionKind: 'email', imap: 'imap.example.com:993', smtp: 'smtp.example.com:465' }) });
 const mailboxLink = () => missing({ key: 'email:1', type: 'email', account: 'ann@example.com', setup: setup({ imap: 'imap.example.com:993', smtp: 'smtp.example.com:465' }) });
 const siteLink = () => missing({ name: 'Intranet', setup: setup({ connectionKind: 'website' }) });
-const oauthLink = () => missing({ name: 'Calendar', setup: setup({ connectionKind: 'oauth' }) });
+const oauthLink = () => missing({ name: 'Calendar', scopes: [], setup: setup({ connectionKind: 'oauth' }) });
 
 const field = (key: string, shown: string) => ({ key, label: key, secret: false, shown, set: true });
 const conn = (over: Partial<Connection> = {}): Connection => ({
@@ -76,7 +76,11 @@ const click = async (w: VueWrapper, t: string) => { await w.get(`[data-test=${t}
 const has = (w: VueWrapper, t: string) => w.find(`[data-test=${t}]`).exists();
 const type = async (w: VueWrapper, t: string, v: string) => { await w.get(`[data-test=${t}]`).setValue(v); };
 const value = (w: VueWrapper, t: string) => (w.get(`[data-test=${t}]`).element as HTMLInputElement).value;
-const readOnlyField = (w: VueWrapper, t: string) => w.get(`[data-test=${t}]`).attributes('readonly') !== undefined;
+/** Whether the first stands directly above the row of buttons that holds the second. */
+const above = (w: VueWrapper, what: string, button: string) => {
+  const row = w.get(`[data-test=${button}]`).element.parentElement!;
+  return row.previousElementSibling === w.get(`[data-test=${what}]`).element.closest('.status, .reason');
+};
 const escape = async () => { window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })); await flushPromises(); };
 const nothingBeforeConfirm = (w: VueWrapper, calls: unknown[]) => {
   expect(calls).toEqual([]);
@@ -100,18 +104,18 @@ describe('the values of step 2', () => {
 });
 
 describe('Set up: an email account', () => {
-  it('nothing is called and no password field exists before the confirmation; the servers are locked in the form', async () => {
+  it('nothing is called and no password field exists before the confirmation; the confirmed servers are not shown again', async () => {
     const { w, calls, sent } = await open(mailLink());
     nothingBeforeConfirm(w, calls);
     await click(w, 'setup-confirm');
     expect(value(w, 'email-address')).toBe('ann@example.com');
-    expect([value(w, 'email-imap-host'), value(w, 'email-imap-port'), value(w, 'email-smtp-host'), value(w, 'email-smtp-port')]).toEqual(['imap.example.com', '993', 'smtp.example.com', '465']);
-    for (const t of ['email-imap-host', 'email-imap-port', 'email-smtp-host', 'email-smtp-port']) expect(readOnlyField(w, t), t).toBe(true);
+    for (const t of ['email-imap-host', 'email-imap-port', 'email-smtp-host', 'email-smtp-port']) expect(has(w, t), t).toBe(false);
+    expect(w.get('[data-test=connection-intro]').text()).toBe('The sign-in of an email account. It is kept on this computer; agents never see the password.');
     expect(has(w, 'email-preset-gmail')).toBe(false);
     expect(has(w, 'connection-kind')).toBe(false);
     await type(w, 'email-password', 'pw');
     await click(w, 'connection-save');
-    expect(sent('integrations.connectionSave')[0]).toMatchObject({ kind: 'email', name: 'Work mail', imapHost: 'imap.example.com', imapPort: 993, password: 'pw' });
+    expect(sent('integrations.connectionSave')[0]).toMatchObject({ kind: 'email', name: 'Work mail', imapHost: 'imap.example.com', imapPort: 993, smtpHost: 'smtp.example.com', smtpPort: 465, password: 'pw' });
     expect(sent('teams.readyLink')[0]).toMatchObject({ targetId: 41, confirmedService: 'imap.example.com:993, smtp.example.com:465' });
   });
 
@@ -125,7 +129,7 @@ describe('Set up: an email account', () => {
     await type(w, 'setup-service-smtp', 'smtp.example.org');
     await click(w, 'setup-confirm');
     expect(value(w, 'setup-service-imap')).toBe('imap.example.org:993');
-    expect(value(w, 'email-smtp-port')).toBe('465');
+    expect(has(w, 'email-smtp-port')).toBe(false);
   });
 
   it('a failed test keeps the password, a retry edits the same Connection, and Escape waits for a running call', async () => {
@@ -141,6 +145,7 @@ describe('Set up: an email account', () => {
     await click(w, 'connection-save');
     expect(w.get('[data-test=setup-test-failed]').text()).toContain('the password was refused');
     expect(w.get('[data-test=setup-test-failed]').text()).toContain('change it above');
+    expect(above(w, 'setup-test-failed', 'connection-save')).toBe(true);
     expect(value(w, 'email-password')).toBe('wrong');
     await type(w, 'email-password', 'right');
     await click(w, 'connection-save');
@@ -200,14 +205,38 @@ describe('Set up: an email account', () => {
     ];
     const { w, sent } = await open(mailboxLink(), { 'integrations.connections': () => here });
     await click(w, 'setup-confirm');
-    expect(w.findAll('[data-test=setup-account] option').map((o) => o.text())).toEqual(['Add the account', 'Other mail (imap.x.example:993)']);
+    expect(w.findAll('[data-test=setup-account] option').map((o) => o.text())).toEqual(['Add the account', 'Other mail, a@x.example (imap.x.example:993)']);
     // a select's value is text in the DOM; v-model hands the component the option's number
     await w.get('[data-test=setup-account]').setValue('5');
+    expect(w.get('[data-test=setup-other-address]').text()).toBe('This account is a@x.example; the file names ann@example.com.');
     await click(w, 'setup-use-account');
     expect(sent('integrations.connectionSave')).toEqual([]);
     expect(sent('integrations.emailSave')).toEqual([{ name: 'Work mail', connectionId: 5 }]);
     expect(w.get('[data-test=setup-differs]').text()).toContain('imap.x.example:993');
     expect(sent('teams.readyLink')).toEqual([]);
+  });
+});
+
+describe('Set up: a mailbox and the address of the picked account', () => {
+  const here = (address: string) => () => [mailConn({ address, imapHost: 'imap.example.com', imapPort: 993, smtpHost: 'smtp.example.com', smtpPort: 465 }, { id: 5, name: 'Other mail' })];
+  const pick = async (link: ImportLink, address: string, script: Script = {}) => {
+    const o = await open(link, { 'integrations.connections': here(address), ...script });
+    await click(o.w, 'setup-confirm');
+    await o.w.get('[data-test=setup-account]').setValue('5');
+    return o;
+  };
+
+  it('says nothing for the same address in another case, and nothing when the file names none', async () => {
+    expect(has((await pick(mailboxLink(), 'Ann@Example.com')).w, 'setup-other-address')).toBe(false);
+    const none = { ...mailboxLink(), account: null };
+    expect(has((await pick(none, 'a@x.example')).w, 'setup-other-address')).toBe(false);
+  });
+
+  it('a failed test of a picked account stands above its buttons, and using it is not blocked', async () => {
+    const { w } = await pick(mailboxLink(), 'a@x.example', { 'integrations.connectionTest': () => ({ status: 'needs_reconnect', reason: 'refused', changed: true }) });
+    await click(w, 'setup-use-account');
+    expect(w.findAll('[data-test=setup-test-failed]')).toHaveLength(1);
+    expect(above(w, 'setup-test-failed', 'setup-use-account')).toBe(true);
   });
 });
 
@@ -224,16 +253,21 @@ describe('Set up: a website login', () => {
     expect(has(w, 'setup-service-unknown')).toBe(true);
     await type(w, 'setup-service-address', 'https://intranet.example.com');
     await click(w, 'setup-confirm');
-    expect(readOnlyField(w, 'connection-site')).toBe(true);
+    expect(has(w, 'connection-site')).toBe(false);
+    expect(w.get('[data-test=connection-intro]').text()).toBe('A login that a website integration can use.');
     await click(w, 'connection-save');
     expect(has(w, 'connection-signin')).toBe(true);
     expect(sent('integrations.connectionTest')).toEqual([]);
+    const main = (t: string) => w.get(`[data-test=${t}]`).classes('primary');
+    expect(main('connection-save')).toBe(true);
     await click(w, 'connection-signin');
+    expect([main('connection-signin-done'), main('connection-save')]).toEqual([true, false]);
     await click(w, 'connection-signin-done');
-    expect(has(w, 'setup-checking')).toBe(true);
+    expect(main('connection-save')).toBe(true);
+    expect(above(w, 'setup-checking', 'connection-save')).toBe(true);
     await event();
     expect(w.get('[data-test=setup-test-failed]').text()).toContain('Press Sign in and try again');
-    expect(value(w, 'connection-site')).toBe('https://intranet.example.com');
+    expect(above(w, 'setup-test-failed', 'connection-save')).toBe(true);
     expect(sent('teams.readyLink')).toEqual([]);
     await click(w, 'connection-save');
     expect(sent('integrations.connectionSave')[1]).toMatchObject({ id: 41 });
@@ -305,7 +339,9 @@ describe('Set up: an OAuth sign-in', () => {
     });
     nothingBeforeConfirm(w, calls);
     await fill(w);
-    expect(readOnlyField(w, 'oauth-provider')).toBe(true);
+    expect(has(w, 'oauth-provider')).toBe(false);
+    expect(has(w, 'oauth-find')).toBe(true);
+    expect(has(w, 'oauth-file-scopes')).toBe(false);
     await click(w, 'oauth-signin');
     await escape();
     await click(w, 'connection-cancel');
@@ -313,6 +349,7 @@ describe('Set up: an OAuth sign-in', () => {
     reject(new Error('The browser was closed.'));
     await flushPromises();
     expect(w.get('[data-test=connection-error]').text()).toContain('The browser was closed.');
+    expect(above(w, 'connection-error', 'oauth-signin')).toBe(true);
     expect([value(w, 'oauth-client-id'), value(w, 'oauth-client-secret')]).toEqual(['client-1', 'shh']);
     await click(w, 'oauth-signin');
     expect(w.get('[data-test=setup-test-failed]').text()).toContain('the provider refused the token');
@@ -322,6 +359,32 @@ describe('Set up: an OAuth sign-in', () => {
     expect(sent('integrations.oauthSignIn')[2]).toMatchObject({ connectionId: 50, provider: 'https://accounts.example.com', clientSecret: 'shh' });
     expect(sent('integrations.connectionTest')).toEqual([]);
     expect(sent('teams.readyLink')).toHaveLength(1);
+  });
+
+  it('the scopes the file asks for are named, before Find and when the provider says nothing, and none is ticked or sent', async () => {
+    const link = { ...oauthLink(), scopes: ['calendar.read', '<b>calendar.events</b>'] };
+    let found = true;
+    const { w, sent } = await open(link, {
+      'integrations.oauthDiscover': () => (found ? { found: true, issuer: 'https://accounts.example.com', authorizeUrl: 'https://a/x', tokenUrl: 'https://a/y', scopes: ['calendar.read'] } : { found: false }),
+      'integrations.oauthSignIn': () => { throw new Error('refused'); },
+    });
+    await type(w, 'setup-service-provider', 'https://accounts.example.com');
+    await click(w, 'setup-confirm');
+    const said = () => w.get('[data-test=oauth-file-scopes]').text().replace(/\s+/g, ' ');
+    const words = 'The file asks for these scopes (none is ticked for you): calendar.read, <b>calendar.events</b>';
+    expect(said()).toBe(words);
+    expect(w.findAll('[data-test=oauth-file-scopes] bdi')).toHaveLength(2);
+    await click(w, 'oauth-find');
+    expect(sent('integrations.oauthDiscover')).toEqual([{ provider: 'https://accounts.example.com' }]);
+    expect(said()).toBe(words);
+    expect((w.get('[data-test="oauth-scope-calendar.read"]').element as HTMLInputElement).checked).toBe(false);
+    expect(value(w, 'oauth-scopes-text')).toBe('');
+    await type(w, 'oauth-client-id', 'client-1');
+    await click(w, 'oauth-signin');
+    expect(sent('integrations.oauthSignIn')[0]).toMatchObject({ scopes: [] });
+    found = false;
+    await click(w, 'oauth-find');
+    expect(said()).toBe(words);
   });
 
   it('in a remote view the sign-in is done at the computer: no button', async () => {

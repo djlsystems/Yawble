@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import BusyLabel from './BusyLabel.vue';
 import SetupNoteField from './SetupNoteField.vue';
 import { useEscapeClose } from '../escapeClose';
+import { vInView } from '../inView';
 import type { Connection } from '../../../shared/coreTypes';
 import type { YawbleApi } from '../../../shared/ipc';
 import { errorText, resolveApi } from '../api';
@@ -24,6 +25,8 @@ const props = defineProps<{
   prefill?: { name: string; fields: { key: string; label: string; secret: boolean }[]; address?: string };
   /** The service the person confirmed in the guided setup: shown, sent as it is, and not editable here. */
   locked?: { site?: string; provider?: string; imapHost?: string; imapPort?: string; smtpHost?: string; smtpPort?: string };
+  /** The scopes a team file asks for (OAuth): named as the file's, never ticked or filled in. */
+  fileScopes?: string[];
   /** true while the dialog around it runs a call of its own: Save waits. */
   waiting?: boolean;
 }>();
@@ -56,6 +59,10 @@ const signingIn = ref(false);
 // the window was closed by hand (or the check ran): the status changed, so there is nothing to press Done for
 let off: (() => void) | null = null;
 onMounted(() => { off = api.onEvent?.((e) => { if (e.event === 'connections.changed' && signingIn.value) { signingIn.value = false; signedIn(); } }) ?? null; });
+/** One sentence per kind, under the title. */
+const intro = computed(() => (kind.value === 'email' ? 'The sign-in of an email account. It is kept on this computer; agents never see the password.'
+  : kind.value === 'website' ? 'A login that a website integration can use.'
+    : 'A sign-in that APIs can share. It is kept on this computer; agents never see it.'));
 const signedIn = () => { if (savedLogin.value) emit('signedIn', savedLogin.value.id); };
 onBeforeUnmount(() => off?.());
 const fields = ref<FieldRow[]>(editing
@@ -298,8 +305,7 @@ async function save() {
   <div :class="embedded ? 'embedded' : 'overlay'" data-test="connection-dialog" :role="embedded ? undefined : 'dialog'" :aria-modal="embedded ? undefined : 'true'" :aria-label="embedded ? undefined : 'Connection'">
     <div class="box">
       <h3 v-if="!embedded">{{ editing ? 'Edit connection' : 'Add connection' }}</h3>
-      <p class="muted small">A sign-in that APIs can share. It is kept on this computer; agents never see it.</p>
-      <p v-if="error" class="error" data-test="connection-error">{{ error }}</p>
+      <p class="muted small" data-test="connection-intro">{{ intro }}</p>
       <div v-if="!editing && !secretOnly && !embedded" class="row" data-test="connection-kind">
         <label class="check small"><input v-model="kind" type="radio" value="secret" :disabled="!!savedLogin" data-test="connection-kind-secret" /> API key or token</label>
         <label class="check small"><input v-model="kind" type="radio" value="website" :disabled="!!savedLogin" data-test="connection-kind-website" /> Website login</label>
@@ -314,26 +320,29 @@ async function save() {
         <label class="small block">Email address
           <input v-model="mail.address" type="email" autocomplete="off" placeholder="name@example.com" data-test="email-address" />
         </label>
-        <div class="row">
-          <span class="muted small grow">Servers</span>
-          <button v-if="!locked" data-test="email-preset-gmail" @click="gmailPreset">Gmail</button>
-        </div>
-        <div class="row">
-          <label class="small grow">IMAP server
-            <input v-model="mail.imapHost" :readonly="!!locked" class="mono" placeholder="imap.example.com" data-test="email-imap-host" />
-          </label>
-          <label class="small port">Port
-            <input v-model="mail.imapPort" :readonly="!!locked" class="mono" inputmode="numeric" placeholder="993" data-test="email-imap-port" />
-          </label>
-        </div>
-        <div class="row">
-          <label class="small grow">SMTP server
-            <input v-model="mail.smtpHost" :readonly="!!locked" class="mono" placeholder="smtp.example.com" data-test="email-smtp-host" />
-          </label>
-          <label class="small port">Port
-            <input v-model="mail.smtpPort" :readonly="!!locked" class="mono" inputmode="numeric" placeholder="465" data-test="email-smtp-port" />
-          </label>
-        </div>
+        <!-- locked: the confirmed servers stand above this form already -->
+        <template v-if="!locked">
+          <div class="row">
+            <span class="muted small grow">Servers</span>
+            <button data-test="email-preset-gmail" @click="gmailPreset">Gmail</button>
+          </div>
+          <div class="row">
+            <label class="small grow">IMAP server
+              <input v-model="mail.imapHost" class="mono" placeholder="imap.example.com" data-test="email-imap-host" />
+            </label>
+            <label class="small port">Port
+              <input v-model="mail.imapPort" class="mono" inputmode="numeric" placeholder="993" data-test="email-imap-port" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="small grow">SMTP server
+              <input v-model="mail.smtpHost" class="mono" placeholder="smtp.example.com" data-test="email-smtp-host" />
+            </label>
+            <label class="small port">Port
+              <input v-model="mail.smtpPort" class="mono" inputmode="numeric" placeholder="465" data-test="email-smtp-port" />
+            </label>
+          </div>
+        </template>
         <label class="small block">User name
           <input v-model="mail.user" autocomplete="off" placeholder="the email address" data-test="email-user" />
         </label>
@@ -342,24 +351,21 @@ async function save() {
         </label>
         <p v-if="isGmail" class="small warn" data-test="email-gmail-note">{{ GMAIL_NOTE }}</p>
         <p class="muted small">Ports 993 and 465 use TLS; any other port must offer STARTTLS. Test signs in and lists the folders; it sends nothing.</p>
-        <div class="row">
-          <span class="grow" />
-          <button data-test="connection-cancel" @click="emit('close')">Cancel</button>
-          <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
-        </div>
       </template>
       <template v-else-if="kind === 'oauth'">
         <p v-if="remote" class="muted small" data-test="oauth-remote">{{ READ_ONLY_TITLE }}</p>
         <p v-else-if="api.remote" class="muted small" data-test="oauth-at-computer">{{ embedded ? SIGN_IN_NOT_FROM_HERE : SIGN_IN_AT_COMPUTER }}</p>
         <template v-else>
-          <div class="row">
-            <label class="small grow">Provider address
-              <input v-model="provider" :readonly="!!locked" class="mono" placeholder="https://accounts.example.com" data-test="oauth-provider" />
+          <div class="row find">
+            <label v-if="!locked" class="small grow">Provider address
+              <input v-model="provider" class="mono" placeholder="https://accounts.example.com" data-test="oauth-provider" />
             </label>
             <button :disabled="busy" data-test="oauth-find" @click="find"><BusyLabel :busy="doing === 'find'" text="Finding…">Find</BusyLabel></button>
           </div>
           <p v-if="found === true" class="small" data-test="oauth-found">Found the sign-in at {{ issuerHost }}</p>
           <p v-if="found === false" class="small warn" data-test="oauth-notfound">This provider does not describe itself</p>
+          <p v-if="fileScopes?.length" class="small wrap" data-test="oauth-file-scopes">The file asks for these scopes (none is ticked for you):
+            <template v-for="(s, i) in fileScopes" :key="i"><template v-if="i">, </template><bdi class="mono">{{ s }}</bdi></template></p>
           <div v-if="found === true && offered.length" data-test="oauth-scopes">
             <b class="small">Scopes</b>
             <input v-if="offered.length > 30" v-model="scopeFilter" placeholder="filter" data-test="oauth-scope-filter" />
@@ -391,16 +397,10 @@ async function save() {
           <p v-if="oauthProgress" class="small" data-test="oauth-progress">Finish signing in in your browser…</p>
           <p v-if="oauthResult" class="small ok" data-test="oauth-result">{{ oauthResult }}</p>
         </template>
-        <div class="row">
-          <span class="grow" />
-          <button data-test="connection-cancel" @click="emit('close')">{{ oauthResult ? 'Close' : 'Cancel' }}</button>
-          <button v-if="editing && !remote && !embedded" :disabled="busy" data-test="oauth-save" @click="saveOAuth"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
-          <button v-if="!remote && !serverBound && !(embedded && api.remote)" class="primary" :disabled="busy || waiting" data-test="oauth-signin" @click="oauthSignIn"><BusyLabel :busy="doing === 'oauth'" text="Signing in…">Sign in</BusyLabel></button>
-        </div>
       </template>
       <template v-else-if="kind === 'website'">
-        <label class="small block">Site
-          <input v-model="site" :readonly="!!locked" class="mono" placeholder="https://intranet.example.com" data-test="connection-site" />
+        <label v-if="!locked" class="small block">Site
+          <input v-model="site" class="mono" placeholder="https://intranet.example.com" data-test="connection-site" />
         </label>
         <p class="muted small">You sign in once in a window of this app, which keeps the session on this computer. Agents use the site, never your password.</p>
         <p v-if="embedded && api.remote" class="muted small" data-test="connection-signin-at-computer">{{ SIGN_IN_AT_COMPUTER }}</p>
@@ -410,11 +410,6 @@ async function save() {
           <button v-else class="primary" :disabled="busy" data-test="connection-signin-done" @click="signInDone"><BusyLabel :busy="doing === 'done'" text="Checking…">Done</BusyLabel></button>
         </div>
         <p v-else-if="savedLogin && remote" class="muted small" data-test="connection-signin-remote">{{ READ_ONLY_TITLE }}</p>
-        <div class="row">
-          <span class="grow" />
-          <button data-test="connection-cancel" @click="emit('close')">{{ savedLogin ? 'Close' : 'Cancel' }}</button>
-          <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
-        </div>
       </template>
       <template v-else>
       <div v-for="(f, i) in fields" :key="i" class="field row" :data-test="`connection-field-${i}`">
@@ -424,16 +419,24 @@ async function save() {
           :placeholder="f.existing && !f.replacing ? (f.shown ?? 'not set') : 'paste it here'" :data-test="`connection-field-value-${i}`" />
         <input v-else v-model="f.value" class="grow" placeholder="value" :data-test="`connection-field-value-${i}`" />
         <button v-if="f.secret && f.existing && !f.replacing" :data-test="`connection-field-replace-${i}`" @click="replace(f)">Replace</button>
-        <label v-if="!f.existing" class="check small"><input v-model="f.secret" type="checkbox" :data-test="`connection-field-secret-${i}`" /> secret</label>
+        <label v-if="!f.existing" class="check small secret"><input v-model="f.secret" type="checkbox" :data-test="`connection-field-secret-${i}`" /> secret</label>
         <button v-if="fields.length > 1 && !f.existing" class="link danger" :aria-label="`Remove field ${i + 1}`" @click="removeField(i)">Remove</button>
       </div>
-      <div class="row">
-        <button data-test="connection-add-field" @click="addField">+ Add field</button>
-        <span class="grow" />
-        <button data-test="connection-cancel" @click="emit('close')">Cancel</button>
-        <button class="primary" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
-      </div>
       </template>
+      <!-- why it failed stands directly above the buttons, where the person is looking -->
+      <p v-if="error" v-in-view class="error reason" data-test="connection-error">{{ error }}</p>
+      <slot name="status" />
+      <div class="row">
+        <button v-if="kind === 'secret'" data-test="connection-add-field" @click="addField">+ Add field</button>
+        <span class="grow" />
+        <button data-test="connection-cancel" @click="emit('close')">{{ (kind === 'oauth' && oauthResult) || (kind === 'website' && savedLogin) ? 'Close' : 'Cancel' }}</button>
+        <template v-if="kind === 'oauth'">
+          <button v-if="editing && !remote && !embedded" :disabled="busy" data-test="oauth-save" @click="saveOAuth"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+          <button v-if="!remote && !serverBound && !(embedded && api.remote)" class="primary" :disabled="busy || waiting" data-test="oauth-signin" @click="oauthSignIn"><BusyLabel :busy="doing === 'oauth'" text="Signing in…">Sign in</BusyLabel></button>
+        </template>
+        <!-- while a website's sign-in is open, Done is the one main button -->
+        <button v-else :class="{ primary: !(kind === 'website' && signingIn && !remote) }" :disabled="busy || waiting" data-test="connection-save" @click="save"><BusyLabel :busy="doing === 'save'" text="Saving…">Save</BusyLabel></button>
+      </div>
     </div>
   </div>
 </template>
@@ -449,10 +452,16 @@ h3 { margin: 0 0 4px; font-size: 16px; }
 .grow { flex: 1; min-width: 0; }
 .label { min-width: 120px; }
 .port { width: 90px; }
-.row > label input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; }
+.row > label input:not([type=checkbox]):not([type=radio]) { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; }
 input { font: inherit; font-size: 13px; padding: 4px 7px; border: 1px solid var(--line); border-radius: 6px; }
 .block input { display: block; width: 100%; box-sizing: border-box; margin-top: 2px; }
 .check { display: flex; gap: 4px; align-items: center; }
+.secret { flex: none; white-space: nowrap; }
+.find { align-items: flex-end; }
+.wrap { overflow-wrap: anywhere; }
+.reason { overflow-wrap: anywhere; scroll-margin-bottom: 56px; }
+/* narrow: the value of a field has a row of its own, so that what is pasted can be seen */
+@media (max-width: 600px) { .field .grow { flex-basis: 100%; } }
 .mono { font-family: ui-monospace, Consolas, monospace; }
 .link { border: 0; background: transparent; color: var(--accent); }
 .link.danger { color: var(--bad); }
