@@ -28,6 +28,7 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(path.join(here, '..', 'shell', 'package.json'));
 const { chromium } = require('playwright');
 const { verifyPackagedApp } = await import('./fuses.mjs');
+const { waitForDevToolsPort } = await import('./devtools-port.mjs');
 
 const argv = process.argv.slice(2);
 const hostReady = argv[0] === '--host-ready';
@@ -58,7 +59,8 @@ const devtools = new Promise((resolve, reject) => {
   const timer = setTimeout(() => reject(new Error('the installed app did not say where its debugging port listens within 60 s')), 60_000);
   child.stderr.on('data', (d) => {
     coreLog += d.toString();
-    const said = /DevTools listening on (ws:\/\/\S+)/.exec(coreLog);
+    // Only a finished line: a chunk can end in the middle of the address.
+    const said = /DevTools listening on (ws:\/\/\S+)\s/.exec(coreLog);
     if (said) { clearTimeout(timer); resolve(said[1]); }
   });
   child.once('error', (e) => { clearTimeout(timer); reject(e); });
@@ -68,8 +70,9 @@ let browser = null;
 let ok = false;
 try {
   const endpoint = await devtools;
-  // Chromium writes DevToolsActivePort into the profile it opened: it must be this run's folder.
-  if (!existsSync(path.join(userData, 'DevToolsActivePort'))) throw new Error(`the installed app did not open the profile given with --user-data-dir (${userData}); stopping before it reads anything`);
+  // Chromium writes DevToolsActivePort into the profile it opened, a moment after it says the address: it must be this
+  // run's folder, and the port in it the one just said.
+  await waitForDevToolsPort({ child, userData, endpoint });
   browser = await chromium.connectOverCDP(endpoint, { timeout: 60_000 });
   const pages = browser.contexts()[0];
   const window = pages.pages()[0] ?? await pages.waitForEvent('page', { timeout: 60_000 });
@@ -131,7 +134,7 @@ try {
   ok = true;
 } finally {
   // The window's process is asked to close; whatever still runs after 10 s is ended.
-  const ended = new Promise((resolve) => { if (child.exitCode !== null) resolve(); else child.once('exit', resolve); });
+  const ended = new Promise((resolve) => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once('exit', resolve); });
   if (browser) {
     await browser.newBrowserCDPSession().then((s) => s.send('Browser.close')).catch(() => {});
     await browser.close().catch(() => {});

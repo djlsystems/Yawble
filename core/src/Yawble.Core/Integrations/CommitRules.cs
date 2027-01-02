@@ -36,7 +36,7 @@ public static partial class CommitRules
     private static partial Regex ReposPath();
 
     /// <summary>Whether the line is a passthrough: its leading plain words name api, rest or graphql.</summary>
-    private static bool IsPassthroughLine(IReadOnlyList<string> words) =>
+    internal static bool IsPassthroughLine(IReadOnlyList<string> words) =>
         CliCatalog.IsPassthrough(string.Join(' ', words.TakeWhile(w => PlainWord().IsMatch(w))));
 
     /// <summary>The only words holding "force" that do not force: the field force=false, separate or attached to -f / -F.</summary>
@@ -139,7 +139,11 @@ public static partial class CommitRules
     /// The repository of a remote address as "host/owner/repo" (its host, then its last two path segments, ".git" dropped), lower
     /// case: https://github.com/o/r.git, git@github.com:o/r.git, ssh://git@host/o/r. Null for a local path, a file:// address or nothing.
     /// </summary>
-    public static string? RepoOfOrigin(string? origin)
+    public static string? RepoOfOrigin(string? origin) =>
+        PartsOfOrigin(origin) is { } o ? $"{o.Host}/{o.Owner}/{o.Repo}".ToLowerInvariant() : null;
+
+    /// <summary>The host (as compared here), owner and repository of a remote address, the last two in the letter case it has them; null as <see cref="RepoOfOrigin"/>.</summary>
+    public static (string Host, string Owner, string Repo)? PartsOfOrigin(string? origin)
     {
         var a = origin?.Trim();
         if (string.IsNullOrEmpty(a) || Teams.RepoHost.HostOf(a) is not { } host) return null;
@@ -149,7 +153,7 @@ public static partial class CommitRules
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (parts.Length < 2) return null;
         var repo = parts[^1].EndsWith(".git", StringComparison.OrdinalIgnoreCase) ? parts[^1][..^4] : parts[^1];
-        return repo.Length == 0 ? null : $"{NormalHost(host)}/{parts[^2]}/{repo}".ToLowerInvariant();
+        return repo.Length == 0 ? null : (NormalHost(host), parts[^2], repo);
     }
 
     /// <summary>

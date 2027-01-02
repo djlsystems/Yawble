@@ -589,8 +589,11 @@ A line counts as read-only when all of these hold:
 
 Everything else still asks as before: another method (`POST`, `PATCH`, `DELETE`), a field or body (`-f`, `-F`,
 `--input`), `graphql`, an address outside `repos/`, an unknown option, and a `--jq` or `--template` expression that reads
-anything outside the answer, such as an environment variable. A deny rule still wins. Every call the rule allows is
-logged with that rule.
+anything outside the answer, such as an environment variable. Every call the rule allows is logged with that rule.
+
+A deny rule still wins, and an ask rule you wrote about the line still asks. A rule for one exact address, which is what
+**Keep asking** saves, does not cover that address with a query added (`.../pulls?state=open`). End the rule with `*`
+(`api repos/{owner}/{repo}/pulls*`) to cover those too.
 
 To take it back, open the `gh` integration's checklist. The rule is listed under **Other rules** in plain words, with
 where it applies, and has a **Remove** button.

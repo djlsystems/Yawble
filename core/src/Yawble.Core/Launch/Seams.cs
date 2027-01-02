@@ -32,7 +32,8 @@ public interface IRunGatewayFactory
 {
     /// <summary>
     /// Binds the run's gateway. Every bridge tool call the gateway relays to the bus must call
-    /// <see cref="RunActivity.Touch"/>: that is what resets the idle watchdog (progress).
+    /// <see cref="RunActivity.Touch"/>, and every model call <see cref="RunActivity.ModelRequest"/>: a tool call and a
+    /// complete answer are what restart the idle watchdog (progress).
     /// </summary>
     Task<IRunGateway> StartAsync(RunIdentity run, RunActivity activity, CancellationToken ct);
 }
@@ -87,6 +88,12 @@ public sealed record GatewayVerdict(bool CredentialRejected, int DeniedConnects,
     /// <summary>A limit with no time to wait for (Yawble Cloud's monthly usage limit): held until a person acts or the cloud accepts calls.</summary>
     public bool UsageUntimed { get; init; }
 
+    /// <summary>
+    /// The hosts off the allowlist the run was refused many times and until shortly before now
+    /// (<see cref="Gateway.RefusedHostTally"/>).
+    /// </summary>
+    public IReadOnlyList<Gateway.RefusedHost> RefusedOften { get; init; } = [];
+
     public static GatewayVerdict Clean { get; } = new(false, 0, []);
 
     /// <summary>The card reason for a rejected credential.</summary>
@@ -107,8 +114,9 @@ public interface ICredentialModes
 }
 
 /// <summary>
-/// The idle clock. Touched by every bridge tool call; read by the watchdog. Held while the run waits in the heavy-work
-/// lease's queue (the watchdog then sees no idle time); resumed with a full window when the wait ends.
+/// The idle clock. Restarted by every bridge tool call and every complete answer from the model; read by the watchdog.
+/// Held while the run waits in the heavy-work lease's queue (the watchdog then sees no idle time); resumed with a full
+/// window when the wait ends. It keeps what was last seen for the reason of an idle end (<see cref="Seen"/>).
 /// It also keeps the run's quiet stretches for the board's time accounting: each gap between two signs of
 /// activity (a bus call, or a model request going out or streaming back: <see cref="Saw"/>) of at least <see cref="Bus.RunActivitySpans.StallAfter"/> (Stalled, from the last sign of activity), and each
 /// hold (Waiting for a slot). Those are clock times, for people to read; the idle time is measured in elapsed time, so
@@ -116,7 +124,15 @@ public interface ICredentialModes
 /// </summary>
 public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
 {
-    /// <summary>The clock's timestamp at the last bus call (or resume): what the idle time is measured from.</summary>
+    /// <summary>One thing seen: its place in the order (not the wall time, which can be set), its words and when.</summary>
+    private readonly record struct Mark(long Order, string What, DateTimeOffset At);
+
+    private long _order;
+    private Mark _progress = new(0, "the run's start", clock.GetUtcNow()); // what last restarted the idle time
+    private Mark _failed; // the last model call that failed; Order 0: none
+    private readonly Dictionary<long, Mark> _open = []; // model calls without an answer yet
+
+    /// <summary>The clock's timestamp at the last restart of the idle time: what it is measured from.</summary>
     private long _lastCall = clock.GetTimestamp();
 
     /// <summary>The last sign of any activity, model requests included: what Stalled is measured from.</summary>
@@ -126,12 +142,21 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
     private readonly List<Bus.ActivitySpan> _stalls = [], _holds = [];
     private DateTimeOffset _heldSince;
 
-    /// <summary>The time that has passed since the last bus call; none while the run is held.</summary>
+    /// <summary>The time that has passed since the idle time last restarted; none while the run is held.</summary>
     public TimeSpan Idle => _held ? TimeSpan.Zero : clock.GetElapsedTime(Interlocked.Read(ref _lastCall));
 
     public bool Held => _held;
 
-    public void Touch()
+    /// <summary>The clock the idle time is measured with.</summary>
+    public TimeProvider Clock => clock;
+
+    /// <summary>The run's CLI is about to start: a full idle window from now.</summary>
+    public void Started() => Restart("the run's start");
+
+    /// <summary>A team tool call: the idle time restarts.</summary>
+    public void Touch() => Restart("a team tool call");
+
+    private void Restart(string what)
     {
         lock (_lock)
         {
@@ -139,13 +164,61 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
             NoteGap(now);
             Interlocked.Exchange(ref _lastCall, clock.GetTimestamp());
             _signTicks = now.UtcTicks;
+            _progress = new(++_order, what, now);
         }
     }
 
     /// <summary>
+    /// A model call came in. What it returns is told once how it ended: null for a complete answer, which restarts the
+    /// idle time, else why there is none, which only goes into <see cref="Seen"/>. Neither touches the time accounting
+    /// (<see cref="Saw"/>).
+    /// </summary>
+    public Action<string?> ModelRequest()
+    {
+        long call;
+        lock (_lock)
+        {
+            call = ++_order;
+            _open[call] = new(call, "a model request still without an answer", clock.GetUtcNow());
+        }
+        return why =>
+        {
+            lock (_lock)
+            {
+                if (!_open.Remove(call)) return;
+                var now = clock.GetUtcNow();
+                if (why is not null)
+                {
+                    _failed = new(++_order, $"a model request that failed ({why})", now);
+                    return;
+                }
+                Interlocked.Exchange(ref _lastCall, clock.GetTimestamp());
+                _progress = new(++_order, "an answer from the model", now);
+            }
+        };
+    }
+
+    /// <summary>
+    /// "last seen: &lt;what&gt; at &lt;time&gt; UTC", the latest of the run's start, a team tool call, the end of the wait for
+    /// the heavy-work lease, an answer, a failed model request and one still open; when that is not what last restarted
+    /// the idle time, "; last progress: ..." names what did.
+    /// </summary>
+    public string Seen()
+    {
+        lock (_lock)
+        {
+            var latest = _open.Values.Append(_failed).Append(_progress).MaxBy(m => m.Order);
+            var words = "last seen: " + Words(latest);
+            return latest.Order == _progress.Order ? words : $"{words}; last progress: {Words(_progress)}";
+        }
+
+        static string Words(Mark m) => string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{m.What} at {m.At.UtcDateTime:yyyy-MM-dd HH:mm} UTC");
+    }
+
+    /// <summary>
     /// The agent is working without calling the bus: a model request went out or its answer is streaming back. It
-    /// counts against Stalled in the time accounting, but does not reset the idle watchdog (that waits for a
-    /// bus call, so a run that only talks to the model is still stopped as idle).
+    /// counts against Stalled in the time accounting and nothing else: the idle watchdog restarts on a complete answer
+    /// (<see cref="ModelRequest"/>), not on this.
     /// </summary>
     public void Saw()
     {
@@ -178,6 +251,7 @@ public sealed class RunActivity(TimeProvider clock) : Bus.IRunIdleClock
             else NoteGap(now);
             Interlocked.Exchange(ref _lastCall, clock.GetTimestamp());
             _signTicks = now.UtcTicks;
+            _progress = new(++_order, "the end of the wait for the heavy-work lease", now);
             _held = false;
         }
     }

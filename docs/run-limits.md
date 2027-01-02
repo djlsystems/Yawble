@@ -64,10 +64,40 @@ Set in the global policy's `compute` block; an override may lower them, the loos
 
 | Field | Unit | What it does | Range |
 | --- | --- | --- | --- |
-| `idleTimeoutSec` | seconds | The core ends a headless run that makes no progress call for this long. Interactive sessions have no idle limit. A run waiting in the heavy-work queue is not idle. | 60 to 86400 |
+| `idleTimeoutSec` | seconds | The core ends a headless run that makes no progress for this long: no team tool call and no answer from the model. Interactive sessions have no idle limit. A run waiting in the heavy-work queue is not idle. | 60 to 86400 |
 | `wallTimeoutSec` | seconds | The core ends a run when its work time reaches this: the time since it started, minus the time it waited in the heavy-work queue. A run also ends at an upper bound from its start, waits included: four times this limit, at most 24 hours, and never less than the limit. | 60 to 86400 |
 
-Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress for N s`, and for the upper bound `timeout: ended at the upper bound of 40 min from its start, before its N s limit of work time was used; it waited 40 min for the heavy-work lease`.
+Their reasons: `timeout: ended at the N s wall-clock limit`, `idle: no progress for N s; last seen: <what> at <time> UTC`, and for the upper bound `timeout: ended at the upper bound of 40 min from its start, before its N s limit of work time was used; it waited 40 min for the heavy-work lease`.
+
+**What restarts the idle limit.** A call of a team tool, the end of a wait for the heavy-work lease, and a complete
+answer from the model. The model's answer counts for every agent CLI whose model calls go through the run's gateway
+(Claude Code, Codex, GitHub Copilot, Grok and Yawble Agent). An answer is a model call (Anthropic Messages, OpenAI Responses or Chat Completions) that
+got a 2xx, was read to its end and carries text or a tool call, not an error. It counts once, when it is complete, so one
+single answer that streams for longer than the limit does not save the run while it is still coming. Nothing else about
+the model counts: a request going out, a 4xx or 5xx, a rate limit, no connection, the gateway's own refusals and its
+retries, an error inside a 200 stream, a stream that stops before its end, an empty answer, token counts and model
+lists. A response the gateway cannot read through (a compressed one over 4 MB, or in an encoding it does not know)
+counts as an answer. A model call the CLI makes by itself while the agent waits for a command counts like any other.
+The wall-clock limit is not moved by any of this.
+
+**The reason says what was last seen.** `<what>` is the latest of: `the run's start`, `a team tool call`, `the end of the
+wait for the heavy-work lease`, `an answer from the model`, `a model request that failed (status 529)` (or
+`(no connection)`, `(status 200, an error in the answer)`, `(status 200, no complete answer)`) and `a model request
+still without an answer` (its time is when it was sent). When the latest is not what last restarted the limit, that
+follows: `idle: no progress for 1800 s; last seen: a model request that failed (status 529) at 2026-01-01 00:30 UTC;
+last progress: an answer from the model at 2026-01-01 00:10 UTC`. What was last seen is fixed when the core decides to
+end the run, so a request the end itself cuts off is not named as failed. The team tools are loaded by the CLI as it
+starts, and that load is named as a team tool call.
+
+**An idle end after many refused requests names the website.** A program that retries a website its run is refused can
+keep a run busy until the idle limit ends it: a refused request is not progress. When the run was refused a host
+10 times or more because it is not on the agent's allowlist (any port; HTTPS, plain http and Read the web), and the
+last of those refusals was within 5 minutes before the end, the
+idle reason goes on after those words: `...; possible cause: api.iconify.design is not
+allowed for this agent and was refused 169 times`. Several hosts are listed most refused first, at most three, then `and N
+more`. When a listed host, or one counted in `N more`, was allowed while the run went on, the words are `was not
+allowed for this run`. The agent is also told during the run (features.md, Network requests). No command is ended, and
+the limit is the same. A host whose refusals stopped earlier is not named: the run went on after them.
 
 A run that ended at its limit after waiting in the queue says so: `timeout: ended at the N s wall-clock limit; it also waited 1 h 45 min for the heavy-work lease`. Which limit ended the run, and the time it waited, are fixed when the core decides to end the run. When both limits are reached at the same poll, the reason names the work-time limit.
 

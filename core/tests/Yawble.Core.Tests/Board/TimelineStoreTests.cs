@@ -96,14 +96,17 @@ public class TimelineStoreTests
         Assert.Contains(t.Markers, m => m.Kind == TimeMarkers.DecisionAnswered && m.At == At("10:40"));
     }
 
-    [Fact]
-    public void ARunTheWatchdogEnded_IsStalledFromItsLastActivity_AndAMarker()
+    [Theory]
+    [InlineData("idle: no progress for 1800 s")]
+    [InlineData("idle: no progress for 1800 s; possible cause: api.iconify.design is not allowed for this agent and was refused 169 times")]
+    [InlineData("idle: no progress for 1800 s; last seen: a model request that failed (status 529) at 2026-01-01 00:30 UTC; last progress: an answer from the model at 2026-01-01 00:10 UTC")]
+    public void ARunTheWatchdogEnded_IsStalledFromItsLastActivity_AndAMarker(string reason)
     {
         var (db, store, p, _) = Rig(At("16:54"));
         using var __ = db;
         p.Apply(Tell("TesterKofi", "Test it", 3573, At("16:54")));
         p.Apply(M(MessageTypes.Progress, new { status = "running the suite" }, "web/TesterKofi", 3573, At("17:14")));
-        p.Apply(M(MessageTypes.Failed, new { reason = "idle: no progress for 1800 s", failureClass = "idle" }, "web/TesterKofi", 3573, At("17:52")));
+        p.Apply(M(MessageTypes.Failed, new { reason, failureClass = "idle" }, "web/TesterKofi", 3573, At("17:52")));
         var id = store.Cards("web")[0].Id;
         var t = TimeOf(store, id, At("18:00"));
         var stalled = Assert.Single(t.Bands, b => b.Category == C.Stalled);

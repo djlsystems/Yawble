@@ -25,10 +25,14 @@ public sealed class McpBusServer : IBusEndpoint
 
     private readonly RunContext run;
 
+    private readonly RefusedHostTally? refusedHosts;
+
     /// <summary>From here on the run knows its agent is offered the bus's tools; each request marks whether it reached them.</summary>
-    public McpBusServer(RunContext run)
+    /// <param name="refusedHosts">The run's refusals per host, told in a tool answer once there are many; null: nothing to tell.</param>
+    public McpBusServer(RunContext run, RefusedHostTally? refusedHosts = null)
     {
         this.run = run;
+        this.refusedHosts = refusedHosts;
         run.BusToolsServed();
     }
 
@@ -127,7 +131,7 @@ public sealed class McpBusServer : IBusEndpoint
                 "wake_me" => Woken(await run.WakeMeAsync(OptionalInt(a, "minutes") ?? throw new RpcError(-32602, "wake_me needs minutes"), a.Text("note", trim: false), ct)),
                 "skills_list" => string.Join(Environment.NewLine, run.Skills().Select(x => $"{x.Name} - {x.Description}")),
                 "lease" => await run.LeaseAsync(a.OptText("action", trim: false) ?? "status", a.OptText("what", trim: false), ct),
-                "repo" => await RepoText(run, ct),
+                "repo" => await RepoText(run, args["branch"], ct),
                 "request_host" => RequestHost(a, args),
                 "request_tool" => await (run.Engine.ToolAsks ?? throw new BusRefusal("unavailable", "tool requests are not available here: hand back blocked on the tool instead"))
                     .RequestFromAgentAsync(run.Member, a.Text("tool", trim: false), a.Text("reason", trim: false), run.Correlation, run.Causation, ct),
@@ -146,17 +150,20 @@ public sealed class McpBusServer : IBusEndpoint
                 _ when run.Engine.Integrations?.IsTool(name) == true => await CallIntegrationAsync(name, args, img => png = img, ct),
                 _ => throw new RpcError(-32602, $"unknown tool: {name}"),
             };
-            return ToolResult(WithLeaseNotice(name, text), isError: false, png);
+            return ToolResult(WithLeaseNotice(name, WithRefusedHosts(text)), isError: false, png);
         }
         catch (BusRefusal refusal)
         {
-            return ToolResult(WithLeaseNotice(name, $"refused ({refusal.Code}): {refusal.Message}"), isError: true);
+            return ToolResult(WithLeaseNotice(name, WithRefusedHosts($"refused ({refusal.Code}): {refusal.Message}")), isError: true);
         }
         catch (ArgumentException e)
         {
-            return ToolResult(e.Message, isError: true);
+            return ToolResult(WithRefusedHosts(e.Message), isError: true);
         }
     }
+
+    /// <summary>A host refused many times is told in the reply to the run's next tool call (<see cref="RefusedHostTally"/>).</summary>
+    private string WithRefusedHosts(string text) => refusedHosts?.TakeNotice() is { } notice ? $"{notice}\n\n{text}" : text;
 
     /// <summary>
     /// tell: the instruction, and for the Manager's tell with a card that names hosts (board plan/edit hosts), those not
@@ -313,9 +320,13 @@ public sealed class McpBusServer : IBusEndpoint
     private static string Hired(MemberRow m) =>
         $"ok: hired {m.Name} ({m.Cli}{(m.Model.Length > 0 ? ", " + m.Model : "")}){(m.HireRole is { } role ? " as " + role : "")} into team {m.Team}. Address it as '{m.Name}' every time (tell, its branch {Teams.TeamRepos.BranchFor(m.Team, m.Name)}). Its clone and branch are made at its first run. Give it work with tell.";
 
-    private static async Task<string> RepoText(RunContext run, CancellationToken ct)
+    /// <summary>The <c>repo</c> tool. With a <paramref name="branch"/>, also where that branch is on each repository's origin right now.</summary>
+    private static async Task<string> RepoText(RunContext run, JsonNode? branch, CancellationToken ct)
     {
         var repos = run.Engine.Repos ?? throw new BusRefusal("unavailable", "this team has no repository here");
+        string? asked = null;
+        if (branch is not null && !(branch is JsonValue value && value.TryGetValue(out asked) && Teams.TeamRepos.IsAskableBranch(asked)))
+            throw new BusRefusal("bad_branch", "branch must be one branch's name, like main: not empty, not starting with '-', with no '*', space, '..' or control character");
         var st = await repos.GitStatusAsync(run.Member.TeamId, run.Member.Team, ct);
         var lines = new List<string>
         {
@@ -325,6 +336,11 @@ public sealed class McpBusServer : IBusEndpoint
         if (st.BaseAheadOfOrigin is { } a && st.BaseBehindOrigin is { } b) lines.Add($"{st.BaseBranch} against origin: {a} ahead, {b} behind.");
         foreach (var m in st.Members)
             lines.Add($"  {m.Branch} {m.Sha[..Math.Min(8, m.Sha.Length)]}: {m.AheadOfBase} ahead of {st.BaseBranch}; {(m.InTeamBranch ? "merged into the team branch" : "NOT merged into the team branch")}");
+        if (asked is not null)
+        {
+            lines.Add($"Branch {asked} on origin, asked just now:");
+            foreach (var line in await repos.BranchOnOriginAsync(run.Member.TeamId, run.Member.Team, asked, ct)) lines.Add("  " + line);
+        }
         return string.Join(Environment.NewLine, lines);
     }
 
@@ -433,7 +449,9 @@ public sealed class McpBusServer : IBusEndpoint
                       "never end your turn or start a timer to wait for it.",
             ("action", "string", "acquire, wait (blocks until you hold it, up to 5 minutes; repeat while queued), release (also leaves the queue) or status (default).", false),
             ("what", "string", "acquire or wait: the step, e.g. 'full test suite'.", false)),
-        Tool("repo", "The team repository's branches: the team branch against the base, each member's branch (ahead of the base, merged into the team branch or not), and the origin if any."),
+        Tool("repo", "The team repository's branches: the team branch against the base, each member's branch (ahead of the base, merged into the team branch or not), and the origin if any. " +
+            "With branch it also answers which commit that branch is at on origin right now, for every repository of the team.",
+            ("branch", "string", "A branch's name, like main: origin is asked for its commit (nothing is fetched or changed).", false)),
         Tool("progress", "Say what you are doing right now. Shown on your card; resets your idle clock.",
             ("status", "string", "One short line of current state.", true), CardParam),
         Tool("handback", "Hand finished work back to your Manager; wakes it in the same deliverable.",

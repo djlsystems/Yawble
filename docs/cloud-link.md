@@ -812,7 +812,7 @@ still an agent's terminal window.
   ],
   "deliverables": [
     {
-      "id": "WEB-D10", "team": "web", "title": "Build the login page",
+      "id": "WEB-D10", "workKey": "q3J0c2hhcmVkS2V5", "team": "web", "title": "Build the login page",
       "item": { "id": "B048", "title": "Live org summary" },
       "state": "running", "status": "running", "cards": { "done": 2, "total": 5 },
       "startedAt": "2026-11-16T10:00:00Z", "lastActivityAt": "2026-11-16T11:59:00Z", "owner": "Manager",
@@ -885,6 +885,13 @@ still an agent's terminal window.
   deliverable is listed however long ago its last activity was. `id` is the deliverable's identifier as the screens show it
   (`WEB-D10`; the bare number as text for a team without a key), never a JSON number. `expiresAt` is when an open,
   unworked deliverable expires if nothing happens (null while it is worked, and once ended).
+
+  `workKey` tells which deliverable is the same one on two computers that hold the same team after a move or an import:
+  the `id` cannot, since an import gives every deliverable a new one. It is the deliverable's key in the rows of
+  `stats.workSeries`, the same on every computer that holds it, and says nothing about the deliverable. Work begun later in
+  two copies of a team has different keys, and so has a team imported as a copy. It does not change while the
+  deliverable lives. It is null when no other computer can have the deliverable: its team has no `uid`, or it has no
+  number in a team. Older cores leave it out: read absent as null.
 
   `time` is the deliverable's overall time and where it went, the same object as on the `bus.deliverables` item:
   `createdAt`, `startedAt`, `endedAt` and `endedHow` (null while open), `open`, `overallMs`, `rebuilt` (from history,

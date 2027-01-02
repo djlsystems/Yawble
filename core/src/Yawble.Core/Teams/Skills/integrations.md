@@ -19,6 +19,7 @@ Programs the person lets your team run on their computer (`task_list`, `task_run
 - A call that asks returns at once. The person chooses: approve once, always allow, keep asking, decline or never.
   The choice is theirs, not yours. You are woken with the result: do not ask again.
 - You never receive the person's sign-in or tokens, only the output of the call.
+- To learn which commit a branch is at on origin, call `repo` with `branch`, not `gh` or `git`: it asks the person for nothing.
 - If something your work needs is refused, say so in your report rather than working around it.
 
 ## APIs
