@@ -231,6 +231,18 @@ public class PersonNeedsTests
         Assert.DoesNotContain("- a [", shown.Text);
     }
 
+    [Fact]
+    public async Task AKeyEndingInALineBreak_IsRefused_AndNothingOfTheCallIsStored()
+    {
+        await using var r = await Rig.Make();
+        (string Text, bool Error) set = default;
+        var d = await r.Run(async run => set = await Call(run, "person_needs", Lines(Line("load-test\n"), Line("load-test"))));
+        var shown = await r.Needs(new { action = "show" }, d);
+        Assert.True(set.Error);
+        Assert.Contains("a-z", set.Text);
+        Assert.DoesNotContain("load-test", shown.Text);
+    }
+
     // ------------------------------------------------------------------ safety
 
     [Fact]
