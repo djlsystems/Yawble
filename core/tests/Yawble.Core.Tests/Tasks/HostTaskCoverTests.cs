@@ -21,6 +21,9 @@ public class HostTaskCoverTests
 
     private const string Ada = "Alpha/Ada", Bob = "Alpha/Bob";
 
+    /// <summary>Script steps of a run that fails and says which test did: such a failure answers an identical request.</summary>
+    private const string FailsATest = "print ::yawble failure A.bad\nexit 1";
+
     /// <summary>The checkout's commits a value can name: <c>A</c> is an ancestor of <c>B</c> (HEAD); <c>Side</c> is neither's.</summary>
     private sealed record Commits(string A, string B, string Side, string Flag);
 
@@ -303,7 +306,7 @@ public class HostTaskCoverTests
     {
         using var f = new TaskFixture();
         f.Svc.ReuseEarlierPasses = true;
-        var c = await SetUpAsync(f, checkSteps: "exit 1");
+        var c = await SetUpAsync(f, checkSteps: FailsATest);
         File.WriteAllText(c.Flag, "go");
         var first = await Ask(f, Ada, "check", At(c.B));
         var ran = await Over(f, first.RunId!.Value);
@@ -403,7 +406,7 @@ public class HostTaskCoverTests
     {
         using var f = new TaskFixture();
         f.Svc.ReuseEarlierPasses = true;
-        var c = await SetUpAsync(f, checkSteps: "exit 1");
+        var c = await SetUpAsync(f, checkSteps: FailsATest);
         File.WriteAllText(c.Flag, "go");
         var failed = await Ask(f, Ada, "check", At(c.B));
         await Over(f, failed.RunId!.Value);

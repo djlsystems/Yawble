@@ -50,7 +50,7 @@ public class TestingSkillsTests
                  {
                      "browsers", "SQL", "signing", "Not worth it", "commit", "`inputs`", "`reusePassedOf`", "`maxRunsPerDeliverable`",
                      "`usualDurationSec`", "`resultsFile`", "`printsProgress`", "`exitCodes`", "are fields of `program_request`",
-                     "join it", "already ended (passed or", "stopped or timed-out run is not reused", "Only `runAnyway` starts a new run",
+                     "join it", "already ended (passed or", "stopped or timed-out run is not reused", "A failure that tested nothing", "`runAnyway` always starts a new run",
                      "One run per deliverable", "never a run per card", "temporary files", "real system settings",
                  })
             Assert.Contains(point, body);
