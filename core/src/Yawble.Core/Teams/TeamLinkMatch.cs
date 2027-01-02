@@ -168,9 +168,12 @@ public static class TeamLinkMatch
     {
         if (match.Candidates.Any(c => c.Id == choice.TargetId)) return true;
         if (choice.ConfirmedService is not { } confirmed || choice.WithRules) return false;
-        return here().FirstOrDefault(c => c.Id == choice.TargetId && c.Type == match.Entry.Type) is { } target
-            && string.Equals(Clean(target).Service.Line(), confirmed, StringComparison.Ordinal);
+        return Target(match.Entry.Type, choice.TargetId, here()) is { } target && string.Equals(target.Service.Line(), confirmed, StringComparison.Ordinal);
     }
+
+    /// <summary>What is here under that type and id, cleaned as a candidate is, or null: what <see cref="MayLink"/> compares and <c>integrations.linkTarget</c> shows.</summary>
+    public static LinkCandidateData? Target(string type, long id, IReadOnlyList<LinkCandidateData> here) =>
+        here.FirstOrDefault(c => c.Id == id && c.Type == type) is { } target ? Clean(target) : null;
 
     private static LinkMatchResult ByName(LinkEntryData entry, List<LinkCandidateData> here)
     {

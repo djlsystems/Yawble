@@ -14,6 +14,8 @@ public static class RemoteAccess
     [
         .. Ui.UiRpc.Prefixes,
         "core.getInfo", "sandbox.getAvailableBackends", "sandbox.getPlatformSupport", "scheduler.getState",
+        // The guided setup's two reads, by their exact names (the prefix below covers them too).
+        "integrations.setupLook", "integrations.linkTarget",
         "guardrail.", "agents.", "runs.", "concierge.", "board.", "backlog.", "integrations.", "tasks.",
         // A card's or a deliverable's timeline (the cloud's detail dialog).
         "timeline.get",
@@ -166,6 +168,9 @@ public static class RemoteAccess
             "integrations.taskRuns", "integrations.mcpParse", "integrations.emailList", "integrations.emailPolicy",
             // The names a team move changed (names only; integrations.aliasRemove is the computer's own window's).
             "integrations.aliases",
+            // One entry here in the words teams.readyChecklist already shows a Visitor; and which file a program's name would start
+            // (starts nothing, but says where things are on the computer: a full viewer's, FullViewerReads).
+            "integrations.linkTarget", "integrations.setupLook",
             "tasks.list", "tasks.asks", "tasks.runs", "tasks.testRuns",
             // One host run's live view: its state, the end of its log and the failures it shows (a phone opens it too).
             "tasks.run",
@@ -360,10 +365,10 @@ public static class RemoteAccess
     }
 
     /// <summary>
-    /// Reads a Visitor may not make: an agent's Terminal / Test sessions (what the person types there) and the logs' prune
-    /// preview (part of pruning them).
+    /// Reads a Visitor may not make: an agent's Terminal / Test sessions (what the person types there), the logs' prune
+    /// preview (part of pruning them) and which file a program's name would start (part of setting an integration up).
     /// </summary>
-    public static readonly IReadOnlySet<string> FullViewerReads = new HashSet<string>(StringComparer.Ordinal) { "agents.testSessions", "logs.prunePreview" };
+    public static readonly IReadOnlySet<string> FullViewerReads = new HashSet<string>(StringComparer.Ordinal) { "agents.testSessions", "logs.prunePreview", "integrations.setupLook" };
 
     /// <summary>Null when the call is on the Cloud Link at all; otherwise the reason, as the remote person reads it.</summary>
     private static string? Refusal(string method)

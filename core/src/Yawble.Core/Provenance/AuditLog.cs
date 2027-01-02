@@ -128,6 +128,8 @@ public sealed class AuditLog(string connectionString, TimeProvider? clock = null
         "integrations.emailPolicy",
         // The names a team move changed (integrations.aliasRemove is audited).
         "integrations.aliases",
+        // The guided setup's look at which file a name would start, and at one entry here: nothing starts, nothing is written.
+        "integrations.setupLook", "integrations.linkTarget",
         // Which model a member's run would use, and whether an agent CLI has a newer version (installing one is audited).
         "agents.resolveModel", "agents.checkForUpdates",
         // The built-in agents that are not offered, with the words to show (agentProfiles.changeBase is audited).

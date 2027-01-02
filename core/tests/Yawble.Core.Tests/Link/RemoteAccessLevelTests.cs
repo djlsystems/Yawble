@@ -249,6 +249,19 @@ public class RemoteAccessLevelTests
     }
 
     [Fact]
+    public async Task LookingUpAProgramForTheSetup_NeverReachesTheCoreForAVisitor_AndReadingAnEntryHereDoes()
+    {
+        await using var fx = new Fixture();
+        var look = new JsonObject { ["kind"] = "cli", ["command"] = "gh" };
+        var refused = await fx.CallAsync("v3", 1, "integrations.setupLook", look.DeepClone().AsObject(), "read");
+        Assert.Equal(Visitor, refused["error"]!["message"]!.GetValue<string>());
+        Assert.Empty(fx.Calls);
+        Assert.Null((await fx.CallAsync("v3", 2, "integrations.setupLook", look, "full"))["error"]);
+        Assert.Null((await fx.CallAsync("v3", 3, "integrations.linkTarget", new JsonObject { ["type"] = "api", ["id"] = 1 }, "read"))["error"]);
+        Assert.Equal(["integrations.setupLook", "integrations.linkTarget"], fx.Calls);
+    }
+
+    [Fact]
     public async Task TheNamesATeamMoveChanged_AreReadByEveryoneWhoReadsTheIntegrations()
     {
         await using var fx = new Fixture();
@@ -805,7 +818,7 @@ public class RemoteAccessLevelTests
     [Fact]
     public void AFullViewersOnlyReads_AreRefusedForAVisitor_AndPassForAFullViewer()
     {
-        Assert.Equal(["agents.testSessions", "logs.prunePreview"], RemoteAccess.FullViewerReads.Order(StringComparer.Ordinal));
+        Assert.Equal(["agents.testSessions", "integrations.setupLook", "logs.prunePreview"], RemoteAccess.FullViewerReads.Order(StringComparer.Ordinal));
         foreach (var method in RemoteAccess.FullViewerReads)
         {
             Assert.True(RemoteAccess.Reads(method, null));
