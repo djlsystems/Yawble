@@ -415,6 +415,10 @@ export interface TeamSummary {
   movedTo?: string;
   /** The package code of that move (20 characters, no separators): only at the computer's own window; absent when there is none. */
   movedCode?: string;
+  /** At the computer's own window: the new computer confirmed that the package is the one made here (then there is no movedCode). */
+  movedChecked?: boolean;
+  /** At the computer's own window, with movedCode: a checked move whose new computer sent no good receipt. */
+  movedUnconfirmed?: boolean;
   /** How many of its members have an open needs_decision (older cores: absent, read as 0). */
   waiting?: number;
   /** How many scripts it has. `members` counts its agents only: a script's member is counted here instead. */
@@ -1152,6 +1156,33 @@ export interface ReadyUsedBy { type: string; id: number; name: string; where: st
  */
 export type MoveKeyRow = { moveId: string; team: string; code: string; target?: string; source?: string; creates?: boolean };
 /**
+ * What the other rows of teams.moveKeyPending share. `target` or `source` is the other computer's name, kept with its key when
+ * the two compared codes; `cloudName` is there only when the cloud now calls that computer something else. Dates are ISO.
+ */
+interface MoveWaitBase { moveId: string; team: string; target?: string; source?: string; cloudName?: string }
+/**
+ * The code of the two computers' keys, to compare and answer on both (`target` on the old computer, `source` on the new one).
+ * The IDs are 10 characters without a separator. `keyChanged`: a computer known by this name or id has another key now;
+ * `otherAsks`: this computer knows the other, which does not know it; `compareHint`: neither, and others were compared here.
+ * `secrets`, on the old computer only: Same also sends the team's secrets.
+ */
+export interface MovePairRow extends MoveWaitBase {
+  pair: true; code: string; deviceId: string; ownDeviceId: string;
+  secrets?: boolean; comparedBefore?: string; keyChanged: boolean; otherAsks: boolean; compareHint: boolean;
+}
+/** On the old computer: may the secrets of a checked move leave? There is no code. */
+export interface MoveSendRow extends MoveWaitBase {
+  sendSecrets: true; target: string; deviceId: string; comparedBefore?: string; creates: boolean;
+}
+/** On the new computer: a move that comes without a package check. `comparedBefore` when the two compared codes. */
+export interface MoveUncheckedRow extends MoveWaitBase { unchecked: true; source: string; comparedBefore?: string }
+/** On the new computer: a move whose package did not pass its check, until dismissed. */
+export interface MoveFailedRow extends MoveWaitBase { failed: 'package_check_failed'; source: string }
+export type MoveWaitRow = MoveKeyRow | MovePairRow | MoveSendRow | MoveUncheckedRow | MoveFailedRow;
+/** teams.movePeers: this computer's own ID and the computers it compared codes with. `fingerprint` names one for Forget. */
+export interface MovePeer { fingerprint: string; deviceId: string; name: string; cloudName?: string; confirmedAt: string }
+export interface MovePeers { deviceId: string; peers: MovePeer[] }
+/**
  * teams.moveRemovePreview: what "Remove what the move made" would do now. `items` is [] and `until` absent when there is
  * nothing to remove. `keep` is absent for an entry that will be removed. The lists can be absent or empty from an older
  * core. Two entries can have one name with another kind: key them on both.
@@ -1179,6 +1210,10 @@ export interface MoveNotes {
   from: string; lines: string[];
   /** The package code (20 characters, no separators): only at the computer's own window, absent when there is none. `lines` can be [] with a code. */
   code?: string;
+  /** The package passed its check: only at the computer's own window, and then there is no code. `lines` can be [] with it. */
+  checked?: boolean;
+  /** What the cloud now calls the computer in `from`, when it differs: only at the computer's own window. */
+  cloudName?: string;
 }
 /**
  * teams.readyChecklist: the open items, each checked again now; empty when there is nothing to do. moveNotes: null when

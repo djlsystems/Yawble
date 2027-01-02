@@ -51,7 +51,7 @@ export interface BackgroundOp {
    * core. A line can hold text from the team file: plain text only. */
   needs?: string[];
 }
-import type { IntegrationAlias, MoveKeyRow, MoveRemovePreview, MoveRemoveResult } from './coreTypes';
+import type { IntegrationAlias, MovePeers, MoveRemovePreview, MoveRemoveResult, MoveWaitRow } from './coreTypes';
 import type { HostRunId } from './hostTasks';
 import type { Ident, TeamUid } from './coreTypes';
 import type { AlertRef, NeedsOutlook, NeedsYouList } from './coreTypes';
@@ -738,11 +738,22 @@ export const CORE_METHODS = {
   'teams.readyChecklist': m<{ teamId: TeamUid }, ReadyChecklistAnswer>(),
   // Clears the checklist's moveNotes for good; safe to repeat.
   'teams.moveNotesDismiss': m<{ teamId: TeamUid }, { ok: true }>(),
-  // The key codes of moves that wait for a comparison, at the computer's own window only: [] when none. The old computer's
-  // rows have `target`, the new computer's have `source`; one computer can have both.
-  'teams.moveKeyPending': m<None, MoveKeyRow[]>(),
-  // The answer of the old computer's person: same or not, with the code the window showed. Refused: key_changed, not_found, not_legal, bad_request, forbidden.
+  // What of moves waits for the person, at the computer's own window only: [] when nothing. The old computer's rows have
+  // `target`, the new computer's have `source`; one computer can have both.
+  'teams.moveKeyPending': m<None, MoveWaitRow[]>(),
+  // The answer to a key code (old computer) or to the code of the two computers' keys (both): same or not, with the code the window showed.
+  // Refused: key_changed, pair_changed, not_found, not_legal, too_many_peers, same_key, move_key_unavailable, bad_request, forbidden.
   'teams.moveKeyAnswer': m<{ moveId: string; same: boolean; code: string }, { ok: true }>(),
+  // May the secrets of a checked move leave this computer. Refused: not_found (no such question waits), not_legal (the export has begun).
+  'teams.moveSecretsAnswer': m<{ moveId: string; send: boolean }, { ok: true }>(),
+  // Take a move that comes without a package check, or stop it; answered once. Refused: not_found.
+  'teams.moveUncheckedAnswer': m<{ moveId: string; allow: boolean }, { ok: true }>(),
+  // Removes the line of a move whose package did not pass its check, for good; safe to repeat.
+  'teams.moveFailureDismiss': m<{ moveId: string }, { ok: true }>(),
+  // This computer's own ID and the computers it compared codes with. Refused: move_key_unavailable.
+  'teams.movePeers': m<None, MovePeers>(),
+  // Forgets one of them; safe to repeat. Refused: move_key_unavailable (the list cannot be read or written).
+  'teams.movePeerForget': m<{ fingerprint: string }, { ok: true }>(),
   // What "Remove what the move made" would remove and keep now, at the computer's own window only; items [] when nothing.
   'teams.moveRemovePreview': m<{ teamId: TeamUid }, MoveRemovePreview>(),
   // Removes the entries the move made that are unchanged and unused; refused with remove_expired after the 14 days. Window only.
