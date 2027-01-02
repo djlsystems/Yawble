@@ -4,7 +4,7 @@
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils';
 import { afterEach, describe, expect, it } from 'vitest';
 import ReadyChecklist from '../../src/renderer/src/components/ReadyChecklist.vue';
-import { readOnly } from '../../src/renderer/src/remoteAccess';
+import { applyRemoteAccess } from '../../src/renderer/src/remoteAccess';
 import { asConfirmed, confirmable, serviceFields } from '../../src/renderer/src/setupEntry';
 import type { ImportLink, LinkSetup, ReadyItem, TeamUid } from '../../src/shared/coreTypes';
 import type { YawbleApi } from '../../src/shared/ipc';
@@ -47,7 +47,7 @@ describe('step 2 of a program', () => {
 });
 
 const wrappers: VueWrapper[] = [];
-afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); document.body.innerHTML = ''; readOnly.value = false; });
+afterEach(() => { while (wrappers.length) wrappers.pop()!.unmount(); document.body.innerHTML = ''; applyRemoteAccess('full'); });
 
 type Script = Partial<Record<string, (p: any) => unknown>>;
 interface Opening { remote?: boolean; pickFile?: () => Promise<string | null> }
@@ -238,7 +238,7 @@ describe('Set up: an MCP server on this computer', () => {
 
   it('a read-only view has no button to run it', async () => {
     const { w } = await open(local(), servers());
-    readOnly.value = true;
+    applyRemoteAccess('read');
     await flushPromises();
     expect(has(w, 'save-discover')).toBe(false);
   });
