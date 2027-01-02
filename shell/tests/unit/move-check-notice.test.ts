@@ -217,6 +217,18 @@ describe('a move without a package check', () => {
     expect(n.calls[0].params).toEqual({ moveId: 'mv-1', allow: true });
     expect(n.text('move-key-answered')).toContain('Compare the package codes after the move.');
   });
+
+  it('this computer compared before but remembers no computer: the third text, and only without a day', async () => {
+    const n = await open([{ ...UNCHECKED, listEmpty: true }]);
+    expect(n.text('move-unchecked-text')).toBe('This move of Atlas from Harbor comes without a package check. This computer has compared codes before, but no longer remembers with which computers. '
+      + 'If Harbor was one of them, its moves normally come with a check: choose Stop the move unless you chose "Move without the check" or Harbor has an older Yawble. '
+      + 'The name Harbor comes from Yawble Cloud: go on only if you started this move yourself.');
+    expect(n.text('move-unchecked-codes')).toBe(CODES);
+    mounted?.unmount();
+    const known = await open([{ ...UNCHECKED, listEmpty: true, comparedBefore: BEFORE }]);
+    expect(known.text('move-unchecked-text')).toContain(`You compared codes with Harbor on ${DAY}`);
+    expect(known.text('move-unchecked-text')).not.toContain('no longer remembers');
+  });
 });
 
 describe('a package that did not pass its check', () => {
@@ -230,6 +242,12 @@ describe('a package that did not pass its check', () => {
     expect(n.calls).toEqual([{ method: 'teams.moveFailureDismiss', params: { moveId: 'mv-1' } }]);
     await n.poll();
     expect(n.has('move-key')).toBe(false);
+  });
+
+  it('with only the cloud\'s name for the other computer, says so', async () => {
+    const n = await open([{ ...FAILED, nameFromCloud: true }]);
+    expect(n.text('move-failed-text')).toBe('The move of Atlas from a computer the cloud calls Harbor was stopped: the package did not pass its check. '
+      + 'Nothing was unpacked. The team stays on that computer.');
   });
 
   it('a dismiss that fails keeps the line and says why', async () => {

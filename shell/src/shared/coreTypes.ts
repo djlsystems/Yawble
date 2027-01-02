@@ -1174,10 +1174,16 @@ export interface MovePairRow extends MoveWaitBase {
 export interface MoveSendRow extends MoveWaitBase {
   sendSecrets: true; target: string; deviceId: string; comparedBefore?: string; creates: boolean;
 }
-/** On the new computer: a move that comes without a package check. `comparedBefore` when the two compared codes. */
-export interface MoveUncheckedRow extends MoveWaitBase { unchecked: true; source: string; comparedBefore?: string }
-/** On the new computer: a move whose package did not pass its check, until dismissed. */
-export interface MoveFailedRow extends MoveWaitBase { failed: 'package_check_failed'; source: string }
+/**
+ * On the new computer: a move that comes without a package check. `comparedBefore` when the two compared codes; `listEmpty`
+ * when this computer compared codes before and no longer remembers with which computers.
+ */
+export interface MoveUncheckedRow extends MoveWaitBase { unchecked: true; source: string; comparedBefore?: string; listEmpty?: true }
+/**
+ * On the new computer: a move whose package did not pass its check, until dismissed. `nameFromCloud`: no compared key belongs
+ * to the move, so `source` is only the cloud's name for the computer (then there is no `cloudName`).
+ */
+export interface MoveFailedRow extends MoveWaitBase { failed: 'package_check_failed'; source: string; nameFromCloud?: true }
 export type MoveWaitRow = MoveKeyRow | MovePairRow | MoveSendRow | MoveUncheckedRow | MoveFailedRow;
 /** teams.movePeers: this computer's own ID and the computers it compared codes with. `fingerprint` names one for Forget. */
 export interface MovePeer { fingerprint: string; deviceId: string; name: string; cloudName?: string; confirmedAt: string }
