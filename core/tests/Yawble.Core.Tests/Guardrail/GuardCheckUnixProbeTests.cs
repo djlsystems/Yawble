@@ -29,7 +29,15 @@ public class GuardCheckUnixProbeTests
         try
         {
             using var listener = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-            listener.Bind(new UnixDomainSocketEndPoint(live));
+            try
+            {
+                listener.Bind(new UnixDomainSocketEndPoint(live));
+            }
+            catch (SocketException e) when (e.SocketErrorCode == SocketError.AccessDenied)
+            {
+                // A Windows agent sandbox may refuse the bind; any other socket error is a real failure.
+                Assert.Skip($"this host refuses a Unix socket here ({e.SocketErrorCode})");
+            }
             listener.Listen(8);
 
             var unix = new JsonArray(

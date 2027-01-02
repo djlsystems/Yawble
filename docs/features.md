@@ -462,10 +462,11 @@ newest 50): **Earlier versions** in Settings > Concierge shows each one, and **R
     `$CODEX_HOME`), `model` or `default_model` in `~/.grok/config.toml`, `model` in `~/.copilot/settings.json` or
     `config.json`, and in `~/.claude/settings.json`.
   - **your runs**: the models this CLI's runs used over the last 90 days, as the providers reported them.
-  - **built-in**: Yawble's public model list, read from Yawble Cloud once a day, so a new model appears without a new
-    version of the app; offline, or for an agent it does not name, the list the app carries.
+  - **built-in**: Yawble's public model list, read from Yawble Cloud about every 6 hours, so a new model appears without
+    a new version of the app; offline, or for an agent it does not name, the list the app carries.
   The app only reads these files; it never writes them. A source that fails or times out adds nothing and the others
-  stand. A CLI's list is kept for a few minutes. You can still type any other model name.
+  stand. A CLI's list is kept for a few minutes, or until the public list changes; a picker on a screen left open asks
+  for a newer one when you open it. You can still type any other model name.
 - A member with no model of its own and an agent with no default model run with the model your CLI settings name
   ("Your Codex settings (gpt-6.1-sol)"), passed on the command line, since a member's own CLI folder has no such
   setting. With none there either, the CLI picks its own default. The agent change log notes when the model in effect

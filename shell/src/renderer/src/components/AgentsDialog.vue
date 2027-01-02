@@ -21,7 +21,8 @@ import AgentModelDialog from './AgentModelDialog.vue';
 import AgentEditDialog from './AgentEditDialog.vue';
 import { showChannelTerminal } from '../terminalPane';
 import { readOnly } from '../remoteAccess';
-import { modelOptions, type ModelOption } from '../modelOptions';
+import { useModelLists } from '../agentModels';
+import type { ModelOption } from '../modelOptions';
 
 // Settings > Agents: ONE list of agent tiles. Each built-in CLI as detected live on this computer (agents.detect, no
 // cache; not found: the install instructions or Install), each of the person's own agents right after the built-in it is
@@ -219,22 +220,14 @@ async function stopSession(s: AgentTestSession) {
 }
 
 // The model a Terminal / Test session runs, picked on the tile (Yawble Agent's tiles, built-in and custom): the list is
-// agents.models' for its CLI, asked once when such a tile is shown, as every model picker has it. Nothing picked (or no
-// answer): the agent's default, as before.
+// agents.models' for its CLI, asked when such a tile is shown and again when its picker is opened on an old list, as
+// every model picker has it. Nothing picked (or no answer): the agent's default, as before.
 const SESSION_MODEL_CLIS = ['yawble-agent'];
-const sessionModelLists = ref<Record<string, ModelOption[]>>({});
+const { lists: sessionModelLists, load: loadSessionModels } = useModelLists(api);
 const sessionModels = ref<Record<string, string>>({});
-async function loadSessionModels(cliId: string) {
-  if (cliId in sessionModelLists.value) return;
-  sessionModelLists.value = { ...sessionModelLists.value, [cliId]: [] };
-  try {
-    const answer = await api.call('agents.models', { cli: cliId });
-    sessionModelLists.value = { ...sessionModelLists.value, [cliId]: modelOptions(answer) };
-  } catch { /* the default and Custom… only */ }
-}
 watch(() => (mayTerminal.value ? tiles.value.filter((t) => SESSION_MODEL_CLIS.includes(t.cliId) && t.detected?.found).map((t) => t.cliId) : []),
   (ids) => { for (const id of new Set(ids)) void loadSessionModels(id); }, { immediate: true });
-const sessionModelsFor = (t: Tile): ModelOption[] | null => (SESSION_MODEL_CLIS.includes(t.cliId) ? sessionModelLists.value[t.cliId] ?? [] : null);
+const sessionModelsFor = (t: Tile): ModelOption[] | null => (SESSION_MODEL_CLIS.includes(t.cliId) ? sessionModelLists[t.cliId] ?? [] : null);
 function pickSessionModel(t: Tile, model: string) { sessionModels.value = { ...sessionModels.value, [t.key]: model }; }
 
 /** Terminal (diagnostic false: the CLI's own startup, no prompt) or Test (diagnostic true) for a tile's agent. */
@@ -575,7 +568,7 @@ onBeforeUnmount(() => { closed = true; offChanged?.(); offChanged = null; watchi
         @update="checkUpdates(t.cliId)" @install="install(t.cliId)" @duplicate="duplicate(t)" @edit="edit(t)"
         @remove="dialog = { kind: 'delete', profile: t.profile, error: null, inUse: false, busy: false }"
         :model-source="modelSource" :model-source-loading="modelSourceLoading" @open-link="openLink"
-        :session-models="sessionModelsFor(t)" :session-model="sessionModels[t.key] ?? ''" @update:session-model="(m: string) => pickSessionModel(t, m)"
+        :session-models="sessionModelsFor(t)" :session-model="sessionModels[t.key] ?? ''" @update:session-model="(m: string) => pickSessionModel(t, m)" @session-model-open="loadSessionModels(t.cliId)"
         :not-offered="hiddenOf(t)">
         <NotOfferedNotice v-if="hiddenOf(t)" :api="api" :agent="t.profile.name" :model="t.profile.defaultModel" :profiles="profiles" :disabled="switching !== null" @switch="switchBase(t.profile, $event)" />
       </AgentTile>

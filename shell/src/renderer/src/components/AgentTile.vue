@@ -69,6 +69,8 @@ const emit = defineEmits<{
   openLink: [];
   /** The model picked for the next Terminal / Test ("" = the default). */
   'update:sessionModel': [string];
+  /** That picker is focused or opened: its list may be asked for again. */
+  sessionModelOpen: [];
 }>();
 const sessionDefault = computed(() => (props.defaultModel ? `Its default (${props.defaultModel})` : 'Its default'));
 
@@ -189,7 +191,7 @@ const linkButton = computed(() => !props.remote && (cloud.value?.state === 'notL
         title="The model the next Terminal or Test session runs; the agent's default model is not changed">
         <span class="muted">Terminal / Test model</span>
         <AgentModelPicker :model-value="sessionModel" :models="sessionModels" :test-id="`session-model-${cliId}`"
-          :default-label="sessionDefault" :note="false" @update:model-value="(m: string) => emit('update:sessionModel', m)" />
+          :default-label="sessionDefault" :note="false" @open="emit('sessionModelOpen')" @update:model-value="(m: string) => emit('update:sessionModel', m)" />
       </div>
       <div v-if="signInMode" class="muted" :data-mode="props.signInMode" data-test="tile-signin-mode">{{ signInMode }}</div>
       <div v-if="loading" class="muted faint" data-test="tile-default-model-loading" aria-label="Loading the default model">Default model: …</div>

@@ -216,6 +216,30 @@ public sealed class ModelListSourcesTests : IDisposable
         Assert.Equal(4, listing.Calls);
     }
 
+    [Fact]
+    public async Task A_list_built_while_the_catalog_changes_does_not_put_the_old_answer_back()
+    {
+        var now = Published(("claude", "claude-old", "active", false));
+        ModelCatalog? catalog = null;
+        var reads = 0;
+        // The first build has read the old document when the new one arrives and the lists are told to forget.
+        catalog = new ModelCatalog(clock: new Clock(DateTimeOffset.Parse("2026-12-30T10:00:00Z")), published: () =>
+        {
+            var read = now;
+            if (++reads == 1)
+            {
+                now = Published(("claude", "claude-new", "active", false));
+                catalog!.Forget();
+            }
+            return read;
+        });
+        Assert.Equal(["claude-old"], (await catalog.ListAsync(AgentCli.Claude, false, Ct)).Models);
+        Assert.Equal(["claude-new"], (await catalog.ListAsync(AgentCli.Claude, false, Ct)).Models);
+        // The list built after the change is kept as usual.
+        await catalog.ListAsync(AgentCli.Claude, false, Ct);
+        Assert.Equal(2, reads);
+    }
+
     // ------------------------------------------------------------------ a listing that fails
 
     [Fact]

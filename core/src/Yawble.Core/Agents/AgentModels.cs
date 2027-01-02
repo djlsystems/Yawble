@@ -167,10 +167,10 @@ public sealed class AgentDefaultsStore(string connectionString, TimeProvider? cl
 /// Yawble Cloud's model list instead (<see cref="IYawbleCloudModels"/>, with the Cloud Link's access), which counts as its listing;</item>
 /// <item>the model the person's own CLI settings name (<see cref="ICliModelSettings"/>, read only);</item>
 /// <item>the models this CLI's runs used over the last 90 days (<see cref="IModelsUsed"/>, usage_events);</item>
-/// <item>the public model catalog (<see cref="Known"/>): the copy fetched daily, else the one built into the app.</item>
+/// <item>the public model catalog (<see cref="Known"/>): the copy fetched every 6 hours, else the one built into the app.</item>
 /// </list>
 /// A source that fails or is not given adds nothing. The result is kept per CLI for <see cref="CacheFor"/>; a refresh asks
-/// again. The person can still type any other model name (custom text), which is passed exactly as typed.
+/// again, and a newly fetched catalog drops every kept result (<see cref="Forget"/>). The person can still type any other model name (custom text), which is passed exactly as typed.
 /// A name the agent no longer offers is left out: one of <see cref="Retired"/>, and, when the CLI gave its own listing
 /// (<see cref="Listing.Listed"/>), any name it does not list: the other three sources add nothing then. <see cref="IsOffered"/>
 /// is the same check for one name.
@@ -198,6 +198,21 @@ public sealed class ModelCatalog(
     private readonly TimeProvider _clock = clock ?? TimeProvider.System;
     private readonly Lock _lock = new();
     private readonly Dictionary<AgentCli, (DateTimeOffset At, Listing Listing)> _cache = [];
+    /// <summary>Goes up with every <see cref="Forget"/>: a list whose building began under an earlier number is not kept.</summary>
+    private int _round;
+
+    /// <summary>
+    /// Drops every kept list, so the next call builds it again. A list being built meanwhile still goes to its caller but is
+    /// not kept: it may hold the old catalog's names.
+    /// </summary>
+    public void Forget()
+    {
+        lock (_lock)
+        {
+            _cache.Clear();
+            _round++;
+        }
+    }
 
     /// <summary>The person's CLI settings reader this catalog uses (also for model resolution), or null.</summary>
     public ICliModelSettings? Settings => settings;
@@ -206,9 +221,11 @@ public sealed class ModelCatalog(
     public async Task<Listing> ListAsync(AgentCli cli, bool refresh, CancellationToken ct)
     {
         var now = _clock.GetUtcNow();
+        int round;
         lock (_lock)
         {
             if (!refresh && _cache.TryGetValue(cli, out var hit) && now - hit.At < CacheFor) return hit.Listing;
+            round = _round;
         }
         var items = new List<Item>();
         void Add(IEnumerable<string>? models, string from)
@@ -236,7 +253,10 @@ public sealed class ModelCatalog(
             Add(Known(cli, published?.Invoke()), ModelListFrom.Builtin);
         }
         var result = new Listing([.. items.Select(i => i.Model)], items.Count > 0 ? items[0].From : ModelListFrom.Builtin, items, listed);
-        lock (_lock) _cache[cli] = (now, result);
+        lock (_lock)
+        {
+            if (round == _round) _cache[cli] = (now, result);
+        }
         return result;
 
         async Task<IReadOnlyList<string>?> Safe(Func<Task<IReadOnlyList<string>?>> source)

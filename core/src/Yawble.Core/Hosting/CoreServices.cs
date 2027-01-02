@@ -879,7 +879,7 @@ public sealed class CoreServices : IAsyncDisposable
         BindNeedsYouToWindow();
     }
 
-    /// <summary>The public model catalog: fetched daily (Program runs it), read from disk or the built-in copy by the pickers.</summary>
+    /// <summary>The public model catalog: fetched every 6 hours (Program runs it), read from disk or the built-in copy by the pickers.</summary>
     public Yawble.Core.Agents.CatalogRefresher PublishedModels => _publishedModels ??= new(
         new Yawble.Core.Agents.CatalogStore(Path.Combine(_dataDir, "catalog")), new Yawble.Core.Agents.CatalogClient(log: line => _log(line)), log: line => _log(line));
     private Yawble.Core.Agents.CatalogRefresher? _publishedModels;
@@ -896,6 +896,7 @@ public sealed class CoreServices : IAsyncDisposable
             // Yawble Agent's CLI here may not be signed in: the linked site's model list, with the gateway's own upstream and access.
             cloud: new Yawble.Core.Agents.YawbleCloudModels(_yawbleAgent.Resolve, log: line => _log(line)),
             published: () => PublishedModels.Current().Document);
+        PublishedModels.Changed += catalog.Forget;
         Concierge.ModelOffered = async (cli, model, ct) => Yawble.Core.Agents.ModelCatalog.IsOffered(await catalog.ListAsync(cli, false, ct), model, cli);
         // A run whose stored model the agent no longer offers runs on the agent's default (the same list as the pickers').
         if (Launch.Launcher is { } launcher) launcher.OfferedModels = catalog.OfferedAsync;
