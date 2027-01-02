@@ -145,6 +145,12 @@ internal sealed class FakeUpstream : IAsyncDisposable
         http.Response.Headers["x-ratelimit-remaining-requests"] = "99";
         http.Response.Headers["x-fake-accepted"] = accepted;
 
+        if (req.Method == "POST" && ModelReply is { } reply && RunGateway.IsModelCall(req.Method, path))
+        {
+            await reply(http);
+            return;
+        }
+
         if (req.Method == "POST" && path is "/v1/messages" or "/v1/responses" or "/v1/chat/completions")
         {
             http.Response.ContentType = "text/event-stream";
@@ -200,6 +206,9 @@ internal sealed class FakeUpstream : IAsyncDisposable
         }
         await http.Response.WriteAsync($"{{\"ok\":true,\"path\":\"{path}\",\"accepted\":\"{accepted}\"}}");
     }
+
+    /// <summary>When set, answers a model call (after the credential check) in place of the held stream.</summary>
+    public volatile Func<HttpContext, Task>? ModelReply;
 
     /// <summary>GET /v1/models answers this when set (raw, any text), else a list of <see cref="MixedModels"/>.</summary>
     public volatile string? V1ModelsJson;

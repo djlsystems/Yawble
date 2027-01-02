@@ -375,7 +375,7 @@ public class LauncherTests
         await kit.Bus.PersonTellAsync("alpha", "dev2", "go quiet", ct: Ct);
         var outcome = await kit.OutcomeAsync("dev2");
         Assert.Equal(FailureClasses.Idle, Payload.Field(outcome, "failureClass"));
-        Assert.Equal("idle: no progress for 60 s", Payload.Field(outcome, "reason"));
+        Assert.Matches(@"^idle: no progress for 60 s; last seen: the run's start at \d{4}-\d\d-\d\d \d\d:\d\d UTC$", Payload.Field(outcome, "reason"));
     }
 
     [Fact]
